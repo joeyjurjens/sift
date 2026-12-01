@@ -41,6 +41,9 @@ opensearch = [
 drf = [
     "djangorestframework>=3.16",
 ]
+filters = [
+    "django-filter>=25",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -60,6 +63,7 @@ markers = [
 
 [dependency-groups]
 dev = [
+    "django-filter>=25",
     "django-stubs>=6.1.2",
     "djangorestframework>=3.16",
     "djangorestframework-stubs>=3.16",

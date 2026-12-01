@@ -268,6 +268,7 @@ class SearchAPIView(GenericAPIView):
     pagination_class = SearchPagination
     schema = SearchSchema()
     document_fields: Collection[str] | Literal["__all__"] | None = None
+    filterset_class: type[Any] | None = None
     using: str | None = None
 
     def get_form(self) -> SearchForm:
@@ -282,9 +283,15 @@ class SearchAPIView(GenericAPIView):
         if form.is_bound and not form.is_valid():
             raise serializers.ValidationError(form.errors.get_json_data())
         pagination = cast(SearchPagination, self.paginator)
-        search = pagination.paginate_search(
-            form.get_search(self.get_base_search(form)), request
-        )
+        search = form.get_search(self.get_base_search(form))
+        if self.filterset_class is not None:
+            filterset = self.filterset_class(
+                request.query_params, search=search, request=request
+            )
+            if filterset.is_bound and not filterset.is_valid():
+                raise serializers.ValidationError(filterset.errors.get_json_data())
+            search = filterset.search
+        search = pagination.paginate_search(search, request)
         if self.using:
             search = search.using(self.using)
         results = search.execute()

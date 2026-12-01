@@ -27,6 +27,6 @@ uv run python manage.py sift rebuild
 | `/` | search page (`/async/` is the same page from the async view) |
 | `/search.json` | JSON view |
 | `/autocomplete/?q=cast ir` | suggestions |
-| `/api/search/` | DRF search API with facets |
+| `/api/search/` | DRF search API with facets, plus django-filter filters (`?min_rating=4.5&ordering=-price`) |
 | `/api/products/?q=copper` | DRF model viewset with `SearchFilter` |
 | `/admin/` | search indexes, jobs and the sandbox |

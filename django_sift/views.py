@@ -48,6 +48,8 @@ class SearchMixin(FormMixin):
     max_results: int = 10_000
     using: str | None = None
     load_objects: bool = False
+    filterset_class: type[Any] | None = None
+    filterset: Any = None
     request: HttpRequest
 
     def get_form_kwargs(self) -> dict[str, Any]:
@@ -84,11 +86,26 @@ class SearchMixin(FormMixin):
             )
         return number
 
+    def get_filterset(self, search: Search[Any]) -> Any:
+        """A ``filterset_class`` (django-filter, see ``contrib.filters``) over ``search``."""
+        if self.filterset_class is None:
+            return None
+        return self.filterset_class(
+            self.request.GET, search=search, request=self.request
+        )
+
+    def build_search(self, form: SearchForm) -> Search[Any]:
+        """The base search with the form's fields and the filterset applied, unpaged."""
+        search = form.get_search(self.get_base_search(form))
+        self.filterset = self.get_filterset(search)
+        if self.filterset is not None:
+            search = self.filterset.search
+        return search.using(self.using) if self.using else search
+
     def get_search(self, form: SearchForm) -> Search[Any]:
-        search = form.get_search(self.get_base_search(form)).page(
+        return self.build_search(form).page(
             self.get_page_number(), size=self.get_paginate_by()
         )
-        return search.using(self.using) if self.using else search
 
     def check_page(self, results: Results[Any]) -> None:
         if results.page > results.num_pages:
@@ -109,6 +126,7 @@ class SearchMixin(FormMixin):
         )
         context = {
             "form": form,
+            "filterset": self.filterset,
             "results": results,
             "hits": results.hits,
             "page_obj": page,
@@ -168,14 +186,12 @@ class SearchJsonView(SearchMixin, View):
         cursor = self.request.GET.get(self.cursor_kwarg)
         if not cursor:
             return super().get_search(form)
-        search = form.get_search(self.get_base_search(form)).page(
-            1, size=self.get_paginate_by()
-        )
+        search = self.build_search(form).page(1, size=self.get_paginate_by())
         try:
             search = search.after(cursor)
         except InvalidCursor as exc:
             raise Http404(str(exc)) from exc
-        return search.using(self.using) if self.using else search
+        return search
 
     def get_json(self, form: SearchForm, results: Results[Any]) -> dict[str, Any]:
         data = results.to_json(self.get_document_fields())
@@ -186,6 +202,8 @@ class SearchJsonView(SearchMixin, View):
                 for item, bucket in zip(data["facets"][name], buckets, strict=True):
                     item["label"] = field.label_for(bucket)
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
+        if self.filterset is not None and self.filterset.is_bound:
+            data["errors"] |= self.filterset.errors.get_json_data()
         return data
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:

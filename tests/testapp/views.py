@@ -6,6 +6,7 @@ from django_sift.views import (
     SearchJsonView,
     SearchView,
 )
+from tests.testapp.filters import ArticleFilterSet
 from tests.testapp.forms import ArticleSearchForm
 from tests.testapp.search import ArticleIndex
 
@@ -47,3 +48,9 @@ class ArticleAutocomplete(AutocompleteView):
 class AsyncArticleAutocomplete(AsyncAutocompleteView):
     index = ArticleIndex
     label_field = "title"
+
+
+class FilteredJsonView(SearchJsonView):
+    form_class = ArticleSearchForm
+    filterset_class = ArticleFilterSet
+    document_fields = ["title"]

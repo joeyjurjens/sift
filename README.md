@@ -470,6 +470,35 @@ class ArticleAutocomplete(AutocompleteView):
 
 `GET ?q=climate pol` returns `{"results": [{"id": "7", "label": "Climate policy", "document": {"category": "news"}}]}`. Queries shorter than `min_length` (2) return no suggestions, longer than `max_length` (100) are a 400, and `limit` (10) caps the suggestions. Override `get_base_search()` to scope them. `QueryField(autocomplete_url=reverse_lazy("article-autocomplete"))` renders the URL as `data-autocomplete-url` on the input for your front-end code.
 
+### django-filter
+
+`pip install django-sift[filters]`. A `SearchFilterSet` is a django-filter `FilterSet` that filters a search instead of a queryset, so the familiar filters work on every backend:
+
+```python
+from django_filters import filters
+from django_sift.contrib.filters import SearchFilterSet
+
+
+class ProductFilterSet(SearchFilterSet):
+    min_rating = filters.NumberFilter(field_name="rating", lookup_expr="gte")
+    price = filters.RangeFilter()
+    ordering = filters.OrderingFilter(fields=["price", "rating"])
+
+    class Meta:
+        index = ProductIndex
+        fields = {
+            "brand": ["exact", "in"],
+            "in_stock": ["exact"],
+        }  # generated from index fields
+
+
+search = ProductFilterSet(
+    request.GET
+).search  # or ProductFilterSet(request.GET, search=some_search)
+```
+
+`field_name` refers to index fields, and lookups are the search's own (`exact`, `in`, `gt`/`gte`/`lt`/`lte`, `range`, `isnull`, `startswith`); unsupported ones such as `icontains` raise `FieldError`. Filters that build Django `Q` objects, such as `MultipleChoiceFilter`, are converted. Invalid values are form errors and are left out, as with any `FilterSet`. Views and `SearchAPIView` take a `filterset_class`, applied after the search form; for DRF, invalid filters are a 400.
+
 ### Django REST Framework
 
 `pip install django-sift[drf]`.
@@ -731,6 +760,7 @@ django_sift/
 ├── forms.py, views.py     search forms and views
 ├── admin/                 the admin: registrations, sandbox.py, status.py
 ├── contrib/drf.py         Django REST Framework integration
+├── contrib/filters.py     django-filter integration
 └── apps.py, checks.py, models.py, management/, templates/, migrations/
 ```
 

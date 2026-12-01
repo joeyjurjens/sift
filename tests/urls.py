@@ -19,6 +19,8 @@ urlpatterns = [
     path("async/search.json", views.AsyncArticleSearchJsonView.as_view()),
     path("api/search/", api.ArticleSearchAPI.as_view()),
     path("api/search/cursor/", api.ArticleCursorSearchAPI.as_view()),
+    path("api/search/filtered/", api.FilteredSearchAPI.as_view()),
+    path("filtered.json", views.FilteredJsonView.as_view()),
     path("api/search/objects/", api.ArticleObjectSearchAPI.as_view()),
     path("", include(router.urls)),
 ]

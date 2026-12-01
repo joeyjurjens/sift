@@ -310,6 +310,9 @@ class KeywordField(Field[_Str], Filterable[str]):
 class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
     type_name = "integer"
 
+    def encode(self, value: Any) -> Any:
+        return int(value)
+
     def decode(self, value: Any) -> Any:
         return int(value)
 
@@ -333,6 +336,9 @@ class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
 
 class FloatField(Field[_Float], Filterable[float], Ordered[float], Numeric):
     type_name = "float"
+
+    def encode(self, value: Any) -> Any:
+        return float(value)
 
     def decode(self, value: Any) -> Any:
         return float(value)

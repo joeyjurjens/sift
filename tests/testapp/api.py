@@ -7,6 +7,7 @@ from django_sift.contrib.drf import (
     SearchPagination,
     SearchSchema,
 )
+from tests.testapp.filters import ArticleFilterSet
 from tests.testapp.forms import ArticleSearchForm
 from tests.testapp.models import Article
 from tests.testapp.search import ArticleIndex
@@ -51,3 +52,10 @@ class ArticleCursorSearchAPI(SearchAPIView):
     pagination_class = ArticleCursorPagination
     document_fields = ["title"]
     schema = SearchSchema(operation_id_base="ArticleCursorSearch")
+
+
+class FilteredSearchAPI(SearchAPIView):
+    form_class = ArticleSearchForm
+    filterset_class = ArticleFilterSet
+    document_fields = ["title"]
+    schema = SearchSchema(operation_id_base="FilteredSearch")

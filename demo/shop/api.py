@@ -2,6 +2,7 @@ from rest_framework import serializers, viewsets
 
 from django_sift.contrib.drf import SearchAPIView, SearchFilter, SearchPagination
 
+from .filters import ProductFilterSet
 from .forms import ProductSearchForm
 from .models import Product
 from .search import ProductIndex
@@ -26,6 +27,7 @@ class ProductSearchAPI(SearchAPIView):
     """Search with facets, using the same form as the HTML page."""
 
     form_class = ProductSearchForm
+    filterset_class = ProductFilterSet
     pagination_class = ProductSearchPagination
     serializer_class = ProductSerializer
 
