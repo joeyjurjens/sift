@@ -148,7 +148,8 @@ MINIMAL: dict[str, object] = {
 @pytest.mark.parametrize("family", ["elasticsearch", "opensearch"])
 def test_mapping_follows_field_declarations(family: str) -> None:
     properties = mapping_for(ConformancePlaceIndex, family)["properties"]
-    assert properties["title"] == {"type": "text"}
+    assert properties["title"] == {"type": "search_as_you_type"}  # autocomplete=True
+    assert properties["body"] == {"type": "text"}
     assert properties["kind"] == {"type": "keyword"}
     assert properties["amenities"] == {"type": "keyword"}
     assert properties["price"] == {"type": "long"}

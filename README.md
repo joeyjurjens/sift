@@ -268,9 +268,12 @@ ArticleIndex.search(
 )
 ArticleIndex.search(sift.Phrase("climate policy"))  # exact phrase
 ArticleIndex.search(sift.Fuzzy("climte"))  # typo tolerant
+ArticleIndex.search(sift.Autocomplete("climate pol"))  # search as you type
 ArticleIndex.search(sift.Match("climate policy", operator=sift.Operator.AND))
 ArticleIndex.search(sift.Phrase("climate policy") | sift.Fuzzy("klimate"))
 ```
+
+`Autocomplete` requires every word, treating the last as a prefix, so `"climate pol"` matches "Climate policy". It uses the fields declared `TextField(autocomplete=True)`, or all searchable fields if none are. On Elasticsearch and OpenSearch those fields are mapped as `search_as_you_type`, which is fastest for prefixes.
 
 Plain text matches any of its words by default (`Operator.OR`), ranked by relevance; `Operator.AND` requires all of them. Without `fields=`, every searchable field is used with its declared boost. Text expressions combine with `&`, `|` and `~`.
 
@@ -424,7 +427,22 @@ The views build on Django's own mixins, so the usual hooks apply: `FormMixin`'s 
 | View | Responds with |
 |---|---|
 | `SearchView` / `AsyncSearchView` | a rendered template |
+| `AutocompleteView` / `AsyncAutocompleteView` | JSON suggestions: `{"results": [{"id", "label"}]}` |
 | `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors. Set `document_fields` to a list of fields, or `"__all__"`. |
+
+### Autocomplete
+
+```python
+from django_sift.views import AutocompleteView
+
+
+class ArticleAutocomplete(AutocompleteView):
+    index = ArticleIndex
+    label_field = ArticleIndex.title
+    document_fields = ["category"]  # optional extra fields per suggestion
+```
+
+`GET ?q=climate pol` returns `{"results": [{"id": "7", "label": "Climate policy", "document": {"category": "news"}}]}`. Queries shorter than `min_length` (2) return no suggestions, longer than `max_length` (100) are a 400, and `limit` (10) caps the suggestions. Override `get_base_search()` to scope them. `QueryField(autocomplete_url=reverse_lazy("article-autocomplete"))` renders the URL as `data-autocomplete-url` on the input for your front-end code.
 
 ### Django REST Framework
 
@@ -535,6 +553,7 @@ sift.search_backends["default"].features.as_dict()
 | Feature | Memory | PostgreSQL | SQLite | Elasticsearch / OpenSearch |
 |---|---|---|---|---|
 | Text match, phrase, field boosts | ✓ (word counts) | ✓ (`ts_rank`) | ✓ (BM25) | ✓ (BM25) |
+| Autocomplete | ✓ | ✓ (prefix `tsquery`) | ✓ (FTS5 prefix) | ✓ (`search_as_you_type`) |
 | Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ |
 | Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ |
 | Terms facets, multi-select, histograms | ✓ | ✓ | ✓ | ✓ |

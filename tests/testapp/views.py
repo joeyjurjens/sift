@@ -1,11 +1,14 @@
 from django_sift.views import (
+    AsyncAutocompleteView,
     AsyncSearchJsonView,
     AsyncSearchView,
+    AutocompleteView,
     SearchJsonView,
     SearchView,
 )
 
 from .forms import ArticleSearchForm
+from .search import ArticleIndex
 
 
 class ArticleSearchView(SearchView):
@@ -34,3 +37,14 @@ class UnconfiguredJsonView(SearchJsonView):
 class AsyncArticleSearchJsonView(AsyncSearchJsonView):
     form_class = ArticleSearchForm
     document_fields = "__all__"
+
+
+class ArticleAutocomplete(AutocompleteView):
+    index = ArticleIndex
+    label_field = ArticleIndex.title
+    document_fields = ["category"]
+
+
+class AsyncArticleAutocomplete(AsyncAutocompleteView):
+    index = ArticleIndex
+    label_field = "title"

@@ -32,11 +32,12 @@ from ..core.facets import (
     TermsFacet,
 )
 from ..core.features import Feature, Features, Limits, WriteVisibility
-from ..core.fields import Field, ListField
+from ..core.fields import Field, ListField, TextField
 from ..core.index import Document
 from ..core.query import (
     And,
     AnyOf,
+    Autocomplete,
     Compare,
     Comparison,
     Exists,
@@ -95,9 +96,20 @@ def mapping_for(index: type["Index"], family: str) -> Json:
     properties = {}
     for name, field in index.get_fields().items():
         mapping = dict(_MAPPING_TYPES[_element(field).type_name])
+        if name in _autocomplete_names(index):
+            # A text field plus prefix-friendly shingle subfields.
+            mapping = {"type": "search_as_you_type"}
         mapping.update(field.options.get(family, {}))
         properties[name] = mapping
     return {"dynamic": False, "properties": properties}
+
+
+def _autocomplete_names(index: type["Index"]) -> frozenset[str]:
+    return frozenset(
+        name
+        for name, field in index.get_fields().items()
+        if isinstance(field, TextField) and field.autocomplete
+    )
 
 
 def _bool(**clauses: list[Json]) -> Json:
@@ -176,8 +188,13 @@ class FilterCompiler(Compiler[Json]):
 
 
 class TextCompiler(Compiler[Json]):
-    def __init__(self, default_fields: tuple[FieldBoost, ...]) -> None:
+    def __init__(
+        self,
+        default_fields: tuple[FieldBoost, ...],
+        shingled: frozenset[str] = frozenset(),
+    ) -> None:
         self.default_fields = default_fields
+        self.shingled = shingled
 
     def _fields(self, node: TextNode) -> list[str]:
         return [
@@ -194,6 +211,23 @@ class TextCompiler(Compiler[Json]):
                 "fields": self._fields(node),
                 "type": "most_fields",
                 "operator": node.operator.value,
+            }
+        }
+
+    @handles(Autocomplete)
+    def autocomplete(self, node: Autocomplete) -> Json:
+        fields = []
+        for boost in node.fields or self.default_fields:
+            names = [boost.field]
+            if boost.field in self.shingled:
+                names += [f"{boost.field}._2gram", f"{boost.field}._3gram"]
+            fields += [f"{name}^{boost.boost}" for name in names]
+        return {
+            "multi_match": {
+                "query": node.text,
+                "fields": fields,
+                "type": "bool_prefix",
+                "operator": "and",
             }
         }
 
@@ -240,7 +274,9 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
     """The search request body for a spec, before ``native()`` hooks."""
     filters = FilterCompiler(index)
     text = (
-        TextCompiler(index.searchable_fields()).compile(spec.query)
+        TextCompiler(index.searchable_fields(), _autocomplete_names(index)).compile(
+            spec.query
+        )
         if spec.query is not None
         else None
     )
@@ -468,6 +504,7 @@ class ESFamilyBackend(BaseBackend):
             {
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
+                Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_FUZZY,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,

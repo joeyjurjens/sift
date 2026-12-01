@@ -5,7 +5,18 @@ from typing import TYPE_CHECKING, Any, Self
 from .exceptions import FieldError
 from .facets import Facet
 from .fields import Field
-from .query import And, FieldBoost, FieldNode, Match, Node, Not, Q, TextNode
+from .query import (
+    And,
+    Autocomplete,
+    FieldBoost,
+    FieldNode,
+    Match,
+    Node,
+    Not,
+    Or,
+    Q,
+    TextNode,
+)
 from .sorting import SCORE, Sort
 
 if TYPE_CHECKING:
@@ -61,6 +72,7 @@ class Search[I: "Index"]:
                 "fields= only applies to plain text; give query nodes their own "
                 "fields, e.g. Phrase(text, fields=(Index.title.boosted(2),))."
             )
+        query = self._resolve_autocomplete(query)
         self._check_nodes((query,))
         return self._with(query=query)
 
@@ -122,6 +134,22 @@ class Search[I: "Index"]:
 
     async def aexecute(self) -> "Results[I]":
         return await self.get_backend().aexecute(self.index, self.spec)
+
+    def _resolve_autocomplete(self, node: Node) -> Node:
+        """Give ``Autocomplete`` nodes without fields the index's autocomplete fields."""
+        if isinstance(node, Autocomplete) and not node.fields:
+            return replace(node, fields=self.index.autocomplete_fields())
+        if isinstance(node, And):
+            return And(
+                tuple(self._resolve_autocomplete(child) for child in node.children)
+            )
+        if isinstance(node, Or):
+            return Or(
+                tuple(self._resolve_autocomplete(child) for child in node.children)
+            )
+        if isinstance(node, Not):
+            return Not(self._resolve_autocomplete(node.child))
+        return node
 
     def _with(self, **changes: Any) -> Self:
         return replace(self, spec=replace(self.spec, **changes))

@@ -41,6 +41,7 @@ from .fields import (
 )
 from .index import Document, Index
 from .query import (
+    Autocomplete,
     Comparison,
     FieldBoost,
     Fuzzy,
@@ -57,6 +58,7 @@ from .search import Search, SearchSpec
 from .sorting import Sort, score
 
 __all__ = [
+    "Autocomplete",
     "BaseBackend",
     "BooleanField",
     "Bucket",

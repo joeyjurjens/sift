@@ -125,6 +125,16 @@ class Index:
         )
 
     @classmethod
+    def autocomplete_fields(cls) -> tuple[FieldBoost, ...]:
+        """Fields ``Autocomplete`` uses by default: those declared ``autocomplete=True``."""
+        marked = tuple(
+            FieldBoost(name, field.boost)
+            for name, field in cls._fields.items()
+            if isinstance(field, TextField) and field.autocomplete
+        )
+        return marked or cls.searchable_fields()
+
+    @classmethod
     def search(
         cls,
         query: "str | Node | None" = None,

@@ -51,6 +51,7 @@ from ..core.index import Document
 from ..core.query import (
     And,
     AnyOf,
+    Autocomplete,
     Compare,
     Comparison,
     Exists,
@@ -311,6 +312,19 @@ class TextCompiler(Compiler[TextSql]):
             node, Sql("phraseto_tsquery(%s::regconfig, %s)", (self.config, node.text))
         )
 
+    @handles(Autocomplete)
+    def autocomplete(self, node: Autocomplete) -> TextSql:
+        """All words as lexemes, the last as a prefix (``'vi':*``).
+
+        Words come from ``\\w+``, so quoting them can't inject tsquery syntax.
+        """
+        words = _WORD.findall(node.text)
+        if not words:
+            return TextSql(FALSE, Sql("0"), None)
+        terms = [f"'{word}'" for word in words[:-1]] + [f"'{words[-1]}':*"]
+        tsquery = Sql("to_tsquery(%s::regconfig, %s)", (self.config, " & ".join(terms)))
+        return self._text(node, tsquery)
+
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> TextSql:
         """Trigram word similarity (pg_trgm), so misspellings still match.
@@ -389,6 +403,7 @@ class PostgresBackend(BaseBackend):
             {
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
+                Feature.TEXT_AUTOCOMPLETE,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FACET_TERMS,

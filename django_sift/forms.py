@@ -74,16 +74,27 @@ def _element(field: object) -> Field[Any]:
 class QueryField(SearchInput, forms.CharField):
     """Free-text input. ``fields`` limits and weights where text is matched.
 
+    ``autocomplete_url`` (e.g. ``reverse_lazy("article-autocomplete")``) is
+    rendered as ``data-autocomplete-url`` for front-end code to use.
+
     ``max_length`` defaults to 200 characters, so request input can't make
     for arbitrarily large queries.
     """
 
     def __init__(
-        self, *, fields: Sequence[Field[Any] | FieldBoost] | None = None, **kwargs: Any
+        self,
+        *,
+        fields: Sequence[Field[Any] | FieldBoost] | None = None,
+        autocomplete_url: str | None = None,
+        **kwargs: Any,
     ) -> None:
         kwargs.setdefault("required", False)
         kwargs.setdefault("max_length", 200)
-        kwargs.setdefault("widget", forms.TextInput(attrs={"type": "search"}))
+        attrs = {"type": "search"}
+        if autocomplete_url:
+            # For front-end code; the browser's own autocomplete would compete.
+            attrs |= {"data-autocomplete-url": autocomplete_url, "autocomplete": "off"}
+        kwargs.setdefault("widget", forms.TextInput(attrs=attrs))
         super().__init__(**kwargs)
         self.search_fields = fields
 

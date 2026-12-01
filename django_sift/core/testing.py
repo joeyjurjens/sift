@@ -35,7 +35,7 @@ from .fields import (
     TextField,
 )
 from .index import Index
-from .query import Fuzzy, Phrase
+from .query import Autocomplete, Fuzzy, Phrase
 from .search import Search
 from .sorting import score
 
@@ -84,7 +84,7 @@ PLACES: list[dict[str, object]] = [
 
 
 class ConformancePlaceIndex(Index):
-    title = TextField(boost=3)
+    title = TextField(boost=3, autocomplete=True)
     body = TextField()
     kind = KeywordField(filterable=True, facetable=True, sortable=True)
     amenities = ListField(KeywordField(), filterable=True, facetable=True)
@@ -157,6 +157,15 @@ class BackendConformance:
     ) -> None:
         _requires(backend, Feature.TEXT_PHRASE)
         assert ids(search.query(Phrase("sea view"))) == ["4"]
+
+    def test_autocomplete_matches_prefixes_of_the_last_word(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_AUTOCOMPLETE)
+        assert ids(search.query(Autocomplete("cott"))) == ["1"]
+        assert ids(search.query(Autocomplete("fo"))) == ["3"]
+        assert ids(search.query(Autocomplete("sea vi"))) == ["4"]
+        assert ids(search.query(Autocomplete("cabin sea"))) == []
 
     def test_fuzzy_matches_misspellings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

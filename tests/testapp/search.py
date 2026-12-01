@@ -5,7 +5,7 @@ from .models import Article, Author, Topic
 
 @sift.register
 class ArticleIndex(sift.ModelIndex):
-    title = sift.TextField(boost=3)
+    title = sift.TextField(boost=3, autocomplete=True)
     body = sift.TextField()
     category = sift.KeywordField(filterable=True, facetable=True)
     tags = sift.ListField(sift.KeywordField(), filterable=True, facetable=True)

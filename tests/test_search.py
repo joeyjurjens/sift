@@ -82,6 +82,14 @@ class TestExpressions:
     def test_boosted_fields(self):
         assert PlaceIndex.title.boosted(3) == FieldBoost("title", 3)
 
+    def test_field_references_stay_intact_on_other_classes(self):
+        class SomeView:
+            label_field = PlaceIndex.title
+
+        assert SomeView.label_field is PlaceIndex.title
+        assert SomeView().label_field is PlaceIndex.title
+        assert PlaceIndex.title.name == "title"
+
     def test_fields_still_hash_for_use_as_keys(self):
         weights = {PlaceIndex.title: 2.0}
         assert weights[PlaceIndex.title] == 2.0

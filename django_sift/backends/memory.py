@@ -27,6 +27,7 @@ from ..core.index import Document
 from ..core.query import (
     And,
     AnyOf,
+    Autocomplete,
     Compare,
     Comparison,
     Exists,
@@ -199,6 +200,29 @@ class TextCompiler(Compiler[Scorer]):
 
         return score
 
+    @handles(Autocomplete)
+    def autocomplete(self, node: Autocomplete) -> Scorer:
+        words = _tokens(node.text)
+        fields = node.fields or self.default_fields
+        if not words:
+            return lambda data: 0.0
+        *complete, prefix = words
+
+        def score(data: Data) -> float:
+            tokens = {f.field: set(_tokens(data.get(f.field))) for f in fields}
+            everything = set().union(*tokens.values())
+            if not all(word in everything for word in complete):
+                return 0.0
+            if not any(token.startswith(prefix) for token in everything):
+                return 0.0
+            return sum(
+                f.boost
+                for f in fields
+                if any(token.startswith(prefix) for token in tokens[f.field])
+            )
+
+        return score
+
     @handles(Phrase)
     def phrase(self, node: Phrase) -> Scorer:
         phrase = " ".join(_tokens(node.text))
@@ -239,6 +263,7 @@ class MemoryBackend(BaseBackend):
             {
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
+                Feature.TEXT_AUTOCOMPLETE,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FACET_TERMS,

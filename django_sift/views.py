@@ -24,6 +24,9 @@ from django.views.generic import View
 from django.views.generic.base import TemplateResponseMixin
 from django.views.generic.edit import FormMixin
 
+from .core.fields import Field
+from .core.index import Index
+from .core.query import Autocomplete
 from .core.results import Results
 from .core.search import Search
 from .forms import FacetField, SearchForm
@@ -184,3 +187,82 @@ class AsyncSearchJsonView(SearchJsonView):
         self.check_page(results)
         form.update_from(results)
         return JsonResponse(self.get_json(form, results))
+
+
+class AutocompleteView(View):
+    """Suggestions as you type: ``GET ?q=sea vi`` -> ``{"results": [{"id", "label"}]}``.
+
+        class ArticleAutocomplete(AutocompleteView):
+            index = ArticleIndex
+            label_field = ArticleIndex.title
+
+    Every word must match and the last one as a prefix (``sift.Autocomplete``),
+    on the index's ``autocomplete=True`` fields. ``document_fields`` adds
+    those fields of each document; nothing else is published. Queries shorter
+    than ``min_length`` return no results; longer than ``max_length`` are a 400.
+    """
+
+    index: type[Index]
+    label_field: Field[Any] | str
+    document_fields: Collection[str] = ()
+    query_param: str = "q"
+    min_length: int = 2
+    max_length: int = 100
+    limit: int = 10
+    using: str | None = None
+
+    def get_base_search(self) -> Search[Any]:
+        """Override to scope suggestions (user, site...)."""
+        return self.index.search()
+
+    def get_search(self, text: str) -> Search[Any]:
+        search = (
+            self.get_base_search().query(Autocomplete(text)).page(1, size=self.limit)
+        )
+        return search.using(self.using) if self.using else search
+
+    def get_text(self, request: HttpRequest) -> str | HttpResponse:
+        text = request.GET.get(self.query_param, "").strip()
+        if len(text) > self.max_length:
+            return JsonResponse(
+                {
+                    "error": f"{self.query_param} is longer than {self.max_length} characters."
+                },
+                status=400,
+            )
+        return text
+
+    def get_json(self, results: Results[Any] | None) -> dict[str, Any]:
+        label = (
+            self.label_field
+            if isinstance(self.label_field, str)
+            else self.label_field.name
+        )
+        suggestions = []
+        for hit in results or ():
+            document = hit.to_json([label, *self.document_fields])["document"]
+            suggestion = {"id": hit.id, "label": document.pop(label)}
+            if self.document_fields:
+                suggestion["document"] = document
+            suggestions.append(suggestion)
+        return {"results": suggestions}
+
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        text = self.get_text(request)
+        if isinstance(text, HttpResponse):
+            return text
+        if len(text) < self.min_length:
+            return JsonResponse(self.get_json(None))
+        return JsonResponse(self.get_json(self.get_search(text).execute()))
+
+
+class AsyncAutocompleteView(AutocompleteView):
+    async def get(
+        self, request: HttpRequest, *args: Any, **kwargs: Any
+    ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
+        text = self.get_text(request)
+        if isinstance(text, HttpResponse):
+            return text
+        if len(text) < self.min_length:
+            return JsonResponse(self.get_json(None))
+        return JsonResponse(self.get_json(await self.get_search(text).aexecute()))

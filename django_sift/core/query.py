@@ -158,6 +158,17 @@ class Fuzzy(TextNode):
     distance: int | None = None
 
 
+@dataclass(frozen=True)
+class Autocomplete(TextNode):
+    """Search-as-you-type: every word must match, the last one as a prefix.
+
+    Without ``fields`` it uses the index's ``TextField(autocomplete=True)``
+    fields, or all searchable fields if there are none.
+    """
+
+    requires = Feature.TEXT_AUTOCOMPLETE
+
+
 type LookupBuilder = Callable[[str, Any], Node]
 
 lookups: dict[str, LookupBuilder] = {}

@@ -106,14 +106,25 @@ class Field[V]:
         self.options = dict(options or {})
 
     def __set_name__(self, owner: type, name: str) -> None:
-        self.name = name
+        # Only the index declaring the field names it. Field references are
+        # also stored on other classes (``label_field = ArticleIndex.title``
+        # on a view), which must not rename the shared field.
+        from .index import Index
+
+        if issubclass(owner, Index) and not hasattr(self, "name"):
+            self.name = name
 
     @overload
     def __get__(self, instance: None, owner: type) -> Self: ...
     @overload
     def __get__(self, instance: "Index", owner: type) -> V: ...
-    def __get__(self, instance: "Index | None", owner: type) -> Self | V:
-        if instance is None:
+    @overload
+    def __get__(self, instance: object, owner: type) -> Self: ...
+    def __get__(self, instance: object, owner: type) -> Self | V:
+        from .index import Index
+
+        if not isinstance(instance, Index):
+            # On the index class, or stored on some other class: a reference.
             return self
         return cast(V, instance._data.get(self.name))
 

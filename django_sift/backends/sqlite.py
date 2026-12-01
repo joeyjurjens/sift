@@ -55,6 +55,7 @@ from ..core.index import Document
 from ..core.query import (
     And,
     AnyOf,
+    Autocomplete,
     Compare,
     Comparison,
     Exists,
@@ -315,6 +316,14 @@ class TextCompiler(Compiler[TextSql]):
         operator = " AND " if node.operator is Operator.AND else " OR "
         return self._subquery(node, operator.join(f'"{word}"' for word in words))
 
+    @handles(Autocomplete)
+    def autocomplete(self, node: Autocomplete) -> TextSql:
+        words = _WORD.findall(node.text)
+        if not words:
+            return TextSql(FALSE, Sql("0"), None)
+        terms = [f'"{word}"' for word in words[:-1]] + [f'"{words[-1]}"*']
+        return self._subquery(node, " AND ".join(terms))
+
     @handles(Phrase)
     def phrase(self, node: Phrase) -> TextSql:
         words = _WORD.findall(node.text)
@@ -367,6 +376,7 @@ class SQLiteBackend(BaseBackend):
             {
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
+                Feature.TEXT_AUTOCOMPLETE,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FACET_TERMS,

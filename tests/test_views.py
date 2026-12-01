@@ -151,3 +151,37 @@ class TestSafeguards:
         assert isinstance(response, TemplateResponse) and response.context_data
         assert isinstance(response.context_data["paginator"], CountingPaginator)
         assert response.context_data["paginator"].num_pages == 3
+
+
+class TestAutocomplete:
+    def test_suggestions_with_chosen_fields(self):
+        data = Client().get("/autocomplete/", {"q": "search eng"}).json()
+        assert data == {
+            "results": [
+                {
+                    "id": str(Article.objects.get(title="Search engines").pk),
+                    "label": "Search engines",
+                    "document": {"category": "dev"},
+                }
+            ]
+        }
+
+    def test_short_queries_return_nothing_and_long_ones_are_rejected(self):
+        assert Client().get("/autocomplete/", {"q": "s"}).json() == {"results": []}
+        assert Client().get("/autocomplete/", {"q": "x" * 101}).status_code == 400
+
+    @pytest.mark.django_db(transaction=True)
+    def test_async_suggestions(self):
+        import asyncio
+
+        async def get():
+            return await AsyncClient().get("/async/autocomplete/", {"q": "gard"})
+
+        assert asyncio.run(get()).json()["results"][0]["label"] == "Gardening"
+
+    def test_query_field_points_front_end_code_at_the_endpoint(self):
+        from django_sift.forms import QueryField
+
+        html = QueryField(autocomplete_url="/autocomplete/").widget.render("q", "")
+        assert 'data-autocomplete-url="/autocomplete/"' in html
+        assert 'autocomplete="off"' in html
