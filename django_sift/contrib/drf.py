@@ -28,6 +28,7 @@ from typing import Any, Literal, cast
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Page, Paginator
 from django.db.models import Case, IntegerField, QuerySet, When
+from django.template.loader import render_to_string
 
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
@@ -235,6 +236,36 @@ def form_parameters(form_class: type[SearchForm]) -> list[dict[str, Any]]:
     return parameters
 
 
+class SearchFormFilter(BaseFilterBackend):
+    """Shows the view's search form (and filterset form) in DRF's browsable API.
+
+    The search itself is built from the form in ``SearchAPIView.get()``; this
+    backend only supplies the HTML for the browsable API's filter panel.
+    """
+
+    template = "django_sift/drf/search_form.html"
+
+    def filter_queryset(self, request: Request, queryset: Any, view: APIView) -> Any:
+        return queryset
+
+    def to_html(self, request: Request, queryset: Any, view: APIView) -> str:
+        search_view = cast("SearchAPIView", view)
+        filterset_class = search_view.filterset_class
+        filterset = (
+            filterset_class(request.query_params, request=request)
+            if filterset_class is not None
+            else None
+        )
+        return render_to_string(
+            self.template,
+            {
+                "form": search_view.get_form(),
+                "filterset_form": filterset.form if filterset is not None else None,
+            },
+            request=request,
+        )
+
+
 class SearchSchema(AutoSchema):
     """Documents the search form's fields as OpenAPI query parameters."""
 
@@ -266,6 +297,7 @@ class SearchAPIView(GenericAPIView):
 
     form_class: type[SearchForm]
     pagination_class = SearchPagination
+    filter_backends = [SearchFormFilter]
     schema = SearchSchema()
     document_fields: Collection[str] | Literal["__all__"] | None = None
     filterset_class: type[Any] | None = None
@@ -273,6 +305,11 @@ class SearchAPIView(GenericAPIView):
 
     def get_form(self) -> SearchForm:
         return self.form_class(data=self.request.query_params)
+
+    def get_queryset(self) -> Any:
+        """Empty: search views don't filter a queryset; DRF's tooling asks for one."""
+        get_model = getattr(self.form_class().index, "get_model", None)
+        return get_model()._default_manager.none() if callable(get_model) else []
 
     def get_base_search(self, form: SearchForm) -> Search[Any]:
         """The search before form fields apply; override to scope it."""
@@ -374,6 +411,7 @@ class SearchFilter(BaseFilterBackend):
 
 __all__ = [
     "SearchAPIView",
+    "SearchFormFilter",
     "SearchCursorPagination",
     "SearchFilter",
     "SearchPagination",

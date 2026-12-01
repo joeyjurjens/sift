@@ -95,3 +95,16 @@ def test_cursor_pagination_follows_next_links_to_the_end():
 
 def test_bad_cursors_are_not_found():
     assert get("/api/search/cursor/", cursor="nonsense").status_code == 404
+
+
+def test_browsable_api_renders_the_search_form():
+    response = APIClient().get("/api/search/", {"q": "search"}, HTTP_ACCEPT="text/html")
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert 'name="q"' in content and 'name="views_min"' in content
+
+
+def test_browsable_api_with_a_filterset():
+    response = APIClient().get("/api/search/filtered/", HTTP_ACCEPT="text/html")
+    assert response.status_code == 200
+    assert 'name="min_views"' in response.content.decode()

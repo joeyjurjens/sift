@@ -472,7 +472,7 @@ class ArticleAutocomplete(AutocompleteView):
 
 ### django-filter
 
-`pip install django-sift[filters]`. A `SearchFilterSet` is a django-filter `FilterSet` that filters a search instead of a queryset, so the familiar filters work on every backend:
+`pip install django-sift[filters]` and add `"django_filters"` to `INSTALLED_APPS` (django-filter needs it for its widget templates). A `SearchFilterSet` is a django-filter `FilterSet` that filters a search instead of a queryset, so the familiar filters work on every backend:
 
 ```python
 from django_filters import filters
@@ -536,7 +536,7 @@ class ArticleViewSet(viewsets.ReadOnlyModelViewSet):  # an existing viewset
 
 It's built on DRF's extension points: a `GenericAPIView` (`get_serializer()`, `pagination_class`), with `SearchPagination` extending `PageNumberPagination` (page size parameters, links and the paginated OpenAPI schema come from DRF), and a schema class that documents the form's fields as OpenAPI query parameters.
 
-Results need either `serializer_class` (model objects through your serializer) or `document_fields` (a list, or `"__all__"`), so indexed internal fields aren't published by accident. Invalid parameters are a 400 with the form's errors; invalid or too-deep pages are a 404, as in DRF. `SearchFilter` considers at most `search_max_results` (default 1000) hits, and rejects queries over 200 characters.
+Results need either `serializer_class` (model objects through your serializer) or `document_fields` (a list, or `"__all__"`), so indexed internal fields aren't published by accident. Invalid parameters are a 400 with the form's errors; invalid or too-deep pages are a 404, as in DRF. In the browsable API, the search form (and filterset form) appears in DRF's filter panel. `SearchFilter` considers at most `search_max_results` (default 1000) hits, and rejects queries over 200 characters.
 
 ## Sync and async
 
