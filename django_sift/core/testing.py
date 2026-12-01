@@ -158,6 +158,12 @@ class BackendConformance:
         _requires(backend, Feature.TEXT_PHRASE)
         assert ids(search.query(Phrase("sea view"))) == ["4"]
 
+    def test_fuzzy_matches_misspellings(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_FUZZY)
+        assert ids(search.query(Fuzzy("cotage")))[0] == "1"
+
     def test_comparisons_and_ranges(
         self, search: Search[ConformancePlaceIndex]
     ) -> None:

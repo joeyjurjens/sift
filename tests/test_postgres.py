@@ -44,7 +44,7 @@ class TestPostgresBackend(BackendConformance):
             **settings.SEARCH_BACKENDS,
             "postgres": {
                 "BACKEND": "django_sift.backends.postgres.PostgresBackend",
-                "OPTIONS": {"database": postgres_database},
+                "OPTIONS": {"database": postgres_database, "fuzzy": True},
             },
         }
         backends.close_all()
@@ -67,3 +67,24 @@ class TestPostgresBackend(BackendConformance):
         assert search.filter(index.kind.startswith("%")).execute().total == 0
         assert search.filter(index.kind == "x' OR '1'='1").execute().total == 0
         assert search.query("sea'); DROP TABLE x; --").execute().total == 3
+
+    def test_setup_creates_expression_indexes(self, backend) -> None:
+        with backend.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT indexdef FROM pg_indexes WHERE tablename = %s",
+                (backend.table,),
+            )
+            definitions = " ".join(row[0] for row in cursor.fetchall())
+        assert "(data ->> 'price'::text))::numeric" in definitions
+        assert "data ->> 'listed'::text" in definitions
+        assert "(data ->> 'amenities'" not in definitions
+
+    def test_range_filters_can_use_the_expression_index(self, backend, search) -> None:
+        index = ConformancePlaceIndex
+        sql = "EXPLAIN SELECT doc_id FROM sift_documents WHERE index_name = %s AND ((data ->> 'price'))::numeric >= 100"
+        with backend.connection.cursor() as cursor:
+            cursor.execute("SET enable_seqscan = off")
+            cursor.execute(sql, (index._meta.name,))
+            plan = " ".join(row[0] for row in cursor.fetchall())
+            cursor.execute("RESET enable_seqscan")
+        assert "Index" in plan

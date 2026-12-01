@@ -16,10 +16,11 @@ creates its index), so indexes never need migrations.
     }
 """
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from django.db import connections, transaction
@@ -53,6 +54,7 @@ from ..core.query import (
     Comparison,
     Exists,
     FieldBoost,
+    Fuzzy,
     GeoDistance,
     Match,
     Node,
@@ -76,6 +78,7 @@ if TYPE_CHECKING:
 
 _WORD = re.compile(r"\w+")
 _NUMERIC = {"integer", "float", "decimal"}
+_RANGED = _NUMERIC | {"date", "datetime"}
 _OPERATORS = {
     Comparison.EQ: "=",
     Comparison.NE: "<>",
@@ -96,7 +99,12 @@ def _cast(expr: Sql, field: Field[Any]) -> Sql:
 
 
 def _scalar(name: str) -> Sql:
-    return Sql("(data ->> %s)", (name,))
+    # Inlined rather than a parameter so the expression matches the
+    # per-field expression indexes created in setup(). Field names are
+    # Python identifiers, checked here because they enter the SQL text.
+    if not name.isidentifier():
+        raise ValueError(f"Invalid field name {name!r}.")
+    return Sql(f"(data ->> '{name}')")
 
 
 def _value(field: Field[Any], value: Any) -> Sql:
@@ -300,6 +308,37 @@ class TextCompiler(Compiler[TextSql]):
             node, Sql("phraseto_tsquery(%s::regconfig, %s)", (self.config, node.text))
         )
 
+    @handles(Fuzzy)
+    def fuzzy(self, node: Fuzzy) -> TextSql:
+        """Trigram word similarity (pg_trgm), so misspellings still match.
+
+        Uses pg_trgm's ``word_similarity_threshold`` (0.6 by default);
+        ``distance`` has no trigram equivalent and is ignored.
+        """
+        fields = node.fields or self.default_fields
+        if not fields:
+            return TextSql(FALSE, Sql("0"), None)
+        # "%%" is a literal % in a parameterized query: "<%" is pg_trgm's
+        # word-similarity operator.
+        condition = join(
+            [
+                Sql("%s <%% coalesce(data ->> %s, '')", (node.text, boost.field))
+                for boost in fields
+            ],
+            " OR ",
+        )
+        rank = join(
+            [
+                Sql(
+                    "%s * word_similarity(%s, coalesce(data ->> %s, ''))",
+                    (boost.boost, node.text, boost.field),
+                )
+                for boost in fields
+            ],
+            " + ",
+        )
+        return TextSql(condition, rank, None)
+
     @handles(And)
     def and_(self, node: And) -> TextSql:
         return self._combine(node.children, " AND ", " && ")
@@ -363,6 +402,12 @@ class PostgresBackend(BaseBackend):
         self.database: str = self.options.get("database", "default")
         self.table: str = self.options.get("table", "sift_documents")
         self.config: str = self.options.get("config", "english")
+        self.fuzzy: bool = self.options.get("fuzzy", False)
+        if self.fuzzy:
+            self.features = replace(
+                type(self).features,
+                supported=type(self).features.supported | {Feature.TEXT_FUZZY},
+            )
 
     @property
     def connection(self) -> "BaseDatabaseWrapper":
@@ -402,6 +447,32 @@ class PostgresBackend(BaseBackend):
                 f"CREATE INDEX IF NOT EXISTS {quote(self.table + '_data')} "
                 f"ON {table} USING gin (data jsonb_path_ops)"
             )
+            if self.fuzzy:
+                cursor.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+            for statement in self._field_indexes(index):
+                cursor.execute(statement)
+
+    def _field_indexes(self, index: type["Index"]) -> list[str]:
+        """Partial expression indexes for range filters and sorting on one index.
+
+        Equality is already served by the GIN index on ``data``; these cover
+        ``<``/``>``/ranges and ORDER BY on sortable and numeric/date fields.
+        """
+        statements = []
+        name = index._meta.name
+        literal = name.replace("'", "''")
+        for field_name, declared in index.get_fields().items():
+            ranged = declared.filterable and declared.type_name in _RANGED
+            if isinstance(declared, ListField) or not (declared.sortable or ranged):
+                continue
+            digest = hashlib.sha1(f"{name}.{field_name}".encode()).hexdigest()[:12]
+            expression = _cast(_scalar(field_name), declared).text
+            statements.append(
+                f"CREATE INDEX IF NOT EXISTS "
+                f"{self.connection.ops.quote_name(f'{self.table}_{digest}')} "
+                f"ON {self.quoted_table} (({expression})) WHERE index_name = '{literal}'"
+            )
+        return statements
 
     def _search_text(self, index: type["Index"], data: Mapping[str, Any]) -> str:
         values: list[str] = []
