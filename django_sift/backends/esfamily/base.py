@@ -336,9 +336,27 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
             "pre_tags": [highlight.START],
             "post_tags": [highlight.END],
             "number_of_fragments": 0,
-            "fields": {name: {} for name in spec.highlight},
+            "fields": {
+                name: _highlight_field(index, spec, name) for name in spec.highlight
+            },
         }
     return body
+
+
+def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Json:
+    """Per-field highlight settings.
+
+    Autocomplete's prefixes are matched on a search_as_you_type field's hidden
+    ``_index_prefix`` subfield, so highlighting must consider it too. Only for
+    autocomplete searches: for normal ones it would mark words that merely
+    start with a search term.
+    """
+    autocompleting = spec.query is not None and any(
+        isinstance(node, Autocomplete) for node in spec.query.walk()
+    )
+    if autocompleting and name in _autocomplete_names(index):
+        return {"matched_fields": [name, f"{name}._index_prefix"]}
+    return {}
 
 
 def _aggregation(

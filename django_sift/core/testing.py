@@ -169,6 +169,17 @@ class BackendConformance:
         assert ids(search.query(Autocomplete("sea vi"))) == ["4"]
         assert ids(search.query(Autocomplete("cabin sea"))) == []
 
+    def test_autocomplete_highlights_the_completed_word(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_AUTOCOMPLETE, Feature.HIGHLIGHT)
+        index = ConformancePlaceIndex
+        hit = (
+            search.query(Autocomplete("cott")).highlight(index.title).execute().hits[0]
+        )
+        (fragment,) = hit.highlights["title"]
+        assert "<mark>cott" in fragment.lower()
+
     def test_fuzzy_matches_misspellings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

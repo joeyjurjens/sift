@@ -161,6 +161,7 @@ class TestAutocomplete:
                 {
                     "id": str(Article.objects.get(title="Search engines").pk),
                     "label": "Search engines",
+                    "highlighted": "<mark>Search</mark> <mark>engines</mark>",
                     "document": {"category": "dev"},
                 }
             ]
@@ -214,13 +215,15 @@ def test_json_view_supports_cursors():
 
 
 def test_searchform_factory_builds_a_form_from_the_index():
-    from django_sift.forms import FacetField, RangeField, searchform_factory
+    from django_sift.forms import FacetField, RangeField, SortField, searchform_factory
 
     form_class = searchform_factory(ArticleIndex)
     fields = form_class.base_fields
     assert isinstance(fields["category"], FacetField)
     assert isinstance(fields["views"], RangeField)
-    assert set(dict(fields["sort"].choices)) >= {"", "relevance", "views", "-views"}
+    sort = fields["sort"]
+    assert isinstance(sort, SortField)
+    assert set(sort.options) >= {"", "relevance", "views", "-views"}
     form = form_class(data={"q": "search", "category": ["dev"], "sort": "-views"})
     results = form.get_search().execute()
     assert [hit.doc.title for hit in results] == ["Django search", "Search engines"]

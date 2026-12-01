@@ -365,13 +365,13 @@ class MemoryBackend(BaseBackend):
 
         start = 0 if spec.after is not None else (spec.page - 1) * spec.page_size
         page = ordered[start : start + spec.page_size]
-        terms = set(_tokens(self._query_text(spec.query)))
+        terms, prefixes = self._query_terms(spec.query)
         hits = tuple(
             Hit(
                 id=doc_id,
                 doc=index.from_document(Document(doc_id, data)),
                 score=score,
-                highlights=self._highlights(data, spec.highlight, terms),
+                highlights=self._highlights(data, spec.highlight, terms, prefixes),
                 sort_key=self._encode_key(key, keys, fields),
             )
             for key, (doc_id, data, score) in page
@@ -468,15 +468,30 @@ class MemoryBackend(BaseBackend):
         return (*decoded, str(key[-1]))
 
     @staticmethod
-    def _query_text(node: Node | None) -> str:
-        if node is None:
-            return ""
-        return " ".join(n.text for n in node.walk() if isinstance(n, TextNode))
+    def _query_terms(node: Node | None) -> tuple[set[str], set[str]]:
+        """Words to highlight whole, and prefixes (autocomplete's last word)."""
+        terms: set[str] = set()
+        prefixes: set[str] = set()
+        for text_node in node.walk() if node is not None else ():
+            if not isinstance(text_node, TextNode):
+                continue
+            words = _tokens(text_node.text)
+            if isinstance(text_node, Autocomplete) and words:
+                prefixes.add(words.pop())
+            terms.update(words)
+        return terms, prefixes
 
     @staticmethod
-    def _highlights(data: Data, fields: tuple[str, ...], terms: set[str]) -> Highlights:
-        if not terms:
+    def _highlights(
+        data: Data, fields: tuple[str, ...], terms: set[str], prefixes: set[str]
+    ) -> Highlights:
+        if not terms and not prefixes:
             return {}
+
+        def matches(word: str) -> bool:
+            word = word.lower()
+            return word in terms or any(word.startswith(prefix) for prefix in prefixes)
+
         result: dict[str, tuple[str, ...]] = {}
         for name in fields:
             fragments = []
@@ -485,7 +500,7 @@ class MemoryBackend(BaseBackend):
                 marked = _WORD.sub(
                     lambda m: (
                         f"{highlight.START}{m.group()}{highlight.END}"
-                        if m.group().lower() in terms
+                        if matches(m.group())
                         else m.group()
                     ),
                     text,

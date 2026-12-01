@@ -14,6 +14,7 @@ They build on Django's own mixins, so the usual hooks work: ``FormMixin``'s
 ``load_objects = True``. The ``Async*`` variants await the search.
 """
 
+import html
 from collections.abc import Collection, Sequence
 from typing import Any, Literal, cast
 
@@ -232,7 +233,9 @@ class AutocompleteView(View):
             index = ArticleIndex
             label_field = ArticleIndex.title
 
-    Every word must match and the last one as a prefix (``sift.Autocomplete``),
+    Each suggestion has ``label`` (plain text) and ``highlighted`` (safe HTML
+    with the typed words in ``<mark>``). Every word must match and the last
+    one as a prefix (``sift.Autocomplete``),
     on the index's ``autocomplete=True`` fields. ``document_fields`` adds
     those fields of each document; nothing else is published. Queries shorter
     than ``min_length`` return no results; longer than ``max_length`` are a 400.
@@ -251,9 +254,19 @@ class AutocompleteView(View):
         """Override to scope suggestions (user, site...)."""
         return self.index.search()
 
+    def label_name(self) -> str:
+        return (
+            self.label_field
+            if isinstance(self.label_field, str)
+            else self.label_field.name
+        )
+
     def get_search(self, text: str) -> Search[Any]:
         search = (
-            self.get_base_search().query(Autocomplete(text)).page(1, size=self.limit)
+            self.get_base_search()
+            .query(Autocomplete(text))
+            .highlight(self.index.get_field(self.label_name()))
+            .page(1, size=self.limit)
         )
         return search.using(self.using) if self.using else search
 
@@ -269,15 +282,18 @@ class AutocompleteView(View):
         return text
 
     def get_json(self, results: Results[Any] | None) -> dict[str, Any]:
-        label = (
-            self.label_field
-            if isinstance(self.label_field, str)
-            else self.label_field.name
-        )
+        label = self.label_name()
         suggestions = []
         for hit in results or ():
             document = hit.to_json([label, *self.document_fields])["document"]
-            suggestion = {"id": hit.id, "label": document.pop(label)}
+            text = document.pop(label)
+            fragments = hit.highlights.get(label)
+            suggestion = {
+                "id": hit.id,
+                "label": text,
+                # Safe HTML: the label escaped, with the matched part in <mark>.
+                "highlighted": fragments[0] if fragments else html.escape(str(text)),
+            }
             if self.document_fields:
                 suggestion["document"] = document
             suggestions.append(suggestion)
