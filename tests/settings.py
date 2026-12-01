@@ -19,8 +19,8 @@ DATABASES = {
 }
 
 SEARCH_BACKENDS = {
-    "default": {"BACKEND": "django_sift.core.backends.memory.MemoryBackend"},
-    "secondary": {"BACKEND": "django_sift.core.backends.memory.MemoryBackend"},
+    "default": {"BACKEND": "django_sift.backends.memory.MemoryBackend"},
+    "secondary": {"BACKEND": "django_sift.backends.memory.MemoryBackend"},
 }
 
 USE_TZ = True

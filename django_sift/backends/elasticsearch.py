@@ -6,7 +6,7 @@ a modified copy, so the whole DSL (and anything it can't express, via
 
     SEARCH_BACKENDS = {
         "default": {
-            "BACKEND": "django_sift.core.backends.elasticsearch.ElasticsearchBackend",
+            "BACKEND": "django_sift.backends.elasticsearch.ElasticsearchBackend",
             "OPTIONS": {
                 "hosts": ["http://localhost:9200"],
                 "index_prefix": "myproject-",
@@ -30,7 +30,7 @@ from elasticsearch import (
 from elasticsearch import helpers as es_helpers
 from elasticsearch.dsl import Search
 
-from ..exceptions import ConfigurationError
+from ..core.exceptions import ConfigurationError
 from .esfamily import ESFamilyBackend, Json
 
 

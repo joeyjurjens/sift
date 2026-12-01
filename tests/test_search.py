@@ -8,8 +8,8 @@ from dataclasses import dataclass
 import pytest
 
 import django_sift as sift
+from django_sift.backends.memory import FilterCompiler
 from django_sift.core import indexing
-from django_sift.core.backends.memory import FilterCompiler
 from django_sift.core.query import (
     And,
     AnyOf,
@@ -109,7 +109,7 @@ class TestValidation:
             PlaceIndex.search(sift.Phrase("sea view"), fields=[PlaceIndex.title])
 
     def test_engine_nodes_are_refused_by_other_backends(self):
-        from django_sift.core.backends import esquery as es
+        from django_sift.backends import esquery as es
 
         with pytest.raises(sift.UnsupportedFeature, match="only works on esfamily"):
             PlaceIndex.search(es.RawQuery({"match_all": {}})).execute()

@@ -3,7 +3,7 @@
 They mix with the common API in the same expression tree, compile only on
 Elasticsearch/OpenSearch, and raise ``UnsupportedFeature`` elsewhere::
 
-    from django_sift.core.backends import esquery as es
+    from django_sift.backends import esquery as es
 
     ArticleIndex.search(
         es.FunctionScore(
@@ -20,8 +20,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from ..fields import Field
-from ..query import Node
+from ..core.fields import Field
+from ..core.query import Node
 from .esfamily import FilterCompiler, Json, TextCompiler
 
 type DecayFunction = Literal["gauss", "exp", "linear"]

@@ -6,7 +6,7 @@ e.g. AWS SigV4 auth through ``OPTIONS["client"]``.
 
     SEARCH_BACKENDS = {
         "default": {
-            "BACKEND": "django_sift.core.backends.opensearch.OpenSearchBackend",
+            "BACKEND": "django_sift.backends.opensearch.OpenSearchBackend",
             "OPTIONS": {"hosts": ["http://localhost:9200"], "index_prefix": "myproject-"},
         },
     }
@@ -21,7 +21,7 @@ from opensearchpy import AsyncOpenSearch, NotFoundError, OpenSearch, RequestErro
 from opensearchpy import helpers as os_helpers
 from opensearchpy.helpers.search import Search
 
-from ..exceptions import ConfigurationError
+from ..core.exceptions import ConfigurationError
 from .esfamily import ESFamilyBackend, Json
 
 

@@ -20,7 +20,8 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from ..facets import (
+from ..core.backends.base import BaseBackend, Compiler, Rebuild, WriteResult, handles
+from ..core.facets import (
     Bucket,
     CalendarInterval,
     Facet,
@@ -28,10 +29,10 @@ from ..facets import (
     HistogramFacet,
     TermsFacet,
 )
-from ..features import Feature, Features, WriteVisibility
-from ..fields import Field, ListField
-from ..index import Document
-from ..query import (
+from ..core.features import Feature, Features, WriteVisibility
+from ..core.fields import Field, ListField
+from ..core.index import Document
+from ..core.query import (
     And,
     AnyOf,
     Compare,
@@ -48,13 +49,12 @@ from ..query import (
     StartsWith,
     TextNode,
 )
-from ..results import FacetResults, Hit, Results
-from ..sorting import SCORE
-from .base import BaseBackend, Compiler, Rebuild, WriteResult, handles
+from ..core.results import FacetResults, Hit, Results
+from ..core.sorting import SCORE
 
 if TYPE_CHECKING:
-    from ..index import Index
-    from ..search import SearchSpec
+    from ..core.index import Index
+    from ..core.search import SearchSpec
 
 type Json = dict[str, Any]
 

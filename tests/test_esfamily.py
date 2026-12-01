@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 
 import django_sift as sift
-from django_sift.core.backends import esquery as es
-from django_sift.core.backends.esfamily import ESFamilyBackend, mapping_for
+from django_sift.backends import esquery as es
+from django_sift.backends.esfamily import ESFamilyBackend, mapping_for
 from django_sift.core.backends.handler import backends
 from django_sift.core.testing import BackendConformance, ConformancePlaceIndex
 
@@ -99,7 +99,7 @@ class ESFamilyConformance(BackendConformance):
 
 
 class TestElasticsearchBackend(ESFamilyConformance):
-    backend_path = "django_sift.core.backends.elasticsearch.ElasticsearchBackend"
+    backend_path = "django_sift.backends.elasticsearch.ElasticsearchBackend"
     url_fixture = "elasticsearch_url"
 
     def test_pinned_ids_come_first(self, search) -> None:
@@ -118,7 +118,7 @@ class TestElasticsearchBackend(ESFamilyConformance):
 
 
 class TestOpenSearchBackend(ESFamilyConformance):
-    backend_path = "django_sift.core.backends.opensearch.OpenSearchBackend"
+    backend_path = "django_sift.backends.opensearch.OpenSearchBackend"
     url_fixture = "opensearch_url"
 
     def test_pinned_is_elasticsearch_only(self, search) -> None:

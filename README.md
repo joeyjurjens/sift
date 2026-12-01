@@ -55,9 +55,9 @@ SEARCH_BACKENDS = {
 |---|---|---|
 | PostgreSQL | `django_sift.backends.postgres.PostgresBackend` | `database`: Django database alias (default `"default"`); `table` (default `"sift_documents"`); `config`: text search configuration, e.g. `"english"`, `"dutch"`, `"simple"` (default `"english"`); `fuzzy`: `True` enables typo tolerance via `pg_trgm` (creating the extension needs privileges) |
 | SQLite (FTS5) | `django_sift.backends.sqlite.SQLiteBackend` | `database`; `table`; `tokenize`: FTS5 tokenizer (default `"unicode61 remove_diacritics 2"`, use `"porter unicode61"` for English stemming) |
-| Elasticsearch 9 | `django_sift.core.backends.elasticsearch.ElasticsearchBackend` | `hosts` (default `["http://localhost:9200"]`); `index_prefix`; `index_settings`, e.g. `{"number_of_replicas": 1}`; `client`: extra client arguments such as `api_key` or TLS settings. Install with `django-sift[elasticsearch]`. |
-| OpenSearch 2/3 | `django_sift.core.backends.opensearch.OpenSearchBackend` | Same as Elasticsearch; pass AWS SigV4 auth through `client`. Install with `django-sift[opensearch]`. |
-| In-memory | `django_sift.core.backends.memory.MemoryBackend` | none. For tests and as the reference implementation. |
+| Elasticsearch 9 | `django_sift.backends.elasticsearch.ElasticsearchBackend` | `hosts` (default `["http://localhost:9200"]`); `index_prefix`; `index_settings`, e.g. `{"number_of_replicas": 1}`; `client`: extra client arguments such as `api_key` or TLS settings. Install with `django-sift[elasticsearch]`. |
+| OpenSearch 2/3 | `django_sift.backends.opensearch.OpenSearchBackend` | Same as Elasticsearch; pass AWS SigV4 auth through `client`. Install with `django-sift[opensearch]`. |
+| In-memory | `django_sift.backends.memory.MemoryBackend` | none. For tests and as the reference implementation. |
 
 The database backends store every index in one shared table that they create themselves, so your indexes never need migrations. The search engines get one index per sift index, behind an alias. Run `manage.py sift setup` once, or let `rebuild`/`update` do it.
 
@@ -545,7 +545,7 @@ ArticleIndex.search("climate").native(recent_and_relevant).execute()
 **Engine query nodes** bring engine features into the same expression tree as the common API. They compile only on their engine and raise `UnsupportedFeature` everywhere else:
 
 ```python
-from django_sift.core.backends import esquery as es
+from django_sift.backends import esquery as es
 
 ArticleIndex.search(
     es.FunctionScore(

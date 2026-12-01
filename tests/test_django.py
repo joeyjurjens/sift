@@ -43,12 +43,22 @@ def test_index_and_load_model_objects():
     assert tags == {"python": 1, "django": 1, "search": 1}
 
 
-def test_core_imports_without_django():
-    code = (
-        "import sys; sys.modules['django'] = None\n"
-        "import django_sift.core\n"
-        "import django_sift.core.backends.memory\n"
-        "import django_sift.core.indexing\n"
+FRAMEWORK_AGNOSTIC = [
+    "django_sift.core",
+    "django_sift.core.indexing",
+    "django_sift.core.testing",
+    "django_sift.backends.memory",
+    "django_sift.backends.esfamily",
+    "django_sift.backends.esquery",
+    "django_sift.backends.elasticsearch",
+    "django_sift.backends.opensearch",
+]
+
+
+def test_framework_agnostic_modules_import_without_django():
+    """The core and the engine backends must not need Django (see docs/plan.md)."""
+    code = "import sys; sys.modules['django'] = None\n" + "".join(
+        f"import {module}\n" for module in FRAMEWORK_AGNOSTIC
     )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True
