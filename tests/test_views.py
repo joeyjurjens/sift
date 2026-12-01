@@ -211,3 +211,18 @@ def test_json_view_supports_cursors():
             break
     assert seen == ["Django search", "Search for food", "Search engines"]
     assert Client().get("/search.json", {"cursor": "nonsense"}).status_code == 404
+
+
+def test_searchform_factory_builds_a_form_from_the_index():
+    from django_sift.forms import FacetField, RangeField, searchform_factory
+
+    form_class = searchform_factory(ArticleIndex)
+    fields = form_class.base_fields
+    assert isinstance(fields["category"], FacetField)
+    assert isinstance(fields["views"], RangeField)
+    assert set(dict(fields["sort"].choices)) >= {"", "relevance", "views", "-views"}
+    form = form_class(data={"q": "search", "category": ["dev"], "sort": "-views"})
+    results = form.get_search().execute()
+    assert [hit.doc.title for hit in results] == ["Django search", "Search engines"]
+    limited = searchform_factory(ArticleIndex, facets=["tags"], ranges=[], sorts=[])
+    assert set(limited.base_fields) == {"q", "tags", "sort"}

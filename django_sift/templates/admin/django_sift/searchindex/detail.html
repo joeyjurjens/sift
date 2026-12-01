@@ -96,40 +96,39 @@
     <h2>{% translate "Try a search" %}</h2>
     <form method="get" style="padding: 0 0.75rem 0.75rem">
       <input type="hidden" name="sandbox" value="1">
-      <label for="sift-q">{% translate "Text" %}</label>
-      <input id="sift-q" type="search" name="q" value="{{ sandbox.query|default:'' }}" class="vTextField" placeholder="{% translate 'Leave empty to match everything' %}">
-      <label for="sift-filters">{% translate "Filters" %}</label>
-      <textarea id="sift-filters" name="filters" rows="3" placeholder="category=news&#10;price__gte=10&#10;tags__in=a,b">{{ sandbox.filters|default:'' }}</textarea>
-      <div class="help">{% translate "One field__lookup=value per line. Lookups: exact (default), in, gt, gte, lt, lte, range (two values), isnull, startswith." %}</div>
-      <div class="sift-grid">
-        <div>
-          <label for="sift-facets">{% translate "Facets" %}</label>
-          <select id="sift-facets" name="facets" multiple size="{{ facetable|length|default:1 }}">
-            {% for name in facetable %}<option value="{{ name }}"{% if name in sandbox.facets %} selected{% endif %}>{{ name }}</option>{% endfor %}
-          </select>
+      <p class="help">{% translate "This form is generated from the index's fields with searchform_factory(), like a search page would use. Facet values and counts appear after a search." %}</p>
+      {% with form=sandbox.form %}
+        <label for="{{ form.q.id_for_label }}">{% translate "Text" %}</label>
+        {{ form.q }} {{ form.q.errors }}
+        <div class="sift-grid">
+          {% for field in sandbox.facet_fields %}
+            <div>
+              <label>{{ field.label }}</label>{{ field.errors }}
+              {% for choice in field %}<div>{{ choice.tag }} <label for="{{ choice.id_for_label }}" style="display: inline; font-weight: normal">{{ choice.choice_label }}</label></div>{% empty %}<div class="help">{% if sandbox_ran %}{% translate "No values" %}{% else %}{% translate "Search to see values" %}{% endif %}</div>{% endfor %}
+            </div>
+          {% endfor %}
+          <div>
+            {% for field in sandbox.other_fields %}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }} {{ field.errors }}{% endfor %}
+            <label for="{{ form.sort.id_for_label }}">{% translate "Sort" %}</label>{{ form.sort }}
+          </div>
         </div>
-        <div>
-          <label for="sift-sort">{% translate "Sort" %}</label>
-          <select id="sift-sort" name="sort">
-            <option value="">{% translate "Default (relevance with text)" %}</option>
-            <option value="_score"{% if sandbox.sort == "_score" %} selected{% endif %}>{% translate "Relevance" %}</option>
-            {% for name in sortable %}
-              <option value="{{ name }}"{% if sandbox.sort == name %} selected{% endif %}>{{ name }} ↑</option>
-              <option value="-{{ name }}"{% if sandbox.sort == "-"|add:name %} selected{% endif %}>{{ name }} ↓</option>
-            {% endfor %}
-          </select>
-          <label for="sift-backend">{% translate "Backend" %}</label>
-          <select id="sift-backend" name="backend">
-            {% for alias in sandbox_backends %}<option value="{{ alias }}"{% if sandbox.backend == alias %} selected{% endif %}>{{ alias }}</option>{% endfor %}
-          </select>
-          <label for="sift-size">{% translate "Hits" %}</label>
-          <input id="sift-size" type="number" name="size" min="1" max="100" value="{{ sandbox.size|default:10 }}">
-        </div>
-      </div>
+      {% endwith %}
+      <details{% if sandbox.filters %} open{% endif %}>
+        <summary>{% translate "Advanced" %}</summary>
+        <label for="sift-filters">{% translate "Extra filters" %}</label>
+        <textarea id="sift-filters" name="filters" rows="3" placeholder="category=news&#10;price__gte=10&#10;tags__in=a,b">{{ sandbox.filters }}</textarea>
+        <div class="help">{% translate "One field__lookup=value per line. Lookups: exact (default), in, gt, gte, lt, lte, range (two values), isnull, startswith." %}</div>
+        <label for="sift-backend">{% translate "Backend" %}</label>
+        <select id="sift-backend" name="backend">
+          {% for alias in sandbox_backends %}<option value="{{ alias }}"{% if sandbox.backend == alias %} selected{% endif %}>{{ alias }}</option>{% endfor %}
+        </select>
+        <label for="sift-size">{% translate "Hits" %}</label>
+        <input id="sift-size" type="number" name="size" min="1" max="100" value="{{ sandbox.size }}">
+      </details>
       <p><button type="submit" class="button default">{% translate "Search" %}</button></p>
     </form>
 
-    {% if sandbox %}
+    {% if sandbox_ran %}
       {% if sandbox.error %}
         <p class="errornote">{{ sandbox.error }}</p>
       {% else %}

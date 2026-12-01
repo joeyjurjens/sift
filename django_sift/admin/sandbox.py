@@ -3,18 +3,21 @@
 import json
 import pprint
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
+
+from django.http import QueryDict
 
 from django_sift.core.backends.handler import backends
 from django_sift.core.exceptions import SiftError
 from django_sift.core.fields import Field, ListField
 from django_sift.core.index import Index
-from django_sift.core.query.facets import TermsFacet
 from django_sift.core.query.lookups import Q
 from django_sift.core.query.nodes import Node
-from django_sift.core.query.sorting import Sort, score
 from django_sift.core.results import Results
+from django_sift.forms import SearchForm, searchform_factory
+
+FORM_PREFIX = "f"
 
 
 def bounded_int(raw: str | None, *, default: int, lowest: int, highest: int) -> int:
@@ -58,13 +61,17 @@ def parse_filters(index: type[Index], text: str) -> list[Node]:
 
 @dataclass
 class Sandbox:
-    """A search run from the admin, with everything needed to show it."""
+    """A search run from the admin, with everything needed to show it.
 
+    It searches through a form generated from the index (``searchform_factory``),
+    so facets show their values and counts like on a real search page; the
+    filter lines are an extra, for lookups the form doesn't offer.
+    """
+
+    index: type[Index]
+    form: SearchForm
     backend: str
-    query: str = ""
     filters: str = ""
-    facets: list[str] = field(default_factory=list)
-    sort: str = ""
     size: int = 10
     results: Results[Any] | None = None
     error: str = ""
@@ -72,27 +79,43 @@ class Sandbox:
     request: str = ""
     response: str = ""
 
-    def run(self, index: type[Index]) -> None:
+    @classmethod
+    def for_request(
+        cls, index: type[Index], params: QueryDict | None, backend: str
+    ) -> "Sandbox":
+        form_class = searchform_factory(index)
+        if params is None:
+            return cls(index, form_class(prefix=FORM_PREFIX), backend)
+        return cls(
+            index,
+            form_class(data=params, prefix=FORM_PREFIX),
+            backend,
+            filters=params.get("filters", ""),
+            size=bounded_int(params.get("size"), default=10, lowest=1, highest=100),
+        )
+
+    def run(self) -> None:
         try:
-            search = index.search(self.query or None).using(self.backend)
-            search = search.filter(*parse_filters(index, self.filters))
-            search = search.facet(*(TermsFacet(name) for name in self.facets))
-            if self.sort == "_score":
-                search = search.order_by(score.desc())
-            elif self.sort:
-                search = search.order_by(
-                    Sort(self.sort.lstrip("-"), descending=self.sort.startswith("-"))
-                )
+            search = self.form.get_search(self.index.search()).using(self.backend)
+            search = search.filter(*parse_filters(self.index, self.filters))
             search = search.page(1, size=self.size)
             backend = backends[self.backend]
             started = time.perf_counter()
-            self.results = search.execute()
+            self.results = search.cache(False).execute()
             self.milliseconds = (time.perf_counter() - started) * 1000
+            self.form.update_from(self.results)
             build_request = getattr(backend, "request", None)
             if callable(build_request):
                 self.request = json.dumps(
-                    build_request(index, search.spec), indent=2, default=str
+                    build_request(self.index, search.spec), indent=2, default=str
                 )
             self.response = pprint.pformat(self.results.raw, width=100, compact=True)
         except (SiftError, ValueError, TypeError) as exc:
             self.error = f"{type(exc).__name__}: {exc}"
+
+    def facet_fields(self) -> list[Any]:
+        return self.form.facet_fields()
+
+    def other_fields(self) -> list[Any]:
+        names = {bound.name for bound in self.facet_fields()} | {"q", "sort"}
+        return [self.form[name] for name in self.form.fields if name not in names]

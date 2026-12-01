@@ -85,15 +85,16 @@ def test_sandbox_runs_searches_with_filters_facets_and_sort(admin_client):
         DETAIL,
         {
             "sandbox": "1",
-            "q": "search",
+            "f-q": "search",
+            "f-category": ["dev"],
             "filters": "views__gte=40",
-            "facets": ["category"],
-            "sort": "-views",
+            "f-sort": "-views",
         },
     ).content.decode()
     assert "2 matches in" in content
     assert content.index("Django search") < content.index("Search engines")
     assert "dev (2)" in content
+    assert 'name="f-views_min"' in content
     assert "Raw response" in content
 
 

@@ -33,7 +33,7 @@ from django_sift.core.index import Index
 from django_sift.core.query.facets import Bucket, TermsFacet
 from django_sift.core.query.nodes import FieldBoost, Range
 from django_sift.core.query.search import Search
-from django_sift.core.query.sorting import Sort
+from django_sift.core.query.sorting import Sort, score
 from django_sift.core.results import Results
 
 type Labels = Mapping[Any, str] | Callable[[Any], str]
@@ -297,3 +297,57 @@ class SearchForm(forms.Form):
             for name, field in self.fields.items()
             if isinstance(field, FacetField)
         ]
+
+
+def searchform_factory(
+    index: type[Index],
+    *,
+    facets: Sequence[str] | None = None,
+    ranges: Sequence[str] | None = None,
+    sorts: Sequence[str] | None = None,
+    form: type[SearchForm] = SearchForm,
+) -> type[SearchForm]:
+    """A ``SearchForm`` for ``index`` generated from its fields, like ``modelform_factory``.
+
+    Includes a ``q`` text field, a ``FacetField`` per facetable field, a
+    ``RangeField`` per filterable number or date field and a ``sort`` choice
+    over the sortable fields. ``facets``, ``ranges`` and ``sorts`` limit them
+    to the named fields.
+    """
+    fields = index.get_fields()
+
+    def chosen(
+        names: Sequence[str] | None, eligible: Callable[[Field[Any]], bool]
+    ) -> list[str]:
+        return [
+            name
+            for name, field in fields.items()
+            if eligible(field) and (names is None or name in names)
+        ]
+
+    attrs: dict[str, Any] = {"q": QueryField(label="Text")}
+    for name in chosen(
+        facets, lambda field: field.facetable and hasattr(field, "terms")
+    ):
+        attrs[name] = FacetField(cast(TermsField, fields[name]))
+    for name in chosen(
+        ranges,
+        lambda field: (
+            field.filterable
+            and field.type_name in _RANGE_INPUTS
+            and not isinstance(field, ListField)
+        ),
+    ):
+        attrs[f"{name}_range" if name in attrs else name] = RangeField(
+            cast(RangedField, fields[name]), label=f"{name} range"
+        )
+    options: dict[str, tuple[str, Sort | Sequence[Sort]]] = {
+        "": ("Default", ()),
+        "relevance": ("Relevance", score.desc()),
+    }
+    for name in chosen(sorts, lambda field: field.sortable):
+        options[name] = (f"{name} ↑", Sort(name))
+        options[f"-{name}"] = (f"{name} ↓", Sort(name, descending=True))
+    attrs["sort"] = SortField(options)
+    attrs["Meta"] = type("Meta", (), {"index": index})
+    return type(f"{index.__name__}SearchForm", (form,), attrs)

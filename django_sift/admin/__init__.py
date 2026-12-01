@@ -20,7 +20,7 @@ from django.http import (
 from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
 
-from django_sift.admin.sandbox import Sandbox, bounded_int
+from django_sift.admin.sandbox import Sandbox
 from django_sift.admin.status import backend_status, field_rows
 from django_sift.core.backends.handler import backends
 from django_sift.core.index import Index
@@ -124,23 +124,13 @@ class SearchIndexAdmin(admin.ModelAdmin):
     def detail_view(self, request: HttpRequest, name: str) -> HttpResponse:
         index = self._index(request, name)
         aliases = list(index._meta.backends)
-        sandbox = None
-        if "sandbox" in request.GET:
-            backend = request.GET.get("backend", aliases[0])
-            if backend not in backends:
-                backend = aliases[0]
-            sandbox = Sandbox(
-                backend=backend,
-                query=request.GET.get("q", ""),
-                filters=request.GET.get("filters", ""),
-                facets=request.GET.getlist("facets"),
-                sort=request.GET.get("sort", ""),
-                size=bounded_int(
-                    request.GET.get("size"), default=10, lowest=1, highest=100
-                ),
-            )
-            sandbox.run(index)
-        fields = index.get_fields()
+        backend = request.GET.get("backend", aliases[0])
+        if backend not in backends:
+            backend = aliases[0]
+        ran = "sandbox" in request.GET
+        sandbox = Sandbox.for_request(index, request.GET if ran else None, backend)
+        if ran:
+            sandbox.run()
         context = self._context(
             request,
             f"Search index {name}",
@@ -151,9 +141,8 @@ class SearchIndexAdmin(admin.ModelAdmin):
             jobs=IndexJob.objects.filter(index_name=name)[:10],
             actions=IndexJob.Action.choices,
             sandbox=sandbox,
+            sandbox_ran=ran,
             sandbox_backends=list(backends),
-            facetable=[n for n, f in fields.items() if f.facetable],
-            sortable=[n for n, f in fields.items() if f.sortable],
             run_url=reverse("admin:django_sift_searchindex_run", args=[name]),
         )
         return TemplateResponse(
