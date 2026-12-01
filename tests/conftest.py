@@ -24,3 +24,8 @@ def services() -> Iterator[Services]:
 @pytest.fixture(scope="session")
 def postgres_url(services: Services) -> str:
     return services.url("postgres")
+
+
+@pytest.fixture(scope="session")
+def elasticsearch_url(services: Services) -> str:
+    return services.url("elasticsearch")

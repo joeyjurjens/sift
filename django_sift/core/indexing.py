@@ -46,8 +46,8 @@ def rebuild(
     """
     source = index.get_documents() if objs is None else objs
     aliases = tuple(using or index._meta.backends)
-    for alias in aliases:
-        backends[alias].setup(index)
+    # No setup() here: a rebuild creates its own storage, so it can also fix
+    # storage that setup() would refuse to change (e.g. a changed mapping).
     rebuilds = {alias: backends[alias].start_rebuild(index) for alias in aliases}
     results: list[WriteResult] = []
     try:

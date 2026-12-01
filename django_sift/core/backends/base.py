@@ -127,6 +127,7 @@ class DirectRebuild(Rebuild):
     def __init__(self, backend: "BaseBackend", index: type["Index"]) -> None:
         self.backend = backend
         self.index = index
+        backend.setup(index)
         backend.clear(index).wait()
 
     def upsert(self, docs: Iterable["Document"]) -> WriteResult:
@@ -214,7 +215,11 @@ class BaseBackend:
         return self._clear(index)
 
     def start_rebuild(self, index: type["Index"]) -> Rebuild:
-        """Begin replacing every document of ``index``; see ``Rebuild``."""
+        """Begin replacing every document of ``index``; see ``Rebuild``.
+
+        Creates whatever storage the rebuild needs, so callers don't run
+        ``setup()`` first.
+        """
         if self.features.has(Feature.ATOMIC_REBUILD):
             return self._start_rebuild(index)
         return DirectRebuild(self, index)

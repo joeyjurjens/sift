@@ -157,7 +157,7 @@ class ProductFeedIndex(sift.Index):
 
     @classmethod
     def get_documents(cls):
-        return fetch_feed()          # dicts or objects with these attributes
+        return fetch_feed()  # dicts or objects with these attributes
 
     @classmethod
     def get_document_id(cls, obj):
@@ -171,8 +171,10 @@ A reusable app can ship an index; a project customizes it by subclassing and swa
 ```python
 from shop.search import ProductIndex
 
+
 class MyProductIndex(ProductIndex):
     brand = sift.KeywordField(filterable=True, facetable=True)
+
 
 sift.registry.replace(MyProductIndex)
 ```
@@ -221,8 +223,8 @@ Each action takes `--index NAME` and `--backend ALIAS` (both repeatable); `updat
 `rebuild` builds the new documents alongside the old ones and swaps them in at once on backends that support it (all current ones), so search never shows a half-built index. The same is available in code:
 
 ```python
-indexing.update(ArticleIndex)                # all documents, or pass an iterable
-indexing.rebuild(ArticleIndex)               # atomic replace where supported
+indexing.update(ArticleIndex)  # all documents, or pass an iterable
+indexing.rebuild(ArticleIndex)  # atomic replace where supported
 indexing.delete(ArticleIndex, ["12", "13"])  # by document id
 indexing.clear(ArticleIndex)
 ```
@@ -252,10 +254,12 @@ A search is immutable: every method returns a new one, and nothing runs until `.
 ### Text
 
 ```python
-ArticleIndex.search("climate")                                  # all searchable fields
-ArticleIndex.search("climate", fields=[ArticleIndex.title.boosted(3), ArticleIndex.body])
-ArticleIndex.search(sift.Phrase("climate policy"))              # exact phrase
-ArticleIndex.search(sift.Fuzzy("climte"))                       # typo tolerant
+ArticleIndex.search("climate")  # all searchable fields
+ArticleIndex.search(
+    "climate", fields=[ArticleIndex.title.boosted(3), ArticleIndex.body]
+)
+ArticleIndex.search(sift.Phrase("climate policy"))  # exact phrase
+ArticleIndex.search(sift.Fuzzy("climte"))  # typo tolerant
 ArticleIndex.search(sift.Match("climate policy", operator=sift.Operator.AND))
 ArticleIndex.search(sift.Phrase("climate policy") | sift.Fuzzy("klimate"))
 ```
@@ -314,18 +318,18 @@ With text and no `order_by()`, results are sorted by relevance.
 ## Results
 
 ```python
-results.total            # number of matches
-results.total_is_exact   # False where an engine only estimates
-for hit in results:      # Hit[ArticleIndex]
-    hit.id               # document id (the pk for model indexes)
-    hit.doc.title        # typed: str
-    hit.doc.rating       # typed: float | None
-    hit.score            # relevance, or None without text
-    hit.highlights       # {"title": ("Climate <mark>policy</mark>",)}
+results.total  # number of matches
+results.total_is_exact  # False where an engine only estimates
+for hit in results:  # Hit[ArticleIndex]
+    hit.id  # document id (the pk for model indexes)
+    hit.doc.title  # typed: str
+    hit.doc.rating  # typed: float | None
+    hit.score  # relevance, or None without text
+    hit.highlights  # {"title": ("Climate <mark>policy</mark>",)}
 
-results.facets[ArticleIndex.category].buckets    # (Bucket(value, count, selected), ...)
-results.objects()        # the model instances, in hit order
-results.raw              # the backend's native response or request
+results.facets[ArticleIndex.category].buckets  # (Bucket(value, count, selected), ...)
+results.objects()  # the model instances, in hit order
+results.raw  # the backend's native response or request
 ```
 
 ## What backends support
@@ -360,8 +364,10 @@ Errors you may see:
 ```python
 from django_sift.backends.sql import Sql
 
+
 def in_stock(request):
     request.where.append(Sql("(data ->> 'stock')::int > %s", (0,)))
+
 
 ArticleIndex.search("boots").native(in_stock).execute()
 ```
@@ -389,6 +395,7 @@ Every backend should pass the shared test suite:
 
 ```python
 from django_sift.core.testing import BackendConformance
+
 
 class TestMyBackend(BackendConformance):
     @pytest.fixture

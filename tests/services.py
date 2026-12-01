@@ -118,6 +118,25 @@ def _postgres() -> Generator[str]:
         container.stop()
 
 
+@contextmanager
+def _elasticsearch() -> Generator[str]:
+    from testcontainers.community.elasticsearch import ElasticSearchContainer
+
+    def make() -> DockerContainer:
+        return (
+            ElasticSearchContainer("elasticsearch:9.5.7")
+            .with_env("ES_JAVA_OPTS", "-Xms512m -Xmx512m")
+            .with_env("cluster.routing.allocation.disk.threshold_enabled", "false")
+        )
+
+    container = _start(make)
+    try:
+        host = container.get_container_host_ip()
+        yield f"http://{host}:{container.get_exposed_port(9200)}"
+    finally:
+        container.stop()
+
+
 @dataclass(frozen=True)
 class Service:
     name: str
@@ -128,7 +147,13 @@ class Service:
         return f"SIFT_TEST_{self.name.upper()}_URL"
 
 
-SERVICES = {service.name: service for service in [Service("postgres", _postgres)]}
+SERVICES = {
+    service.name: service
+    for service in [
+        Service("postgres", _postgres),
+        Service("elasticsearch", _elasticsearch),
+    ]
+}
 
 
 def _unavailable(message: str) -> NoReturn:

@@ -35,6 +35,8 @@ class StagingStore(Protocol):
 
     alias: str
 
+    def setup(self, index: type["Index"]) -> None: ...
+
     def write(self, name: str, index: type["Index"], docs: list["Document"]) -> int: ...
 
     def remove_all(self, name: str) -> int: ...
@@ -51,6 +53,7 @@ class StagedRebuild(Rebuild):
         self.store = store
         self.index = index
         self.staging = f"{index._meta.name}#rebuild"
+        store.setup(index)
         store.remove_all(self.staging)  # leftovers of an interrupted rebuild
 
     def upsert(self, docs: Iterable["Document"]) -> WriteResult:
