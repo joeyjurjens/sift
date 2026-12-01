@@ -460,6 +460,7 @@ class ESFamilyBackend(BaseBackend):
     and ``client``: extra keyword arguments for the client (auth, TLS, ...).
     """
 
+    node_families = frozenset({"esfamily"})
     features = Features(
         supported=frozenset(
             {

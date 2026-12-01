@@ -108,6 +108,12 @@ class TestValidation:
         with pytest.raises(TypeError, match="only applies to plain text"):
             PlaceIndex.search(sift.Phrase("sea view"), fields=[PlaceIndex.title])
 
+    def test_engine_nodes_are_refused_by_other_backends(self):
+        from django_sift.core.backends import esquery as es
+
+        with pytest.raises(sift.UnsupportedFeature, match="only works on esfamily"):
+            PlaceIndex.search(es.RawQuery({"match_all": {}})).execute()
+
     def test_unknown_backend_alias(self):
         with pytest.raises(sift.InvalidBackend, match="not configured"):
             PlaceIndex.search().using("nope").execute()

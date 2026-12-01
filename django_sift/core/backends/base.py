@@ -149,6 +149,8 @@ class BaseBackend:
     """
 
     family: ClassVar[str] = ""
+    node_families: ClassVar[frozenset[str]] = frozenset()
+    """Node families accepted besides ``family``, e.g. ones shared with a sibling engine."""
     features: Features = Features()
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
@@ -159,6 +161,9 @@ class BaseBackend:
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.alias!r}>"
 
+    def accepts(self, family: str) -> bool:
+        return family == self.family or family in self.node_families
+
     def require(self, feature: Feature, hint: str = "") -> None:
         if not self.features.has(feature):
             raise UnsupportedFeature(feature.value, backend=self.alias, hint=hint)
@@ -167,7 +172,7 @@ class BaseBackend:
         roots = [spec.query] if spec.query is not None else []
         for root in [*roots, *spec.filters]:
             for node in root.walk():
-                if node.family is not None and node.family != self.family:
+                if node.family is not None and not self.accepts(node.family):
                     raise UnsupportedFeature(
                         type(node).__qualname__,
                         backend=self.alias,

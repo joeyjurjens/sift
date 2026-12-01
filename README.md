@@ -396,7 +396,26 @@ ArticleIndex.search("climate").native(recent_and_relevant).execute()
 
 **`results.raw`** keeps the backend's native request or response.
 
-**Backend-specific query nodes** (for engine features such as pinned results) will come with the engine backends: they combine with the common filters and raise `UnsupportedFeature` on other backends.
+**Engine query nodes** bring engine features into the same expression tree as the common API. They compile only on their engine and raise `UnsupportedFeature` everywhere else:
+
+```python
+from django_sift.core.backends import esquery as es
+
+ArticleIndex.search(
+    es.FunctionScore(
+        sift.Match("climate"),
+        functions=(
+            es.decay(ArticleIndex.published_at, origin="now", scale="30d"),
+            es.field_value_factor(ArticleIndex.views, modifier="log1p"),
+        ),
+    )
+).filter(ArticleIndex.category == "news")
+
+ArticleIndex.search(es.Pinned(("12", "7"), sift.Match("climate")))  # Elasticsearch only
+ArticleIndex.search().filter(es.RawQuery({"match_phrase_prefix": {"title": "clim"}}))
+```
+
+`FunctionScore`, `RawQuery`, `decay()` and `field_value_factor()` work on Elasticsearch and OpenSearch; `Pinned` is Elasticsearch-only, as OpenSearch has no pinned query. `decay()` encodes `origin` with the field's type, so `origin=date(2026, 3, 1)` works as well as `"now"`.
 
 ## Writing a backend
 

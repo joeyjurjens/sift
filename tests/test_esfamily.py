@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+import django_sift as sift
+from django_sift.core.backends import esquery as es
 from django_sift.core.backends.esfamily import ESFamilyBackend, mapping_for
 from django_sift.core.backends.handler import backends
 from django_sift.core.testing import BackendConformance, ConformancePlaceIndex
@@ -61,10 +63,53 @@ class ESFamilyConformance(BackendConformance):
         rebuild.promote()
         assert len(backend.alias_indices(backend.alias_name(index))) == 1
 
+    def test_function_score_reorders_by_a_field(self, search) -> None:
+        index = ConformancePlaceIndex
+        by_price = es.FunctionScore(
+            sift.Match("sea"),
+            functions=(es.field_value_factor(index.price),),
+            boost_mode="replace",
+        )
+        assert [hit.id for hit in search.query(by_price).execute()] == ["2", "4", "1"]
+
+    def test_decay_prefers_values_near_the_origin(self, search) -> None:
+        index = ConformancePlaceIndex
+        near_march = es.FunctionScore(
+            None,
+            functions=(
+                es.decay(index.listed, origin=dt.date(2026, 3, 1), scale="10d"),
+            ),
+            boost_mode="replace",
+        )
+        assert [hit.id for hit in search.query(near_march).execute()][0] == "4"
+
+    def test_raw_query_works_in_search_and_filter(self, search) -> None:
+        raw = es.RawQuery({"match_phrase_prefix": {"title": "sea v"}})
+        assert [hit.id for hit in search.query(raw).execute()] == ["4"]
+        assert [hit.id for hit in search.filter(raw).execute()] == ["4"]
+
+    def test_engine_nodes_combine_with_common_filters(self, search) -> None:
+        index = ConformancePlaceIndex
+        results = search.query(
+            es.FunctionScore(
+                sift.Match("sea"), functions=(es.field_value_factor(index.price),)
+            )
+        ).filter(index.kind == "apartment")
+        assert sorted(hit.id for hit in results.execute()) == ["2", "4"]
+
 
 class TestElasticsearchBackend(ESFamilyConformance):
     backend_path = "django_sift.core.backends.elasticsearch.ElasticsearchBackend"
     url_fixture = "elasticsearch_url"
+
+    def test_pinned_ids_come_first(self, search) -> None:
+        pinned = es.Pinned(("3",), sift.Match("sea"))
+        assert [hit.id for hit in search.query(pinned).execute()] == [
+            "3",
+            "4",
+            "1",
+            "2",
+        ]
 
     def only_cabins(self, request: Any) -> Any:
         from elasticsearch.dsl import Q
@@ -75,6 +120,12 @@ class TestElasticsearchBackend(ESFamilyConformance):
 class TestOpenSearchBackend(ESFamilyConformance):
     backend_path = "django_sift.core.backends.opensearch.OpenSearchBackend"
     url_fixture = "opensearch_url"
+
+    def test_pinned_is_elasticsearch_only(self, search) -> None:
+        with pytest.raises(
+            sift.UnsupportedFeature, match="only works on elasticsearch"
+        ):
+            search.query(es.Pinned(("3",), sift.Match("sea"))).execute()
 
     def only_cabins(self, request: Any) -> Any:
         from opensearchpy.helpers.query import Q
