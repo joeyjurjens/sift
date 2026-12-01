@@ -15,5 +15,9 @@ class ArticleIndex(sift.ModelIndex):
         model = Article
         description = "Articles from the test app"
 
+    @classmethod
+    def get_queryset(cls):
+        return Article.objects.filter(published=True)
+
     def prepare_tags(self, obj: Article) -> list[str]:
         return [tag for tag in obj.tags.split(",") if tag]

@@ -1,0 +1,119 @@
+from argparse import ArgumentParser
+from collections.abc import Callable
+from typing import Any
+
+from django.core.management.base import BaseCommand, CommandError
+
+from ...core import indexing
+from ...core.backends.handler import backends
+from ...core.exceptions import RegistryError
+from ...core.index import Index
+from ...core.registry import registry
+
+ACTIONS = {
+    "status": "Show each index, its backends and document counts.",
+    "setup": "Create the storage each index needs (tables, mappings). Idempotent.",
+    "update": "Index all documents, overwriting existing ones.",
+    "clear": "Remove all documents from the indexes.",
+    "rebuild": "Set up, clear and re-index. Search returns partial results meanwhile.",
+}
+
+
+class Command(BaseCommand):
+    help = "Manage search indexes: set up storage, (re)index documents, inspect state."
+
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        actions = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
+        for name, description in ACTIONS.items():
+            action = actions.add_parser(name, help=description, description=description)
+            action.add_argument(
+                "--index",
+                action="append",
+                dest="indexes",
+                metavar="NAME",
+                help="Only this index (repeatable). Default: all registered indexes.",
+            )
+            action.add_argument(
+                "--backend",
+                action="append",
+                dest="aliases",
+                metavar="ALIAS",
+                help="Only this backend alias (repeatable). Default: each index's backends.",
+            )
+            if name in ("update", "rebuild"):
+                action.add_argument("--batch-size", type=int, default=500)
+
+    def handle(self, *args: Any, action: str, **options: Any) -> None:
+        handlers: dict[
+            str, Callable[[type[Index], tuple[str, ...], dict[str, Any]], None]
+        ] = {
+            "status": self.status,
+            "setup": self.setup,
+            "update": self.update,
+            "clear": self.clear,
+            "rebuild": self.rebuild,
+        }
+        for index in self.selected_indexes(options["indexes"]):
+            aliases = tuple(options["aliases"] or index._meta.backends)
+            handlers[action](index, aliases, options)
+
+    def selected_indexes(self, names: list[str] | None) -> list[type[Index]]:
+        if not names:
+            return sorted(registry, key=lambda index: index._meta.name)
+        try:
+            return [registry.get(name) for name in names]
+        except RegistryError as exc:
+            known = ", ".join(sorted(index._meta.name for index in registry)) or "none"
+            raise CommandError(f"{exc} Registered: {known}.") from exc
+
+    def status(
+        self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
+    ) -> None:
+        description = f" - {index._meta.description}" if index._meta.description else ""
+        self.stdout.write(
+            self.style.MIGRATE_HEADING(f"{index._meta.name}{description}")
+        )
+        for alias in aliases:
+            try:
+                total = index.search().using(alias).page(1, size=1).execute().total
+            except Exception as exc:  # noqa: BLE001 - status reports any backend failure
+                self.stdout.write(
+                    f"  {alias}: {self.style.ERROR(f'{type(exc).__name__}: {exc}')}"
+                )
+            else:
+                self.stdout.write(f"  {alias}: {total} documents")
+
+    def setup(
+        self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
+    ) -> None:
+        for alias in aliases:
+            backends[alias].setup(index)
+            self.stdout.write(f"Set up {index._meta.name} on {alias}.")
+
+    def update(
+        self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
+    ) -> None:
+        results = indexing.update(
+            index, using=aliases, batch_size=options["batch_size"]
+        )
+        for alias in aliases:
+            count = sum(result.count for result in results if result.backend == alias)
+            self.stdout.write(
+                f"Indexed {count} {index._meta.name} documents on {alias}."
+            )
+
+    def clear(
+        self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
+    ) -> None:
+        for alias in aliases:
+            removed = backends[alias].clear(index).wait().count
+            self.stdout.write(
+                f"Removed {removed} {index._meta.name} documents from {alias}."
+            )
+
+    def rebuild(
+        self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
+    ) -> None:
+        self.setup(index, aliases, options)
+        self.clear(index, aliases, options)
+        self.update(index, aliases, options)

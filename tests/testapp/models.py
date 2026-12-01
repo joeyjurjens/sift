@@ -7,6 +7,7 @@ class Article(models.Model):
     category = models.CharField(max_length=50)
     tags = models.CharField(max_length=200, blank=True)
     views = models.PositiveIntegerField(default=0)
+    published = models.BooleanField(default=True)
 
     def __str__(self) -> str:
         return self.title
