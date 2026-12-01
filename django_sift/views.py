@@ -5,35 +5,65 @@
         template_name = "blog/search.html"
         paginate_by = 20
 
-The template gets ``form``, ``results``, ``hits``, ``page_obj`` (a Django
-``Page``), ``paginator`` and ``is_paginated``, plus ``object_list`` with the
-model instances when ``load_objects = True``. The ``Async*`` variants have
-async handlers and await the search, for ASGI deployments.
+They build on Django's own mixins, so the usual hooks work: ``FormMixin``'s
+``get_form_class()``, ``get_form_kwargs()``, ``get_initial()`` and
+``get_prefix()``, and ``ListView``-style ``paginate_by``, ``get_paginate_by()``,
+``paginator_class`` and ``page_kwarg``. The template gets ``form``,
+``results``, ``hits``, ``page_obj`` (a Django ``Page``), ``paginator`` and
+``is_paginated``, plus ``object_list`` with model instances when
+``load_objects = True``. The ``Async*`` variants await the search.
 """
 
-from collections.abc import Sequence
-from typing import Any, cast
+from collections.abc import Collection, Sequence
+from typing import Any, Literal, cast
 
+from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Page, Paginator
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.views.generic import View
-from django.views.generic.base import ContextMixin, TemplateResponseMixin
+from django.views.generic.base import TemplateResponseMixin
+from django.views.generic.edit import FormMixin
 
 from .core.results import Results
 from .core.search import Search
 from .forms import FacetField, SearchForm
 
+ALL_FIELDS = "__all__"
 
-class SearchMixin(ContextMixin):
-    form_class: type[SearchForm]
+
+class SearchMixin(FormMixin):
+    """Search handling shared by the HTML and JSON views.
+
+    ``max_results`` caps how deep paging can go (page x page size), so a
+    crafted ``?page=`` can't make the backend scan millions of rows.
+    """
+
     paginate_by: int = 20
+    paginator_class: type[Paginator] = Paginator
     page_kwarg: str = "page"
+    max_results: int = 10_000
     using: str | None = None
     load_objects: bool = False
     request: HttpRequest
 
-    def get_form(self) -> SearchForm:
-        return self.form_class(data=self.request.GET)
+    def get_form_kwargs(self) -> dict[str, Any]:
+        """Bind to the query string: search forms are GET forms."""
+        return {
+            "initial": self.get_initial(),
+            "prefix": self.get_prefix(),
+            "data": self.request.GET,
+        }
+
+    def get_form(self, form_class: type[Any] | None = None) -> SearchForm:
+        form = super().get_form(form_class)
+        if not isinstance(form, SearchForm):
+            raise ImproperlyConfigured(
+                f"{type(self).__name__}.form_class must be a SearchForm subclass."
+            )
+        return form
+
+    def get_paginate_by(self) -> int:
+        return self.paginate_by
 
     def get_base_search(self, form: SearchForm) -> Search[Any]:
         """The search before form fields apply; override to scope it (user, site...)."""
@@ -41,17 +71,18 @@ class SearchMixin(ContextMixin):
 
     def get_page_number(self) -> int:
         raw = self.request.GET.get(self.page_kwarg) or "1"
-        try:
-            number = int(raw)
-        except ValueError:
-            raise Http404(f"Invalid page {raw!r}.") from None
-        if number < 1:
+        if not raw.isdigit() or int(raw) < 1:
             raise Http404(f"Invalid page {raw!r}.")
+        number = int(raw)
+        if (number - 1) * self.get_paginate_by() >= self.max_results:
+            raise Http404(
+                f"Page {number} is beyond the first {self.max_results} results."
+            )
         return number
 
     def get_search(self, form: SearchForm) -> Search[Any]:
         search = form.get_search(self.get_base_search(form)).page(
-            self.get_page_number(), size=self.paginate_by
+            self.get_page_number(), size=self.get_paginate_by()
         )
         return search.using(self.using) if self.using else search
 
@@ -59,27 +90,26 @@ class SearchMixin(ContextMixin):
         if results.page > results.num_pages:
             raise Http404(f"Page {results.page} is past the last page.")
 
-    def get_page(self, results: Results[Any], objects: list[Any] | None) -> Page:
-        """A real Django ``Page``, so existing pagination templates work."""
-        # The paginator only needs the count; the page holds the actual hits.
-        paginator: Paginator[Any] = Paginator(
-            cast(Sequence[Any], range(results.total)), results.page_size
-        )
-        return Page(
-            objects if objects is not None else results.hits, results.page, paginator
-        )
+    def get_paginator(self, count: int, per_page: int) -> Paginator:
+        """A paginator over the total; the backend already returned the page itself."""
+        return self.paginator_class(cast(Sequence[Any], range(count)), per_page)
 
     def get_search_context(
         self, form: SearchForm, results: Results[Any], objects: list[Any] | None
     ) -> dict[str, Any]:
-        page = self.get_page(results, objects)
+        paginator = self.get_paginator(
+            min(results.total, self.max_results), results.page_size
+        )
+        page = Page(
+            objects if objects is not None else results.hits, results.page, paginator
+        )
         context = {
             "form": form,
             "results": results,
             "hits": results.hits,
             "page_obj": page,
-            "paginator": page.paginator,
-            "is_paginated": results.num_pages > 1,
+            "paginator": paginator,
+            "is_paginated": paginator.num_pages > 1,
         }
         if objects is not None:
             context["object_list"] = objects
@@ -111,10 +141,24 @@ class AsyncSearchView(SearchView):
 
 
 class SearchJsonView(SearchMixin, View):
-    """Results as JSON: hits, totals, paging, facets (with labels) and form errors."""
+    """Results as JSON: hits, totals, paging, facets (with labels) and form errors.
+
+    ``document_fields`` must name the document fields to return, or be
+    ``"__all__"``, so internal fields are never published by accident.
+    """
+
+    document_fields: Collection[str] | Literal["__all__"] | None = None
+
+    def get_document_fields(self) -> Collection[str] | None:
+        if self.document_fields is None:
+            raise ImproperlyConfigured(
+                f"{type(self).__name__} must set document_fields to a list of "
+                'field names or "__all__".'
+            )
+        return None if self.document_fields == ALL_FIELDS else self.document_fields
 
     def get_json(self, form: SearchForm, results: Results[Any]) -> dict[str, Any]:
-        data = results.to_json()
+        data = results.to_json(self.get_document_fields())
         for name, field in form.fields.items():
             if name in data["facets"] and isinstance(field, FacetField):
                 buckets = results.facets[name].buckets

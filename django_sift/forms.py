@@ -72,12 +72,17 @@ def _element(field: object) -> Field[Any]:
 
 
 class QueryField(SearchInput, forms.CharField):
-    """Free-text input. ``fields`` limits and weights where text is matched."""
+    """Free-text input. ``fields`` limits and weights where text is matched.
+
+    ``max_length`` defaults to 200 characters, so request input can't make
+    for arbitrarily large queries.
+    """
 
     def __init__(
         self, *, fields: Sequence[Field[Any] | FieldBoost] | None = None, **kwargs: Any
     ) -> None:
         kwargs.setdefault("required", False)
+        kwargs.setdefault("max_length", 200)
         kwargs.setdefault("widget", forms.TextInput(attrs={"type": "search"}))
         super().__init__(**kwargs)
         self.search_fields = fields
@@ -90,7 +95,7 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
     """Checkboxes for a facet; choices and counts come from the results.
 
     ``multi=True`` (the default) makes the facet disjunctive, so users can
-    tick several values. ``labels`` maps values to display text (a mapping
+    tick several values, at most ``max_selected`` (default 20). ``labels`` maps values to display text (a mapping
     or a callable); counts are appended unless ``show_counts=False``. After
     the search, ``buckets`` holds the raw ``Bucket``s for custom rendering.
     """
@@ -103,11 +108,13 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
         size: int = 10,
         labels: Labels | None = None,
         show_counts: bool = True,
+        max_selected: int = 20,
         **kwargs: Any,
     ) -> None:
         kwargs.setdefault("required", False)
         kwargs.setdefault("widget", forms.CheckboxSelectMultiple)
         super().__init__(**kwargs)
+        self.max_selected = max_selected
         self.index_field = field
         self.multi = multi
         self.size = size
@@ -132,6 +139,12 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
     def validate(self, value: Any) -> None:
         if self.required and not value:
             raise ValidationError(self.error_messages["required"], code="required")
+        if value and len(value) > self.max_selected:
+            raise ValidationError(
+                "Select at most %(limit)d values.",
+                code="max_selected",
+                params={"limit": self.max_selected},
+            )
 
     def apply(self, search: Search[Any], value: Any) -> Search[Any]:
         facet = self.index_field.terms(size=self.size, multi=self.multi)

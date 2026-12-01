@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from ..core import highlight
 from ..core.backends.base import BaseBackend, Compiler, Rebuild, WriteResult, handles
 from ..core.facets import (
     Bucket,
@@ -411,14 +412,14 @@ class MemoryBackend(BaseBackend):
                 text = str(value)
                 marked = _WORD.sub(
                     lambda m: (
-                        f"<mark>{m.group()}</mark>"
+                        f"{highlight.START}{m.group()}{highlight.END}"
                         if m.group().lower() in terms
                         else m.group()
                     ),
                     text,
                 )
                 if marked != text:
-                    fragments.append(marked)
+                    fragments.append(highlight.render(marked))
             if fragments:
                 result[name] = tuple(fragments)
         return result

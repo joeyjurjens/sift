@@ -23,12 +23,14 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from itertools import batched
 from typing import TYPE_CHECKING, Any
 
 from django.db import OperationalError, connections, transaction
 
 from asgiref.sync import sync_to_async
 
+from ..core import highlight
 from ..core.backends.base import (
     BaseBackend,
     Compiler,
@@ -91,6 +93,7 @@ _OPERATORS = {
 # FTS rows of a document get rowids ``document id * _FIELDS + field position``,
 # so a document's rows can be replaced by rowid range instead of a table scan.
 _FIELDS = 64
+_DELETE_BATCH = 500
 _DATE_BUCKETS = {
     CalendarInterval.DAY: ("date(v)", ()),
     CalendarInterval.WEEK: ("date(v, 'weekday 0', '-6 days')", ()),
@@ -484,23 +487,25 @@ class SQLiteBackend(BaseBackend):
             )
 
     def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
-        if not ids:
-            return WriteResult(self.alias, 0)
-        placeholders = ", ".join("%s" for _ in ids)
+        removed = 0
         with transaction.atomic(using=self.database), self._cursor() as cursor:
-            cursor.execute(
-                f"SELECT id FROM {self.documents_table} "
-                f"WHERE index_name = %s AND doc_id IN ({placeholders})",
-                (index._meta.name, *ids),
-            )
-            row_ids = [row[0] for row in cursor.fetchall()]
-            self._delete_text(cursor, row_ids)
-            cursor.execute(
-                f"DELETE FROM {self.documents_table} "
-                f"WHERE index_name = %s AND doc_id IN ({placeholders})",
-                (index._meta.name, *ids),
-            )
-        return WriteResult(self.alias, len(row_ids))
+            # Chunked: SQLite caps the number of parameters per statement.
+            for chunk in batched(ids, _DELETE_BATCH):
+                placeholders = ", ".join("%s" for _ in chunk)
+                cursor.execute(
+                    f"SELECT id FROM {self.documents_table} "
+                    f"WHERE index_name = %s AND doc_id IN ({placeholders})",
+                    (index._meta.name, *chunk),
+                )
+                row_ids = [row[0] for row in cursor.fetchall()]
+                self._delete_text(cursor, row_ids)
+                cursor.execute(
+                    f"DELETE FROM {self.documents_table} "
+                    f"WHERE index_name = %s AND doc_id IN ({placeholders})",
+                    (index._meta.name, *chunk),
+                )
+                removed += len(row_ids)
+        return WriteResult(self.alias, removed)
 
     def _clear(self, index: type["Index"]) -> WriteResult:
         return WriteResult(self.alias, self.remove_all(index._meta.name))
@@ -561,10 +566,10 @@ class SQLiteBackend(BaseBackend):
         where = join(request.where, " AND ")
         headlines = [
             Sql(
-                f"(SELECT highlight({self.fts_table}, 3, '<mark>', '</mark>') "
+                f"(SELECT highlight({self.fts_table}, 3, %s, %s) "
                 f"FROM {self.fts_table} WHERE {self.fts_table} MATCH %s "
                 "AND index_name = d.index_name AND doc_id = d.doc_id AND field = %s)",
-                (text.match, name),
+                (highlight.START, highlight.END, text.match, name),
             )
             for name in spec.highlight
             if text is not None and text.match is not None
@@ -600,9 +605,9 @@ class SQLiteBackend(BaseBackend):
         hits = []
         for doc_id, data, score, *marked in rows:
             highlights = {
-                name: (fragment,)
+                name: (highlight.render(fragment),)
                 for name, fragment in zip(spec.highlight, marked, strict=False)
-                if fragment and "<mark>" in fragment
+                if highlight.has_match(fragment)
             }
             hits.append(
                 Hit(

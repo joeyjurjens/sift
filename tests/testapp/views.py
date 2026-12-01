@@ -24,7 +24,13 @@ class AsyncArticleSearchView(AsyncSearchView):
 
 class ArticleSearchJsonView(SearchJsonView):
     form_class = ArticleSearchForm
+    document_fields = ["title", "category"]
+
+
+class UnconfiguredJsonView(SearchJsonView):
+    form_class = ArticleSearchForm
 
 
 class AsyncArticleSearchJsonView(AsyncSearchJsonView):
     form_class = ArticleSearchForm
+    document_fields = "__all__"

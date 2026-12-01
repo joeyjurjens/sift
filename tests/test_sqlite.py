@@ -47,3 +47,9 @@ class TestSQLiteBackend(BackendConformance):
             search.filter(ConformancePlaceIndex.kind.startswith("Ca")).execute().total
             == 0
         )
+
+    def test_large_deletes_are_chunked(self, backend, search) -> None:
+        index = ConformancePlaceIndex
+        ids = [f"missing-{n}" for n in range(2000)] + ["1", "2"]
+        assert backend.delete(index, ids).count == 2
+        assert sorted(hit.id for hit in search.execute()) == ["3", "4"]

@@ -27,6 +27,7 @@ from django.db import connections, transaction
 
 from asgiref.sync import sync_to_async
 
+from ..core import highlight
 from ..core.backends.base import (
     BaseBackend,
     Compiler,
@@ -87,7 +88,9 @@ _OPERATORS = {
     Comparison.LT: "<",
     Comparison.LTE: "<=",
 }
-_HEADLINE_OPTIONS = "StartSel=<mark>, StopSel=</mark>, HighlightAll=true"
+_HEADLINE_OPTIONS = (
+    f"StartSel={highlight.START}, StopSel={highlight.END}, HighlightAll=true"
+)
 
 
 def _cast(expr: Sql, field: Field[Any]) -> Sql:
@@ -619,9 +622,9 @@ class PostgresBackend(BaseBackend):
             # Django has psycopg hand JSONB back as text.
             data = json.loads(data) if isinstance(data, str) else data
             highlights = {
-                name: (fragment,)
+                name: (highlight.render(fragment),)
                 for name, fragment in zip(spec.highlight, marked, strict=False)
-                if fragment and "<mark>" in fragment
+                if highlight.has_match(fragment)
             }
             hits.append(
                 Hit(

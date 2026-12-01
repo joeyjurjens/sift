@@ -1,6 +1,11 @@
 from rest_framework import serializers, viewsets
 
-from django_sift.contrib.drf import SearchAPIView, SearchFilter
+from django_sift.contrib.drf import (
+    SearchAPIView,
+    SearchFilter,
+    SearchPagination,
+    SearchSchema,
+)
 
 from .forms import ArticleSearchForm
 from .models import Article
@@ -13,14 +18,21 @@ class ArticleSerializer(serializers.ModelSerializer):
         fields = ["id", "title", "category"]
 
 
+class ArticleSearchPagination(SearchPagination):
+    page_size = 2
+    page_size_query_param = "size"
+    max_page_size = 50
+
+
 class ArticleSearchAPI(SearchAPIView):
     form_class = ArticleSearchForm
-    paginate_by = 2
-    page_size_query_param = "size"
+    pagination_class = ArticleSearchPagination
+    document_fields = "__all__"
 
 
 class ArticleObjectSearchAPI(ArticleSearchAPI):
     serializer_class = ArticleSerializer
+    schema = SearchSchema(operation_id_base="ArticleObjectSearch")
 
 
 class ArticleViewSet(viewsets.ReadOnlyModelViewSet):

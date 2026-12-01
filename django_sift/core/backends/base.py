@@ -187,6 +187,13 @@ class BaseBackend:
         if spec.highlight:
             self.require(Feature.HIGHLIGHT)
         limits = self.features.limits
+        depth = spec.page * spec.page_size
+        if limits.max_total_hits is not None and depth > limits.max_total_hits:
+            raise UnsupportedFeature(
+                f"results beyond {limits.max_total_hits}",
+                backend=self.alias,
+                hint="Narrow the search instead of paging this deep.",
+            )
         if limits.max_page_size is not None and spec.page_size > limits.max_page_size:
             raise UnsupportedFeature(
                 f"page size {spec.page_size}",

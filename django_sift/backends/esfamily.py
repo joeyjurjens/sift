@@ -18,8 +18,10 @@ import datetime as dt
 import re
 import uuid
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from ..core import highlight
 from ..core.backends.base import BaseBackend, Compiler, Rebuild, WriteResult, handles
 from ..core.facets import (
     Bucket,
@@ -29,7 +31,7 @@ from ..core.facets import (
     HistogramFacet,
     TermsFacet,
 )
-from ..core.features import Feature, Features, WriteVisibility
+from ..core.features import Feature, Features, Limits, WriteVisibility
 from ..core.fields import Field, ListField
 from ..core.index import Document
 from ..core.query import (
@@ -281,8 +283,8 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
         body["sort"] = sort
     if spec.highlight:
         body["highlight"] = {
-            "pre_tags": ["<mark>"],
-            "post_tags": ["</mark>"],
+            "pre_tags": [highlight.START],
+            "post_tags": [highlight.END],
             "number_of_fragments": 0,
             "fields": {name: {} for name in spec.highlight},
         }
@@ -350,7 +352,7 @@ def parse_response[I: "Index"](
             ),
             score=hit.get("_score") if spec.query is not None else None,
             highlights={
-                name: tuple(fragments)
+                name: tuple(highlight.render(fragment) for fragment in fragments)
                 for name, fragments in hit.get("highlight", {}).items()
             },
         )
@@ -486,6 +488,12 @@ class ESFamilyBackend(BaseBackend):
         self.client_options: dict[str, Any] = dict(self.options.get("client", {}))
         self.index_prefix: str = self.options.get("index_prefix", "")
         self.index_settings: Json = dict(self.options.get("index_settings", {}))
+        # Engines refuse from + size beyond index.max_result_window (10,000
+        # unless raised in index_settings); fail early with a clear error.
+        window = self.index_settings.get("max_result_window", 10_000)
+        self.features = replace(
+            type(self).features, limits=Limits(max_total_hits=int(window))
+        )
 
     def alias_name(self, index: type["Index"]) -> str:
         name = (self.index_prefix + index._meta.name).lower()

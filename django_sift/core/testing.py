@@ -312,6 +312,20 @@ class BackendConformance:
         hit = search.query("cabin").highlight(index.title).execute().hits[0]
         assert any("<mark>cabin</mark>" in f.lower() for f in hit.highlights["title"])
 
+    def test_highlights_escape_indexed_markup(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH, Feature.HIGHLIGHT)
+        index = ConformancePlaceIndex
+        hostile = {**PLACES[2], "id": 5, "title": "<img src=x onerror=alert(1)> cabin"}
+        backend.upsert(index, [index.prepare(hostile)]).wait()
+        results = search.query("cabin").filter(index.price == 90)
+        hit = next(h for h in results.highlight(index.title).execute() if h.id == "5")
+        (fragment,) = hit.highlights["title"]
+        assert "<img" not in fragment
+        assert "&lt;img" in fragment
+        assert "<mark>cabin</mark>" in fragment.lower()
+
     def test_async_execute(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

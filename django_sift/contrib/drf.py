@@ -5,7 +5,7 @@ the HTML views; ``SearchFilter`` adds search to existing model viewsets::
 
     class ArticleSearchAPI(SearchAPIView):
         form_class = ArticleSearchForm
-        serializer_class = ArticleSerializer   # optional: serialize model objects
+        document_fields = ["title", "category"]   # or serializer_class = ...
 
     class ArticleViewSet(viewsets.ReadOnlyModelViewSet):
         queryset = Article.objects.all()
@@ -13,108 +13,210 @@ the HTML views; ``SearchFilter`` adds search to existing model viewsets::
         filter_backends = [SearchFilter]
         search_index = ArticleIndex
 
-DRF views are synchronous; use ``AsyncSearchJsonView`` for async JSON.
+Both use DRF's own extension points: ``SearchPagination`` is a
+``PageNumberPagination`` (page size parameters, links, response format and
+OpenAPI schema come from DRF), ``SearchAPIView`` is a ``GenericAPIView``
+(``get_serializer()``, ``pagination_class``), and ``SearchSchema`` documents
+the form's parameters for OpenAPI. DRF views are synchronous; use
+``AsyncSearchJsonView`` for async JSON.
 """
 
-from typing import Any
+from collections import OrderedDict
+from collections.abc import Collection, Sequence
+from typing import Any, Literal, cast
 
 from django.core.exceptions import ImproperlyConfigured
+from django.core.paginator import Page, Paginator
 from django.db.models import Case, IntegerField, QuerySet, When
 
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 from rest_framework.filters import BaseFilterBackend
+from rest_framework.generics import GenericAPIView
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.utils.urls import remove_query_param, replace_query_param
+from rest_framework.schemas.openapi import AutoSchema
 from rest_framework.views import APIView
 
 from ..core.results import Results
 from ..core.search import Search
-from ..forms import FacetField, SearchForm
+from ..forms import FacetField, RangeField, SearchForm
+
+ALL_FIELDS = "__all__"
+MAX_QUERY_LENGTH = 200
 
 
-class SearchAPIView(APIView):
+class SearchPagination(PageNumberPagination):
+    """Page-number pagination for results the backend already paged.
+
+    Configure it like DRF's: ``page_size``, ``page_size_query_param``,
+    ``max_page_size``, ``page_query_param``. ``max_results`` caps paging depth.
+    """
+
+    page_size = 20
+    max_results = 10_000
+    facets: dict[str, Any]
+
+    def get_search_page(self, request: Request) -> tuple[int, int]:
+        """The requested (page number, page size); a 404 for invalid pages."""
+        size = self.get_page_size(request) or 20
+        raw = request.query_params.get(self.page_query_param) or "1"
+        if not raw.isdigit() or int(raw) < 1:
+            raise NotFound(
+                self.invalid_page_message.format(page_number=raw, message="")
+            )
+        number = int(raw)
+        if (number - 1) * size >= self.max_results:
+            raise NotFound(
+                f"Page {number} is beyond the first {self.max_results} results."
+            )
+        return number, size
+
+    def bind(
+        self, request: Request, results: Results[Any], facets: dict[str, Any]
+    ) -> None:
+        """Expose the results as a Django page, which DRF's link helpers use."""
+        self.request = request
+        self.facets = facets
+        paginator = Paginator(
+            cast(Sequence[Any], range(min(results.total, self.max_results))),
+            results.page_size,
+        )
+        self.page = Page(list(results.hits), results.page, paginator)
+
+    def get_paginated_response(self, data: Any) -> Response:
+        response = super().get_paginated_response(data)
+        response.data["facets"] = self.facets
+        return response
+
+    def get_paginated_response_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
+        paginated = super().get_paginated_response_schema(schema)
+        paginated["properties"]["facets"] = {
+            "type": "object",
+            "additionalProperties": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "value": {},
+                        "label": {"type": "string"},
+                        "count": {"type": "integer"},
+                        "selected": {"type": "boolean"},
+                    },
+                },
+            },
+        }
+        return paginated
+
+
+def form_parameters(form_class: type[SearchForm]) -> list[dict[str, Any]]:
+    """OpenAPI query parameters for a search form's fields."""
+    parameters = []
+    for name, field in form_class.base_fields.items():
+        description = str(field.help_text or field.label or name)
+        if isinstance(field, RangeField):
+            for suffix in ("min", "max"):
+                parameters.append(
+                    {
+                        "name": f"{name}_{suffix}",
+                        "in": "query",
+                        "required": False,
+                        "description": f"{description} ({suffix})",
+                        "schema": {"type": "string"},
+                    }
+                )
+            continue
+        schema: dict[str, Any] = {"type": "string"}
+        if isinstance(field, FacetField):
+            schema = {"type": "array", "items": {"type": "string"}}
+        parameters.append(
+            {
+                "name": name,
+                "in": "query",
+                "required": False,
+                "description": description,
+                "schema": schema,
+                **(
+                    {"style": "form", "explode": True}
+                    if isinstance(field, FacetField)
+                    else {}
+                ),
+            }
+        )
+    return parameters
+
+
+class SearchSchema(AutoSchema):
+    """Documents the search form's fields as OpenAPI query parameters."""
+
+    def get_filter_parameters(self, path: str, method: str) -> list[dict[str, Any]]:
+        view = cast("SearchAPIView", self.view)
+        return form_parameters(view.form_class)
+
+    def get_serializer(self, path: str, method: str) -> Any:
+        # Without serializer_class the hits are plain JSON, not a serializer.
+        if getattr(self.view, "serializer_class", None) is None:
+            return None
+        return super().get_serializer(path, method)
+
+
+class SearchAPIView(GenericAPIView):
     """GET a page of search results.
 
-    Responds like DRF's page-number pagination, plus facets::
+    Responds in DRF's page-number pagination format, plus facets::
 
         {"count": 42, "next": "...?page=3", "previous": "...?page=1",
          "results": [...], "facets": {"category": [{"value", "label", "count",
          "selected"}]}}
 
-    ``results`` holds each hit's JSON (id, score, highlights, document), or
-    the model objects serialized with ``serializer_class`` when it's set.
-    Invalid parameters are a 400 with the form's errors.
+    ``results`` holds each hit's JSON limited to ``document_fields`` (a list,
+    or ``"__all__"``), or the model objects serialized with
+    ``serializer_class`` when set. One of the two is required, so internal
+    fields are never published by accident. Invalid parameters are a 400.
     """
 
     form_class: type[SearchForm]
-    serializer_class: type[serializers.BaseSerializer] | None = None
-    paginate_by: int = 20
-    page_query_param: str = "page"
-    page_size_query_param: str | None = None
-    max_page_size: int = 100
+    pagination_class = SearchPagination
+    schema = SearchSchema()
+    document_fields: Collection[str] | Literal["__all__"] | None = None
     using: str | None = None
 
-    def get_form(self, request: Request) -> SearchForm:
-        return self.form_class(data=request.query_params)
+    def get_form(self) -> SearchForm:
+        return self.form_class(data=self.request.query_params)
 
     def get_base_search(self, form: SearchForm) -> Search[Any]:
         """The search before form fields apply; override to scope it."""
         return form.index.search()
 
-    def get_page_size(self, request: Request) -> int:
-        if self.page_size_query_param:
-            raw = request.query_params.get(self.page_size_query_param)
-            if raw and raw.isdigit() and int(raw) > 0:
-                return min(int(raw), self.max_page_size)
-        return self.paginate_by
-
-    def get_page_number(self, request: Request) -> int:
-        raw = request.query_params.get(self.page_query_param) or "1"
-        if not raw.isdigit() or int(raw) < 1:
-            raise serializers.ValidationError({self.page_query_param: "Invalid page."})
-        return int(raw)
-
     def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        form = self.get_form(request)
+        form = self.get_form()
         if form.is_bound and not form.is_valid():
             raise serializers.ValidationError(form.errors.get_json_data())
-        search = form.get_search(self.get_base_search(form)).page(
-            self.get_page_number(request), size=self.get_page_size(request)
-        )
+        pagination = cast(SearchPagination, self.paginator)
+        number, size = pagination.get_search_page(request)
+        search = form.get_search(self.get_base_search(form)).page(number, size=size)
         if self.using:
             search = search.using(self.using)
         results = search.execute()
+        if results.page > results.num_pages:
+            raise NotFound(
+                pagination.invalid_page_message.format(page_number=number, message="")
+            )
         form.update_from(results)
-        return Response(
-            {
-                "count": results.total,
-                "next": self.page_link(request, results, results.page + 1),
-                "previous": self.page_link(request, results, results.page - 1),
-                "results": self.serialize_hits(results),
-                "facets": self.serialize_facets(form, results),
-            }
-        )
+        pagination.bind(request, results, self.serialize_facets(form, results))
+        return pagination.get_paginated_response(self.serialize_hits(results))
 
-    def page_link(
-        self, request: Request, results: Results[Any], number: int
-    ) -> str | None:
-        if number < 1 or number > results.num_pages:
-            return None
-        url = request.build_absolute_uri()
-        if number == 1:
-            return remove_query_param(url, self.page_query_param)
-        return replace_query_param(url, self.page_query_param, number)
-
-    def serialize_hits(self, results: Results[Any]) -> list[Any]:
-        if self.serializer_class is None:
-            return [hit.to_json() for hit in results]
-        serializer = self.serializer_class(
-            results.objects(),
-            many=True,
-            context={"request": self.request, "view": self},
-        )
-        return serializer.data
+    def serialize_hits(self, results: Results[Any]) -> Any:
+        if self.serializer_class is not None:
+            return self.get_serializer(results.objects(), many=True).data
+        if self.document_fields is None:
+            raise ImproperlyConfigured(
+                f"{type(self).__name__} must set serializer_class, or document_fields "
+                'to a list of field names or "__all__".'
+            )
+        fields = None if self.document_fields == ALL_FIELDS else self.document_fields
+        return [hit.to_json(fields) for hit in results]
 
     def serialize_facets(
         self, form: SearchForm, results: Results[Any]
@@ -127,7 +229,7 @@ class SearchAPIView(APIView):
                     items, results.facets[name].buckets, strict=True
                 ):
                     item["label"] = field.label_for(bucket)
-        return facets
+        return OrderedDict(facets)
 
 
 class SearchFilter(BaseFilterBackend):
@@ -135,15 +237,21 @@ class SearchFilter(BaseFilterBackend):
 
     The view sets ``search_index`` (a ``ModelIndex``); optional attributes are
     ``search_param`` (default ``"q"``) and ``search_max_results`` (default
-    1000, the most hits considered).
+    1000, the most hits considered). Queries longer than 200 characters are
+    a 400.
     """
 
     def filter_queryset(
         self, request: Request, queryset: QuerySet[Any], view: APIView
     ) -> QuerySet[Any]:
-        text = request.query_params.get(getattr(view, "search_param", "q"), "").strip()
+        param = getattr(view, "search_param", "q")
+        text = request.query_params.get(param, "").strip()
         if not text:
             return queryset
+        if len(text) > MAX_QUERY_LENGTH:
+            raise serializers.ValidationError(
+                {param: f"Ensure this value has at most {MAX_QUERY_LENGTH} characters."}
+            )
         index = getattr(view, "search_index", None)
         if index is None:
             raise ImproperlyConfigured(
@@ -166,6 +274,15 @@ class SearchFilter(BaseFilterBackend):
                 "required": False,
                 "in": "query",
                 "description": "Full-text search",
-                "schema": {"type": "string"},
+                "schema": {"type": "string", "maxLength": MAX_QUERY_LENGTH},
             }
         ]
+
+
+__all__ = [
+    "SearchAPIView",
+    "SearchFilter",
+    "SearchPagination",
+    "SearchSchema",
+    "form_parameters",
+]

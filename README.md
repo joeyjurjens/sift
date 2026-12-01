@@ -20,10 +20,11 @@ The goals:
 7. [Forms, views and REST framework](#forms-views-and-rest-framework)
 8. [Sync and async](#sync-and-async)
 9. [Admin](#admin)
-10. [What backends support](#what-backends-support)
-11. [Escape hatches](#escape-hatches)
-12. [Writing a backend](#writing-a-backend)
-13. [Development](#development)
+10. [Security and limits](#security-and-limits)
+11. [What backends support](#what-backends-support)
+12. [Escape hatches](#escape-hatches)
+13. [Writing a backend](#writing-a-backend)
+14. [Development](#development)
 
 ## Installation
 
@@ -332,7 +333,7 @@ for hit in results:  # Hit[ArticleIndex]
     hit.doc.title  # typed: str
     hit.doc.rating  # typed: float | None
     hit.score  # relevance, or None without text
-    hit.highlights  # {"title": ("Climate <mark>policy</mark>",)}
+    hit.highlights  # {"title": ("Climate <mark>policy</mark>",)}, safe HTML
 
 results.facets[ArticleIndex.category].buckets  # (Bucket(value, count, selected), ...)
 results.objects()  # the model instances, in hit order
@@ -418,23 +419,31 @@ class ArticleSearchView(SearchView):
 
 The template gets `form`, `results`, `hits`, `page_obj`, `paginator`, `is_paginated`, and `object_list` with `load_objects = True`. `page_obj` and `paginator` are real Django `Page` and `Paginator` objects, so existing pagination templates work. Invalid or out-of-range page numbers are a 404.
 
+The views build on Django's own mixins, so the usual hooks apply: `FormMixin`'s `get_form_class()`, `get_form_kwargs()`, `get_initial()` and `prefix`, and `ListView`-style `paginate_by`, `get_paginate_by()`, `paginator_class` and `page_kwarg`. `max_results` (default 10,000) caps how deep paging can go.
+
 | View | Responds with |
 |---|---|
 | `SearchView` / `AsyncSearchView` | a rendered template |
-| `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors |
+| `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors. Set `document_fields` to a list of fields, or `"__all__"`. |
 
 ### Django REST Framework
 
 `pip install django-sift[drf]`.
 
 ```python
-from django_sift.contrib.drf import SearchAPIView, SearchFilter
+from django_sift.contrib.drf import SearchAPIView, SearchFilter, SearchPagination
+
+
+class ArticleSearchPagination(SearchPagination):  # DRF's PageNumberPagination
+    page_size = 20
+    page_size_query_param = "size"
+    max_page_size = 100
 
 
 class ArticleSearchAPI(SearchAPIView):
     form_class = ArticleSearchForm  # the same form as the HTML view
-    serializer_class = ArticleSerializer  # optional: serialize model objects
-    page_size_query_param = "size"
+    pagination_class = ArticleSearchPagination
+    document_fields = ["title", "category"]  # or serializer_class = ArticleSerializer
 
 
 class ArticleViewSet(viewsets.ReadOnlyModelViewSet):  # an existing viewset
@@ -452,7 +461,9 @@ class ArticleViewSet(viewsets.ReadOnlyModelViewSet):  # an existing viewset
  "facets": {"category": [{"value": "dev", "label": "Development (12)", "count": 12, "selected": true}]}}
 ```
 
-Invalid parameters are a 400 with the form's errors. `SearchFilter` considers at most `search_max_results` (default 1000) hits.
+It's built on DRF's extension points: a `GenericAPIView` (`get_serializer()`, `pagination_class`), with `SearchPagination` extending `PageNumberPagination` (page size parameters, links and the paginated OpenAPI schema come from DRF), and a schema class that documents the form's fields as OpenAPI query parameters.
+
+Results need either `serializer_class` (model objects through your serializer) or `document_fields` (a list, or `"__all__"`), so indexed internal fields aren't published by accident. Invalid parameters are a 400 with the form's errors; invalid or too-deep pages are a 404, as in DRF. `SearchFilter` considers at most `search_max_results` (default 1000) hits, and rejects queries over 200 characters.
 
 ## Sync and async
 
@@ -482,13 +493,42 @@ Jobs run as Django tasks when the tasks framework is available (Django 6+, or th
 
 Permissions: viewing needs `django_sift.view_indexjob`; running jobs needs `django_sift.add_indexjob`. Superusers have both.
 
+## Security and limits
+
+django-sift is designed so request input can only do what your index and forms allow.
+
+**What untrusted input can reach**
+- **Forms, views and the DRF view** only read the fields you declare on the form; there's no generic `?field__lookup=` passthrough. Values are converted to each index field's type, and invalid values are form errors.
+- **Keyword lookups** (`.filter(**kwargs)`, `Q`) only accept fields declared on the index, and only for what they're declared for (`filterable=True` etc.). Don't feed them arbitrary request keys anyway: pick the parameters you support, as the forms do.
+- **Values never become query syntax.** The database backends pass every value as a SQL parameter; field names are identifiers checked against the index. The search engines get structured JSON, never query strings. Text is split into words before FTS5 or `tsquery` see it, so search syntax in user input is just text.
+
+**Code only, never request input:** `RawQuery`, `.native()` hooks, `Search.using()` with a user-chosen alias, and index or field names from the request. The admin sandbox is the one place that takes filter lines, and it requires the `view_indexjob` permission and types every value.
+
+**Output**
+- **Highlights are safe HTML.** Backends mark matches with private markers; the core HTML-escapes the fragment and only then adds `<mark>` tags. Render them with `|safe`: markup in indexed text comes out escaped, whatever the engine does.
+- **JSON and DRF views publish only the fields you list** in `document_fields` (or `serializer_class`); there's no default that exposes everything.
+- **Scope searches per user** by overriding `get_base_search()` (views, DRF) to add filters, e.g. a tenant or visibility field. Facet counts are computed within that scope too.
+
+**Limits**
+
+| Limit | Default | Where |
+|---|---|---|
+| Query length | 200 characters | `QueryField(max_length=...)`, `SearchFilter` |
+| Selected values per facet | 20 | `FacetField(max_selected=...)` |
+| Paging depth (page × page size) | 10,000 | `max_results` on views and `SearchPagination` |
+| Page size | the view's | DRF: `max_page_size` |
+| Engine result window | 10,000 | Elasticsearch/OpenSearch `index_settings["max_result_window"]`; deeper pages raise `UnsupportedFeature` before the request is sent |
+| Hits considered by `SearchFilter` | 1,000 | `search_max_results` |
+
+**Bulk writes** go in batches: 500 documents per batch when indexing (`batch_size=`), with Elasticsearch/OpenSearch bulk requests chunked by their client, and deletes chunked under SQLite's parameter limit. Tracked changes are flushed in batches of 500 as well.
+
 ## What backends support
 
 Backends declare their capabilities, and anything a search needs that the backend lacks raises `UnsupportedFeature` before anything is sent:
 
 ```python
-sift.backends["default"].features.has(sift.Feature.TEXT_FUZZY)
-sift.backends["default"].features.as_dict()
+sift.search_backends["default"].features.has(sift.Feature.TEXT_FUZZY)
+sift.search_backends["default"].features.as_dict()
 # {"text": {"match": Support.NATIVE, "fuzzy": None, ...}, "facets": {...}, ...}
 ```
 
@@ -538,7 +578,7 @@ def recent_and_relevant(search):
 ArticleIndex.search("climate").native(recent_and_relevant).execute()
 ```
 
-**`backend.client`** on the engine backends is the native client, for anything else: `sift.backends["default"].client.indices.stats()`.
+**`backend.client`** on the engine backends is the native client, for anything else: `sift.search_backends["default"].client.indices.stats()`.
 
 **`results.raw`** keeps the backend's native request or response.
 

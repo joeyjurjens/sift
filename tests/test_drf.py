@@ -44,7 +44,7 @@ def test_search_api_rejects_invalid_parameters():
     response = get("/api/search/", views_min="lots")
     assert response.status_code == 400
     assert "views" in response.json()
-    assert get("/api/search/", page="0").status_code == 400
+    assert get("/api/search/", page="0").status_code == 404  # DRF's convention
 
 
 def test_search_api_can_serialize_model_objects():
@@ -64,3 +64,20 @@ def test_search_filter_narrows_a_viewset_in_relevance_order():
     assert set(titles) == {"Django search", "Search engines", "Search for food"}
     assert len(get("/api/articles/").json()) == 4
     assert get("/api/articles/", q="nothing-matches").json() == []
+
+
+def test_search_api_caps_paging_depth():
+    assert get("/api/search/", page=10_000).status_code == 404
+
+
+def test_search_filter_rejects_huge_queries():
+    assert get("/api/articles/", q="x" * 201).status_code == 400
+
+
+def test_openapi_schema_documents_search_parameters():
+    from rest_framework.schemas.openapi import SchemaGenerator
+
+    schema = SchemaGenerator().get_schema(request=None, public=True)
+    operation = schema["paths"]["/api/search/"]["get"]
+    names = {parameter["name"] for parameter in operation["parameters"]}
+    assert {"q", "category", "views_min", "views_max", "sort", "page", "size"} <= names

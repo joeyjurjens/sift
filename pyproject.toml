@@ -64,15 +64,18 @@ dev = [
     "djangorestframework>=3.16",
     "djangorestframework-stubs>=3.16",
     "elasticsearch[async]>=9.0,<10",
+    "inflection>=0.5.1",
     "opensearch-py[async]>=3.0,<4",
     "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",
+    "pyyaml>=6.0.4",
     "ruff>=0.17.6",
     "testcontainers[postgres]>=4.15.0",
     "tox>=4.67.17",
     "tox-uv>=1.37.10",
     "ty>=1.0.0",
+    "uritemplate>=4.2.0",
 ]
 
 [tool.tox]

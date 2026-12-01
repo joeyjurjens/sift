@@ -44,6 +44,7 @@ class WriteVisibility(StrEnum):
 @dataclass(frozen=True)
 class Limits:
     max_total_hits: int | None = None
+    """How deep paging can go: page x page size may not exceed it."""
     max_page_size: int | None = None
 
 

@@ -1,4 +1,6 @@
-from django.test import AsyncClient, Client
+from django.core.exceptions import ImproperlyConfigured
+from django.template.response import TemplateResponse
+from django.test import AsyncClient, Client, RequestFactory
 
 import pytest
 
@@ -105,3 +107,47 @@ class TestViews:
     def test_json_view_reports_form_errors(self):
         data = Client().get("/search.json", {"views_min": "lots"}).json()
         assert "views" in data["errors"]
+
+
+class TestSafeguards:
+    def test_long_queries_are_form_errors(self):
+        form = ArticleSearchForm(data={"q": "x" * 201})
+        results = form.get_search().execute()
+        assert "q" in form.errors
+        assert results.total == 4
+
+    def test_too_many_facet_selections_are_form_errors(self):
+        form = ArticleSearchForm(data={"category": [f"c{i}" for i in range(21)]})
+        form.get_search()
+        assert "category" in form.errors
+
+    def test_deep_pages_are_not_found_before_searching(self):
+        assert Client().get("/search/", {"page": 5001}).status_code == 404
+
+    def test_json_views_must_choose_document_fields(self):
+        with pytest.raises(ImproperlyConfigured, match="document_fields"):
+            Client().get("/unconfigured.json")
+
+    def test_json_views_only_return_chosen_fields(self):
+        data = Client().get("/search.json", {"q": "django"}).json()
+        assert set(data["hits"][0]["document"]) == {"title", "category"}
+
+    def test_view_hooks_follow_django(self):
+        from django.core.paginator import Paginator
+
+        from tests.testapp.views import ArticleSearchView
+
+        class CountingPaginator(Paginator):
+            pass
+
+        class Custom(ArticleSearchView):
+            paginator_class = CountingPaginator
+            prefix = "s"
+
+            def get_paginate_by(self):
+                return 1
+
+        response = Custom.as_view()(RequestFactory().get("/", {"s-q": "search"}))
+        assert isinstance(response, TemplateResponse) and response.context_data
+        assert isinstance(response.context_data["paginator"], CountingPaginator)
+        assert response.context_data["paginator"].num_pages == 3

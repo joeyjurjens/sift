@@ -132,6 +132,19 @@ class TestPrepare:
         assert document.data["amenities"] == []
 
 
+class TestLimits:
+    def test_backends_refuse_pages_beyond_their_depth_limit(self):
+        from dataclasses import replace
+
+        backend = sift.search_backends["default"]
+        backend.features = replace(
+            backend.features, limits=sift.Limits(max_total_hits=10)
+        )
+        with pytest.raises(sift.UnsupportedFeature, match="results beyond 10"):
+            PlaceIndex.search().page(2, size=10).execute()
+        assert PlaceIndex.search().page(1, size=10).execute().total == 0
+
+
 class TestCompiler:
     def test_third_party_nodes_register_without_subclassing(self):
         @dataclass(frozen=True)

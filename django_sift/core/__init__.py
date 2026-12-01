@@ -10,8 +10,10 @@ from .backends import (
     Issue,
     Level,
     WriteResult,
-    backends,
     handles,
+)
+from .backends import (
+    backends as search_backends,
 )
 from .exceptions import (
     ConfigurationError,
@@ -104,10 +106,10 @@ __all__ = [
     "UnsupportedFeature",
     "WriteResult",
     "WriteVisibility",
-    "backends",
     "handles",
     "register",
     "register_lookup",
     "registry",
     "score",
+    "search_backends",
 ]

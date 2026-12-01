@@ -1,4 +1,4 @@
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -20,15 +20,24 @@ class Hit[I: "Index"]:
     score: float | None = None
     highlights: Highlights = field(default_factory=dict)
 
-    def to_json(self) -> dict[str, Any]:
-        """The hit as JSON-compatible data, document values encoded per field."""
+    def to_json(self, fields: Collection[str] | None = None) -> dict[str, Any]:
+        """The hit as JSON-compatible data, document values encoded per field.
+
+        ``fields`` limits which document fields are included (default all);
+        public APIs should pass it so internal fields never leak.
+        """
+        document = type(self.doc).to_json(self.doc._data)
+        if fields is not None:
+            document = {
+                name: value for name, value in document.items() if name in fields
+            }
         return {
             "id": self.id,
             "score": self.score,
             "highlights": {
                 name: list(parts) for name, parts in self.highlights.items()
             },
-            "document": type(self.doc).to_json(self.doc._data),
+            "document": document,
         }
 
 
@@ -93,15 +102,15 @@ class Results[I: "Index"]:
     async def aobjects(self) -> list[Any]:
         return await self.index.aload_objects([hit.id for hit in self.hits])
 
-    def to_json(self) -> dict[str, Any]:
-        """Hits, totals, paging and facets as JSON-compatible data."""
+    def to_json(self, fields: Collection[str] | None = None) -> dict[str, Any]:
+        """Hits, totals, paging and facets as JSON-compatible data; see ``Hit.to_json``."""
         return {
             "total": self.total,
             "total_is_exact": self.total_is_exact,
             "page": self.page,
             "page_size": self.page_size,
             "num_pages": self.num_pages,
-            "hits": [hit.to_json() for hit in self.hits],
+            "hits": [hit.to_json(fields) for hit in self.hits],
             "facets": {name: self._facet_json(name) for name in self.facets},
         }
 

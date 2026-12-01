@@ -47,6 +47,13 @@ def has_perm(request: HttpRequest, permission: str) -> bool:
     )
 
 
+def _bounded_int(raw: str | None, *, default: int, lowest: int, highest: int) -> int:
+    try:
+        return min(max(int(raw or default), lowest), highest)
+    except ValueError:
+        return default
+
+
 @dataclass
 class BackendStatus:
     alias: str
@@ -259,7 +266,9 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 filters=request.GET.get("filters", ""),
                 facets=request.GET.getlist("facets"),
                 sort=request.GET.get("sort", ""),
-                size=min(max(int(request.GET.get("size") or 10), 1), 100),
+                size=_bounded_int(
+                    request.GET.get("size"), default=10, lowest=1, highest=100
+                ),
             )
             sandbox.run(index)
         fields = index.get_fields()

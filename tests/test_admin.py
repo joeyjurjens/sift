@@ -113,3 +113,8 @@ def test_permissions():
     response = viewer.post(DETAIL + "run/", {"action": "rebuild", "backend": "default"})
     assert response.status_code == 403
     assert not IndexJob.objects.exists()
+
+
+def test_sandbox_ignores_a_bad_size(admin_client):
+    response = admin_client.get(DETAIL, {"sandbox": "1", "size": "lots"})
+    assert response.status_code == 200

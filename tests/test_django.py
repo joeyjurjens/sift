@@ -97,3 +97,10 @@ def test_results_to_json():
     assert hit["document"]["tags"] == ["python", "django"]
     assert hit["highlights"]["title"] == ["<mark>Django</mark> search"]
     assert {"value": "python", "count": 1, "selected": False} in data["facets"]["tags"]
+
+
+def test_search_backends_handler_is_not_shadowed_by_the_backends_package():
+    import django_sift.backends.memory  # noqa: F401 - makes the package an attribute
+    from django_sift.core.backends.handler import BackendHandler
+
+    assert isinstance(sift.search_backends, BackendHandler)
