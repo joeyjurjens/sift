@@ -1,0 +1,35 @@
+from django import forms
+
+import django_sift as sift
+from django_sift.forms import (
+    FacetField,
+    QueryField,
+    RangeField,
+    SearchForm,
+    SearchInput,
+    SortField,
+)
+
+from .search import ArticleIndex
+
+
+class PopularOnlyField(SearchInput, forms.BooleanField):
+    def apply(self, search, value):
+        return search.filter(ArticleIndex.views >= 100) if value else search
+
+
+class ArticleSearchForm(SearchForm):
+    q = QueryField()
+    category = FacetField(ArticleIndex.category, labels={"dev": "Development"})
+    tags = FacetField(ArticleIndex.tags, multi=False)
+    views = RangeField(ArticleIndex.views)
+    popular = PopularOnlyField(required=False)
+    sort = SortField(
+        {
+            "relevance": ("Relevance", sift.score.desc()),
+            "popular": ("Most viewed", ArticleIndex.views.desc()),
+        }
+    )
+
+    class Meta:
+        index = ArticleIndex

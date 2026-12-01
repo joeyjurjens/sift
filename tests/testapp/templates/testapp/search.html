@@ -1,0 +1,3 @@
+{{ form.as_div }}
+<ul>{% for article in object_list %}<li>{{ article.title }}</li>{% endfor %}</ul>
+<p>page {{ page_obj.number }} of {{ paginator.num_pages }}; {{ paginator.count }} results{% if page_obj.has_next %}; more{% endif %}</p>
