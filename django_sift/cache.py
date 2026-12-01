@@ -3,7 +3,13 @@
     SEARCH_BACKENDS = {
         "default": {
             "BACKEND": "...",
-            "CACHE": {"ALIAS": "default", "TIMEOUT": 60, "KEY_PREFIX": "sift"},
+            "CACHE": {
+                "ALIAS": "default",      # an entry in CACHES
+                "TIMEOUT": 60,           # seconds a result is kept
+                "KEY_PREFIX": "sift",
+                "MAX_STALENESS": 0,      # >0: coalesce invalidations (seconds)
+                "STORE_RAW": False,      # also cache the engine's raw response
+            },
         },
     }
 
@@ -49,4 +55,6 @@ def result_cache(config: Mapping[str, Any]) -> ResultCache:
         store=DjangoCacheStore(config.get("ALIAS", "default")),
         timeout=config.get("TIMEOUT", 60),
         prefix=config.get("KEY_PREFIX", "sift"),
+        max_staleness=config.get("MAX_STALENESS", 0),
+        store_raw=config.get("STORE_RAW", False),
     )

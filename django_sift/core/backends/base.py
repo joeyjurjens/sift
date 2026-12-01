@@ -188,7 +188,7 @@ class BaseBackend:
         if cached is not None:
             return replace(cached, from_cache=True)
         results = self._execute(index, spec)
-        cache.store.set(key, results, cache.timeout_for(spec))
+        cache.store.set(key, cache.entry(results), cache.timeout_for(spec))
         return results
 
     async def aexecute[I: "Index"](
@@ -204,7 +204,7 @@ class BaseBackend:
         if cached is not None:
             return replace(cached, from_cache=True)
         results = await self._aexecute(index, spec)
-        await cache.store.aset(key, results, cache.timeout_for(spec))
+        await cache.store.aset(key, cache.entry(results), cache.timeout_for(spec))
         return results
 
     def invalidate(self, index: type["Index"]) -> None:

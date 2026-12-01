@@ -110,3 +110,35 @@ def test_cache_setting_needs_an_integration():
     )
     with pytest.raises(sift.InvalidBackend, match="no cache integration"):
         handler["x"]
+
+
+def test_raw_responses_are_left_out_unless_asked(settings, cached_backend):
+    first = PlaceIndex.search("sea").execute()
+    assert first.raw is not None
+    assert PlaceIndex.search("sea").execute().raw is None
+    settings.SEARCH_BACKENDS["default"]["CACHE"]["STORE_RAW"] = True
+    cache.clear()
+    sift.search_backends.close_all()
+    PlaceIndex.search("sea").execute()
+    assert PlaceIndex.search("sea").execute().raw is not None
+
+
+def test_max_staleness_coalesces_invalidations(settings, cached_backend):
+    settings.SEARCH_BACKENDS["default"]["CACHE"]["MAX_STALENESS"] = 30
+    sift.search_backends.close_all()
+    backend = sift.search_backends["default"]
+    assert backend.cache is not None
+    now = [1000.0]
+    backend.cache.clock = lambda: now[0]
+    indexing.update(PlaceIndex, PLACES)  # a new memory backend starts empty
+    now[0] += 31  # let that write's window pass
+
+    PlaceIndex.search().execute()
+    indexing.delete(PlaceIndex, ["1"])
+    indexing.delete(PlaceIndex, ["2"])
+    stale = PlaceIndex.search().execute()
+    assert stale.from_cache and stale.total == 4  # within the window
+
+    now[0] += 31
+    fresh = PlaceIndex.search().execute()
+    assert not fresh.from_cache and fresh.total == 2  # one turnover for both writes

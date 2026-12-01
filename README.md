@@ -585,6 +585,19 @@ SEARCH_BACKENDS = {
 - Per search: `.cache(False)` skips the cache, `.cache(timeout=300)` changes how long this one is kept. Searches with `.native()` hooks are never cached, as code can't be part of a key.
 - The core only needs a store with `get`/`set` (and `aget`/`aset`), so other frameworks can plug in their own cache.
 
+**Why invalidation is per index, not per entry.** A write can change which searches a document matches (rename a product and it starts matching "lamp"), so knowing which cached entries a change affects would mean re-running every cached search against it. Instead each index has a generation token in its keys; a write swaps the token, so all of that index's entries miss at once, in O(1), across processes. Old entries are never read again and expire through `TIMEOUT`; with an LRU-evicting cache (e.g. Redis with `maxmemory-policy allkeys-lru`) they're also the first to go.
+
+**Frequent writes.** If the index changes all day (stock levels, prices), immediate invalidation keeps emptying the cache. `"MAX_STALENESS": 30` coalesces invalidations: the first write starts a 30-second window and the generation turns over once at its end, so results lag writes by at most that long and a burst of writes costs one invalidation.
+
+**Size.** An entry is one page of results: the hits' documents, totals and facet buckets. It doesn't depend on how many documents the index holds, only on page size, document size and facets. Measured in the demo (12 hits, 5 facets, small product documents):
+
+| | Entry | Compressed (zlib) |
+|---|---|---|
+| SQLite or Elasticsearch, raw response left out (default) | 5.2 KB | 1.7 KB |
+| Elasticsearch with `"STORE_RAW": True` | 9.1 KB | |
+
+So the budget is *distinct searches × entry size*: a 50k-product shop whose visitors (and bots) produce 20,000 distinct searches an hour needs roughly 100 MB with a one-hour `TIMEOUT`, or about 35 MB with a compressing cache backend such as django-redis with zlib. Shorter timeouts and an LRU cache cap it regardless of traffic.
+
 ## Security and limits
 
 django-sift is designed so request input can only do what your index and forms allow.
