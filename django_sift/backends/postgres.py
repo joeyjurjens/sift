@@ -18,7 +18,7 @@ creates its index), so indexes never need migrations.
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -65,6 +65,7 @@ from ..core.query import (
 )
 from ..core.results import FacetResults, Hit, Results
 from ..core.sorting import SCORE
+from .sql import FALSE, TRUE, Sql, join
 
 if TYPE_CHECKING:
     from django.db.backends.base.base import BaseDatabaseWrapper
@@ -83,26 +84,6 @@ _OPERATORS = {
     Comparison.LTE: "<=",
 }
 _HEADLINE_OPTIONS = "StartSel=<mark>, StopSel=</mark>, HighlightAll=true"
-
-
-@dataclass(frozen=True)
-class Sql:
-    """A SQL fragment with its parameters, so values never touch the text."""
-
-    text: str
-    params: tuple[Any, ...] = ()
-
-
-TRUE = Sql("TRUE")
-FALSE = Sql("FALSE")
-
-
-def join(parts: Sequence[Sql], separator: str, *, group: bool = True) -> Sql:
-    """Join fragments; ``group`` parenthesizes each one (for boolean logic)."""
-    return Sql(
-        separator.join(f"({part.text})" if group else part.text for part in parts),
-        tuple(param for part in parts for param in part.params),
-    )
 
 
 def _cast(expr: Sql, field: Field[Any]) -> Sql:
