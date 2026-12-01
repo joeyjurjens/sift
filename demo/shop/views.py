@@ -44,4 +44,4 @@ class ProductSearchJsonView(SearchJsonView):
 class ProductAutocomplete(AutocompleteView):
     index = ProductIndex
     label_field = ProductIndex.name
-    document_fields = ["brand"]
+    document_fields = ["brand", "category", "price"]

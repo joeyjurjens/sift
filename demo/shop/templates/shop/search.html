@@ -1,3 +1,4 @@
+{% load static %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -18,10 +19,12 @@
     aside li label { font-size: 0.9rem; }
     .search { position: relative; margin-bottom: 1rem; }
     .search input { width: 100%; box-sizing: border-box; font-size: 1.05rem; padding: 0.6rem 0.75rem; border: 1px solid #d1d5db; border-radius: 8px; }
-    .suggestions { position: absolute; z-index: 1; left: 0; right: 0; background: white; border: 1px solid var(--line); border-radius: 8px; list-style: none; margin: 2px 0 0; padding: 0.25rem 0; box-shadow: 0 6px 18px rgb(0 0 0 / 8%); }
-    .suggestions li { padding: 0.35rem 0.75rem; cursor: pointer; }
-    .suggestions li:hover, .suggestions li[aria-selected="true"] { background: #ecfdf5; }
-    .suggestions small { color: var(--muted); }
+    .sift-autocomplete { position: absolute; z-index: 1; left: 0; right: 0; background: white; border: 1px solid var(--line); border-radius: 8px; list-style: none; margin: 2px 0 0; padding: 0.25rem 0; box-shadow: 0 6px 18px rgb(0 0 0 / 8%); }
+    .sift-autocomplete__option { display: flex; gap: 0.6rem; align-items: center; padding: 0.35rem 0.75rem; cursor: pointer; }
+    .sift-autocomplete__option:hover, .sift-autocomplete__option[aria-selected="true"] { background: #ecfdf5; }
+    .swatch { width: 28px; height: 28px; border-radius: 6px; flex: none; }
+    .suggestion small { display: block; color: var(--muted); }
+    .sift-loading [data-sift-results] { opacity: 0.5; transition: opacity 0.15s; }
     .toolbar { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 0.9rem; }
     .results { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
     .results li { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 0.9rem 1rem; }
@@ -42,6 +45,7 @@
   <h1>django-sift demo shop</h1>
   <nav>
     <a href="{% url 'async-search' %}?{{ request.GET.urlencode }}">Async view</a>
+    <a href="{% url 'json-page' %}">JSON mode page</a>
     <a href="{% url 'search-json' %}?{{ request.GET.urlencode }}">JSON</a>
     <a href="{% url 'api-search' %}?{{ request.GET.urlencode }}">DRF search API</a>
     <a href="/api/products/?q={{ form.q.value|default:''|urlencode }}">DRF viewset</a>
@@ -51,6 +55,7 @@
 <form method="get" id="search-form">
 <main>
   <aside>
+    <div data-sift-facets>
     {% for field in form.facet_fields %}
       <fieldset>
         <legend>{{ field.label }}</legend>
@@ -58,6 +63,7 @@
         <ul>{% for choice in field %}<li>{{ choice.tag }} <label for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label></li>{% empty %}<li class="meta">No values</li>{% endfor %}</ul>
       </fieldset>
     {% endfor %}
+    </div>
     <fieldset>
       <label class="group">Price</label>{{ form.price.errors }}
       <div class="range">{{ form.price }}</div>
@@ -68,9 +74,9 @@
   <section>
     <div class="search">
       {{ form.q }}
-      <ul class="suggestions" hidden></ul>
       {{ form.q.errors }}
     </div>
+    <div data-sift-results>
     <div class="toolbar">
       <span>{{ results.total }} product{{ results.total|pluralize }}{% if form.q.value %} for “{{ form.q.value }}”{% endif %}</span>
       <label>Sort {{ form.sort }}</label>
@@ -101,38 +107,36 @@
         {% endfor %}
       </nav>
     {% endif %}
+    </div>
   </section>
 </main>
 </form>
-<script>
-  // Facets and sorting apply as soon as they change.
-  const form = document.getElementById("search-form");
-  form.querySelectorAll("aside input[type=checkbox], select").forEach((input) =>
-    input.addEventListener("change", () => form.requestSubmit())
-  );
+<script type="module">
+  import { searchForm, autocomplete } from "{% static 'django_sift/sift.js' %}";
 
-  // Autocomplete: fetch suggestions from the URL the QueryField renders.
-  const input = form.querySelector("[data-autocomplete-url]");
-  const list = form.querySelector(".suggestions");
-  let timer;
-  input.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const url = `${input.dataset.autocompleteUrl}?q=${encodeURIComponent(input.value)}`;
-      const { results } = await (await fetch(url)).json();
-      list.replaceChildren(...results.map((item) => {
-        const li = document.createElement("li");
-        li.textContent = item.label;
-        const brand = document.createElement("small");
-        brand.textContent = ` — ${item.document.brand}`;
-        li.append(brand);
-        li.addEventListener("mousedown", () => { input.value = item.label; form.requestSubmit(); });
-        return li;
-      }));
-      list.hidden = results.length === 0;
-    }, 150);
+  const form = document.getElementById("search-form");
+
+  // Results and facet counts update in place; the URL stays shareable.
+  searchForm(form, { mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"] });
+
+  // A custom suggestion: a category "image", the highlighted name, brand and price.
+  const colors = { Kitchen: "#f59e0b", Outdoor: "#10b981", Home: "#6366f1", Audio: "#ef4444", Garden: "#84cc16" };
+  autocomplete(form.querySelector("[data-autocomplete-url]"), {
+    render(item) {
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.style.background = colors[item.document.category] || "#9ca3af";
+      const text = document.createElement("span");
+      text.className = "suggestion";
+      text.innerHTML = item.highlighted; // escaped by the server, <mark> added
+      const details = document.createElement("small");
+      details.textContent = `${item.document.brand} · € ${item.document.price}`;
+      text.append(details);
+      const row = document.createDocumentFragment();
+      row.append(swatch, text);
+      return row;
+    },
   });
-  input.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 150));
 </script>
 </body>
 </html>

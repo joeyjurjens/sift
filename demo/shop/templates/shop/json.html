@@ -1,0 +1,56 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>JSON mode – django-sift demo shop</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1000px; margin: 1.5rem auto; padding: 0 1rem; color: #111827; }
+    main { display: grid; grid-template-columns: 220px 1fr; gap: 1.5rem; }
+    ul { list-style: none; padding: 0; } li { margin: 0.25rem 0; }
+    .meta { color: #6b7280; font-size: 0.85rem; }
+    input[type=search] { width: 100%; font-size: 1rem; padding: 0.5rem; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <p><a href="{% url 'search' %}">← HTML mode page</a> · This page renders everything in JavaScript from the DRF search API.</p>
+  <form id="search-form" method="get">
+    <input type="search" name="q" placeholder="Search products" autocomplete="off">
+    <main>
+      <aside id="facets"></aside>
+      <section><p id="summary" class="meta"></p><ul id="results"></ul><button type="button" id="more" hidden>Load more</button></section>
+    </main>
+  </form>
+  <script type="module">
+    import { searchForm } from "{% static 'django_sift/sift.js' %}";
+
+    const form = document.getElementById("search-form");
+    const facets = document.getElementById("facets");
+    const list = document.getElementById("results");
+
+    function render(data) {
+      document.getElementById("summary").textContent = `${data.count} products`;
+      list.replaceChildren(...data.results.map((product) => {
+        const item = document.createElement("li");
+        item.textContent = `${product.name} — ${product.brand}, € ${product.price}`;
+        return item;
+      }));
+      // Facets come back with labels, counts and what's selected.
+      facets.replaceChildren(...Object.entries(data.facets).map(([name, buckets]) => {
+        const group = document.createElement("fieldset");
+        group.append(Object.assign(document.createElement("legend"), { textContent: name }));
+        for (const bucket of buckets) {
+          const label = document.createElement("label");
+          const box = Object.assign(document.createElement("input"), {
+            type: "checkbox", name, value: String(bucket.value), checked: bucket.selected,
+          });
+          label.append(box, ` ${bucket.label}`);
+          group.append(label, document.createElement("br"));
+        }
+        return group;
+      }));
+    }
+
+    searchForm(form, { mode: "json", url: "{% url 'api-search' %}", render }).refresh();
+  </script>
+</body>
+</html>

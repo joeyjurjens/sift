@@ -1,0 +1,288 @@
+/**
+ * django-sift front-end helpers. No dependencies, no build step:
+ *
+ *   <script type="module">
+ *     import { searchForm, autocomplete } from "{% static 'django_sift/sift.js' %}";
+ *     searchForm(document.querySelector("#search"), {
+ *       mode: "html",
+ *       targets: ["[data-sift-results]", "[data-sift-facets]"],
+ *     });
+ *     autocomplete(document.querySelector("[data-autocomplete-url]"));
+ *   </script>
+ *
+ * searchForm() updates results without a page reload:
+ *   - mode "html" fetches the normal page and swaps the `targets` elements,
+ *     so it works with any SearchView template;
+ *   - mode "json" fetches `url` (a SearchJsonView or the DRF SearchAPIView)
+ *     and calls `render(data, context)`; how results look is up to you.
+ * autocomplete() turns an input into an accessible combobox fed by an
+ * AutocompleteView.
+ */
+
+
+function debounced(fn, wait) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), wait);
+  };
+}
+
+function queryOf(form) {
+  const params = new URLSearchParams();
+  for (const [name, value] of new FormData(form)) {
+    if (typeof value === "string" && value !== "") params.append(name, value);
+  }
+  return params;
+}
+
+/**
+ * @param {HTMLFormElement} form A GET form (e.g. a SearchForm).
+ * @param {object} options
+ * @param {"html"|"json"} options.mode Required.
+ * @param {string[]} [options.targets] html mode: selectors of elements to swap.
+ * @param {string} [options.url] Endpoint; html mode defaults to the form's action.
+ * @param {(data: any, context: {form: HTMLFormElement, url: URL}) => void} [options.render] json mode: required.
+ * @param {number} [options.debounce=300] Delay for text input, in ms.
+ * @param {boolean} [options.history=true] Keep the URL in sync (back/forward work).
+ */
+export function searchForm(form, options = {}) {
+  const { mode, targets = [], render, debounce = 300, history = true } = options;
+  if (mode !== "html" && mode !== "json") {
+    throw new Error('searchForm(): options.mode must be "html" or "json".');
+  }
+  if (mode === "html" && targets.length === 0) {
+    throw new Error("searchForm(): html mode needs options.targets.");
+  }
+  if (mode === "json" && (typeof render !== "function" || !options.url)) {
+    throw new Error("searchForm(): json mode needs options.url and options.render.");
+  }
+  const endpoint = new URL(options.url || form.getAttribute("action") || location.pathname, location.href);
+  let controller = null;
+
+  const emit = (name, detail) => form.dispatchEvent(new CustomEvent(`sift:${name}`, { detail }));
+
+  async function load(params, { push = true } = {}) {
+    controller?.abort();
+    controller = new AbortController();
+    const url = new URL(endpoint);
+    url.search = params.toString();
+    form.classList.add("sift-loading");
+    emit("loading", { url });
+    try {
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: mode === "json" ? "application/json" : "text/html" },
+      });
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      if (mode === "json") {
+        const data = await response.json();
+        render(data, { form, url });
+        emit("loaded", { url, data });
+      } else {
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        for (const selector of targets) {
+          const fresh = page.querySelector(selector);
+          const current = document.querySelector(selector);
+          if (fresh && current) current.replaceChildren(...fresh.childNodes);
+        }
+        emit("loaded", { url, document: page });
+      }
+      if (history && push) {
+        const visible = new URL(location.href);
+        visible.search = params.toString();
+        window.history.pushState({ sift: true }, "", visible);
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") emit("error", { error });
+    } finally {
+      form.classList.remove("sift-loading");
+    }
+  }
+
+  const fromForm = () => load(queryOf(form));
+  const typed = debounced(fromForm, debounce);
+  // Delegated, so listeners survive the swapped markup.
+  const onInput = (event) => {
+    if (event.target.matches("input[type=search], input[type=text]")) typed();
+  };
+  const onChange = (event) => {
+    if (!event.target.matches("input[type=search], input[type=text]")) fromForm();
+  };
+  const onSubmit = (event) => {
+    event.preventDefault();
+    fromForm();
+  };
+  // Pagination and other links that point at the search page itself.
+  const onClick = (event) => {
+    const link = event.target.closest("a[href]");
+    if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.button !== 0) return;
+    const href = new URL(link.href);
+    if (href.origin !== location.origin || href.pathname !== location.pathname) return;
+    if (!targets.some((selector) => link.closest(selector))) return;
+    event.preventDefault();
+    load(href.searchParams);
+  };
+  const onPopState = () => load(new URLSearchParams(location.search), { push: false });
+
+  form.addEventListener("input", onInput);
+  form.addEventListener("change", onChange);
+  form.addEventListener("submit", onSubmit);
+  document.addEventListener("click", onClick);
+  if (history) window.addEventListener("popstate", onPopState);
+
+  return {
+    refresh: fromForm,
+    load: (params) => load(new URLSearchParams(params)),
+    destroy() {
+      controller?.abort();
+      form.removeEventListener("input", onInput);
+      form.removeEventListener("change", onChange);
+      form.removeEventListener("submit", onSubmit);
+      document.removeEventListener("click", onClick);
+      window.removeEventListener("popstate", onPopState);
+    },
+  };
+}
+
+let ids = 0;
+
+/**
+ * @param {HTMLInputElement} input
+ * @param {object} [options]
+ * @param {string} [options.url] Defaults to the input's data-autocomplete-url.
+ * @param {(item: object, query: string) => Node|string} [options.render]
+ *   Render one suggestion. Strings are inserted as HTML, so escape what you
+ *   build. Defaults to the server's `highlighted` label (escaped server-side).
+ * @param {(item: object, context: {input: HTMLInputElement}) => void} [options.onSelect]
+ *   Defaults to filling in the label and submitting the input's form.
+ * @param {number} [options.minLength=2]
+ * @param {number} [options.debounce=150]
+ * @param {string} [options.param="q"]
+ */
+export function autocomplete(input, options = {}) {
+  const {
+    url = input.dataset.autocompleteUrl,
+    render = (item) => item.highlighted,
+    onSelect = (item, { input: field }) => {
+      field.value = item.label;
+      field.form?.requestSubmit();
+    },
+    minLength = 2,
+    debounce = 150,
+    param = "q",
+  } = options;
+  if (!url) throw new Error("autocomplete(): pass options.url or set data-autocomplete-url.");
+
+  const listbox = document.createElement("ul");
+  listbox.id = `sift-autocomplete-${++ids}`;
+  listbox.className = "sift-autocomplete";
+  listbox.setAttribute("role", "listbox");
+  listbox.hidden = true;
+  input.after(listbox);
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", listbox.id);
+  input.setAttribute("aria-expanded", "false");
+  input.setAttribute("autocomplete", "off");
+
+  let items = [];
+  let active = -1;
+  let controller = null;
+
+  function close() {
+    listbox.hidden = true;
+    listbox.replaceChildren();
+    items = [];
+    active = -1;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  }
+
+  function highlight(index) {
+    active = index;
+    for (const [position, option] of [...listbox.children].entries()) {
+      option.setAttribute("aria-selected", String(position === index));
+    }
+    if (index >= 0) input.setAttribute("aria-activedescendant", listbox.children[index].id);
+    else input.removeAttribute("aria-activedescendant");
+  }
+
+  function choose(index) {
+    const item = items[index];
+    close();
+    if (item) onSelect(item, { input });
+  }
+
+  function show(results, query) {
+    items = results;
+    listbox.replaceChildren(
+      ...results.map((item, position) => {
+        const option = document.createElement("li");
+        option.id = `${listbox.id}-${position}`;
+        option.className = "sift-autocomplete__option";
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        const content = render(item, query);
+        if (content instanceof Node) option.append(content);
+        else option.innerHTML = content;
+        option.addEventListener("mousedown", (event) => {
+          event.preventDefault(); // keep focus in the input
+          choose(position);
+        });
+        return option;
+      })
+    );
+    listbox.hidden = results.length === 0;
+    input.setAttribute("aria-expanded", String(results.length > 0));
+    active = -1;
+  }
+
+  const fetchSuggestions = debounced(async () => {
+    const query = input.value.trim();
+    controller?.abort();
+    if (query.length < minLength) return close();
+    controller = new AbortController();
+    const target = new URL(url, location.href);
+    target.searchParams.set(param, query);
+    try {
+      const response = await fetch(target, { signal: controller.signal, headers: { Accept: "application/json" } });
+      if (response.ok) show((await response.json()).results, query);
+    } catch (error) {
+      if (error.name !== "AbortError") close();
+    }
+  }, debounce);
+
+  const onKeyDown = (event) => {
+    if (listbox.hidden) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      highlight((active + 1) % items.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      highlight(active <= 0 ? items.length - 1 : active - 1);
+    } else if (event.key === "Enter" && active >= 0) {
+      event.preventDefault();
+      choose(active);
+    } else if (event.key === "Escape" || event.key === "Tab") {
+      close();
+    }
+  };
+  const onBlur = () => setTimeout(close, 100);
+
+  input.addEventListener("input", fetchSuggestions);
+  input.addEventListener("keydown", onKeyDown);
+  input.addEventListener("blur", onBlur);
+
+  return {
+    close,
+    destroy() {
+      controller?.abort();
+      close();
+      listbox.remove();
+      input.removeEventListener("input", fetchSuggestions);
+      input.removeEventListener("keydown", onKeyDown);
+      input.removeEventListener("blur", onBlur);
+    },
+  };
+}
