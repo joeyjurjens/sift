@@ -1,0 +1,43 @@
+"""Writing documents to every backend an index is assigned to."""
+
+from collections.abc import Iterable, Sequence
+from itertools import batched
+from typing import Any
+
+from .backends.base import WriteResult
+from .backends.handler import backends
+from .index import Index
+
+
+def update(
+    index: type[Index],
+    objs: Iterable[Any] | None = None,
+    *,
+    using: Sequence[str] | None = None,
+    batch_size: int = 500,
+) -> list[WriteResult]:
+    """Prepare ``objs`` (default: ``index.get_documents()``) and upsert them.
+
+    Writes fan out to each backend in ``using`` or the index's Meta.backends.
+    """
+    source = index.get_documents() if objs is None else objs
+    aliases = tuple(using or index._meta.backends)
+    results: list[WriteResult] = []
+    for batch in batched(source, batch_size):
+        docs = [index.prepare(obj) for obj in batch]
+        results.extend(backends[alias].upsert(index, docs) for alias in aliases)
+    return results
+
+
+def delete(
+    index: type[Index], ids: Sequence[str], *, using: Sequence[str] | None = None
+) -> list[WriteResult]:
+    return [
+        backends[alias].delete(index, ids) for alias in (using or index._meta.backends)
+    ]
+
+
+def clear(
+    index: type[Index], *, using: Sequence[str] | None = None
+) -> list[WriteResult]:
+    return [backends[alias].clear(index) for alias in (using or index._meta.backends)]

@@ -45,6 +45,7 @@ testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "django-stubs>=6.1.2",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",
     "ruff>=0.17.6",
@@ -102,3 +103,6 @@ section-order = [
 
 [tool.ruff.lint.isort.sections]
 django = ["django"]
+
+[tool.ty.rules]
+unused-ignore-comment = "error"

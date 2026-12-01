@@ -1,0 +1,402 @@
+"""A pure-Python backend for tests and as the reference implementation.
+
+It favours obvious semantics over speed: every search scans every document.
+Scoring is a simple weighted term count, enough to make relevance ordering
+testable without pretending to be BM25.
+"""
+
+import datetime as dt
+import math
+import re
+from collections import Counter
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
+
+from ..facets import (
+    Bucket,
+    CalendarInterval,
+    Facet,
+    FacetResult,
+    HistogramFacet,
+    TermsFacet,
+)
+from ..features import Feature, Features
+from ..index import Document
+from ..query import (
+    And,
+    AnyOf,
+    Compare,
+    Comparison,
+    Exists,
+    FieldBoost,
+    GeoDistance,
+    Match,
+    Node,
+    Not,
+    Operator,
+    Or,
+    Phrase,
+    Range,
+    StartsWith,
+    TextNode,
+)
+from ..results import FacetResults, Highlights, Hit, Results
+from ..sorting import SCORE
+from .base import BaseBackend, Compiler, WriteResult, handles
+
+if TYPE_CHECKING:
+    from ..index import Index
+    from ..search import SearchSpec
+
+type Data = Mapping[str, Any]
+type Predicate = Callable[[Data], bool]
+type Scorer = Callable[[Data], float]
+type Row = tuple[str, Data, float | None]
+
+_WORD = re.compile(r"\w+")
+_COMPARATORS: dict[Comparison, Callable[[Any, Any], bool]] = {
+    Comparison.EQ: lambda a, b: a == b,
+    Comparison.NE: lambda a, b: a != b,
+    Comparison.GT: lambda a, b: a > b,
+    Comparison.GTE: lambda a, b: a >= b,
+    Comparison.LT: lambda a, b: a < b,
+    Comparison.LTE: lambda a, b: a <= b,
+}
+
+
+def _tokens(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, list | tuple):
+        return [token for item in value for token in _tokens(item)]
+    return _WORD.findall(str(value).lower())
+
+
+def _values(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    return list(value) if isinstance(value, list | tuple) else [value]
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi, dlambda = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = (
+        math.sin(dphi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    )
+    return 6371.0 * 2 * math.asin(math.sqrt(a))
+
+
+class FilterCompiler(Compiler[Predicate]):
+    """Compiles filter nodes to predicates over a stored document."""
+
+    @handles(And)
+    def and_(self, node: And) -> Predicate:
+        parts = [self.compile(child) for child in node.children]
+        return lambda data: all(part(data) for part in parts)
+
+    @handles(Or)
+    def or_(self, node: Or) -> Predicate:
+        parts = [self.compile(child) for child in node.children]
+        return lambda data: any(part(data) for part in parts)
+
+    @handles(Not)
+    def not_(self, node: Not) -> Predicate:
+        inner = self.compile(node.child)
+        return lambda data: not inner(data)
+
+    @handles(Compare)
+    def compare(self, node: Compare) -> Predicate:
+        compare = _COMPARATORS[node.op]
+        # For multi-valued fields "!=" must hold for every value, the rest for any.
+        quantifier = all if node.op is Comparison.NE else any
+        return lambda data: quantifier(
+            compare(v, node.value) for v in _values(data.get(node.field))
+        )
+
+    @handles(AnyOf)
+    def any_of(self, node: AnyOf) -> Predicate:
+        wanted = set(node.values)
+        return lambda data: any(v in wanted for v in _values(data.get(node.field)))
+
+    @handles(Range)
+    def range(self, node: Range) -> Predicate:
+        def matches(value: Any) -> bool:
+            return (node.gte is None or value >= node.gte) and (
+                node.lte is None or value <= node.lte
+            )
+
+        return lambda data: any(matches(v) for v in _values(data.get(node.field)))
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> Predicate:
+        return lambda data: bool(_values(data.get(node.field)))
+
+    @handles(StartsWith)
+    def startswith(self, node: StartsWith) -> Predicate:
+        return lambda data: any(
+            str(v).startswith(node.value) for v in _values(data.get(node.field))
+        )
+
+    @handles(GeoDistance)
+    def geo_distance(self, node: GeoDistance) -> Predicate:
+        def matches(data: Data) -> bool:
+            point = data.get(node.field)
+            return (
+                point is not None
+                and _haversine_km(point[0], point[1], node.lat, node.lon) <= node.km
+            )
+
+        return matches
+
+    @handles(TextNode)
+    def text(self, node: TextNode) -> Predicate:
+        raise TypeError("Text queries belong in search(), not filter().")
+
+
+class TextCompiler(Compiler[Scorer]):
+    """Compiles text nodes to scorers; a score of 0 means no match."""
+
+    def __init__(self, default_fields: tuple[FieldBoost, ...]) -> None:
+        self.default_fields = default_fields
+
+    @handles(And)
+    def and_(self, node: And) -> Scorer:
+        parts = [self.compile(child) for child in node.children]
+
+        def score(data: Data) -> float:
+            scores = [part(data) for part in parts]
+            return sum(scores) if all(scores) else 0.0
+
+        return score
+
+    @handles(Or)
+    def or_(self, node: Or) -> Scorer:
+        parts = [self.compile(child) for child in node.children]
+        return lambda data: sum(part(data) for part in parts)
+
+    @handles(Not)
+    def not_(self, node: Not) -> Scorer:
+        inner = self.compile(node.child)
+        return lambda data: 0.0 if inner(data) else 1.0
+
+    @handles(Match)
+    def match(self, node: Match) -> Scorer:
+        terms = _tokens(node.text)
+        fields = node.fields or self.default_fields
+
+        def score(data: Data) -> float:
+            per_term = dict.fromkeys(terms, 0.0)
+            for field in fields:
+                counts = Counter(_tokens(data.get(field.field)))
+                for term in terms:
+                    per_term[term] += counts[term] * field.boost
+            if node.operator is Operator.AND and not all(per_term.values()):
+                return 0.0
+            return sum(per_term.values())
+
+        return score
+
+    @handles(Phrase)
+    def phrase(self, node: Phrase) -> Scorer:
+        phrase = " ".join(_tokens(node.text))
+        fields = node.fields or self.default_fields
+
+        def score(data: Data) -> float:
+            return sum(
+                field.boost
+                for field in fields
+                if phrase and phrase in " ".join(_tokens(data.get(field.field)))
+            )
+
+        return score
+
+
+class MemoryBackend(BaseBackend):
+    family = "memory"
+    features = Features(
+        supported=frozenset(
+            {
+                Feature.TEXT_MATCH,
+                Feature.TEXT_PHRASE,
+                Feature.FILTER_STARTSWITH,
+                Feature.FILTER_GEO,
+                Feature.FACET_TERMS,
+                Feature.FACET_DISJUNCTIVE,
+                Feature.FACET_HISTOGRAM,
+                Feature.HIGHLIGHT,
+            }
+        )
+    )
+
+    def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
+        super().__init__(alias, params)
+        self._store: dict[str, dict[str, Data]] = {}
+
+    def documents(self, index: type["Index"]) -> dict[str, Data]:
+        return self._store.setdefault(index._meta.name, {})
+
+    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
+        store = self.documents(index)
+        for doc in docs:
+            store[doc.id] = dict(doc.data)
+        return WriteResult(self.alias, len(docs))
+
+    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        store = self.documents(index)
+        removed = sum(store.pop(doc_id, None) is not None for doc_id in ids)
+        return WriteResult(self.alias, removed)
+
+    def _clear(self, index: type["Index"]) -> WriteResult:
+        removed = len(self.documents(index))
+        self._store.pop(index._meta.name, None)
+        return WriteResult(self.alias, removed)
+
+    def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        filters = FilterCompiler()
+        scorer = (
+            TextCompiler(index.searchable_fields()).compile(spec.query)
+            if spec.query is not None
+            else None
+        )
+        predicates = [filters.compile(node) for node in spec.filters]
+
+        matched: list[Row] = []
+        for doc_id, data in self.documents(index).items():
+            score = scorer(data) if scorer is not None else None
+            if score is not None and score <= 0:
+                continue
+            if all(predicate(data) for predicate in predicates):
+                matched.append((doc_id, data, score))
+
+        selections = {
+            facet.field: filters.compile(AnyOf(facet.field, facet.selected))
+            for facet in spec.facets
+            if isinstance(facet, TermsFacet) and facet.selected
+        }
+        rows = [
+            row
+            for row in matched
+            if all(select(row[1]) for select in selections.values())
+        ]
+        facet_results = {
+            facet.field: self._facet(facet, matched, selections)
+            for facet in spec.facets
+        }
+
+        for sort in reversed(spec.sort):
+            rows.sort(
+                key=lambda row, field=sort.field: self._sort_key(row, field),
+                reverse=sort.descending,
+            )
+        if not spec.sort and scorer is not None:
+            rows.sort(key=lambda row: row[2] or 0.0, reverse=True)
+
+        start = (spec.page - 1) * spec.page_size
+        page = rows[start : start + spec.page_size]
+        terms = set(_tokens(self._query_text(spec.query)))
+        hits = tuple(
+            Hit(
+                id=doc_id,
+                doc=index.from_document(Document(doc_id, data)),
+                score=score,
+                highlights=self._highlights(data, spec.highlight, terms),
+            )
+            for doc_id, data, score in page
+        )
+        return Results(
+            index=index,
+            spec=spec,
+            hits=hits,
+            total=len(rows),
+            facets=FacetResults(facet_results),
+            raw={"matched": len(matched)},
+        )
+
+    def _facet(
+        self,
+        facet: Facet,
+        matched: list[Row],
+        selections: dict[str, Predicate],
+    ) -> FacetResult:
+        own_excluded = isinstance(facet, TermsFacet) and facet.multi
+        active = [
+            select
+            for field, select in selections.items()
+            if not (own_excluded and field == facet.field)
+        ]
+        counts: Counter[Any] = Counter()
+        for _, data, _ in matched:
+            if not all(select(data) for select in active):
+                continue
+            values = _values(data.get(facet.field))
+            if isinstance(facet, HistogramFacet):
+                values = [self._bucket(value, facet.interval) for value in values]
+            counts.update(set(values))
+
+        if isinstance(facet, TermsFacet):
+            ordered = sorted(counts.items(), key=lambda item: (-item[1], str(item[0])))
+            ordered = ordered[: facet.size]
+            selected = set(facet.selected)
+            for value in selected - {value for value, _ in ordered}:
+                ordered.append((value, counts.get(value, 0)))
+            return FacetResult(
+                facet.field,
+                tuple(
+                    Bucket(value, count, value in selected) for value, count in ordered
+                ),
+            )
+        return FacetResult(
+            facet.field,
+            tuple(Bucket(value, count) for value, count in sorted(counts.items())),
+        )
+
+    @staticmethod
+    def _bucket(value: Any, interval: float | CalendarInterval) -> Any:
+        if not isinstance(interval, CalendarInterval):
+            return math.floor(value / interval) * interval
+        day = value.date() if isinstance(value, dt.datetime) else value
+        match interval:
+            case CalendarInterval.DAY:
+                return day
+            case CalendarInterval.WEEK:
+                return day - dt.timedelta(days=day.weekday())
+            case CalendarInterval.MONTH:
+                return day.replace(day=1)
+            case CalendarInterval.YEAR:
+                return day.replace(month=1, day=1)
+
+    @staticmethod
+    def _sort_key(row: Row, field: str) -> tuple[bool, Any]:
+        value = row[2] if field == SCORE else row[1].get(field)
+        return (value is None, value if value is not None else 0)
+
+    @staticmethod
+    def _query_text(node: Node | None) -> str:
+        if node is None:
+            return ""
+        return " ".join(n.text for n in node.walk() if isinstance(n, TextNode))
+
+    @staticmethod
+    def _highlights(data: Data, fields: tuple[str, ...], terms: set[str]) -> Highlights:
+        if not terms:
+            return {}
+        result: dict[str, tuple[str, ...]] = {}
+        for name in fields:
+            fragments = []
+            for value in _values(data.get(name)):
+                text = str(value)
+                marked = _WORD.sub(
+                    lambda m: (
+                        f"<mark>{m.group()}</mark>"
+                        if m.group().lower() in terms
+                        else m.group()
+                    ),
+                    text,
+                )
+                if marked != text:
+                    fragments.append(marked)
+            if fragments:
+                result[name] = tuple(fragments)
+        return result

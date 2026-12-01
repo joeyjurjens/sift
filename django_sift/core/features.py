@@ -1,0 +1,77 @@
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+
+class Feature(StrEnum):
+    """Capabilities a backend may offer.
+
+    Values are dotted so they group naturally ("text.*", "facets.*") when
+    exposed as data to the admin or to MCP tool generation.
+    """
+
+    TEXT_MATCH = "text.match"
+    TEXT_PHRASE = "text.phrase"
+    TEXT_FUZZY = "text.fuzzy"
+    FILTER_STARTSWITH = "filters.startswith"
+    FILTER_GEO = "filters.geo"
+    FACET_TERMS = "facets.terms"
+    FACET_DISJUNCTIVE = "facets.disjunctive"
+    FACET_HISTOGRAM = "facets.histogram"
+    HIGHLIGHT = "highlight"
+
+
+class Support(StrEnum):
+    """How a backend provides a feature.
+
+    Emulated features are implemented by sift on top of the engine (e.g.
+    synonyms by query expansion), so they work but may cost more.
+    """
+
+    NATIVE = "native"
+    EMULATED = "emulated"
+
+
+class WriteVisibility(StrEnum):
+    """When a successful write becomes visible to searches."""
+
+    IMMEDIATE = "immediate"
+    REFRESH = "refresh"
+    TASK = "task"
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_total_hits: int | None = None
+    max_page_size: int | None = None
+
+
+@dataclass(frozen=True)
+class Features:
+    supported: frozenset[Feature] = frozenset()
+    emulated: frozenset[Feature] = field(default_factory=frozenset)
+    write_visibility: WriteVisibility = WriteVisibility.IMMEDIATE
+    limits: Limits = Limits()
+
+    def support(self, feature: Feature) -> Support | None:
+        if feature in self.supported:
+            return Support.NATIVE
+        if feature in self.emulated:
+            return Support.EMULATED
+        return None
+
+    def has(self, feature: Feature) -> bool:
+        return self.support(feature) is not None
+
+    def as_dict(self) -> dict[str, Any]:
+        groups: dict[str, Any] = {}
+        for feature in Feature:
+            group, _, name = feature.value.rpartition(".")
+            target = groups.setdefault(group, {}) if group else groups
+            target[name] = self.support(feature)
+        groups["write_visibility"] = self.write_visibility
+        groups["limits"] = {
+            "max_total_hits": self.limits.max_total_hits,
+            "max_page_size": self.limits.max_page_size,
+        }
+        return groups

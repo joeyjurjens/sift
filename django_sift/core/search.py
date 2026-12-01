@@ -1,0 +1,168 @@
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Self
+
+from .exceptions import FieldError
+from .facets import Facet
+from .fields import Field
+from .query import And, FieldBoost, FieldNode, Match, Node, Not, Q, TextNode
+from .sorting import SCORE, Sort
+
+if TYPE_CHECKING:
+    from .backends.base import BaseBackend
+    from .index import Index
+    from .results import Results
+
+
+@dataclass(frozen=True)
+class SearchSpec:
+    """Everything a backend needs to run a search, as plain data.
+
+    This is the contract between ``Search`` (the user-facing builder) and
+    backends, and the part that will serialize for MCP and URLs. ``native``
+    hooks are code and never serialize.
+    """
+
+    query: Node | None = None
+    filters: tuple[Node, ...] = ()
+    facets: tuple[Facet, ...] = ()
+    sort: tuple[Sort, ...] = ()
+    highlight: tuple[str, ...] = ()
+    page: int = 1
+    page_size: int = 20
+    native: tuple[Callable[[Any], Any], ...] = field(default=(), compare=False)
+
+
+@dataclass(frozen=True)
+class Search[I: "Index"]:
+    """An immutable, engine-neutral search over one index.
+
+    Every method returns a new Search; nothing hits a backend until
+    ``execute()``. Field references are validated as they are added, so
+    mistakes fail where they are written rather than inside a backend.
+    """
+
+    index: type[I]
+    spec: SearchSpec = SearchSpec()
+    alias: str | None = None
+
+    def query(
+        self,
+        query: str | Node | None,
+        *,
+        fields: Sequence[Field[Any] | FieldBoost] | None = None,
+    ) -> Self:
+        if query is None or query == "":
+            return self._with(query=None)
+        if isinstance(query, str):
+            query = Match(query, fields=self._boosts(fields))
+        elif fields is not None:
+            raise TypeError(
+                "fields= only applies to plain text; give query nodes their own "
+                "fields, e.g. Phrase(text, fields=(Index.title.boosted(2),))."
+            )
+        self._check_nodes((query,))
+        return self._with(query=query)
+
+    def filter(self, *nodes: Node, **lookups: Any) -> Self:
+        new = self._as_nodes(nodes, lookups, "filter")
+        return self._with(filters=self.spec.filters + new)
+
+    def exclude(self, *nodes: Node, **lookups: Any) -> Self:
+        new = self._as_nodes(nodes, lookups, "exclude")
+        node = new[0] if len(new) == 1 else And(new)
+        return self._with(filters=self.spec.filters + (Not(node),))
+
+    def facet(self, *facets: Facet) -> Self:
+        by_field = {facet.field: facet for facet in self.spec.facets}
+        for facet in facets:
+            self._require_flag(facet.field, "facetable")
+            by_field[facet.field] = facet
+        return self._with(facets=tuple(by_field.values()))
+
+    def order_by(self, *sorts: Sort) -> Self:
+        for sort in sorts:
+            if sort.field != SCORE:
+                self._require_flag(sort.field, "sortable")
+        return self._with(sort=sorts)
+
+    def highlight(self, *fields: Field[Any]) -> Self:
+        names = tuple(field.name for field in fields)
+        for name in names:
+            self._require_flag(name, "searchable")
+        return self._with(highlight=names)
+
+    def page(self, number: int, size: int | None = None) -> Self:
+        if number < 1:
+            raise ValueError("Page numbers start at 1.")
+        return self._with(page=number, page_size=size or self.spec.page_size)
+
+    def using(self, alias: str) -> Self:
+        return replace(self, alias=alias)
+
+    def native(self, hook: Callable[[Any], Any]) -> Self:
+        """Adjust the backend's compiled request after all common state is applied.
+
+        ``hook`` receives the native request object (whatever the backend
+        compiles to) and may mutate it or return a replacement.
+        """
+        return self._with(native=self.spec.native + (hook,))
+
+    @property
+    def backend_alias(self) -> str:
+        return self.alias or self.index._meta.backends[0]
+
+    def get_backend(self) -> "BaseBackend":
+        from .backends.handler import backends
+
+        return backends[self.backend_alias]
+
+    def execute(self) -> "Results[I]":
+        return self.get_backend().execute(self.index, self.spec)
+
+    async def aexecute(self) -> "Results[I]":
+        return await self.get_backend().aexecute(self.index, self.spec)
+
+    def _with(self, **changes: Any) -> Self:
+        return replace(self, spec=replace(self.spec, **changes))
+
+    def _boosts(
+        self, fields: Sequence[Field[Any] | FieldBoost] | None
+    ) -> tuple[FieldBoost, ...]:
+        boosts = tuple(
+            item if isinstance(item, FieldBoost) else FieldBoost(item.name)
+            for item in fields or ()
+        )
+        for boost in boosts:
+            self._require_flag(boost.field, "searchable")
+        return boosts
+
+    def _as_nodes(
+        self, nodes: tuple[Node, ...], lookups: dict[str, Any], method: str
+    ) -> tuple[Node, ...]:
+        for node in nodes:
+            if not isinstance(node, Node):
+                raise TypeError(
+                    f"{method}() takes query expressions such as `Index.field == value`, "
+                    f"got {node!r}. Text fields can't be compared; put text in "
+                    "search() or use a KeywordField."
+                )
+        result = nodes + ((Q(**lookups),) if lookups else ())
+        self._check_nodes(result)
+        return result
+
+    def _check_nodes(self, nodes: tuple[Node, ...]) -> None:
+        for root in nodes:
+            for node in root.walk():
+                if isinstance(node, FieldNode):
+                    self._require_flag(node.field, "filterable")
+                elif isinstance(node, TextNode):
+                    for boost in node.fields:
+                        self._require_flag(boost.field, "searchable")
+
+    def _require_flag(self, name: str, flag: str) -> None:
+        if not getattr(self.index.get_field(name), flag):
+            raise FieldError(
+                f"{name!r} is not {flag} on {self.index._meta.name}; "
+                f"declare it with {flag}=True."
+            )
