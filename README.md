@@ -1,16 +1,32 @@
 # django-sift
 
-Backend-agnostic search for Django with pluggable adapters.
+Backend-agnostic search for Django. You describe what to index once, search it through one typed API, and choose the engine per index: PostgreSQL, SQLite or an in-memory backend today, with Elasticsearch, OpenSearch, Meilisearch, Typesense and Solr planned.
 
 > **Status:** early development. The API is not stable yet.
+
+The goals:
+- **One clean API** for text search, filters, facets, sorting, highlighting and indexing, on any backend.
+- **Never limit the engine.** Engine-specific features stay reachable through escape hatches, and anything a backend can't do fails loudly instead of being silently ignored.
+- **Typed.** Field references and results are typed, so your type checker catches misspelled fields, wrong value types and operations a field doesn't support.
+
+## Contents
+
+1. [Installation](#installation)
+2. [Configuring backends](#configuring-backends)
+3. [Defining an index](#defining-an-index)
+4. [Keeping indexes up to date](#keeping-indexes-up-to-date)
+5. [Searching](#searching)
+6. [Results](#results)
+7. [What backends support](#what-backends-support)
+8. [Escape hatches](#escape-hatches)
+9. [Writing a backend](#writing-a-backend)
+10. [Development](#development)
 
 ## Installation
 
 ```bash
 pip install django-sift
 ```
-
-Add to `INSTALLED_APPS`:
 
 ```python
 INSTALLED_APPS = [
@@ -19,16 +35,386 @@ INSTALLED_APPS = [
 ]
 ```
 
+## Configuring backends
+
+Backends are configured like Django's `DATABASES` or `CACHES`: a dict of aliases. You can configure several and give each index its own.
+
+```python
+SEARCH_BACKENDS = {
+    "default": {
+        "BACKEND": "django_sift.backends.postgres.PostgresBackend",
+        "OPTIONS": {"database": "default", "config": "english"},
+    },
+}
+```
+
+| Backend | `BACKEND` | `OPTIONS` |
+|---|---|---|
+| PostgreSQL | `django_sift.backends.postgres.PostgresBackend` | `database`: Django database alias (default `"default"`); `table` (default `"sift_documents"`); `config`: text search configuration, e.g. `"english"`, `"dutch"`, `"simple"` (default `"english"`); `fuzzy`: `True` enables typo tolerance via `pg_trgm` (creating the extension needs privileges) |
+| SQLite (FTS5) | `django_sift.backends.sqlite.SQLiteBackend` | `database`; `table`; `tokenize`: FTS5 tokenizer (default `"unicode61 remove_diacritics 2"`, use `"porter unicode61"` for English stemming) |
+| In-memory | `django_sift.core.backends.memory.MemoryBackend` | none. For tests and as the reference implementation. |
+
+The database backends store every index in one shared table that they create themselves, so your indexes never need migrations. Run `manage.py sift setup` once, or let `rebuild`/`update` do it.
+
+`manage.py check` reports configuration problems, e.g. a Postgres backend pointed at a non-Postgres database.
+
+## Defining an index
+
+An index describes *what* gets indexed and *how*, independent of any engine. It's a separate class from your model: one model can feed several indexes.
+
+Put indexes in a `search.py` module in your app; django-sift imports these automatically, like the admin does with `admin.py`.
+
+```python
+# blog/search.py
+import django_sift as sift
+
+from .models import Article, Author, Topic
+
+
+@sift.register
+class ArticleIndex(sift.ModelIndex):
+    title = sift.TextField(boost=3)
+    body = sift.TextField()
+    category = sift.KeywordField(filterable=True, facetable=True)
+    topics = sift.ListField(sift.KeywordField(), filterable=True, facetable=True)
+    author_name = sift.KeywordField(null=True, source="author.name", filterable=True)
+    published_at = sift.DateTimeField(filterable=True, sortable=True)
+    rating = sift.FloatField(null=True, filterable=True, sortable=True)
+    views = sift.IntegerField(filterable=True, facetable=True, sortable=True)
+    location = sift.GeoPointField(null=True, filterable=True)
+
+    class Meta:
+        model = Article
+        description = "Published blog articles"
+        related = {Author: "author", Topic: "topics"}
+
+    @classmethod
+    def get_queryset(cls):
+        return (
+            Article.objects.filter(status="published")
+            .select_related("author")
+            .prefetch_related("topics")
+        )
+
+    def prepare_topics(self, obj: Article) -> list[str]:
+        return [topic.name for topic in obj.topics.all()]
+```
+
+### Fields
+
+| Field | Python type | Extra operations |
+|---|---|---|
+| `TextField(boost=1.0)` | `str` | Full text; searchable by default. Not filterable: use a `KeywordField` for exact values. |
+| `KeywordField` | `str` | `==`, `!=`, `.any_of()`, `.startswith()`, `.terms()` facet |
+| `IntegerField`, `FloatField`, `DecimalField` | `int`, `float`, `Decimal` | plus `<`, `<=`, `>`, `>=`, `.range()`, `.histogram(interval=10)` |
+| `DateField`, `DateTimeField` | `date`, `datetime` | plus comparisons, `.range()`, `.histogram(interval=CalendarInterval.MONTH)` |
+| `BooleanField` | `bool` | `==`, `!=`, `.terms()` |
+| `GeoPointField` | `GeoPoint(lat, lon)` | `.within(point, km=5)` |
+| `ListField(inner)` | `list[inner type]` | The inner field's filters, matching when *any* element matches. Never null: missing becomes `[]`. |
+
+Every field has `.boosted(n)`; filterable and geo fields have `.exists()`; filterable fields have `.asc()` and `.desc()` for sorting.
+
+**What a field is used for** is declared explicitly, and backends build their schema from it:
+
+| Flag | Meaning |
+|---|---|
+| `searchable=True` | Matched by text queries (default for `TextField`) |
+| `filterable=True` | Usable in `filter()`/`exclude()` |
+| `facetable=True` | Usable in `facet()` |
+| `sortable=True` | Usable in `order_by()` |
+
+Using a field for something it isn't declared for fails immediately with a hint, e.g. `'category' is not sortable on blog.article; declare it with sortable=True.`
+
+**Other field options:**
+- `null=True` allows missing values and types the field as `V | None`. Fields are non-null by default, and indexing a `None` into a non-null field raises, so the types can be trusted.
+- `source="author.name"` reads a dotted attribute path (callables are called). The default is the field's own name.
+- `description` documents the field for the admin and future MCP tools.
+- `options={"elasticsearch": {...}}` holds engine-specific settings; they never leak into the common API.
+
+**`prepare_<field>(self, obj)`** methods compute a value instead of reading an attribute. They run on the document being built, so they can use fields prepared before them (`self.title`).
+
+### Meta options
+
+| Option | Meaning |
+|---|---|
+| `model` | The model (`ModelIndex` only) |
+| `name` | The index name; defaults to the model label, e.g. `"blog.article"` |
+| `description` | Human description, shown in `manage.py sift status` |
+| `backends` | Backend aliases this index lives on, default `("default",)`. Writes go to all of them; searches use the first unless you say `.using(alias)`. |
+| `related` | `{Model: "lookup__path"}`: other models whose data your documents include. Changing them re-indexes the affected documents. Override `get_related_objects()` for relations a lookup can't express. |
+
+### Indexes without a model
+
+Subclass `sift.Index` and provide the documents yourself, e.g. from an API or a file:
+
+```python
+class ProductFeedIndex(sift.Index):
+    title = sift.TextField()
+    sku = sift.KeywordField(filterable=True)
+
+    class Meta:
+        name = "feed.products"
+
+    @classmethod
+    def get_documents(cls):
+        return fetch_feed()          # dicts or objects with these attributes
+
+    @classmethod
+    def get_document_id(cls, obj):
+        return obj["sku"]
+```
+
+### Reusable apps and overriding indexes
+
+A reusable app can ship an index; a project customizes it by subclassing and swapping it in. The subclass keeps the original name:
+
+```python
+from shop.search import ProductIndex
+
+class MyProductIndex(ProductIndex):
+    brand = sift.KeywordField(filterable=True, facetable=True)
+
+sift.registry.replace(MyProductIndex)
+```
+
+Plain `register()` refuses to silently overwrite an existing name. `class Base(sift.Index, abstract=True)` declares a base class that can't be registered itself.
+
+## Keeping indexes up to date
+
+### Automatically
+
+Saves and deletes of indexed models, of models listed in `Meta.related`, and many-to-many changes update the index. How and when is set with `SEARCH_INDEXING`:
+
+```python
+SEARCH_INDEXING = {"mode": "on_commit"}
+```
+
+| Mode | Behaviour |
+|---|---|
+| `"on_commit"` (default) | After the transaction commits, with all of its changes batched into one write |
+| `"task"` | After commit, as a Django task (`django.tasks` on Django 6+, or the `django-tasks` backport). Optional `"task_backend"` and `"queue_name"` keys. |
+| `"inline"` | Immediately, during the save |
+| `"off"` | Nothing; you index manually |
+
+Changes are re-read through `get_queryset()` before writing. An object that's no longer in it (deleted, unpublished, filtered out) is removed from the index, and a rolled-back transaction can't leave stale documents behind. If the search backend is down, the error is logged and your save still succeeds.
+
+`QuerySet.update()`, `bulk_create()` and raw SQL send no Django signals, so re-index those objects yourself:
+
+```python
+from django_sift.core import indexing
+
+indexing.update(ArticleIndex, Article.objects.filter(pk__in=changed_ids))
+```
+
+### Manually
+
+```
+manage.py sift status    # each index, its backends and document counts
+manage.py sift setup     # create tables/mappings (idempotent)
+manage.py sift update    # index everything, overwriting existing documents
+manage.py sift rebuild   # replace everything
+manage.py sift clear     # remove all documents
+```
+
+Each action takes `--index NAME` and `--backend ALIAS` (both repeatable); `update` and `rebuild` take `--batch-size`.
+
+`rebuild` builds the new documents alongside the old ones and swaps them in at once on backends that support it (all current ones), so search never shows a half-built index. The same is available in code:
+
+```python
+indexing.update(ArticleIndex)                # all documents, or pass an iterable
+indexing.rebuild(ArticleIndex)               # atomic replace where supported
+indexing.delete(ArticleIndex, ["12", "13"])  # by document id
+indexing.clear(ArticleIndex)
+```
+
+## Searching
+
+```python
+from django_sift import CalendarInterval, score
+
+results = (
+    ArticleIndex.search("climate policy")
+    .filter(ArticleIndex.category == "news", ArticleIndex.published_at >= last_month)
+    .exclude(ArticleIndex.topics.any_of(["opinion", "sponsored"]))
+    .facet(
+        ArticleIndex.category.terms(size=20, multi=True).select("news"),
+        ArticleIndex.published_at.histogram(interval=CalendarInterval.MONTH),
+    )
+    .order_by(score.desc(), ArticleIndex.published_at.desc())
+    .highlight(ArticleIndex.title)
+    .page(2, size=20)
+    .execute()
+)
+```
+
+A search is immutable: every method returns a new one, and nothing runs until `.execute()` (or `await .aexecute()`). That makes it easy to build a base search and vary it.
+
+### Text
+
+```python
+ArticleIndex.search("climate")                                  # all searchable fields
+ArticleIndex.search("climate", fields=[ArticleIndex.title.boosted(3), ArticleIndex.body])
+ArticleIndex.search(sift.Phrase("climate policy"))              # exact phrase
+ArticleIndex.search(sift.Fuzzy("climte"))                       # typo tolerant
+ArticleIndex.search(sift.Match("climate policy", operator=sift.Operator.AND))
+ArticleIndex.search(sift.Phrase("climate policy") | sift.Fuzzy("klimate"))
+```
+
+Plain text matches any of its words by default (`Operator.OR`), ranked by relevance; `Operator.AND` requires all of them. Without `fields=`, every searchable field is used with its declared boost. Text expressions combine with `&`, `|` and `~`.
+
+### Filters
+
+Filters are expressions on the index's fields:
+
+```python
+.filter(ArticleIndex.category == "news")
+.filter(ArticleIndex.rating >= 4.5, ArticleIndex.views < 1000)       # several = AND
+.filter((ArticleIndex.category == "news") | (ArticleIndex.rating > 4))
+.filter(~ArticleIndex.author_name.exists())                          # missing values
+.filter(ArticleIndex.published_at.range(start, end))                 # inclusive; None = open
+.filter(ArticleIndex.category.any_of(["news", "blog"]))
+.filter(ArticleIndex.category.startswith("tech-"))
+.filter(ArticleIndex.location.within(GeoPoint(52.37, 4.90), km=5))
+.exclude(ArticleIndex.category == "draft")
+```
+
+For field names that only arrive at runtime (forms, URL parameters, admin configuration), the same filters can be written as keyword lookups. They use Django's lookup names and are validated against the index:
+
+```python
+.filter(category="news", rating__gte=4.5)
+.filter(sift.Q(category="news") | sift.Q(rating__gt=4))
+```
+
+Lookups: `exact` (the default), `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull`, `startswith`. `sift.register_lookup(name)` adds your own.
+
+`!=` matches documents where the field is missing, like the search engines do.
+
+### Facets
+
+```python
+.facet(ArticleIndex.category.terms(size=20))                         # value counts
+.facet(ArticleIndex.category.terms(multi=True).select("news", "blog"))
+.facet(ArticleIndex.views.histogram(interval=1000))
+.facet(ArticleIndex.published_at.histogram(interval=CalendarInterval.WEEK))
+```
+
+`.select(...)` narrows the hits to the selected values. With `multi=True` the facet is *disjunctive*: its own counts ignore its own selection, so users can tick several values, as in a typical shop sidebar. Selections still narrow the counts of the other facets.
+
+### Sorting, highlighting, paging
+
+```python
+.order_by(ArticleIndex.published_at.desc(), score.desc())   # score = relevance
+.highlight(ArticleIndex.title, ArticleIndex.body)            # wraps matches in <mark>
+.page(3, size=50)                                            # pages start at 1
+.using("other_backend")                                      # search another alias
+```
+
+With text and no `order_by()`, results are sorted by relevance.
+
+## Results
+
+```python
+results.total            # number of matches
+results.total_is_exact   # False where an engine only estimates
+for hit in results:      # Hit[ArticleIndex]
+    hit.id               # document id (the pk for model indexes)
+    hit.doc.title        # typed: str
+    hit.doc.rating       # typed: float | None
+    hit.score            # relevance, or None without text
+    hit.highlights       # {"title": ("Climate <mark>policy</mark>",)}
+
+results.facets[ArticleIndex.category].buckets    # (Bucket(value, count, selected), ...)
+results.objects()        # the model instances, in hit order
+results.raw              # the backend's native response or request
+```
+
+## What backends support
+
+Backends declare their capabilities, and anything a search needs that the backend lacks raises `UnsupportedFeature` before anything is sent:
+
+```python
+sift.backends["default"].features.has(sift.Feature.TEXT_FUZZY)
+sift.backends["default"].features.as_dict()
+# {"text": {"match": Support.NATIVE, "fuzzy": None, ...}, "facets": {...}, ...}
+```
+
+| Feature | Memory | PostgreSQL | SQLite |
+|---|---|---|---|
+| Text match, phrase, field boosts | ✓ (word counts) | ✓ (`ts_rank`) | ✓ (BM25) |
+| Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | |
+| Filters, `startswith`, geo distance | ✓ | ✓ | ✓ |
+| Terms facets, multi-select, histograms | ✓ | ✓ | ✓ |
+| Highlighting | ✓ | ✓ | ✓ |
+| Atomic rebuild | ✓ | ✓ | ✓ |
+
+Errors you may see:
+- **`FieldError`**: an unknown field, a field used for something it isn't declared for, or an unknown lookup.
+- **`UnsupportedFeature`**: the backend can't do what the search asks.
+- **`InvalidBackend`**: an alias isn't configured or its `BACKEND` can't be imported.
+- **`RegistryError`**: two indexes claim the same name.
+
+## Escape hatches
+
+**`.native(hook)`** edits the backend's own request after everything common has been applied. The hook receives the backend's request object; the database backends pass a mutable request with `where`, `order_by`, `limit` and `offset`:
+
+```python
+from django_sift.backends.sql import Sql
+
+def in_stock(request):
+    request.where.append(Sql("(data ->> 'stock')::int > %s", (0,)))
+
+ArticleIndex.search("boots").native(in_stock).execute()
+```
+
+**`results.raw`** keeps the backend's native request or response.
+
+**Backend-specific query nodes** (for engine features such as pinned results) will come with the engine backends: they combine with the common filters and raise `UnsupportedFeature` on other backends.
+
+## Writing a backend
+
+A backend subclasses `django_sift.core.BaseBackend` and implements a small contract:
+
+| Method | Purpose |
+|---|---|
+| `features` | A `Features` declaring what it supports |
+| `setup(index)` | Create storage; idempotent |
+| `_execute(index, spec)` | Run a `SearchSpec` and return `Results` |
+| `_upsert(index, docs)`, `_delete(index, ids)`, `_clear(index)` | Writes, each returning a `WriteResult` |
+| `_start_rebuild(index)` | Optional, with `Feature.ATOMIC_REBUILD` |
+| `check()` | Health findings for `manage.py check` |
+
+Query nodes are turned into the engine's format by `Compiler` subclasses, whose methods are marked `@handles(NodeType)`. Third parties can add support for new nodes with `SomeCompiler.register(NodeType)`.
+
+Every backend should pass the shared test suite:
+
+```python
+from django_sift.core.testing import BackendConformance
+
+class TestMyBackend(BackendConformance):
+    @pytest.fixture
+    def alias(self):
+        return "my_backend"
+```
+
 ## Development
 
 ```bash
 uv sync
-uv run pytest
+uv run pytest            # starts containers as needed (Docker or Podman)
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
-uv run tox            # full Django version matrix
+uv run tox               # full Django version matrix
 ```
+
+Integration tests start their services (e.g. PostgreSQL) with testcontainers, once per run. Docker and Podman both work; `SIFT_CONTAINER_RUNTIME=docker|podman` forces one. For a faster loop, start the services once and point the tests at them:
+
+```bash
+docker compose up -d     # or: podman compose up -d
+export SIFT_TEST_POSTGRES_URL=postgresql://sift:sift@localhost:54329/sift
+```
+
+See [`docs/plan.md`](docs/plan.md) for the architecture and roadmap, and [`docs/research.md`](docs/research.md) for the engine comparison behind it.
 
 ## License
 
