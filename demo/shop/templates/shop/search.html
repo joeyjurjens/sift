@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if form.q.value %}{{ form.q.value }} – {% endif %}django-sift demo shop</title>
+  <style>
+    :root { --accent: #2f6f4f; --muted: #6b7280; --line: #e5e7eb; font-family: system-ui, sans-serif; }
+    body { margin: 0; color: #111827; background: #fafaf9; }
+    header { display: flex; gap: 1rem; align-items: center; padding: 0.75rem 1.5rem; background: white; border-bottom: 1px solid var(--line); }
+    header h1 { font-size: 1.1rem; margin: 0; }
+    header nav { margin-left: auto; display: flex; gap: 1rem; font-size: 0.9rem; }
+    a { color: var(--accent); }
+    main { display: grid; grid-template-columns: 260px 1fr; gap: 1.5rem; padding: 1.5rem; max-width: 1200px; margin: auto; }
+    aside fieldset { border: 0; border-top: 1px solid var(--line); padding: 0.75rem 0; margin: 0; }
+    aside legend, aside label.group { font-weight: 600; font-size: 0.85rem; text-transform: uppercase; color: var(--muted); }
+    aside ul { list-style: none; padding: 0; margin: 0.25rem 0 0; }
+    aside li label { font-size: 0.9rem; }
+    .search { position: relative; margin-bottom: 1rem; }
+    .search input { width: 100%; box-sizing: border-box; font-size: 1.05rem; padding: 0.6rem 0.75rem; border: 1px solid #d1d5db; border-radius: 8px; }
+    .suggestions { position: absolute; z-index: 1; left: 0; right: 0; background: white; border: 1px solid var(--line); border-radius: 8px; list-style: none; margin: 2px 0 0; padding: 0.25rem 0; box-shadow: 0 6px 18px rgb(0 0 0 / 8%); }
+    .suggestions li { padding: 0.35rem 0.75rem; cursor: pointer; }
+    .suggestions li:hover, .suggestions li[aria-selected="true"] { background: #ecfdf5; }
+    .suggestions small { color: var(--muted); }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 0.9rem; }
+    .results { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
+    .results li { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 0.9rem 1rem; }
+    .results h2 { font-size: 1.05rem; margin: 0 0 0.25rem; }
+    .results p { margin: 0.25rem 0; color: #374151; font-size: 0.92rem; }
+    .meta { color: var(--muted); font-size: 0.85rem; }
+    mark { background: #fde68a; padding: 0 1px; }
+    .errorlist { color: #b91c1c; font-size: 0.85rem; padding-left: 1rem; }
+    .pagination { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+    .pagination a, .pagination span { padding: 0.3rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: white; text-decoration: none; }
+    .pagination .current { background: var(--accent); color: white; border-color: var(--accent); }
+    .range { display: flex; gap: 0.4rem; } .range input { width: 6rem; }
+    button { background: var(--accent); color: white; border: 0; border-radius: 6px; padding: 0.45rem 0.9rem; cursor: pointer; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>django-sift demo shop</h1>
+  <nav>
+    <a href="{% url 'async-search' %}?{{ request.GET.urlencode }}">Async view</a>
+    <a href="{% url 'search-json' %}?{{ request.GET.urlencode }}">JSON</a>
+    <a href="{% url 'api-search' %}?{{ request.GET.urlencode }}">DRF search API</a>
+    <a href="/api/products/?q={{ form.q.value|default:''|urlencode }}">DRF viewset</a>
+    <a href="{% url 'admin:django_sift_searchindex_changelist' %}">Admin</a>
+  </nav>
+</header>
+<form method="get" id="search-form">
+<main>
+  <aside>
+    {% for field in form.facet_fields %}
+      <fieldset>
+        <legend>{{ field.label }}</legend>
+        {{ field.errors }}
+        <ul>{% for choice in field %}<li>{{ choice.tag }} <label for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label></li>{% empty %}<li class="meta">No values</li>{% endfor %}</ul>
+      </fieldset>
+    {% endfor %}
+    <fieldset>
+      <label class="group">Price</label>{{ form.price.errors }}
+      <div class="range">{{ form.price }}</div>
+    </fieldset>
+    <fieldset><label>{{ form.top_rated }} {{ form.top_rated.label }}</label></fieldset>
+    <fieldset><button type="submit">Apply</button> <a href="{% url 'search' %}">Reset</a></fieldset>
+  </aside>
+  <section>
+    <div class="search">
+      {{ form.q }}
+      <ul class="suggestions" hidden></ul>
+      {{ form.q.errors }}
+    </div>
+    <div class="toolbar">
+      <span>{{ results.total }} product{{ results.total|pluralize }}{% if form.q.value %} for “{{ form.q.value }}”{% endif %}</span>
+      <label>Sort {{ form.sort }}</label>
+    </div>
+    <ul class="results">
+      {% for hit, product in rows %}
+        <li>
+          <h2>{% if hit.highlights.name %}{{ hit.highlights.name.0|safe }}{% else %}{{ hit.doc.name }}{% endif %}</h2>
+          <div class="meta">
+            {{ hit.doc.brand }} · {{ hit.doc.category }} · € {{ hit.doc.price }}
+            {% if hit.doc.rating is not None %}· ★ {{ hit.doc.rating }}{% endif %}
+            · {% if hit.doc.in_stock %}in stock ({{ product.stock }}){% else %}sold out{% endif %}
+            {% if hit.doc.tags %}· {{ hit.doc.tags|join:", " }}{% endif %}
+            {% if hit.score is not None %}· score {{ hit.score|floatformat:2 }}{% endif %}
+          </div>
+          <p>{% if hit.highlights.description %}{{ hit.highlights.description.0|safe }}{% else %}{{ hit.doc.description }}{% endif %}</p>
+        </li>
+      {% empty %}
+        <li>No products match. Try fewer filters.</li>
+      {% endfor %}
+    </ul>
+    {% if is_paginated %}
+      <nav class="pagination">
+        {% for number in paginator.get_elided_page_range|default:"" %}
+          {% if number == page_obj.number %}<span class="current">{{ number }}</span>
+          {% elif number == paginator.ELLIPSIS %}<span>…</span>
+          {% else %}<a href="?{% for key, values in request.GET.lists %}{% if key != 'page' %}{% for value in values %}{{ key }}={{ value|urlencode }}&amp;{% endfor %}{% endif %}{% endfor %}page={{ number }}">{{ number }}</a>{% endif %}
+        {% endfor %}
+      </nav>
+    {% endif %}
+  </section>
+</main>
+</form>
+<script>
+  // Facets and sorting apply as soon as they change.
+  const form = document.getElementById("search-form");
+  form.querySelectorAll("aside input[type=checkbox], select").forEach((input) =>
+    input.addEventListener("change", () => form.requestSubmit())
+  );
+
+  // Autocomplete: fetch suggestions from the URL the QueryField renders.
+  const input = form.querySelector("[data-autocomplete-url]");
+  const list = form.querySelector(".suggestions");
+  let timer;
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const url = `${input.dataset.autocompleteUrl}?q=${encodeURIComponent(input.value)}`;
+      const { results } = await (await fetch(url)).json();
+      list.replaceChildren(...results.map((item) => {
+        const li = document.createElement("li");
+        li.textContent = item.label;
+        const brand = document.createElement("small");
+        brand.textContent = ` — ${item.document.brand}`;
+        li.append(brand);
+        li.addEventListener("mousedown", () => { input.value = item.label; form.requestSubmit(); });
+        return li;
+      }));
+      list.hidden = results.length === 0;
+    }, 150);
+  });
+  input.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 150));
+</script>
+</body>
+</html>

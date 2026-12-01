@@ -185,3 +185,12 @@ class TestAutocomplete:
         html = QueryField(autocomplete_url="/autocomplete/").widget.render("q", "")
         assert 'data-autocomplete-url="/autocomplete/"' in html
         assert 'autocomplete="off"' in html
+
+
+def test_query_field_keeps_lazy_urls_lazy():
+    from django.urls import reverse_lazy
+
+    from django_sift.forms import QueryField
+
+    lazy = reverse_lazy("does-not-exist-until-rendered")
+    QueryField(autocomplete_url=lazy)  # must not resolve the URL here

@@ -26,6 +26,7 @@ from typing import Any, Protocol, cast
 
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.utils.functional import Promise
 
 from django_sift.core.fields import Field, ListField
 from django_sift.core.index import Index
@@ -85,13 +86,15 @@ class QueryField(SearchInput, forms.CharField):
         self,
         *,
         fields: Sequence[Field[Any] | FieldBoost] | None = None,
-        autocomplete_url: str | None = None,
+        autocomplete_url: str | Promise | None = None,
         **kwargs: Any,
     ) -> None:
         kwargs.setdefault("required", False)
         kwargs.setdefault("max_length", 200)
-        attrs = {"type": "search"}
-        if autocomplete_url:
+        attrs: dict[str, Any] = {"type": "search"}
+        if (
+            autocomplete_url is not None
+        ):  # may be lazy (reverse_lazy); render resolves it
             # For front-end code; the browser's own autocomplete would compete.
             attrs |= {"data-autocomplete-url": autocomplete_url, "autocomplete": "off"}
         kwargs.setdefault("widget", forms.TextInput(attrs=attrs))
