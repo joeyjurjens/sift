@@ -1,18 +1,23 @@
-"""Keep model indexes in sync with model saves and deletes.
+"""Keep model indexes in sync with model changes.
 
-Signals only record *which* objects changed. A flush then re-reads them
-through each index's ``get_queryset()``: objects still in it are upserted,
-the rest are removed. Because the outcome depends only on the database at
-flush time, it is correct even when a transaction rolls back (its stale
-entries just re-sync the current state) or an object leaves an index's
-queryset (e.g. it was unpublished).
+Signals only record *which* indexed objects changed: the object itself, and
+objects whose documents include data from it (``ModelIndex.Meta.related``).
+A flush then re-reads them through each index's ``get_queryset()``: objects
+still in it are upserted, the rest are removed. Because the outcome depends
+only on the database at flush time, it is correct even when a transaction
+rolls back (its stale entries just re-sync the current state) or an object
+leaves an index's queryset (e.g. it was unpublished).
 
-Configured with ``SEARCH_INDEXING = {"mode": ...}``:
+Configured with ``SEARCH_INDEXING``:
 
-- ``"on_commit"`` (default): flush after the transaction commits, batching
-  every change made in it.
-- ``"inline"``: flush during the signal, before the transaction commits.
-- ``"off"``: don't track; index with ``manage.py sift update`` or
+- ``{"mode": "on_commit"}`` (default): flush after the transaction commits,
+  batching every change made in it.
+- ``{"mode": "task"}``: after commit, enqueue the flush as a Django task
+  (``django.tasks``, or the ``django-tasks`` backport before Django 6.0).
+  Optional ``"task_backend"`` and ``"queue_name"`` pick where it runs.
+- ``{"mode": "inline"}``: flush during the signal, before the transaction
+  commits.
+- ``{"mode": "off"}``: don't track; index with ``manage.py sift update`` or
   ``django_sift.core.indexing`` yourself.
 
 ``QuerySet.update()``, ``bulk_create()`` and raw SQL send no signals, so
@@ -21,6 +26,7 @@ re-index those objects explicitly, e.g. ``indexing.update(Index, queryset)``.
 
 import logging
 from collections import defaultdict
+from collections.abc import Iterable
 from enum import StrEnum
 from itertools import batched
 from typing import Any
@@ -28,7 +34,7 @@ from typing import Any
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models, transaction
-from django.db.models.signals import post_delete, post_save
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
 
 from asgiref.local import Local
 
@@ -40,19 +46,25 @@ logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 500
 
-type Pending = dict[str, dict[Any, str]]
-"""Per index name: primary key -> document id, captured when the change happened."""
+type Changes = dict[str, str]
+"""Primary key (as text, so it can travel through a task queue) -> document id."""
+type Pending = dict[str, Changes]
+"""Changes per index name."""
 
 
 class IndexingMode(StrEnum):
     ON_COMMIT = "on_commit"
+    TASK = "task"
     INLINE = "inline"
     OFF = "off"
 
 
+def _config() -> dict[str, Any]:
+    return getattr(settings, "SEARCH_INDEXING", {})
+
+
 def indexing_mode() -> IndexingMode:
-    config = getattr(settings, "SEARCH_INDEXING", {})
-    value = config.get("mode", IndexingMode.ON_COMMIT)
+    value = _config().get("mode", IndexingMode.ON_COMMIT)
     try:
         return IndexingMode(value)
     except ValueError:
@@ -62,14 +74,23 @@ def indexing_mode() -> IndexingMode:
         ) from None
 
 
+def _model_indexes() -> list[type[ModelIndex]]:
+    return [index for index in registry if issubclass(index, ModelIndex)]
+
+
 def indexes_for(model: type[models.Model]) -> list[type[ModelIndex]]:
     """Registered model indexes fed by ``model``, including via inheritance."""
     concrete = model._meta.concrete_model or model
     return [
-        index
-        for index in registry
-        if issubclass(index, ModelIndex) and issubclass(concrete, index.get_model())
+        index for index in _model_indexes() if issubclass(concrete, index.get_model())
     ]
+
+
+def dependents_of(instance: models.Model) -> Iterable[tuple[type[ModelIndex], Any]]:
+    """(index, object) pairs whose documents include data from ``instance``."""
+    for index in _model_indexes():
+        for obj in index.get_related_objects(instance):
+            yield index, obj
 
 
 _state = Local()
@@ -81,17 +102,23 @@ def _pending(using: str) -> Pending:
     return by_alias.setdefault(using, defaultdict(dict))
 
 
-def record(instance: models.Model, using: str) -> None:
-    """Note that ``instance`` changed, and schedule a flush per the indexing mode."""
+def record(instance: models.Model, using: str, *, itself: bool = True) -> None:
+    """Note that ``instance`` (and what depends on it) changed, then schedule a flush.
+
+    ``itself=False`` records only the dependents, for pre_delete: the object's
+    own removal is recorded by post_delete.
+    """
     mode = indexing_mode()
     if mode is IndexingMode.OFF:
         return
-    indexes = indexes_for(type(instance))
-    if not indexes:
+    affected = list(dependents_of(instance))
+    if itself:
+        affected += [(index, instance) for index in indexes_for(type(instance))]
+    if not affected:
         return
     pending = _pending(using)
-    for index in indexes:
-        pending[index._meta.name][instance.pk] = index.get_document_id(instance)
+    for index, obj in affected:
+        pending[index._meta.name][str(obj.pk)] = index.get_document_id(obj)
     if mode is IndexingMode.INLINE:
         flush(using)
     else:
@@ -102,22 +129,39 @@ def record(instance: models.Model, using: str) -> None:
 def flush(using: str) -> None:
     """Sync every recorded change for database ``using`` to the search backends."""
     by_alias: dict[str, Pending] = getattr(_state, "pending", None) or {}
-    pending = by_alias.pop(using, None)
-    for name, changes in (pending or {}).items():
-        index = registry.get(name)
-        assert issubclass(index, ModelIndex)
+    pending = by_alias.pop(using, None) or {}
+    as_task = indexing_mode() is IndexingMode.TASK
+    for name, changes in pending.items():
         try:
-            sync(index, changes)
+            if as_task:
+                _enqueue(name, changes)
+            else:
+                sync(name, changes)
         except Exception:
             # A search outage must not break the write that triggered it.
             logger.exception("Couldn't update search index %s", name)
 
 
-def sync(index: type[ModelIndex], changes: dict[Any, str]) -> None:
+def _enqueue(name: str, changes: Changes) -> None:
+    from .tasks import sync_index
+
+    config = _config()
+    options = {
+        key: config[setting]
+        for key, setting in (("backend", "task_backend"), ("queue_name", "queue_name"))
+        if setting in config
+    }
+    task = sync_index.using(**options) if options else sync_index
+    task.enqueue(name, changes)
+
+
+def sync(name: str, changes: Changes) -> None:
     """Upsert objects still in the index's queryset; remove the others."""
+    index = registry.get(name)
+    assert issubclass(index, ModelIndex)
     for keys in batched(changes, BATCH_SIZE):
         present = list(index.get_queryset().filter(pk__in=keys))
-        present_keys = {obj.pk for obj in present}
+        present_keys = {str(obj.pk) for obj in present}
         gone = [changes[key] for key in keys if key not in present_keys]
         documents = [index.prepare(obj) for obj in present]
         for alias in index._meta.backends:
@@ -135,12 +179,38 @@ def _on_save(
         record(instance, using)
 
 
+def _on_pre_delete(
+    sender: type[models.Model], instance: models.Model, using: str, **kwargs: Any
+) -> None:
+    # Before the delete, while cascades and SET_NULL haven't hidden the links.
+    record(instance, using, itself=False)
+
+
 def _on_delete(
     sender: type[models.Model], instance: models.Model, using: str, **kwargs: Any
 ) -> None:
     record(instance, using)
 
 
+def _on_m2m_changed(
+    sender: type[models.Model],
+    instance: models.Model,
+    action: str,
+    model: type[models.Model],
+    pk_set: set[Any] | None,
+    using: str,
+    **kwargs: Any,
+) -> None:
+    if action not in ("post_add", "post_remove", "post_clear"):
+        return
+    record(instance, using)
+    # The other side of the relation changed too, e.g. topic.articles.add().
+    for other in model._base_manager.using(using).filter(pk__in=pk_set or ()):
+        record(other, using)
+
+
 def connect() -> None:
     post_save.connect(_on_save, dispatch_uid="django_sift.tracking.save")
+    pre_delete.connect(_on_pre_delete, dispatch_uid="django_sift.tracking.pre_delete")
     post_delete.connect(_on_delete, dispatch_uid="django_sift.tracking.delete")
+    m2m_changed.connect(_on_m2m_changed, dispatch_uid="django_sift.tracking.m2m")

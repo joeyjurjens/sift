@@ -5,7 +5,7 @@ from django.db import transaction
 
 import pytest
 
-from tests.testapp.models import Article
+from tests.testapp.models import Article, Author, Topic
 from tests.testapp.search import ArticleIndex
 
 pytestmark = pytest.mark.django_db
@@ -78,3 +78,77 @@ def test_unknown_mode_is_a_configuration_error(settings):
     settings.SEARCH_INDEXING = {"mode": "sometimes"}
     with pytest.raises(ImproperlyConfigured, match="choose one of on_commit"):
         Article.objects.create(title="Alpha", category="dev")
+
+
+def indexed(**lookups) -> list[str]:
+    return sorted(
+        hit.doc.title for hit in ArticleIndex.search().filter(**lookups).execute()
+    )
+
+
+def test_related_save_reindexes_dependents(django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        author = Author.objects.create(name="Ada")
+        Article.objects.create(title="Alpha", category="dev", author=author)
+    with django_capture_on_commit_callbacks(execute=True):
+        author.name = "Ada Lovelace"
+        author.save()
+    assert indexed(author_name="Ada Lovelace") == ["Alpha"]
+
+
+def test_related_delete_reindexes_set_null_dependents(
+    django_capture_on_commit_callbacks,
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        author = Author.objects.create(name="Ada")
+        Article.objects.create(title="Alpha", category="dev", author=author)
+    with django_capture_on_commit_callbacks(execute=True):
+        author.delete()
+    assert indexed(author_name__isnull=True) == ["Alpha"]
+
+
+def test_many_to_many_changes_reindex_both_sides(django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        article = Article.objects.create(title="Alpha", category="dev")
+        topic = Topic.objects.create(name="search")
+    with django_capture_on_commit_callbacks(execute=True):
+        article.topics.add(topic)
+    assert indexed(topics="search") == ["Alpha"]
+    with django_capture_on_commit_callbacks(execute=True):
+        topic.name = "retrieval"
+        topic.save()
+    assert indexed(topics="retrieval") == ["Alpha"]
+    with django_capture_on_commit_callbacks(execute=True):
+        article.topics.remove(topic)
+    assert indexed(topics="retrieval") == []
+
+
+def test_task_mode_enqueues_a_task(settings, django_capture_on_commit_callbacks):
+    pytest.importorskip("django.tasks")
+    settings.SEARCH_INDEXING = {"mode": "task"}
+    settings.TASKS = {
+        "default": {"BACKEND": "django.tasks.backends.immediate.ImmediateBackend"}
+    }
+    with django_capture_on_commit_callbacks(execute=True):
+        Article.objects.create(title="Alpha", category="dev")
+    assert indexed_titles() == ["Alpha"]
+
+
+def test_task_mode_respects_queue_settings(
+    settings, django_capture_on_commit_callbacks
+):
+    pytest.importorskip("django.tasks")
+    from django.tasks import task_backends
+    from django.tasks.backends.dummy import DummyBackend
+
+    settings.SEARCH_INDEXING = {"mode": "task", "task_backend": "deferred"}
+    settings.TASKS = {
+        "default": {"BACKEND": "django.tasks.backends.immediate.ImmediateBackend"},
+        "deferred": {"BACKEND": "django.tasks.backends.dummy.DummyBackend"},
+    }
+    with django_capture_on_commit_callbacks(execute=True):
+        Article.objects.create(title="Alpha", category="dev")
+    assert indexed_titles() == []
+    deferred = task_backends["deferred"]
+    assert isinstance(deferred, DummyBackend)
+    assert len(deferred.results) == 1

@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from .core.exceptions import ConfigurationError
@@ -21,6 +21,9 @@ class ModelIndexOptions(IndexOptions):
         self.model: type[Model] | None = getattr(meta, "model", None) or (
             inherited.model if inherited else None
         )
+        self.related: Mapping[type[Model], str] = dict(
+            getattr(meta, "related", None) or (inherited.related if inherited else {})
+        )
         super().__init__(index, meta, parent, abstract=abstract)
         if not self.abstract and self.model is None:
             raise ConfigurationError(f"{index.__qualname__} needs Meta.model.")
@@ -31,6 +34,14 @@ class ModelIndex(Index, abstract=True):
 
     The default name is the model's label (``"blog.article"``) and fields
     read same-named model attributes unless they set ``source``.
+
+    ``Meta.related`` maps other models whose data the documents include to
+    the lookup path from the indexed model, so changing them re-indexes the
+    affected documents::
+
+        class Meta:
+            model = Article
+            related = {Author: "author", Topic: "topics"}
     """
 
     options_class = ModelIndexOptions
@@ -42,8 +53,12 @@ class ModelIndex(Index, abstract=True):
         return model._meta.label_lower if model is not None else ""
 
     @classmethod
+    def options(cls) -> ModelIndexOptions:
+        return cast(ModelIndexOptions, cls._meta)
+
+    @classmethod
     def get_model(cls) -> "type[Model]":
-        model = cast(ModelIndexOptions, cls._meta).model
+        model = cls.options().model
         if model is None:
             raise ConfigurationError(
                 f"{cls.__qualname__} is abstract and has no model."
@@ -61,6 +76,20 @@ class ModelIndex(Index, abstract=True):
     @classmethod
     def get_document_id(cls, obj: Any) -> str:
         return str(obj.pk)
+
+    @classmethod
+    def get_related_objects(cls, instance: "Model") -> Iterable[Any]:
+        """Indexed objects whose documents include data from ``instance``.
+
+        Uses ``Meta.related``; override for relations a lookup can't express.
+        Reads through the base manager so objects outside ``get_queryset()``
+        are found too, and then removed from the index if they no longer
+        belong in it.
+        """
+        manager = cls.get_model()._base_manager
+        for model, path in cls.options().related.items():
+            if isinstance(instance, model):
+                yield from manager.filter(**{path: instance})
 
     @classmethod
     def load_objects(cls, ids: Sequence[str]) -> list[Any]:
