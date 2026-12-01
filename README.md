@@ -19,10 +19,11 @@ The goals:
 6. [Results](#results)
 7. [Forms, views and REST framework](#forms-views-and-rest-framework)
 8. [Sync and async](#sync-and-async)
-9. [What backends support](#what-backends-support)
-10. [Escape hatches](#escape-hatches)
-11. [Writing a backend](#writing-a-backend)
-12. [Development](#development)
+9. [Admin](#admin)
+10. [What backends support](#what-backends-support)
+11. [Escape hatches](#escape-hatches)
+12. [Writing a backend](#writing-a-backend)
+13. [Development](#development)
 
 ## Installation
 
@@ -464,6 +465,22 @@ Everything that touches a backend has an async counterpart:
 | `SearchView`, `SearchJsonView` | `AsyncSearchView`, `AsyncSearchJsonView` |
 
 Elasticsearch and OpenSearch use their native async clients; the database backends run their queries through Django's `sync_to_async`. Indexing is synchronous and runs after commit, in a task, or from the management command, so it doesn't block requests. DRF's views are synchronous, so `SearchAPIView` is too.
+
+## Admin
+
+Run `manage.py migrate` once for the job history table. The Django admin then gets a **Sift** section:
+
+- **Search indexes** lists every registered index with its backends, document counts, backend errors and last job.
+- **An index's page** shows:
+  - its fields, with types, boosts and what each is used for
+  - per backend: what it supports, and **Set up / Update / Rebuild / Clear** buttons
+  - the recent jobs
+  - **Try a search**: run text, filters (`field__lookup=value` lines, typed per field), facets and sorting, and see hits, scores, facet counts, timing, the engine request and the raw response
+- **Index jobs** is the history of every run: status, documents written (updated during the run), duration, errors and who started it.
+
+Jobs run as Django tasks when the tasks framework is available (Django 6+, or the `django-tasks` backport), so a configured worker runs long rebuilds in the background. Otherwise they run during the request. From code, `django_sift.jobs.start_job(index, alias, "rebuild")` records and runs a job the same way.
+
+Permissions: viewing needs `django_sift.view_indexjob`; running jobs needs `django_sift.add_indexjob`. Superusers have both.
 
 ## What backends support
 

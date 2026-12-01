@@ -1,3 +1,4 @@
+from django.contrib import admin
 from django.urls import include, path
 
 from rest_framework.routers import SimpleRouter
@@ -8,6 +9,7 @@ router = SimpleRouter()
 router.register("api/articles", api.ArticleViewSet)
 
 urlpatterns = [
+    path("admin/", admin.site.urls),
     path("search/", views.ArticleSearchView.as_view()),
     path("async/search/", views.AsyncArticleSearchView.as_view()),
     path("search.json", views.ArticleSearchJsonView.as_view()),

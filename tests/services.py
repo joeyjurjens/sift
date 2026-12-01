@@ -208,9 +208,10 @@ class Services:
         context = service.start()
         try:
             self._urls[name] = context.__enter__()
-        except (DockerException, TimeoutError) as exc:
+        except Exception as exc:  # noqa: BLE001 - reported once, with the cause
             self._failures[name] = (
-                f"Couldn't start the {name} service via {host}: {exc}. "
+                f"Couldn't start the {name} service via {host}: "
+                f"{type(exc).__name__}: {exc}. "
                 f"Check the container runtime or set {service.env_var}."
             )
             _unavailable(self._failures[name])

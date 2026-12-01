@@ -143,7 +143,12 @@ def flush(using: str) -> None:
 
 
 def _enqueue(name: str, changes: Changes) -> None:
-    from .tasks import sync_index
+    try:
+        from .tasks import sync_index
+    except ImportError as exc:
+        raise ImproperlyConfigured(
+            'SEARCH_INDEXING["mode"] = "task" needs Django 6.0+ or the django-tasks package.'
+        ) from exc
 
     config = _config()
     options = {

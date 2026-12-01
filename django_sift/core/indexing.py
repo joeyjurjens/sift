@@ -1,6 +1,6 @@
 """Writing documents to every backend an index is assigned to."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from itertools import batched
 from typing import Any
 
@@ -15,10 +15,12 @@ def update(
     *,
     using: Sequence[str] | None = None,
     batch_size: int = 500,
+    progress: Callable[[int], None] | None = None,
 ) -> list[WriteResult]:
     """Prepare ``objs`` (default: ``index.get_documents()``) and upsert them.
 
     Writes fan out to each backend in ``using`` or the index's Meta.backends.
+    ``progress`` is called with the size of each prepared batch.
     """
     source = index.get_documents() if objs is None else objs
     aliases = tuple(using or index._meta.backends)
@@ -28,6 +30,8 @@ def update(
     for batch in batched(source, batch_size):
         docs = [index.prepare(obj) for obj in batch]
         results.extend(backends[alias].upsert(index, docs) for alias in aliases)
+        if progress is not None:
+            progress(len(docs))
     return results
 
 
@@ -37,6 +41,7 @@ def rebuild(
     *,
     using: Sequence[str] | None = None,
     batch_size: int = 500,
+    progress: Callable[[int], None] | None = None,
 ) -> list[WriteResult]:
     """Replace all documents with freshly prepared ones on each backend.
 
@@ -54,6 +59,8 @@ def rebuild(
         for batch in batched(source, batch_size):
             docs = [index.prepare(obj) for obj in batch]
             results.extend(rebuild.upsert(docs) for rebuild in rebuilds.values())
+            if progress is not None:
+                progress(len(docs))
     except BaseException:
         for rebuild in rebuilds.values():
             rebuild.abort()

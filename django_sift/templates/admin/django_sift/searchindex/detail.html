@@ -1,0 +1,163 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+  .sift-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+  .sift-tag { display: inline-block; padding: 0 6px; margin: 1px 2px; border-radius: 4px; background: var(--darkened-bg); font-size: 0.85em; }
+  .sift-sandbox label { display: block; font-weight: bold; margin-top: 0.5rem; }
+  .sift-sandbox textarea { width: 100%; font-family: monospace; }
+  .sift-code { max-height: 24rem; overflow: auto; white-space: pre-wrap; font-size: 0.85em; background: var(--darkened-bg); padding: 0.5rem; }
+  .sift-actions form { display: inline; }
+</style>
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+  &rsaquo; <a href="{% url 'admin:django_sift_searchindex_changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+  &rsaquo; {{ index_name }}
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  {% if description %}<p>{{ description }}</p>{% endif %}
+
+  <div class="module">
+    <h2>{% translate "Backends" %}</h2>
+    <table style="width: 100%">
+      <thead><tr><th>{% translate "Alias" %}</th><th>{% translate "Documents" %}</th><th>{% translate "Supports" %}</th>{% if can_run %}<th>{% translate "Run" %}</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for backend in backends %}
+        <tr>
+          <th scope="row">{{ backend.alias }}</th>
+          <td>{% if backend.error %}<span class="errornote" style="display: inline; padding: 2px 6px">{{ backend.error }}</span>{% else %}{{ backend.documents }}{% endif %}</td>
+          <td>
+            {% for group, values in backend.features.items %}{% if values.items %}{% for name, support in values.items %}{% if support %}<span class="sift-tag" title="{{ support }}">{{ group }}.{{ name }}</span>{% endif %}{% endfor %}{% endif %}{% endfor %}
+          </td>
+          {% if can_run %}
+          <td class="sift-actions">
+            {% for value, label in actions %}
+            <form method="post" action="{{ run_url }}">{% csrf_token %}
+              <input type="hidden" name="backend" value="{{ backend.alias }}">
+              <input type="hidden" name="action" value="{{ value }}">
+              <button type="submit" class="button"{% if value == "clear" %} onclick="return confirm('{% translate "Remove every document of this index from" %} {{ backend.alias }}?')"{% endif %}>{{ label }}</button>
+            </form>
+            {% endfor %}
+          </td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="help">{% blocktranslate %}Set up creates storage. Update re-indexes every document in place. Rebuild replaces all documents, swapping them in at once where the backend supports it. Clear removes all documents. Jobs run as Django tasks when a task backend is configured, otherwise during the request.{% endblocktranslate %}</p>
+  </div>
+
+  <div class="sift-grid">
+    <div class="module">
+      <h2>{% translate "Fields" %}</h2>
+      <table style="width: 100%">
+        <thead><tr><th>{% translate "Name" %}</th><th>{% translate "Type" %}</th><th>{% translate "Used for" %}</th></tr></thead>
+        <tbody>
+        {% for field in fields %}
+          <tr>
+            <th scope="row">{{ field.name }}{% if field.description %}<div class="help">{{ field.description }}</div>{% endif %}</th>
+            <td>{{ field.type }}{% if field.null %}, {% translate "nullable" %}{% endif %}{% if field.boost and field.boost != 1 %}, boost {{ field.boost }}{% endif %}</td>
+            <td>{% for role in field.roles %}<span class="sift-tag">{{ role }}</span>{% empty %}<span class="help">{% translate "stored only" %}</span>{% endfor %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="module">
+      <h2>{% translate "Recent jobs" %}</h2>
+      <table style="width: 100%">
+        <thead><tr><th>{% translate "Job" %}</th><th>{% translate "Status" %}</th><th>{% translate "Documents" %}</th><th>{% translate "When" %}</th></tr></thead>
+        <tbody>
+        {% for job in jobs %}
+          <tr>
+            <td>{{ job.get_action_display }} — {{ job.backend }}{% if job.requested_by %}<div class="help">{{ job.requested_by }}</div>{% endif %}</td>
+            <td>{{ job.get_status_display }}{% if job.error %}<div class="help">{{ job.error|truncatechars:200 }}</div>{% endif %}</td>
+            <td>{{ job.documents }}</td>
+            <td>{{ job.created_at|timesince }} {% translate "ago" %}{% if job.duration is not None %}<div class="help">{{ job.duration|floatformat:1 }} s</div>{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4">{% translate "No jobs yet." %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="module sift-sandbox">
+    <h2>{% translate "Try a search" %}</h2>
+    <form method="get" style="padding: 0 0.75rem 0.75rem">
+      <input type="hidden" name="sandbox" value="1">
+      <label for="sift-q">{% translate "Text" %}</label>
+      <input id="sift-q" type="search" name="q" value="{{ sandbox.query|default:'' }}" class="vTextField" placeholder="{% translate 'Leave empty to match everything' %}">
+      <label for="sift-filters">{% translate "Filters" %}</label>
+      <textarea id="sift-filters" name="filters" rows="3" placeholder="category=news&#10;price__gte=10&#10;tags__in=a,b">{{ sandbox.filters|default:'' }}</textarea>
+      <div class="help">{% translate "One field__lookup=value per line. Lookups: exact (default), in, gt, gte, lt, lte, range (two values), isnull, startswith." %}</div>
+      <div class="sift-grid">
+        <div>
+          <label for="sift-facets">{% translate "Facets" %}</label>
+          <select id="sift-facets" name="facets" multiple size="{{ facetable|length|default:1 }}">
+            {% for name in facetable %}<option value="{{ name }}"{% if name in sandbox.facets %} selected{% endif %}>{{ name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="sift-sort">{% translate "Sort" %}</label>
+          <select id="sift-sort" name="sort">
+            <option value="">{% translate "Default (relevance with text)" %}</option>
+            <option value="_score"{% if sandbox.sort == "_score" %} selected{% endif %}>{% translate "Relevance" %}</option>
+            {% for name in sortable %}
+              <option value="{{ name }}"{% if sandbox.sort == name %} selected{% endif %}>{{ name }} ↑</option>
+              <option value="-{{ name }}"{% if sandbox.sort == "-"|add:name %} selected{% endif %}>{{ name }} ↓</option>
+            {% endfor %}
+          </select>
+          <label for="sift-backend">{% translate "Backend" %}</label>
+          <select id="sift-backend" name="backend">
+            {% for alias in sandbox_backends %}<option value="{{ alias }}"{% if sandbox.backend == alias %} selected{% endif %}>{{ alias }}</option>{% endfor %}
+          </select>
+          <label for="sift-size">{% translate "Hits" %}</label>
+          <input id="sift-size" type="number" name="size" min="1" max="100" value="{{ sandbox.size|default:10 }}">
+        </div>
+      </div>
+      <p><button type="submit" class="button default">{% translate "Search" %}</button></p>
+    </form>
+
+    {% if sandbox %}
+      {% if sandbox.error %}
+        <p class="errornote">{{ sandbox.error }}</p>
+      {% else %}
+        <p style="padding: 0 0.75rem">{% blocktranslate with total=sandbox.results.total ms=sandbox.milliseconds|floatformat:1 %}{{ total }} matches in {{ ms }} ms{% endblocktranslate %}</p>
+        <table style="width: 100%">
+          <thead><tr><th>{% translate "Id" %}</th><th>{% translate "Score" %}</th><th>{% translate "Document" %}</th></tr></thead>
+          <tbody>
+          {% for hit in sandbox.results.hits %}
+            <tr>
+              <td>{{ hit.id }}</td>
+              <td>{{ hit.score|default_if_none:"—" }}</td>
+              <td><code>{{ hit.to_json.document }}</code></td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3">{% translate "No hits." %}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% for name, facet in sandbox.results.facets.items %}
+          <h3 style="padding: 0 0.75rem">{{ name }}</h3>
+          <p style="padding: 0 0.75rem">{% for bucket in facet.buckets %}<span class="sift-tag">{{ bucket.value }} ({{ bucket.count }})</span>{% empty %}{% translate "No values." %}{% endfor %}</p>
+        {% endfor %}
+        {% if sandbox.request %}
+          <details style="padding: 0 0.75rem"><summary>{% translate "Engine request" %}</summary><pre class="sift-code">{{ sandbox.request }}</pre></details>
+        {% endif %}
+        <details style="padding: 0 0.75rem 0.75rem"><summary>{% translate "Raw response" %}</summary><pre class="sift-code">{{ sandbox.response }}</pre></details>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

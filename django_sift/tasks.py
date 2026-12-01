@@ -1,21 +1,15 @@
-"""The task behind ``SEARCH_INDEXING = {"mode": "task"}``.
+"""Django tasks: syncing tracked changes and running admin index jobs.
 
-Uses ``django.tasks`` (Django 6.0+) or the ``django-tasks`` backport. Its
-arguments are plain strings so any task backend can serialize them.
+Uses ``django.tasks`` (Django 6.0+) or the ``django-tasks`` backport.
+Importing this module raises ``ImportError`` when neither is installed;
+callers fall back to running the work directly. Task arguments are plain
+values so any task backend can serialize them.
 """
 
 try:
     from django.tasks import task
 except ImportError:  # Django < 6.0
-    try:
-        from django_tasks import task  # ty: ignore[import-not-found]
-    except ImportError as exc:
-        from django.core.exceptions import ImproperlyConfigured
-
-        raise ImproperlyConfigured(
-            'SEARCH_INDEXING["mode"] = "task" needs Django 6.0+ or the '
-            "django-tasks package."
-        ) from exc
+    from django_tasks import task  # ty: ignore[import-not-found]
 
 
 @task
@@ -24,3 +18,10 @@ def sync_index(name: str, changes: dict[str, str]) -> None:
     from .tracking import sync
 
     sync(name, changes)
+
+
+@task
+def run_index_job(job_id: int) -> None:
+    from .jobs import run_job
+
+    run_job(job_id)
