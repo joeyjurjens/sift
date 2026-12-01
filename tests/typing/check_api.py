@@ -18,6 +18,8 @@ class ShopIndex(sift.Index):
     price = sift.IntegerField(filterable=True, sortable=True)
     released = sift.DateTimeField(filterable=True)
     tags = sift.ListField(sift.KeywordField(), filterable=True)
+    rating = sift.FloatField(null=True, filterable=True)
+    subtitle = sift.TextField(null=True)
 
     class Meta:
         name = "shop"
@@ -44,6 +46,10 @@ def valid_usage() -> None:
         assert_type(hit.doc.title, str)
         assert_type(hit.doc.price, int)
         assert_type(hit.doc.tags, list[str])
+        assert_type(hit.doc.rating, float | None)
+        assert_type(hit.doc.subtitle, str | None)
+    assert_type(ShopIndex.rating >= 4.5, Compare)
+    assert_type(ShopIndex.rating, sift.FloatField[float | None])
 
 
 def caught_mistakes() -> None:
@@ -56,3 +62,4 @@ def caught_mistakes() -> None:
     ShopIndex.released.histogram(interval=10)  # ty: ignore[invalid-argument-type]
     ShopIndex.price.histogram(interval=sift.CalendarInterval.MONTH)  # ty: ignore[invalid-argument-type]
     ShopIndex.search("boots", fields=["title"])  # ty: ignore[invalid-argument-type]
+    ShopIndex.search().filter(ShopIndex.rating >= None)  # ty: ignore[unsupported-operator]

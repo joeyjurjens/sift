@@ -8,14 +8,19 @@ Each field type only offers the operations that make sense for it, so the
 type checker rejects e.g. ``histogram()`` on a keyword or ``startswith()`` on
 a number. Filterable fields override ``==``/``!=`` to return query nodes, so
 never test membership of fields with ``in`` on a list; compare names instead.
+
+Values are non-null unless declared ``null=True``, which types them as
+``V | None``; ``Index.prepare()`` enforces this when documents are built.
 """
 
 import datetime as dt
+import sys
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import (
     TYPE_CHECKING,
     Any,
+    Literal,
     NamedTuple,
     Self,
     TypedDict,
@@ -36,6 +41,19 @@ from .query import (
     StartsWith,
 )
 from .sorting import Sort
+
+if TYPE_CHECKING:
+    from typing_extensions import TypeVar
+elif sys.version_info >= (3, 13):
+    from typing import TypeVar
+else:
+    import typing
+
+    # Type parameter defaults (PEP 696) only exist at runtime from 3.13 on;
+    # before that they matter to type checkers only, so drop them here.
+    def TypeVar(name: str, *, default: Any = None) -> Any:  # noqa: N802
+        return typing.TypeVar(name)
+
 
 if TYPE_CHECKING:
     from .index import Index
@@ -63,6 +81,7 @@ class Field[V]:
     def __init__(
         self,
         *,
+        null: bool = False,
         searchable: bool = False,
         filterable: bool = False,
         facetable: bool = False,
@@ -77,6 +96,7 @@ class Field[V]:
         backend family, e.g. ``{"elasticsearch": {"analyzer": "dutch"}}``;
         they never leak into the common API.
         """
+        self.null = null
         self.searchable = searchable
         self.filterable = filterable
         self.facetable = facetable
@@ -95,8 +115,6 @@ class Field[V]:
     def __get__(self, instance: "Index | None", owner: type) -> Self | V:
         if instance is None:
             return self
-        # Prepared documents hold every field; values from sources can still
-        # be None until optional fields get their own type.
         return cast(V, instance._data.get(self.name))
 
     def boosted(self, boost: float) -> FieldBoost:
@@ -115,11 +133,23 @@ class Field[V]:
                 return None
         return value() if callable(value) else value
 
+    def normalize(self, value: Any) -> Any:
+        """Shape a prepared value before it's stored; runs after ``prepare_*``."""
+        return value
+
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {getattr(self, 'name', '?')}>"
 
 
-class Filterable[Q]:
+class Present:
+    name: str
+
+    def exists(self) -> Exists:
+        """Matches documents with a value; negate with ``~`` for missing ones."""
+        return Exists(self.name)
+
+
+class Filterable[Q](Present):
     name: str
 
     def __eq__(self, other: Q) -> Compare:  # ty: ignore[incompatible-method-override]
@@ -132,9 +162,6 @@ class Filterable[Q]:
 
     def any_of(self, values: Iterable[Q]) -> AnyOf:
         return AnyOf(self.name, tuple(values))
-
-    def exists(self) -> Exists:
-        return Exists(self.name)
 
     def asc(self) -> Sort:
         return Sort(self.name)
@@ -180,68 +207,239 @@ class Temporal:
         return HistogramFacet(self.name, interval=interval)
 
 
-class TextField(Field[str]):
+_Str = TypeVar("_Str", default=str)
+_Int = TypeVar("_Int", default=int)
+_Float = TypeVar("_Float", default=float)
+_Decimal = TypeVar("_Decimal", default=Decimal)
+_Bool = TypeVar("_Bool", default=bool)
+_Date = TypeVar("_Date", default=dt.date)
+_DateTime = TypeVar("_DateTime", default=dt.datetime)
+_Geo = TypeVar("_Geo", default=GeoPoint)
+
+
+class TextField(Field[_Str]):
     """Analyzed full text. Not filterable: use a KeywordField for exact values."""
 
     type_name = "text"
 
+    @overload
+    def __init__(
+        self: "TextField[str]",
+        *,
+        null: Literal[False] = False,
+        boost: float = 1.0,
+        autocomplete: bool = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "TextField[str | None]",
+        *,
+        null: Literal[True],
+        boost: float = 1.0,
+        autocomplete: bool = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
     def __init__(
         self,
         *,
+        null: bool = False,
         boost: float = 1.0,
         autocomplete: bool = False,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         kwargs.setdefault("searchable", True)
-        super().__init__(**kwargs)
+        super().__init__(null=null, **kwargs)
         self.boost = boost
         self.autocomplete = autocomplete
 
 
-class KeywordField(Field[str], Filterable[str]):
+class KeywordField(Field[_Str], Filterable[str]):
     type_name = "keyword"
+
+    @overload
+    def __init__(
+        self: "KeywordField[str]",
+        *,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "KeywordField[str | None]",
+        *,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+        super().__init__(null=null, **kwargs)
 
     def startswith(self, value: str) -> StartsWith:
         return StartsWith(self.name, value)
 
 
-class IntegerField(Field[int], Filterable[int], Ordered[int], Numeric):
+class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
     type_name = "integer"
 
+    @overload
+    def __init__(
+        self: "IntegerField[int]",
+        *,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "IntegerField[int | None]",
+        *,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+        super().__init__(null=null, **kwargs)
 
-class FloatField(Field[float], Filterable[float], Ordered[float], Numeric):
+
+class FloatField(Field[_Float], Filterable[float], Ordered[float], Numeric):
     type_name = "float"
 
+    @overload
+    def __init__(
+        self: "FloatField[float]",
+        *,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "FloatField[float | None]",
+        *,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+        super().__init__(null=null, **kwargs)
 
-class DecimalField(Field[Decimal], Filterable[Decimal], Ordered[Decimal], Numeric):
+
+class DecimalField(Field[_Decimal], Filterable[Decimal], Ordered[Decimal], Numeric):
     type_name = "decimal"
 
+    @overload
+    def __init__(
+        self: "DecimalField[Decimal]",
+        *,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "DecimalField[Decimal | None]",
+        *,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+        super().__init__(null=null, **kwargs)
 
-class BooleanField(Field[bool], Filterable[bool]):
+
+class BooleanField(Field[_Bool], Filterable[bool]):
     type_name = "boolean"
 
+    @overload
+    def __init__(
+        self: "BooleanField[bool]",
+        *,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "BooleanField[bool | None]",
+        *,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+        super().__init__(null=null, **kwargs)
 
-class DateField(Field[dt.date], Filterable[dt.date], Ordered[dt.date], Temporal):
+
+class DateField(Field[_Date], Filterable[dt.date], Ordered[dt.date], Temporal):
     type_name = "date"
+
+    @overload
+    def __init__(
+        self: "DateField[dt.date]",
+        *,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "DateField[dt.date | None]",
+        *,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+        super().__init__(null=null, **kwargs)
 
 
 class DateTimeField(
-    Field[dt.datetime], Filterable[dt.datetime], Ordered[dt.datetime], Temporal
+    Field[_DateTime], Filterable[dt.datetime], Ordered[dt.datetime], Temporal
 ):
     type_name = "datetime"
 
+    @overload
+    def __init__(
+        self: "DateTimeField[dt.datetime]",
+        *,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "DateTimeField[dt.datetime | None]",
+        *,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+        super().__init__(null=null, **kwargs)
 
-class GeoPointField(Field[GeoPoint]):
+
+class GeoPointField(Field[_Geo], Present):
     type_name = "geo_point"
+
+    @overload
+    def __init__(
+        self: "GeoPointField[GeoPoint]",
+        *,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "GeoPointField[GeoPoint | None]",
+        *,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+        super().__init__(null=null, **kwargs)
 
     def within(self, point: GeoPoint, *, km: float) -> GeoDistance:
         return GeoDistance(self.name, lat=point.lat, lon=point.lon, km=km)
 
 
 class ListField[T](Field[list[T]], Filterable[T]):
-    """Multiple values of ``inner``'s type; filters match if any element matches."""
+    """Multiple values of ``inner``'s type; filters match if any element matches.
+
+    Never null: a missing value is stored as an empty list.
+    """
 
     def __init__(self, inner: Field[T], **kwargs: Unpack[FieldOptions]) -> None:
         super().__init__(**kwargs)
         self.inner = inner
         self.type_name = inner.type_name
+
+    def normalize(self, value: Any) -> Any:
+        return [] if value is None else list(value)

@@ -160,7 +160,13 @@ class Index:
         doc = cls(id=cls.get_document_id(obj))
         for name, field in cls._fields.items():
             hook = getattr(doc, f"prepare_{name}", None)
-            doc._data[name] = hook(obj) if hook else field.extract(obj)
+            value = field.normalize(hook(obj) if hook else field.extract(obj))
+            if value is None and not field.null:
+                raise ValueError(
+                    f"{cls._meta.name}.{name} is None for document {doc._id!r}; "
+                    "declare the field with null=True or provide a value."
+                )
+            doc._data[name] = value
         return Document(doc._id, doc._data)
 
     @classmethod

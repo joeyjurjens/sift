@@ -1,0 +1,330 @@
+"""Behaviour every backend must share, as a reusable pytest suite.
+
+Backends (including third-party ones) subclass ``BackendConformance`` in a
+test module and override the ``alias`` fixture to name a configured backend:
+
+    class TestMyBackend(BackendConformance):
+        @pytest.fixture
+        def alias(self) -> str:
+            return "my-backend"
+
+Tests for optional features skip when the backend doesn't declare them, and
+``test_undeclared_features_raise`` checks that it then refuses them loudly.
+Assertions stick to what users can rely on everywhere: membership, order and
+counts, never exact relevance scores. Requires pytest.
+"""
+
+import asyncio
+import datetime as dt
+from collections.abc import Iterator
+
+import pytest
+
+from .backends.base import BaseBackend
+from .backends.handler import backends
+from .exceptions import UnsupportedFeature
+from .facets import CalendarInterval
+from .features import Feature
+from .fields import (
+    DateField,
+    GeoPoint,
+    GeoPointField,
+    IntegerField,
+    KeywordField,
+    ListField,
+    TextField,
+)
+from .index import Index
+from .query import Fuzzy, Phrase
+from .search import Search
+from .sorting import score
+
+PLACES: list[dict[str, object]] = [
+    {
+        "id": 1,
+        "title": "Seaside cottage",
+        "body": "A quiet cottage by the sea with a garden",
+        "kind": "cottage",
+        "amenities": ["wifi", "garden"],
+        "price": 120,
+        "listed": dt.date(2026, 1, 5),
+        "location": GeoPoint(52.37, 4.89),
+    },
+    {
+        "id": 2,
+        "title": "City loft",
+        "body": "Modern loft in the city centre, close to the sea",
+        "kind": "apartment",
+        "amenities": ["wifi"],
+        "price": 200,
+        "listed": dt.date(2026, 2, 10),
+        "location": GeoPoint(51.92, 4.48),
+    },
+    {
+        "id": 3,
+        "title": "Forest cabin",
+        "body": "Remote cabin in the forest",
+        "kind": "cabin",
+        "amenities": ["fireplace", "garden"],
+        "price": 90,
+        "listed": dt.date(2026, 2, 20),
+        "location": GeoPoint(52.09, 5.12),
+    },
+    {
+        "id": 4,
+        "title": "Sea view apartment",
+        "body": "Apartment with sea view",
+        "kind": "apartment",
+        "amenities": [],
+        "price": 150,
+        "listed": dt.date(2026, 3, 1),
+        "location": None,
+    },
+]
+
+
+class ConformancePlaceIndex(Index):
+    title = TextField(boost=3)
+    body = TextField()
+    kind = KeywordField(filterable=True, facetable=True, sortable=True)
+    amenities = ListField(KeywordField(), filterable=True, facetable=True)
+    price = IntegerField(filterable=True, facetable=True, sortable=True)
+    listed = DateField(filterable=True, facetable=True, sortable=True)
+    location = GeoPointField(null=True, filterable=True)
+
+    class Meta:
+        name = "sift_conformance_places"
+
+    @classmethod
+    def get_documents(cls) -> list[dict[str, object]]:
+        return PLACES
+
+
+def ids(search: Search[ConformancePlaceIndex]) -> list[str]:
+    return [hit.id for hit in search.execute()]
+
+
+def _requires(backend: BaseBackend, *features: Feature) -> None:
+    missing = [feature for feature in features if not backend.features.has(feature)]
+    if missing:
+        pytest.skip(f"{backend.alias} doesn't support {', '.join(missing)}")
+
+
+class BackendConformance:
+    @pytest.fixture
+    def alias(self) -> str:
+        raise NotImplementedError("Override the `alias` fixture with a backend alias.")
+
+    @pytest.fixture
+    def backend(self, alias: str) -> BaseBackend:
+        return backends[alias]
+
+    @pytest.fixture(autouse=True)
+    def places(self, backend: BaseBackend) -> Iterator[None]:
+        index = ConformancePlaceIndex
+        backend.clear(index).wait()
+        backend.upsert(index, [index.prepare(place) for place in PLACES]).wait()
+        yield
+        backend.clear(index).wait()
+
+    @pytest.fixture
+    def search(self, alias: str) -> Search[ConformancePlaceIndex]:
+        return ConformancePlaceIndex.search().using(alias)
+
+    def test_match_all(self, search: Search[ConformancePlaceIndex]) -> None:
+        results = search.execute()
+        assert results.total == 4
+        assert sorted(hit.id for hit in results) == ["1", "2", "3", "4"]
+
+    def test_text_match_uses_field_boosts(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH)
+        found = ids(search.query("sea"))
+        assert set(found) == {"1", "2", "4"}
+        assert found[0] == "4", "a title match (boost 3) must outrank body matches"
+
+    def test_text_match_limited_to_fields(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH)
+        index = ConformancePlaceIndex
+        assert ids(search.query("sea", fields=[index.title])) == ["4"]
+
+    def test_phrase(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_PHRASE)
+        assert ids(search.query(Phrase("sea view"))) == ["4"]
+
+    def test_comparisons_and_ranges(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        assert sorted(ids(search.filter(index.price >= 150))) == ["2", "4"]
+        assert sorted(ids(search.filter(index.price.range(100, 160)))) == ["1", "4"]
+        assert sorted(ids(search.filter(index.listed < dt.date(2026, 2, 15)))) == [
+            "1",
+            "2",
+        ]
+        assert sorted(ids(search.filter(index.kind != "apartment"))) == ["1", "3"]
+
+    def test_multi_valued_fields(self, search: Search[ConformancePlaceIndex]) -> None:
+        index = ConformancePlaceIndex
+        assert sorted(ids(search.filter(index.amenities == "garden"))) == ["1", "3"]
+        assert sorted(
+            ids(search.filter(index.amenities.any_of(["fireplace", "wifi"])))
+        ) == ["1", "2", "3"]
+
+    def test_boolean_composition_and_exclude(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        either = (index.kind == "cabin") | (index.price > 180)
+        assert sorted(ids(search.filter(either))) == ["2", "3"]
+        assert sorted(ids(search.exclude(index.kind == "apartment"))) == ["1", "3"]
+
+    def test_exists(self, search: Search[ConformancePlaceIndex]) -> None:
+        index = ConformancePlaceIndex
+        assert ids(search.exclude(index.location.exists())) == ["4"]
+
+    def test_keyword_lookups(self, search: Search[ConformancePlaceIndex]) -> None:
+        assert sorted(ids(search.filter(kind__in=["cabin", "cottage"]))) == ["1", "3"]
+        assert ids(search.filter(location__isnull=True)) == ["4"]
+
+    def test_startswith(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_STARTSWITH)
+        index = ConformancePlaceIndex
+        assert sorted(ids(search.filter(index.kind.startswith("ca")))) == ["3"]
+
+    def test_geo_distance(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_GEO)
+        index = ConformancePlaceIndex
+        amsterdam = GeoPoint(52.37, 4.90)
+        assert ids(search.filter(index.location.within(amsterdam, km=5))) == ["1"]
+
+    def test_sort_and_pagination(self, search: Search[ConformancePlaceIndex]) -> None:
+        ordered = search.order_by(ConformancePlaceIndex.price.desc())
+        assert ids(ordered.page(1, size=2)) == ["2", "4"]
+        second = ordered.page(2, size=2).execute()
+        assert [hit.id for hit in second] == ["1", "3"]
+        assert second.total == 4
+
+    def test_sort_by_score(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH)
+        assert ids(search.query("sea").order_by(score.desc()))[0] == "4"
+
+    def test_typed_documents_round_trip(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        doc = search.filter(index.kind == "cottage").execute().hits[0].doc
+        assert doc.title == "Seaside cottage"
+        assert doc.price == 120
+        assert doc.listed == dt.date(2026, 1, 5)
+        assert doc.amenities == ["wifi", "garden"]
+        assert doc.location == GeoPoint(52.37, 4.89)
+
+    def test_terms_facet(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FACET_TERMS)
+        index = ConformancePlaceIndex
+        results = search.facet(index.kind.terms()).execute()
+        buckets = [(b.value, b.count) for b in results.facets[index.kind].buckets]
+        assert buckets[0] == ("apartment", 2)
+        assert sorted(buckets[1:]) == [("cabin", 1), ("cottage", 1)]
+
+    def test_disjunctive_facet(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FACET_TERMS, Feature.FACET_DISJUNCTIVE)
+        index = ConformancePlaceIndex
+        results = search.facet(index.kind.terms(multi=True).select("cabin")).execute()
+        assert [hit.id for hit in results] == ["3"]
+        buckets = {
+            b.value: (b.count, b.selected) for b in results.facets[index.kind].buckets
+        }
+        assert buckets == {
+            "apartment": (2, False),
+            "cabin": (1, True),
+            "cottage": (1, False),
+        }
+
+    def test_facet_selection_narrows_other_facets(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FACET_TERMS, Feature.FACET_DISJUNCTIVE)
+        index = ConformancePlaceIndex
+        results = search.facet(
+            index.amenities.terms().select("garden"), index.kind.terms(multi=True)
+        ).execute()
+        kinds = {b.value: b.count for b in results.facets[index.kind].buckets}
+        assert kinds == {"cabin": 1, "cottage": 1}
+
+    def test_histograms(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FACET_HISTOGRAM)
+        index = ConformancePlaceIndex
+        results = search.facet(
+            index.price.histogram(interval=100),
+            index.listed.histogram(interval=CalendarInterval.MONTH),
+        ).execute()
+        prices = {b.value: b.count for b in results.facets[index.price].buckets}
+        months = {b.value: b.count for b in results.facets[index.listed].buckets}
+        assert prices == {0: 1, 100: 2, 200: 1}
+        assert months == {
+            dt.date(2026, 1, 1): 1,
+            dt.date(2026, 2, 1): 2,
+            dt.date(2026, 3, 1): 1,
+        }
+
+    def test_highlight_marks_terms(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH, Feature.HIGHLIGHT)
+        index = ConformancePlaceIndex
+        hit = search.query("cabin").highlight(index.title).execute().hits[0]
+        assert any("<mark>cabin</mark>" in f.lower() for f in hit.highlights["title"])
+
+    def test_async_execute(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH)
+        results = asyncio.run(search.query("loft").aexecute())
+        assert [hit.id for hit in results] == ["2"]
+
+    def test_writes_are_visible_after_wait(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        backend.delete(index, ["1", "2"]).wait()
+        assert sorted(ids(search)) == ["3", "4"]
+        updated = {**PLACES[2], "price": 999}
+        backend.upsert(index, [index.prepare(updated)]).wait()
+        assert ids(search.filter(index.price == 999)) == ["3"]
+        backend.clear(index).wait()
+        assert search.execute().total == 0
+
+    def test_undeclared_features_raise(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        probes = {
+            Feature.TEXT_FUZZY: search.query(Fuzzy("cotage")),
+            Feature.TEXT_PHRASE: search.query(Phrase("sea view")),
+            Feature.FILTER_STARTSWITH: search.filter(index.kind.startswith("c")),
+            Feature.FACET_HISTOGRAM: search.facet(index.price.histogram(interval=10)),
+            Feature.HIGHLIGHT: search.query("sea").highlight(index.title),
+        }
+        for feature, probe in probes.items():
+            if not backend.features.has(feature):
+                with pytest.raises(UnsupportedFeature):
+                    probe.execute()
