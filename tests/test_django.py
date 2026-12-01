@@ -54,3 +54,36 @@ def test_core_imports_without_django():
         [sys.executable, "-c", code], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.django_db(transaction=True)
+def test_async_search_and_object_loading():
+    import asyncio
+
+    first = Article.objects.create(title="Django search", category="dev")
+    second = Article.objects.create(title="Search engines", category="dev")
+    indexing.update(ArticleIndex)
+
+    async def run():
+        results = await ArticleIndex.search("search").aexecute()
+        return await results.aobjects()
+
+    assert set(asyncio.run(run())) == {first, second}
+
+
+@pytest.mark.django_db
+def test_results_to_json():
+    Article.objects.create(title="Django search", category="dev", tags="python,django")
+    indexing.update(ArticleIndex)
+    data = (
+        ArticleIndex.search("django")
+        .facet(ArticleIndex.tags.terms())
+        .highlight(ArticleIndex.title)
+        .execute()
+        .to_json()
+    )
+    assert data["total"] == 1 and data["num_pages"] == 1
+    hit = data["hits"][0]
+    assert hit["document"]["tags"] == ["python", "django"]
+    assert hit["highlights"]["title"] == ["<mark>Django</mark> search"]
+    assert {"value": "python", "count": 1, "selected": False} in data["facets"]["tags"]

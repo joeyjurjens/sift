@@ -97,3 +97,11 @@ class ModelIndex(Index, abstract=True):
             str(pk): obj for pk, obj in cls.get_queryset().in_bulk(list(ids)).items()
         }
         return [by_pk[doc_id] for doc_id in ids if doc_id in by_pk]
+
+    @classmethod
+    async def aload_objects(cls, ids: Sequence[str]) -> list[Any]:
+        by_pk = {
+            str(obj.pk): obj
+            async for obj in cls.get_queryset().filter(pk__in=list(ids))
+        }
+        return [by_pk[doc_id] for doc_id in ids if doc_id in by_pk]

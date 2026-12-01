@@ -20,6 +20,17 @@ class Hit[I: "Index"]:
     score: float | None = None
     highlights: Highlights = field(default_factory=dict)
 
+    def to_json(self) -> dict[str, Any]:
+        """The hit as JSON-compatible data, document values encoded per field."""
+        return {
+            "id": self.id,
+            "score": self.score,
+            "highlights": {
+                name: list(parts) for name, parts in self.highlights.items()
+            },
+            "document": type(self.doc).to_json(self.doc._data),
+        }
+
 
 class FacetResults(Mapping[str, FacetResult]):
     """Facet results keyed by field name; field references work as keys too."""
@@ -55,5 +66,53 @@ class Results[I: "Index"]:
     def __len__(self) -> int:
         return len(self.hits)
 
+    @property
+    def page(self) -> int:
+        return self.spec.page
+
+    @property
+    def page_size(self) -> int:
+        return self.spec.page_size
+
+    @property
+    def num_pages(self) -> int:
+        return max(1, -(-self.total // self.page_size))
+
+    @property
+    def has_next(self) -> bool:
+        return self.page < self.num_pages
+
+    @property
+    def has_previous(self) -> bool:
+        return self.page > 1
+
     def objects(self) -> list[Any]:
+        """Source objects (model instances) for the hits, in hit order."""
         return self.index.load_objects([hit.id for hit in self.hits])
+
+    async def aobjects(self) -> list[Any]:
+        return await self.index.aload_objects([hit.id for hit in self.hits])
+
+    def to_json(self) -> dict[str, Any]:
+        """Hits, totals, paging and facets as JSON-compatible data."""
+        return {
+            "total": self.total,
+            "total_is_exact": self.total_is_exact,
+            "page": self.page,
+            "page_size": self.page_size,
+            "num_pages": self.num_pages,
+            "hits": [hit.to_json() for hit in self.hits],
+            "facets": {name: self._facet_json(name) for name in self.facets},
+        }
+
+    def _facet_json(self, name: str) -> list[dict[str, Any]]:
+        field = self.index.get_field(name)
+        element = getattr(field, "inner", field)
+        return [
+            {
+                "value": element.to_json(bucket.value),
+                "count": bucket.count,
+                "selected": bucket.selected,
+            }
+            for bucket in self.facets[name].buckets
+        ]

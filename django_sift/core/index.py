@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
@@ -186,6 +187,11 @@ class Index:
     def from_document(cls, document: Document) -> Self:
         """The typed document for search hits; used by backends."""
         return cls(document.data, id=document.id)
+
+    @classmethod
+    async def aload_objects(cls, ids: Sequence[str]) -> list[Any]:
+        """Async ``load_objects``; runs it in a thread unless overridden."""
+        return await asyncio.to_thread(cls.load_objects, ids)
 
     @classmethod
     def load_objects(cls, ids: Sequence[str]) -> list[Any]:
