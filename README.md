@@ -1,6 +1,6 @@
 # django-sift
 
-Backend-agnostic search for Django. You describe what to index once, search it through one typed API, and choose the engine per index: PostgreSQL, SQLite or an in-memory backend today, with Elasticsearch, OpenSearch, Meilisearch, Typesense and Solr planned.
+Backend-agnostic search for Django. You describe what to index once, search it through one typed API, and choose the engine per index: Elasticsearch, OpenSearch, PostgreSQL, SQLite or an in-memory backend today, with Meilisearch, Typesense and Solr planned.
 
 > **Status:** early development. The API is not stable yet.
 
@@ -52,9 +52,13 @@ SEARCH_BACKENDS = {
 |---|---|---|
 | PostgreSQL | `django_sift.backends.postgres.PostgresBackend` | `database`: Django database alias (default `"default"`); `table` (default `"sift_documents"`); `config`: text search configuration, e.g. `"english"`, `"dutch"`, `"simple"` (default `"english"`); `fuzzy`: `True` enables typo tolerance via `pg_trgm` (creating the extension needs privileges) |
 | SQLite (FTS5) | `django_sift.backends.sqlite.SQLiteBackend` | `database`; `table`; `tokenize`: FTS5 tokenizer (default `"unicode61 remove_diacritics 2"`, use `"porter unicode61"` for English stemming) |
+| Elasticsearch 9 | `django_sift.core.backends.elasticsearch.ElasticsearchBackend` | `hosts` (default `["http://localhost:9200"]`); `index_prefix`; `index_settings`, e.g. `{"number_of_replicas": 1}`; `client`: extra client arguments such as `api_key` or TLS settings. Install with `django-sift[elasticsearch]`. |
+| OpenSearch 2/3 | `django_sift.core.backends.opensearch.OpenSearchBackend` | Same as Elasticsearch; pass AWS SigV4 auth through `client`. Install with `django-sift[opensearch]`. |
 | In-memory | `django_sift.core.backends.memory.MemoryBackend` | none. For tests and as the reference implementation. |
 
-The database backends store every index in one shared table that they create themselves, so your indexes never need migrations. Run `manage.py sift setup` once, or let `rebuild`/`update` do it.
+The database backends store every index in one shared table that they create themselves, so your indexes never need migrations. The search engines get one index per sift index, behind an alias. Run `manage.py sift setup` once, or let `rebuild`/`update` do it.
+
+Engine mappings are generated from your fields; per-field engine settings go in `options`, e.g. `sift.TextField(options={"elasticsearch": {"analyzer": "dutch"}})`. Adding fields applies in place; changing a field's type needs `manage.py sift rebuild`, and `setup` says so.
 
 `manage.py check` reports configuration problems, e.g. a Postgres backend pointed at a non-Postgres database.
 
@@ -342,14 +346,15 @@ sift.backends["default"].features.as_dict()
 # {"text": {"match": Support.NATIVE, "fuzzy": None, ...}, "facets": {...}, ...}
 ```
 
-| Feature | Memory | PostgreSQL | SQLite |
-|---|---|---|---|
-| Text match, phrase, field boosts | ✓ (word counts) | ✓ (`ts_rank`) | ✓ (BM25) |
-| Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | |
-| Filters, `startswith`, geo distance | ✓ | ✓ | ✓ |
-| Terms facets, multi-select, histograms | ✓ | ✓ | ✓ |
-| Highlighting | ✓ | ✓ | ✓ |
-| Atomic rebuild | ✓ | ✓ | ✓ |
+| Feature | Memory | PostgreSQL | SQLite | Elasticsearch / OpenSearch |
+|---|---|---|---|---|
+| Text match, phrase, field boosts | ✓ (word counts) | ✓ (`ts_rank`) | ✓ (BM25) | ✓ (BM25) |
+| Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ |
+| Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ |
+| Terms facets, multi-select, histograms | ✓ | ✓ | ✓ | ✓ |
+| Highlighting | ✓ | ✓ | ✓ | ✓ |
+| Atomic rebuild | ✓ | ✓ | ✓ | ✓ (alias swap) |
+| Writes visible | immediately | immediately | immediately | after refresh (`WriteResult.wait()`) |
 
 Errors you may see:
 - **`FieldError`**: an unknown field, a field used for something it isn't declared for, or an unknown lookup.
@@ -371,6 +376,23 @@ def in_stock(request):
 
 ArticleIndex.search("boots").native(in_stock).execute()
 ```
+
+Elasticsearch and OpenSearch hooks receive their DSL's `Search` (`elasticsearch.dsl.Search` or `opensearchpy.helpers.search.Search`) and return a modified copy:
+
+```python
+from elasticsearch.dsl import Q
+
+
+def recent_and_relevant(search):
+    return search.filter(Q("range", published_at={"gte": "now-30d"})).extra(
+        min_score=0.5
+    )
+
+
+ArticleIndex.search("climate").native(recent_and_relevant).execute()
+```
+
+**`backend.client`** on the engine backends is the native client, for anything else: `sift.backends["default"].client.indices.stats()`.
 
 **`results.raw`** keeps the backend's native request or response.
 

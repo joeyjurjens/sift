@@ -35,6 +35,9 @@ Repository = "https://github.com/joeyjurjens/django-sift"
 elasticsearch = [
     "elasticsearch[async]>=9.0,<10",
 ]
+opensearch = [
+    "opensearch-py[async]>=3.0,<4",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -56,6 +59,7 @@ markers = [
 dev = [
     "django-stubs>=6.1.2",
     "elasticsearch[async]>=9.0,<10",
+    "opensearch-py[async]>=3.0,<4",
     "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",

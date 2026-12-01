@@ -4,6 +4,7 @@
 #
 #   export SIFT_TEST_POSTGRES_URL=postgresql://sift:sift@localhost:54329/sift
 #   export SIFT_TEST_ELASTICSEARCH_URL=http://localhost:59200
+#   export SIFT_TEST_OPENSEARCH_URL=http://localhost:59201
 
 services:
   postgres:
@@ -24,3 +25,13 @@ services:
       ES_JAVA_OPTS: -Xms512m -Xmx512m
     ports:
       - "59200:9200"
+
+  opensearch:
+    image: opensearchproject/opensearch:3.9.0
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: Sift-Dev-Passw0rd!
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "59201:9200"

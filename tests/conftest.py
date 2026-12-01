@@ -29,3 +29,8 @@ def postgres_url(services: Services) -> str:
 @pytest.fixture(scope="session")
 def elasticsearch_url(services: Services) -> str:
     return services.url("elasticsearch")
+
+
+@pytest.fixture(scope="session")
+def opensearch_url(services: Services) -> str:
+    return services.url("opensearch")

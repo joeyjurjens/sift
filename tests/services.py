@@ -137,6 +137,24 @@ def _elasticsearch() -> Generator[str]:
         container.stop()
 
 
+@contextmanager
+def _opensearch() -> Generator[str]:
+    from testcontainers.community.opensearch import OpenSearchContainer
+
+    def make() -> DockerContainer:
+        return OpenSearchContainer(
+            "opensearchproject/opensearch:3.9.0",
+            initial_admin_password="Sift-Test-Passw0rd!",
+        ).with_env("OPENSEARCH_JAVA_OPTS", "-Xms512m -Xmx512m")
+
+    container = _start(make)
+    try:
+        host = container.get_container_host_ip()
+        yield f"http://{host}:{container.get_exposed_port(9200)}"
+    finally:
+        container.stop()
+
+
 @dataclass(frozen=True)
 class Service:
     name: str
@@ -152,6 +170,7 @@ SERVICES = {
     for service in [
         Service("postgres", _postgres),
         Service("elasticsearch", _elasticsearch),
+        Service("opensearch", _opensearch),
     ]
 }
 
