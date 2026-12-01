@@ -19,6 +19,7 @@ class Feature(StrEnum):
     FACET_DISJUNCTIVE = "facets.disjunctive"
     FACET_HISTOGRAM = "facets.histogram"
     HIGHLIGHT = "highlight"
+    ATOMIC_REBUILD = "indexing.atomic_rebuild"
 
 
 class Support(StrEnum):

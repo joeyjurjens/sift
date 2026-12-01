@@ -102,6 +102,43 @@ class Compiler[R]:
         )
 
 
+class Rebuild:
+    """Documents staged to replace all of an index's contents.
+
+    With ``Feature.ATOMIC_REBUILD`` searches keep seeing the old documents
+    until ``promote()`` swaps the new set in at once. Changes made to the
+    live index while a rebuild runs are lost on promote, as with alias swaps
+    in search engines; re-sync them afterwards if that matters.
+    """
+
+    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
+        raise NotImplementedError
+
+    def promote(self) -> None:
+        raise NotImplementedError
+
+    def abort(self) -> None:
+        raise NotImplementedError
+
+
+class DirectRebuild(Rebuild):
+    """Fallback for backends without atomic rebuilds: clear, then write live."""
+
+    def __init__(self, backend: "BaseBackend", index: type["Index"]) -> None:
+        self.backend = backend
+        self.index = index
+        backend.clear(index).wait()
+
+    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
+        return self.backend.upsert(self.index, docs)
+
+    def promote(self) -> None:
+        pass
+
+    def abort(self) -> None:
+        pass
+
+
 class BaseBackend:
     """One configured search engine.
 
@@ -176,6 +213,12 @@ class BaseBackend:
     def clear(self, index: type["Index"]) -> WriteResult:
         return self._clear(index)
 
+    def start_rebuild(self, index: type["Index"]) -> Rebuild:
+        """Begin replacing every document of ``index``; see ``Rebuild``."""
+        if self.features.has(Feature.ATOMIC_REBUILD):
+            return self._start_rebuild(index)
+        return DirectRebuild(self, index)
+
     def check(self) -> list[Issue]:
         return []
 
@@ -197,4 +240,7 @@ class BaseBackend:
         raise NotImplementedError
 
     def _clear(self, index: type["Index"]) -> WriteResult:
+        raise NotImplementedError
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
         raise NotImplementedError

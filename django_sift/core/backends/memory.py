@@ -9,7 +9,7 @@ import datetime as dt
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from ..facets import (
@@ -42,7 +42,7 @@ from ..query import (
 )
 from ..results import FacetResults, Highlights, Hit, Results
 from ..sorting import SCORE
-from .base import BaseBackend, Compiler, WriteResult, handles
+from .base import BaseBackend, Compiler, Rebuild, WriteResult, handles
 
 if TYPE_CHECKING:
     from ..index import Index
@@ -213,6 +213,24 @@ class TextCompiler(Compiler[Scorer]):
         return score
 
 
+class MemoryRebuild(Rebuild):
+    def __init__(self, backend: "MemoryBackend", index: type["Index"]) -> None:
+        self.backend = backend
+        self.index = index
+        self.staged: dict[str, Data] = {}
+
+    def upsert(self, docs: Iterable[Document]) -> WriteResult:
+        docs = list(docs)
+        self.staged.update((doc.id, dict(doc.data)) for doc in docs)
+        return WriteResult(self.backend.alias, len(docs))
+
+    def promote(self) -> None:
+        self.backend._store[self.index._meta.name] = self.staged
+
+    def abort(self) -> None:
+        self.staged = {}
+
+
 class MemoryBackend(BaseBackend):
     family = "memory"
     features = Features(
@@ -226,6 +244,7 @@ class MemoryBackend(BaseBackend):
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.HIGHLIGHT,
+                Feature.ATOMIC_REBUILD,
             }
         )
     )
@@ -252,6 +271,9 @@ class MemoryBackend(BaseBackend):
         removed = len(self.documents(index))
         self._store.pop(index._meta.name, None)
         return WriteResult(self.alias, removed)
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+        return MemoryRebuild(self, index)
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         filters = FilterCompiler()

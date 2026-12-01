@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 from ...core import indexing
 from ...core.backends.handler import backends
 from ...core.exceptions import RegistryError
+from ...core.features import Feature
 from ...core.index import Index
 from ...core.registry import registry
 
@@ -15,7 +16,10 @@ ACTIONS = {
     "setup": "Create the storage each index needs (tables, mappings). Idempotent.",
     "update": "Index all documents, overwriting existing ones.",
     "clear": "Remove all documents from the indexes.",
-    "rebuild": "Set up, clear and re-index. Search returns partial results meanwhile.",
+    "rebuild": (
+        "Replace all documents. Backends with atomic rebuilds keep serving the "
+        "old ones until the new set is complete."
+    ),
 }
 
 
@@ -114,6 +118,17 @@ class Command(BaseCommand):
     def rebuild(
         self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
     ) -> None:
-        self.setup(index, aliases, options)
-        self.clear(index, aliases, options)
-        self.update(index, aliases, options)
+        results = indexing.rebuild(
+            index, using=aliases, batch_size=options["batch_size"]
+        )
+        for alias in aliases:
+            count = sum(result.count for result in results if result.backend == alias)
+            atomic = backends[alias].features.has(Feature.ATOMIC_REBUILD)
+            how = (
+                "swapped in at once"
+                if atomic
+                else "not atomic: search was partial meanwhile"
+            )
+            self.stdout.write(
+                f"Rebuilt {index._meta.name} on {alias} with {count} documents ({how})."
+            )

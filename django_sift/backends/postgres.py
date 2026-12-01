@@ -31,6 +31,7 @@ from ..core.backends.base import (
     Compiler,
     Issue,
     Level,
+    Rebuild,
     WriteResult,
     handles,
 )
@@ -65,7 +66,7 @@ from ..core.query import (
 )
 from ..core.results import FacetResults, Hit, Results
 from ..core.sorting import SCORE
-from .sql import FALSE, TRUE, Sql, join
+from .sql import FALSE, TRUE, Sql, StagedRebuild, join
 
 if TYPE_CHECKING:
     from django.db.backends.base.base import BaseDatabaseWrapper
@@ -352,6 +353,7 @@ class PostgresBackend(BaseBackend):
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.HIGHLIGHT,
+                Feature.ATOMIC_REBUILD,
             }
         )
     )
@@ -412,9 +414,13 @@ class PostgresBackend(BaseBackend):
         return "\n".join(values)
 
     def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
+        return WriteResult(self.alias, self.write(index._meta.name, index, docs))
+
+    def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
+        """Upsert ``docs`` under storage name ``name`` (an index or its staging)."""
         rows = [
             (
-                index._meta.name,
+                name,
                 doc.id,
                 json.dumps(index.to_json(doc.data)),
                 self.config,
@@ -433,7 +439,7 @@ class PostgresBackend(BaseBackend):
                 "SET data = EXCLUDED.data, search = EXCLUDED.search",
                 rows,
             )
-        return WriteResult(self.alias, len(rows))
+        return len(rows)
 
     def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
         with self.connection.cursor() as cursor:
@@ -444,12 +450,30 @@ class PostgresBackend(BaseBackend):
             return WriteResult(self.alias, cursor.rowcount)
 
     def _clear(self, index: type["Index"]) -> WriteResult:
+        return WriteResult(self.alias, self.remove_all(index._meta.name))
+
+    def remove_all(self, name: str) -> int:
         with self.connection.cursor() as cursor:
             cursor.execute(
-                f"DELETE FROM {self.quoted_table} WHERE index_name = %s",
-                (index._meta.name,),
+                f"DELETE FROM {self.quoted_table} WHERE index_name = %s", (name,)
             )
-            return WriteResult(self.alias, cursor.rowcount)
+            return cursor.rowcount
+
+    def replace(self, name: str, staging: str) -> None:
+        with (
+            transaction.atomic(using=self.database),
+            self.connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                f"DELETE FROM {self.quoted_table} WHERE index_name = %s", (name,)
+            )
+            cursor.execute(
+                f"UPDATE {self.quoted_table} SET index_name = %s WHERE index_name = %s",
+                (name, staging),
+            )
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+        return StagedRebuild(self, index)
 
     async def _aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"

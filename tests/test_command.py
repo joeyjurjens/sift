@@ -26,8 +26,10 @@ def articles(settings) -> None:
 @pytest.mark.usefixtures("articles")
 def test_rebuild_then_status() -> None:
     output = sift("rebuild")
-    assert "Set up testapp.article on default." in output
-    assert "Indexed 2 testapp.article documents on default." in output
+    assert (
+        "Rebuilt testapp.article on default with 2 documents (swapped in at once)."
+        in output
+    )
     assert "default: 2 documents" in sift("status")
 
 
@@ -53,3 +55,11 @@ def test_unknown_index() -> None:
 def test_status_reports_backend_errors(settings) -> None:
     settings.SEARCH_BACKENDS = {"default": {"BACKEND": "nowhere.Backend"}}
     assert "InvalidBackend" in sift("status")
+
+
+@pytest.mark.usefixtures("articles")
+def test_rebuild_replaces_stale_documents() -> None:
+    sift("update")
+    Article.objects.filter(title="Beta").delete()
+    sift("rebuild")
+    assert "default: 1 documents" in sift("status")

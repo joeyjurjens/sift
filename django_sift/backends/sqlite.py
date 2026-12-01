@@ -34,6 +34,7 @@ from ..core.backends.base import (
     Compiler,
     Issue,
     Level,
+    Rebuild,
     WriteResult,
     handles,
 )
@@ -69,7 +70,7 @@ from ..core.query import (
 )
 from ..core.results import FacetResults, Hit, Results
 from ..core.sorting import SCORE
-from .sql import FALSE, TRUE, Sql, join
+from .sql import FALSE, TRUE, Sql, StagedRebuild, join
 
 if TYPE_CHECKING:
     from django.db.backends.base.base import BaseDatabaseWrapper
@@ -369,6 +370,7 @@ class SQLiteBackend(BaseBackend):
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.HIGHLIGHT,
+                Feature.ATOMIC_REBUILD,
             }
         )
     )
@@ -438,12 +440,15 @@ class SQLiteBackend(BaseBackend):
                 raise
 
     def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
+        return WriteResult(self.alias, self.write(index._meta.name, index, docs))
+
+    def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
+        """Upsert ``docs`` under storage name ``name`` (an index or its staging)."""
         searchable = [boost.field for boost in index.searchable_fields()]
         if len(searchable) > _FIELDS:
             raise ConfigurationError(
                 f"{index._meta.name} has more than {_FIELDS} searchable fields."
             )
-        name = index._meta.name
         with transaction.atomic(using=self.database), self._cursor() as cursor:
             for doc in docs:
                 cursor.execute(
@@ -463,7 +468,7 @@ class SQLiteBackend(BaseBackend):
                         if (text := self._text(doc.data.get(field_name)))
                     ],
                 )
-        return WriteResult(self.alias, len(docs))
+        return len(docs)
 
     @staticmethod
     def _text(value: Any) -> str:
@@ -498,7 +503,9 @@ class SQLiteBackend(BaseBackend):
         return WriteResult(self.alias, len(row_ids))
 
     def _clear(self, index: type["Index"]) -> WriteResult:
-        name = index._meta.name
+        return WriteResult(self.alias, self.remove_all(index._meta.name))
+
+    def remove_all(self, name: str) -> int:
         with transaction.atomic(using=self.database), self._cursor() as cursor:
             cursor.execute(
                 f"DELETE FROM {self.fts_table} WHERE index_name = %s", (name,)
@@ -506,7 +513,19 @@ class SQLiteBackend(BaseBackend):
             cursor.execute(
                 f"DELETE FROM {self.documents_table} WHERE index_name = %s", (name,)
             )
-            return WriteResult(self.alias, cursor.rowcount)
+            return cursor.rowcount
+
+    def replace(self, name: str, staging: str) -> None:
+        with transaction.atomic(using=self.database), self._cursor() as cursor:
+            for table in (self.fts_table, self.documents_table):
+                cursor.execute(f"DELETE FROM {table} WHERE index_name = %s", (name,))
+                cursor.execute(
+                    f"UPDATE {table} SET index_name = %s WHERE index_name = %s",
+                    (name, staging),
+                )
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+        return StagedRebuild(self, index)
 
     async def _aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"

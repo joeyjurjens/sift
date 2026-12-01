@@ -31,6 +31,38 @@ def update(
     return results
 
 
+def rebuild(
+    index: type[Index],
+    objs: Iterable[Any] | None = None,
+    *,
+    using: Sequence[str] | None = None,
+    batch_size: int = 500,
+) -> list[WriteResult]:
+    """Replace all documents with freshly prepared ones on each backend.
+
+    Backends with ``Feature.ATOMIC_REBUILD`` keep serving the old documents
+    until every backend has the new set; others clear first and fill live.
+    If preparing or writing fails, staged documents are discarded.
+    """
+    source = index.get_documents() if objs is None else objs
+    aliases = tuple(using or index._meta.backends)
+    for alias in aliases:
+        backends[alias].setup(index)
+    rebuilds = {alias: backends[alias].start_rebuild(index) for alias in aliases}
+    results: list[WriteResult] = []
+    try:
+        for batch in batched(source, batch_size):
+            docs = [index.prepare(obj) for obj in batch]
+            results.extend(rebuild.upsert(docs) for rebuild in rebuilds.values())
+    except BaseException:
+        for rebuild in rebuilds.values():
+            rebuild.abort()
+        raise
+    for rebuild in rebuilds.values():
+        rebuild.promote()
+    return results
+
+
 def delete(
     index: type[Index], ids: Sequence[str], *, using: Sequence[str] | None = None
 ) -> list[WriteResult]:

@@ -325,6 +325,31 @@ class BackendConformance:
         backend.clear(index).wait()
         assert search.execute().total == 0
 
+    def test_rebuild_swaps_documents_in_one_step(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.ATOMIC_REBUILD)
+        index = ConformancePlaceIndex
+        rebuild = backend.start_rebuild(index)
+        rebuild.upsert([index.prepare({**PLACES[0], "id": 9, "title": "New"})]).wait()
+        assert search.execute().total == 4, "old documents stay searchable meanwhile"
+        rebuild.promote()
+        assert ids(search) == ["9"]
+
+    def test_aborted_rebuild_leaves_the_index_alone(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.ATOMIC_REBUILD)
+        index = ConformancePlaceIndex
+        rebuild = backend.start_rebuild(index)
+        rebuild.upsert([index.prepare({**PLACES[0], "id": 9})]).wait()
+        rebuild.abort()
+        assert search.execute().total == 4
+        again = backend.start_rebuild(index)
+        again.upsert([index.prepare(PLACES[1])]).wait()
+        again.promote()
+        assert ids(search) == ["2"]
+
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

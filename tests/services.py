@@ -17,14 +17,16 @@ fail on CI so they can't silently stop running.
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, cast
 
 import pytest
 from docker.errors import DockerException
+from testcontainers.core.container import DockerContainer
 
 
 def _podman_sockets() -> list[Path]:
@@ -75,12 +77,45 @@ def configure_container_runtime() -> str | None:
     return None
 
 
+def _start(make: Callable[[], DockerContainer], attempts: int = 3) -> DockerContainer:
+    """Start a container, retrying fast failures.
+
+    Under Podman a fresh container occasionally exits right after creation
+    (seen about once in six runs, not reproducible outside pytest). A retry
+    gets past it; if all attempts fail, the error includes the container's
+    state and log tail.
+    """
+    for attempt in range(1, attempts + 1):
+        container = make()
+        try:
+            return container.start()
+        except TimeoutError as exc:
+            if attempt == attempts:
+                raise TimeoutError(f"{exc} ({_describe(container)})") from exc
+            time.sleep(0.5 * attempt)
+    raise AssertionError("unreachable")
+
+
+def _describe(container: DockerContainer) -> str:
+    try:
+        wrapped = container.get_wrapped_container()
+        wrapped.reload()
+        state = (wrapped.attrs or {}).get("State") or {}
+        logs = wrapped.logs(tail=5).decode(errors="replace").strip()
+    except DockerException as exc:
+        return f"state unavailable: {exc}"
+    return f"status={wrapped.status} exit={state.get('ExitCode')} logs={logs!r}"
+
+
 @contextmanager
 def _postgres() -> Generator[str]:
     from testcontainers.community.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg17", driver=None) as container:
-        yield container.get_connection_url()
+    container = _start(lambda: PostgresContainer("pgvector/pgvector:pg17", driver=None))
+    try:
+        yield cast(PostgresContainer, container).get_connection_url()
+    finally:
+        container.stop()
 
 
 @dataclass(frozen=True)
