@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from django_sift.core.exceptions import FieldError
 from django_sift.core.fields import Field
+from django_sift.core.query import cursor as cursor_tokens
 from django_sift.core.query.facets import Facet
 from django_sift.core.query.lookups import Q
 from django_sift.core.query.nodes import (
@@ -41,6 +42,9 @@ class SearchSpec:
     highlight: tuple[str, ...] = ()
     page: int = 1
     page_size: int = 20
+    after: tuple[Any, ...] | None = None
+    """The sort key to continue after (from a cursor), instead of an offset."""
+    after_sort: str = ""
     native: tuple[Callable[[Any], Any], ...] = field(
         default=(), compare=False, repr=False
     )
@@ -116,6 +120,18 @@ class Search[I: "Index"]:
     def cache(self, enabled: bool = True, *, timeout: float | None = None) -> Self:
         """Opt this search out of the backend's result cache, or change its timeout."""
         return self._with(cache=enabled, cache_timeout=timeout)
+
+    def after(self, cursor: str | None) -> Self:
+        """Continue after the hit a cursor (``results.next_cursor``) points at.
+
+        Keyset pagination: unlike deep page numbers it costs the same at any
+        depth. Combine with ``page(1, size=...)``; the sort must be the one
+        the cursor came from.
+        """
+        if not cursor:
+            return self._with(after=None, after_sort="")
+        key, fingerprint = cursor_tokens.decode(cursor)
+        return self._with(after=key, after_sort=fingerprint)
 
     def using(self, alias: str) -> Self:
         return replace(self, alias=alias)

@@ -194,3 +194,20 @@ def test_query_field_keeps_lazy_urls_lazy():
 
     lazy = reverse_lazy("does-not-exist-until-rendered")
     QueryField(autocomplete_url=lazy)  # must not resolve the URL here
+
+
+def test_json_view_supports_cursors():
+    seen, cursor = [], None
+    for _ in range(5):
+        params = {
+            "q": "search",
+            "sort": "popular",
+            **({"cursor": cursor} if cursor else {}),
+        }
+        data = Client().get("/search.json", params).json()
+        seen += [hit["document"]["title"] for hit in data["hits"]]
+        cursor = data["next_cursor"]
+        if not cursor:
+            break
+    assert seen == ["Django search", "Search for food", "Search engines"]
+    assert Client().get("/search.json", {"cursor": "nonsense"}).status_code == 404

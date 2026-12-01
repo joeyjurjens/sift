@@ -26,6 +26,7 @@ from django.views.generic.edit import FormMixin
 
 from django_sift.core.fields import Field
 from django_sift.core.index import Index
+from django_sift.core.query.cursor import InvalidCursor
 from django_sift.core.query.nodes import Autocomplete
 from django_sift.core.query.search import Search
 from django_sift.core.results import Results
@@ -160,8 +161,25 @@ class SearchJsonView(SearchMixin, View):
             )
         return None if self.document_fields == ALL_FIELDS else self.document_fields
 
+    cursor_kwarg: str = "cursor"
+
+    def get_search(self, form: SearchForm) -> Search[Any]:
+        """Page numbers as usual, or ``?cursor=`` for keyset pagination."""
+        cursor = self.request.GET.get(self.cursor_kwarg)
+        if not cursor:
+            return super().get_search(form)
+        search = form.get_search(self.get_base_search(form)).page(
+            1, size=self.get_paginate_by()
+        )
+        try:
+            search = search.after(cursor)
+        except InvalidCursor as exc:
+            raise Http404(str(exc)) from exc
+        return search.using(self.using) if self.using else search
+
     def get_json(self, form: SearchForm, results: Results[Any]) -> dict[str, Any]:
         data = results.to_json(self.get_document_fields())
+        data["next_cursor"] = results.next_cursor
         for name, field in form.fields.items():
             if name in data["facets"] and isinstance(field, FacetField):
                 buckets = results.facets[name].buckets

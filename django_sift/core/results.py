@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from django_sift.core.fields import Field
+from django_sift.core.query import cursor
 from django_sift.core.query.facets import FacetResult
 
 if TYPE_CHECKING:
@@ -19,6 +20,8 @@ class Hit[I: "Index"]:
     doc: I
     score: float | None = None
     highlights: Highlights = field(default_factory=dict)
+    sort_key: tuple[Any, ...] | None = field(default=None, repr=False)
+    """The hit's position in the sort, for cursors; backend-specific values."""
 
     def to_json(self, fields: Collection[str] | None = None) -> dict[str, Any]:
         """The hit as JSON-compatible data, document values encoded per field.
@@ -87,6 +90,20 @@ class Results[I: "Index"]:
     @property
     def num_pages(self) -> int:
         return max(1, -(-self.total // self.page_size))
+
+    @property
+    def next_cursor(self) -> str | None:
+        """A cursor for the results after this page, or None after the last one.
+
+        A full page is assumed to have more after it, so the last cursor may
+        lead to an empty page.
+        """
+        if len(self.hits) < self.page_size or self.hits[-1].sort_key is None:
+            return None
+        fingerprint = cursor.sort_fingerprint(
+            self.spec.sort, self.spec.query is not None
+        )
+        return cursor.encode(self.hits[-1].sort_key, fingerprint)
 
     @property
     def has_next(self) -> bool:

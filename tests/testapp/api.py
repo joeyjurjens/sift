@@ -2,6 +2,7 @@ from rest_framework import serializers, viewsets
 
 from django_sift.contrib.drf import (
     SearchAPIView,
+    SearchCursorPagination,
     SearchFilter,
     SearchPagination,
     SearchSchema,
@@ -39,3 +40,14 @@ class ArticleViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ArticleSerializer
     filter_backends = [SearchFilter]
     search_index = ArticleIndex
+
+
+class ArticleCursorPagination(SearchCursorPagination):
+    page_size = 1
+
+
+class ArticleCursorSearchAPI(SearchAPIView):
+    form_class = ArticleSearchForm
+    pagination_class = ArticleCursorPagination
+    document_fields = ["title"]
+    schema = SearchSchema(operation_id_base="ArticleCursorSearch")

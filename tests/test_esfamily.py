@@ -154,3 +154,4 @@ def test_mapping_follows_field_declarations(family: str) -> None:
     assert properties["amenities"] == {"type": "keyword"}
     assert properties["price"] == {"type": "long"}
     assert properties["location"] == {"type": "geo_point"}
+    assert properties["sift_id"] == {"type": "keyword"}  # the cursor tiebreak

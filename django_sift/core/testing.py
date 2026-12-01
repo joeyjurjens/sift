@@ -35,6 +35,7 @@ from django_sift.core.fields import (
     TextField,
 )
 from django_sift.core.index import Index
+from django_sift.core.query.cursor import InvalidCursor
 from django_sift.core.query.facets import CalendarInterval
 from django_sift.core.query.nodes import Autocomplete, Fuzzy, Phrase
 from django_sift.core.query.search import Search
@@ -247,6 +248,54 @@ class BackendConformance:
             ["3", "2"],
         )
         assert sorted(ids(search.filter(index.amenities != "wifi"))) == ["3", "4"]
+
+    def _walk(self, search: Search[ConformancePlaceIndex], size: int) -> list[str]:
+        """All hit ids, fetched page by page with cursors."""
+        seen: list[str] = []
+        cursor = None
+        for _ in range(10):
+            results = search.page(1, size=size).after(cursor).execute()
+            seen += [hit.id for hit in results]
+            cursor = results.next_cursor
+            if cursor is None:
+                break
+        return seen
+
+    def test_cursor_pagination_walks_every_hit_once(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.CURSOR_PAGINATION)
+        index = ConformancePlaceIndex
+        for ordered in (
+            search.order_by(index.price.desc()),
+            search.order_by(index.kind.asc(), index.price.desc()),
+            search.order_by(index.listed.asc()),
+            search,
+        ):
+            everything = [hit.id for hit in ordered.page(1, size=10).execute()]
+            assert self._walk(ordered, 1) == everything
+            assert self._walk(ordered, 3) == everything
+
+    def test_cursor_pagination_with_relevance(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.CURSOR_PAGINATION, Feature.TEXT_MATCH)
+        ranked = search.query("sea")
+        everything = [hit.id for hit in ranked.page(1, size=10).execute()]
+        assert self._walk(ranked, 1) == everything
+
+    def test_cursors_must_match_the_sort(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.CURSOR_PAGINATION)
+        index = ConformancePlaceIndex
+        cursor = (
+            search.order_by(index.price.desc()).page(1, size=1).execute().next_cursor
+        )
+        with pytest.raises(InvalidCursor):
+            search.order_by(index.price.asc()).after(cursor).page(1, size=1).execute()
+        with pytest.raises(InvalidCursor):
+            search.after("not a cursor")
 
     def test_typed_documents_round_trip(
         self, search: Search[ConformancePlaceIndex]

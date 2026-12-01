@@ -30,7 +30,17 @@ from django.db import OperationalError, connections, transaction
 
 from asgiref.sync import sync_to_async
 
-from django_sift.backends.sql import FALSE, TRUE, Sql, StagedRebuild, join
+from django_sift.backends.sql import (
+    FALSE,
+    TRUE,
+    SortKey,
+    Sql,
+    StagedRebuild,
+    after_clause,
+    cursor_values,
+    join,
+    order_clause,
+)
 from django_sift.core.backends import highlight
 from django_sift.core.backends.base import (
     BaseBackend,
@@ -139,6 +149,15 @@ def _value(field: Field[Any], value: Any) -> Sql:
     if field.type_name == "boolean":
         return Sql("%s", (1 if encoded else 0,))
     return Sql("%s", (encoded if isinstance(encoded, str) else str(encoded),))
+
+
+def _binder(field: Field[Any]) -> Callable[[Any], Sql]:
+    """How a cursor value is bound to compare against ``field``'s sort expression."""
+    if field.type_name in _NUMERIC:
+        return lambda value: Sql("CAST(%s AS REAL)", (str(value),))
+    if field.type_name == "boolean":
+        return lambda value: Sql("%s", (value,))
+    return lambda value: Sql("%s", (value,))
 
 
 class FilterCompiler(Compiler[Sql]):
@@ -383,6 +402,7 @@ class SQLiteBackend(BaseBackend):
                 Feature.FACET_HISTOGRAM,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
+                Feature.CURSOR_PAGINATION,
             }
         )
     )
@@ -560,13 +580,16 @@ class SQLiteBackend(BaseBackend):
             if isinstance(facet, TermsFacet) and facet.selected
         }
 
+        keys = self._sort_keys(index, spec, text)
+        if spec.after is not None:
+            base.append(after_clause(keys, spec.after))
         request = SQLiteRequest(
             joins=text_compiler.joins,
             where=[*base, *selections.values()],
-            order_by=self._order_by(index, spec, text is not None),
+            order_by=order_clause(keys),
             score=text.rank if text is not None else Sql("NULL"),
             limit=spec.page_size,
-            offset=(spec.page - 1) * spec.page_size,
+            offset=0 if spec.after is not None else (spec.page - 1) * spec.page_size,
         )
         for hook in spec.native:
             request = hook(request) or request
@@ -583,7 +606,9 @@ class SQLiteBackend(BaseBackend):
             for name in spec.highlight
             if text is not None and text.match is not None
         ]
-        columns = join([request.score, *headlines], ", ", group=False)
+        columns = join(
+            [request.score, *headlines, *(key.expr for key in keys)], ", ", group=False
+        )
         order = join(request.order_by, ", ", group=False)
         from_clause = f"{self.documents_table} AS d {source.text}"
 
@@ -612,7 +637,8 @@ class SQLiteBackend(BaseBackend):
             }
 
         hits = []
-        for doc_id, data, score, *marked in rows:
+        for doc_id, data, score, *rest in rows:
+            marked, key_values = rest[: len(headlines)], rest[len(headlines) :]
             highlights = {
                 name: (highlight.render(fragment),)
                 for name, fragment in zip(spec.highlight, marked, strict=False)
@@ -626,6 +652,7 @@ class SQLiteBackend(BaseBackend):
                     ),
                     score=float(score) if score is not None else None,
                     highlights=highlights,
+                    sort_key=cursor_values(key_values),
                 )
             )
         return Results(
@@ -637,21 +664,23 @@ class SQLiteBackend(BaseBackend):
             raw=request,
         )
 
-    def _order_by(
-        self, index: type["Index"], spec: "SearchSpec", has_text: bool
-    ) -> list[Sql]:
-        order: list[Sql] = []
-        for sort in spec.sort:
-            direction = "DESC" if sort.descending else "ASC"
-            if sort.field == SCORE:
-                order.append(Sql(f"3 {direction}"))
+    def _sort_keys(
+        self, index: type["Index"], spec: "SearchSpec", text: TextSql | None
+    ) -> list[SortKey]:
+        """The ORDER BY keys, always ending in the document id so the order is total."""
+        keys: list[SortKey] = []
+        sorts = [(sort.field, sort.descending) for sort in spec.sort] or (
+            [(SCORE, True)] if text is not None else []
+        )
+        for name, descending in sorts:
+            if name == SCORE:
+                score = text.rank if text is not None else Sql("NULL")
+                keys.append(SortKey(score, descending, lambda v: Sql("%s", (v,))))
                 continue
-            value = _cast(_json(sort.field), index.get_field(sort.field))
-            order.append(Sql(f"{value.text} {direction} NULLS LAST", value.params))
-        if not spec.sort and has_text:
-            order.append(Sql("3 DESC"))
-        order.append(Sql("d.doc_id"))
-        return order
+            field = index.get_field(name)
+            keys.append(SortKey(_cast(_json(name), field), descending, _binder(field)))
+        keys.append(SortKey(Sql("d.doc_id"), False, lambda v: Sql("%s", (str(v),))))
+        return keys
 
     def _facet(
         self,

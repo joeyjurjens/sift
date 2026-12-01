@@ -81,3 +81,17 @@ def test_openapi_schema_documents_search_parameters():
     operation = schema["paths"]["/api/search/"]["get"]
     names = {parameter["name"] for parameter in operation["parameters"]}
     assert {"q", "category", "views_min", "views_max", "sort", "page", "size"} <= names
+
+
+def test_cursor_pagination_follows_next_links_to_the_end():
+    titles, url = [], "/api/search/cursor/?q=search&sort=popular"
+    while url:
+        data = APIClient().get(url).json()
+        assert data["previous"] is None and data["count"] == 3
+        titles += [hit["document"]["title"] for hit in data["results"]]
+        url = data["next"]
+    assert titles == ["Django search", "Search for food", "Search engines"]
+
+
+def test_bad_cursors_are_not_found():
+    assert get("/api/search/cursor/", cursor="nonsense").status_code == 404

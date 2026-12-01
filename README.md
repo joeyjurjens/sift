@@ -328,6 +328,30 @@ Lookups: `exact` (the default), `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull
 
 With text and no `order_by()`, results are sorted by relevance.
 
+### Deep pagination with cursors
+
+Page numbers get slower the deeper you go: the engine has to find and skip every earlier hit, which is why `max_results` caps them. For "load more", infinite scroll or exports, use cursors (keyset pagination) instead. They cost the same at any depth:
+
+```python
+results = (
+    ArticleIndex.search("climate")
+    .order_by(ArticleIndex.published_at.desc())
+    .page(1, size=20)
+    .execute()
+)
+more = (
+    ArticleIndex.search("climate")
+    .order_by(ArticleIndex.published_at.desc())
+    .page(1, size=20)
+    .after(results.next_cursor)
+    .execute()
+)
+```
+
+`results.next_cursor` is an opaque string (None after the last page). The order always ends with the document id, so it's total and nothing is skipped or repeated, even with ties. A cursor only works with the sort it came from; anything else raises `InvalidCursor` instead of silently returning the wrong results. Elasticsearch and OpenSearch use `search_after` (indexes created before cursors existed need a `sift rebuild` for the tiebreak field); the database backends use keyset `WHERE` clauses.
+
+In the views: the JSON views accept `?cursor=` and return `next_cursor`, and DRF gets `SearchCursorPagination`, which works like DRF's own cursor pagination (forward `next` links).
+
 ## Results
 
 ```python
@@ -579,6 +603,7 @@ sift.search_backends["default"].features.as_dict()
 | Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ |
 | Terms facets, multi-select, histograms | ✓ | ✓ | ✓ | ✓ |
 | Highlighting | ✓ | ✓ | ✓ | ✓ |
+| Cursor pagination | ✓ | ✓ (keyset) | ✓ (keyset) | ✓ (`search_after`) |
 | Atomic rebuild | ✓ | ✓ | ✓ | ✓ (alias swap) |
 | Writes visible | immediately | immediately | immediately | after refresh (`WriteResult.wait()`) |
 

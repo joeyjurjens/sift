@@ -37,8 +37,10 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.schemas.openapi import AutoSchema
+from rest_framework.utils.urls import replace_query_param
 from rest_framework.views import APIView
 
+from django_sift.core.query.cursor import InvalidCursor
 from django_sift.core.query.search import Search
 from django_sift.core.results import Results
 from django_sift.forms import FacetField, RangeField, SearchForm
@@ -72,6 +74,17 @@ class SearchPagination(PageNumberPagination):
                 f"Page {number} is beyond the first {self.max_results} results."
             )
         return number, size
+
+    def paginate_search(self, search: Search[Any], request: Request) -> Search[Any]:
+        """Apply the requested page to ``search``."""
+        number, size = self.get_search_page(request)
+        return search.page(number, size=size)
+
+    def check(self, results: Results[Any]) -> None:
+        if results.page > results.num_pages:
+            raise NotFound(
+                self.invalid_page_message.format(page_number=results.page, message="")
+            )
 
     def bind(
         self, request: Request, results: Results[Any], facets: dict[str, Any]
@@ -108,6 +121,81 @@ class SearchPagination(PageNumberPagination):
             },
         }
         return paginated
+
+
+class SearchCursorPagination(SearchPagination):
+    """Cursor ("keyset") pagination: constant cost at any depth, forward only.
+
+    Responds with ``next`` (a link carrying ``cursor``), ``previous`` (always
+    null), ``results`` and ``facets``; ``count`` is the total. Configure
+    ``page_size``, ``page_size_query_param``, ``max_page_size`` and
+    ``cursor_query_param`` (default ``"cursor"``).
+    """
+
+    cursor_query_param = "cursor"
+    results: Results[Any]
+    search_request: Request
+
+    def paginate_search(self, search: Search[Any], request: Request) -> Search[Any]:
+        size = self.get_page_size(request) or 20
+        cursor = request.query_params.get(self.cursor_query_param)
+        try:
+            return search.page(1, size=size).after(cursor)
+        except InvalidCursor as exc:
+            raise NotFound(str(exc)) from exc
+
+    def check(self, results: Results[Any]) -> None:
+        pass
+
+    def bind(
+        self, request: Request, results: Results[Any], facets: dict[str, Any]
+    ) -> None:
+        self.request = request
+        self.search_request = request
+        self.facets = facets
+        self.results = results
+
+    def get_paginated_response(self, data: Any) -> Response:
+        cursor = self.results.next_cursor
+        url = self.search_request.build_absolute_uri()
+        next_link = (
+            replace_query_param(url, self.cursor_query_param, cursor)
+            if cursor
+            else None
+        )
+        return Response(
+            OrderedDict(
+                [
+                    ("count", self.results.total),
+                    ("next", next_link),
+                    ("previous", None),
+                    ("results", data),
+                    ("facets", self.facets),
+                ]
+            )
+        )
+
+    def get_schema_operation_parameters(self, view: Any) -> list[dict[str, Any]]:
+        parameters = [
+            {
+                "name": self.cursor_query_param,
+                "required": False,
+                "in": "query",
+                "description": "The cursor from the previous page's next link.",
+                "schema": {"type": "string"},
+            }
+        ]
+        if self.page_size_query_param:
+            parameters.append(
+                {
+                    "name": self.page_size_query_param,
+                    "required": False,
+                    "in": "query",
+                    "description": "Number of results to return per page.",
+                    "schema": {"type": "integer"},
+                }
+            )
+        return parameters
 
 
 def form_parameters(form_class: type[SearchForm]) -> list[dict[str, Any]]:
@@ -194,15 +282,13 @@ class SearchAPIView(GenericAPIView):
         if form.is_bound and not form.is_valid():
             raise serializers.ValidationError(form.errors.get_json_data())
         pagination = cast(SearchPagination, self.paginator)
-        number, size = pagination.get_search_page(request)
-        search = form.get_search(self.get_base_search(form)).page(number, size=size)
+        search = pagination.paginate_search(
+            form.get_search(self.get_base_search(form)), request
+        )
         if self.using:
             search = search.using(self.using)
         results = search.execute()
-        if results.page > results.num_pages:
-            raise NotFound(
-                pagination.invalid_page_message.format(page_number=number, message="")
-            )
+        pagination.check(results)
         form.update_from(results)
         pagination.bind(request, results, self.serialize_facets(form, results))
         return pagination.get_paginated_response(self.serialize_hits(results))
@@ -281,6 +367,7 @@ class SearchFilter(BaseFilterBackend):
 
 __all__ = [
     "SearchAPIView",
+    "SearchCursorPagination",
     "SearchFilter",
     "SearchPagination",
     "SearchSchema",

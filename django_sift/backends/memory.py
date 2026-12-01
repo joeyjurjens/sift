@@ -6,6 +6,7 @@ testable without pretending to be BM25.
 """
 
 import datetime as dt
+import functools
 import math
 import re
 from collections import Counter
@@ -17,6 +18,7 @@ from django_sift.core.backends.base import BaseBackend, Rebuild, WriteResult
 from django_sift.core.backends.compiler import Compiler, handles
 from django_sift.core.backends.features import Feature, Features
 from django_sift.core.index import Document
+from django_sift.core.query.cursor import InvalidCursor
 from django_sift.core.query.facets import (
     Bucket,
     CalendarInterval,
@@ -89,6 +91,22 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
         + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
     )
     return 6371.0 * 2 * math.asin(math.sqrt(a))
+
+
+def _compare(
+    a: tuple[Any, ...], b: tuple[Any, ...], keys: list[tuple[str, bool]]
+) -> int:
+    """Order two sort keys: each key in its direction, nulls last, then the id."""
+    for (_, descending), left, right in zip(keys, a, b, strict=False):
+        if left == right:
+            continue
+        if left is None:
+            return 1
+        if right is None:
+            return -1
+        smaller = left < right
+        return (1 if smaller else -1) if descending else (-1 if smaller else 1)
+    return (a[-1] > b[-1]) - (a[-1] < b[-1])
 
 
 class FilterCompiler(Compiler[Predicate]):
@@ -272,6 +290,7 @@ class MemoryBackend(BaseBackend):
                 Feature.FACET_HISTOGRAM,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
+                Feature.CURSOR_PAGINATION,
             }
         )
     )
@@ -334,16 +353,18 @@ class MemoryBackend(BaseBackend):
             for facet in spec.facets
         }
 
-        for sort in reversed(spec.sort):
-            rows.sort(
-                key=lambda row, field=sort.field: self._sort_key(row, field),
-                reverse=sort.descending,
-            )
-        if not spec.sort and scorer is not None:
-            rows.sort(key=lambda row: row[2] or 0.0, reverse=True)
+        keys = [(sort.field, sort.descending) for sort in spec.sort] or (
+            [(SCORE, True)] if scorer is not None else []
+        )
+        fields = {name: index.get_field(name) for name, _ in keys if name != SCORE}
+        compare = functools.cmp_to_key(lambda a, b: _compare(a[0], b[0], keys))
+        ordered = sorted(((self._key(row, keys), row) for row in rows), key=compare)
+        if spec.after is not None:
+            after = self._decode_key(spec.after, keys, fields)
+            ordered = [item for item in ordered if _compare(item[0], after, keys) > 0]
 
-        start = (spec.page - 1) * spec.page_size
-        page = rows[start : start + spec.page_size]
+        start = 0 if spec.after is not None else (spec.page - 1) * spec.page_size
+        page = ordered[start : start + spec.page_size]
         terms = set(_tokens(self._query_text(spec.query)))
         hits = tuple(
             Hit(
@@ -351,8 +372,9 @@ class MemoryBackend(BaseBackend):
                 doc=index.from_document(Document(doc_id, data)),
                 score=score,
                 highlights=self._highlights(data, spec.highlight, terms),
+                sort_key=self._encode_key(key, keys, fields),
             )
-            for doc_id, data, score in page
+            for key, (doc_id, data, score) in page
         )
         return Results(
             index=index,
@@ -417,9 +439,33 @@ class MemoryBackend(BaseBackend):
                 return day.replace(month=1, day=1)
 
     @staticmethod
-    def _sort_key(row: Row, field: str) -> tuple[bool, Any]:
-        value = row[2] if field == SCORE else row[1].get(field)
-        return (value is None, value if value is not None else 0)
+    def _key(row: Row, keys: list[tuple[str, bool]]) -> tuple[Any, ...]:
+        """Sort values for a row: one per sort key, then the document id."""
+        doc_id, data, score = row
+        values = [score if name == SCORE else data.get(name) for name, _ in keys]
+        return (*values, doc_id)
+
+    @staticmethod
+    def _encode_key(
+        key: tuple[Any, ...], keys: list[tuple[str, bool]], fields: dict[str, Any]
+    ) -> tuple[Any, ...]:
+        encoded = [
+            value if name == SCORE else fields[name].to_json(value)
+            for (name, _), value in zip(keys, key, strict=False)
+        ]
+        return (*encoded, key[-1])
+
+    @staticmethod
+    def _decode_key(
+        key: tuple[Any, ...], keys: list[tuple[str, bool]], fields: dict[str, Any]
+    ) -> tuple[Any, ...]:
+        if len(key) != len(keys) + 1:
+            raise InvalidCursor("This cursor doesn't match the search's sort.")
+        decoded = [
+            value if name == SCORE else fields[name].from_json(value)
+            for (name, _), value in zip(keys, key, strict=False)
+        ]
+        return (*decoded, str(key[-1]))
 
     @staticmethod
     def _query_text(node: Node | None) -> str:

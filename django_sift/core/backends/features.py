@@ -21,6 +21,7 @@ class Feature(StrEnum):
     FACET_HISTOGRAM = "facets.histogram"
     HIGHLIGHT = "highlight"
     ATOMIC_REBUILD = "indexing.atomic_rebuild"
+    CURSOR_PAGINATION = "pagination.cursor"
 
 
 class Support(StrEnum):

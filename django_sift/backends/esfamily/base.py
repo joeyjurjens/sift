@@ -86,6 +86,7 @@ _RANGE_KEYS = {
 }
 # Terms buckets of these types are read from key_as_string, not the raw key.
 _STRING_KEYS = {"boolean", "date", "datetime"}
+ID_FIELD = "sift_id"
 _INVALID_NAME = re.compile(r'[\\/*?"<>| ,#:]')
 
 
@@ -107,6 +108,9 @@ def mapping_for(index: type["Index"], family: str) -> Json:
             mapping = {"type": "search_as_you_type"}
         mapping.update(field.options.get(family, {}))
         properties[name] = mapping
+    # The document id as a sortable keyword: the tiebreak that makes cursor
+    # pagination exact (Elasticsearch 9 can't sort on _id).
+    properties[ID_FIELD] = {"type": "keyword"}
     return {"dynamic": False, "properties": properties}
 
 
@@ -321,8 +325,12 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
         }
         for item in spec.sort
     ]
-    if sort:
-        body["sort"] = sort
+    if not sort and text is not None:
+        sort = [{"_score": {"order": "desc"}}]
+    body["sort"] = [*sort, {ID_FIELD: {"order": "asc"}}]
+    if spec.after is not None:
+        body["search_after"] = list(spec.after)
+        body["from"] = 0
     if spec.highlight:
         body["highlight"] = {
             "pre_tags": [highlight.START],
@@ -393,6 +401,7 @@ def parse_response[I: "Index"](
                 Document(hit["_id"], index.from_json(hit["_source"]))
             ),
             score=hit.get("_score") if spec.query is not None else None,
+            sort_key=tuple(hit["sort"]) if "sort" in hit else None,
             highlights={
                 name: tuple(highlight.render(fragment) for fragment in fragments)
                 for name, fragments in hit.get("highlight", {}).items()
@@ -519,6 +528,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.FACET_HISTOGRAM,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
+                Feature.CURSOR_PAGINATION,
             }
         ),
         write_visibility=WriteVisibility.REFRESH,
@@ -559,7 +569,11 @@ class ESFamilyBackend(BaseBackend):
     ) -> WriteResult:
         self.bulk(
             [
-                {"_index": target, "_id": doc.id, "_source": index.to_json(doc.data)}
+                {
+                    "_index": target,
+                    "_id": doc.id,
+                    "_source": {**index.to_json(doc.data), ID_FIELD: doc.id},
+                }
                 for doc in docs
             ],
             raise_on_error=True,

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from django_sift.core.backends.cache import ResultCache
 from django_sift.core.backends.features import Feature, Features, WriteVisibility
 from django_sift.core.exceptions import UnsupportedFeature
+from django_sift.core.query import cursor
 from django_sift.core.query.facets import TermsFacet
 
 if TYPE_CHECKING:
@@ -147,6 +148,17 @@ class BaseBackend:
                 self.require(Feature.FACET_DISJUNCTIVE)
         if spec.highlight:
             self.require(Feature.HIGHLIGHT)
+        if spec.after is not None:
+            self.require(Feature.CURSOR_PAGINATION)
+            if spec.page != 1:
+                raise ValueError(
+                    "A cursor replaces the page number; use page(1, size=...)."
+                )
+            expected = cursor.sort_fingerprint(spec.sort, spec.query is not None)
+            if spec.after_sort != expected:
+                raise cursor.InvalidCursor(
+                    "This cursor came from a search with another sort."
+                )
         limits = self.features.limits
         depth = spec.page * spec.page_size
         if limits.max_total_hits is not None and depth > limits.max_total_hits:
