@@ -1,0 +1,15 @@
+# Services for local development. Works with `docker compose up -d` and
+# `podman compose up -d`. To make the tests reuse them instead of starting
+# their own containers:
+#
+#   export SIFT_TEST_POSTGRES_URL=postgresql://sift:sift@localhost:54329/sift
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: sift
+      POSTGRES_PASSWORD: sift
+      POSTGRES_DB: sift
+    ports:
+      - "54329:5432"

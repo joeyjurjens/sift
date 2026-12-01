@@ -42,13 +42,19 @@ packages = ["django_sift"]
 DJANGO_SETTINGS_MODULE = "tests.settings"
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = [
+    "containers: needs a service from tests/services.py (Docker/Podman, or SIFT_TEST_<NAME>_URL)",
+]
 
 [dependency-groups]
 dev = [
     "django-stubs>=6.1.2",
+    "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",
     "ruff>=0.17.6",
+    "testcontainers[postgres]>=4.15.0",
     "tox>=4.67.17",
     "tox-uv>=1.37.10",
     "ty>=1.0.0",
