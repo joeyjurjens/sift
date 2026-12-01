@@ -21,8 +21,8 @@ from opensearchpy import AsyncOpenSearch, NotFoundError, OpenSearch, RequestErro
 from opensearchpy import helpers as os_helpers
 from opensearchpy.helpers.search import Search
 
-from ..core.exceptions import ConfigurationError
-from .esfamily import ESFamilyBackend, Json
+from django_sift.backends.esfamily.base import ESFamilyBackend, Json
+from django_sift.core.exceptions import ConfigurationError
 
 
 class OpenSearchBackend(ESFamilyBackend):

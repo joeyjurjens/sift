@@ -9,7 +9,7 @@ import datetime as dt
 from typing import assert_type
 
 import django_sift as sift
-from django_sift.core.query import Compare
+from django_sift.core.query.nodes import Compare
 
 
 class ShopIndex(sift.Index):

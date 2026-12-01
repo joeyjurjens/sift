@@ -5,10 +5,6 @@ backends rather than a table. Viewing needs ``django_sift.view_indexjob``;
 running jobs needs ``django_sift.add_indexjob``.
 """
 
-import json
-import pprint
-import time
-from dataclasses import dataclass, field
 from typing import Any
 
 from django.contrib import admin, messages
@@ -24,17 +20,13 @@ from django.http import (
 from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
 
-from .core.backends.handler import backends
-from .core.exceptions import SiftError
-from .core.facets import TermsFacet
-from .core.fields import Field, ListField, TextField
-from .core.index import Index
-from .core.query import Node, Q
-from .core.registry import registry
-from .core.results import Results
-from .core.sorting import Sort, score
-from .jobs import start_job
-from .models import IndexJob, SearchIndex
+from django_sift.admin.sandbox import Sandbox, bounded_int
+from django_sift.admin.status import backend_status, field_rows
+from django_sift.core.backends.handler import backends
+from django_sift.core.index import Index
+from django_sift.core.registry import registry
+from django_sift.jobs import start_job
+from django_sift.models import IndexJob, SearchIndex
 
 VIEW_PERMISSION = "django_sift.view_indexjob"
 RUN_PERMISSION = "django_sift.add_indexjob"
@@ -45,129 +37,6 @@ def has_perm(request: HttpRequest, permission: str) -> bool:
     return isinstance(user, PermissionsMixin | AnonymousUser) and user.has_perm(
         permission
     )
-
-
-def _bounded_int(raw: str | None, *, default: int, lowest: int, highest: int) -> int:
-    try:
-        return min(max(int(raw or default), lowest), highest)
-    except ValueError:
-        return default
-
-
-@dataclass
-class BackendStatus:
-    alias: str
-    documents: int | None = None
-    error: str = ""
-    features: dict[str, Any] = field(default_factory=dict)
-
-
-def backend_status(index: type[Index], alias: str) -> BackendStatus:
-    status = BackendStatus(alias)
-    try:
-        backend = backends[alias]
-        status.features = backend.features.as_dict()
-        status.documents = index.search().using(alias).page(1, size=1).execute().total
-    except Exception as exc:  # noqa: BLE001 - shown to the admin as the backend's state
-        status.error = f"{type(exc).__name__}: {exc}"
-    return status
-
-
-def field_rows(index: type[Index]) -> list[dict[str, Any]]:
-    rows = []
-    for name, declared in index.get_fields().items():
-        element = declared.inner if isinstance(declared, ListField) else declared
-        roles = [
-            role
-            for role in ("searchable", "filterable", "facetable", "sortable")
-            if getattr(declared, role)
-        ]
-        rows.append(
-            {
-                "name": name,
-                "type": element.type_name
-                + ("[]" if isinstance(declared, ListField) else ""),
-                "roles": roles,
-                "null": declared.null,
-                "boost": declared.boost if isinstance(declared, TextField) else None,
-                "description": declared.description,
-            }
-        )
-    return rows
-
-
-def _decode(field: Field[Any], raw: str) -> Any:
-    element = field.inner if isinstance(field, ListField) else field
-    return element.from_json(raw)
-
-
-def parse_filters(index: type[Index], text: str) -> list[Node]:
-    """Sandbox filters: one ``field__lookup=value`` per line, values typed per field.
-
-    ``in`` takes comma-separated values, ``range`` two (``1,10``) and
-    ``isnull`` true/false.
-    """
-    nodes = []
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        line = line.strip()
-        if not line:
-            continue
-        key, separator, raw = line.partition("=")
-        if not separator:
-            raise ValueError(f"Line {line_number}: expected field__lookup=value.")
-        key, raw = key.strip(), raw.strip()
-        name, _, lookup = key.partition("__")
-        declared = index.get_field(name)
-        if lookup == "isnull":
-            value: Any = raw.lower() in ("1", "true", "yes")
-        elif lookup in ("in", "range"):
-            value = [_decode(declared, part.strip()) for part in raw.split(",")]
-        else:
-            value = _decode(declared, raw)
-        nodes.append(Q(**{key: value}))
-    return nodes
-
-
-@dataclass
-class Sandbox:
-    """A search run from the admin, with everything needed to show it."""
-
-    backend: str
-    query: str = ""
-    filters: str = ""
-    facets: list[str] = field(default_factory=list)
-    sort: str = ""
-    size: int = 10
-    results: Results[Any] | None = None
-    error: str = ""
-    milliseconds: float | None = None
-    request: str = ""
-    response: str = ""
-
-    def run(self, index: type[Index]) -> None:
-        try:
-            search = index.search(self.query or None).using(self.backend)
-            search = search.filter(*parse_filters(index, self.filters))
-            search = search.facet(*(TermsFacet(name) for name in self.facets))
-            if self.sort == "_score":
-                search = search.order_by(score.desc())
-            elif self.sort:
-                search = search.order_by(
-                    Sort(self.sort.lstrip("-"), descending=self.sort.startswith("-"))
-                )
-            search = search.page(1, size=self.size)
-            backend = backends[self.backend]
-            started = time.perf_counter()
-            self.results = search.execute()
-            self.milliseconds = (time.perf_counter() - started) * 1000
-            build_request = getattr(backend, "request", None)
-            if callable(build_request):
-                self.request = json.dumps(
-                    build_request(index, search.spec), indent=2, default=str
-                )
-            self.response = pprint.pformat(self.results.raw, width=100, compact=True)
-        except (SiftError, ValueError, TypeError) as exc:
-            self.error = f"{type(exc).__name__}: {exc}"
 
 
 @admin.register(SearchIndex)
@@ -266,7 +135,7 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 filters=request.GET.get("filters", ""),
                 facets=request.GET.getlist("facets"),
                 sort=request.GET.get("sort", ""),
-                size=_bounded_int(
+                size=bounded_int(
                     request.GET.get("size"), default=10, lowest=1, highest=100
                 ),
             )

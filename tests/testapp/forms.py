@@ -9,8 +9,7 @@ from django_sift.forms import (
     SearchInput,
     SortField,
 )
-
-from .search import ArticleIndex
+from tests.testapp.search import ArticleIndex
 
 
 class PopularOnlyField(SearchInput, forms.BooleanField):

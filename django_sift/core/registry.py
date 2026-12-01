@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 
-from .exceptions import RegistryError
-from .index import Index
+from django_sift.core.exceptions import RegistryError
+from django_sift.core.index import Index
 
 
 class Registry:

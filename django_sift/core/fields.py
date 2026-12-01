@@ -29,8 +29,8 @@ from typing import (
     overload,
 )
 
-from .facets import CalendarInterval, HistogramFacet, TermsFacet
-from .query import (
+from django_sift.core.query.facets import CalendarInterval, HistogramFacet, TermsFacet
+from django_sift.core.query.nodes import (
     AnyOf,
     Compare,
     Comparison,
@@ -40,7 +40,7 @@ from .query import (
     Range,
     StartsWith,
 )
-from .sorting import Sort
+from django_sift.core.query.sorting import Sort
 
 if TYPE_CHECKING:
     from typing_extensions import TypeVar
@@ -56,7 +56,7 @@ else:
 
 
 if TYPE_CHECKING:
-    from .index import Index
+    from django_sift.core.index import Index
 
 
 class GeoPoint(NamedTuple):
@@ -109,7 +109,7 @@ class Field[V]:
         # Only the index declaring the field names it. Field references are
         # also stored on other classes (``label_field = ArticleIndex.title``
         # on a view), which must not rename the shared field.
-        from .index import Index
+        from django_sift.core.index import Index
 
         if issubclass(owner, Index) and not hasattr(self, "name"):
             self.name = name
@@ -121,7 +121,7 @@ class Field[V]:
     @overload
     def __get__(self, instance: object, owner: type) -> Self: ...
     def __get__(self, instance: object, owner: type) -> Self | V:
-        from .index import Index
+        from django_sift.core.index import Index
 
         if not isinstance(instance, Index):
             # On the index class, or stored on some other class: a reference.

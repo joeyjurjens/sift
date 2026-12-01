@@ -1,6 +1,5 @@
 import django_sift as sift
-
-from .models import Article, Author, Topic
+from tests.testapp.models import Article, Author, Topic
 
 
 @sift.register

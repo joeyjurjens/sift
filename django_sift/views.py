@@ -24,12 +24,12 @@ from django.views.generic import View
 from django.views.generic.base import TemplateResponseMixin
 from django.views.generic.edit import FormMixin
 
-from .core.fields import Field
-from .core.index import Index
-from .core.query import Autocomplete
-from .core.results import Results
-from .core.search import Search
-from .forms import FacetField, SearchForm
+from django_sift.core.fields import Field
+from django_sift.core.index import Index
+from django_sift.core.query.nodes import Autocomplete
+from django_sift.core.query.search import Search
+from django_sift.core.results import Results
+from django_sift.forms import FacetField, SearchForm
 
 ALL_FIELDS = "__all__"
 

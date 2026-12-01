@@ -20,12 +20,11 @@ from collections.abc import Iterator
 
 import pytest
 
-from .backends.base import BaseBackend
-from .backends.handler import backends
-from .exceptions import UnsupportedFeature
-from .facets import CalendarInterval
-from .features import Feature
-from .fields import (
+from django_sift.core.backends.base import BaseBackend
+from django_sift.core.backends.features import Feature
+from django_sift.core.backends.handler import backends
+from django_sift.core.exceptions import UnsupportedFeature
+from django_sift.core.fields import (
     DateField,
     GeoPoint,
     GeoPointField,
@@ -34,10 +33,11 @@ from .fields import (
     ListField,
     TextField,
 )
-from .index import Index
-from .query import Autocomplete, Fuzzy, Phrase
-from .search import Search
-from .sorting import score
+from django_sift.core.index import Index
+from django_sift.core.query.facets import CalendarInterval
+from django_sift.core.query.nodes import Autocomplete, Fuzzy, Phrase
+from django_sift.core.query.search import Search
+from django_sift.core.query.sorting import score
 
 PLACES: list[dict[str, object]] = [
     {

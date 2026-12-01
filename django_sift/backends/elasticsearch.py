@@ -30,8 +30,8 @@ from elasticsearch import (
 from elasticsearch import helpers as es_helpers
 from elasticsearch.dsl import Search
 
-from ..core.exceptions import ConfigurationError
-from .esfamily import ESFamilyBackend, Json
+from django_sift.backends.esfamily.base import ESFamilyBackend, Json
+from django_sift.core.exceptions import ConfigurationError
 
 
 class ElasticsearchBackend(ESFamilyBackend):

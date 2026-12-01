@@ -2,10 +2,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
-from .exceptions import FieldError
-from .facets import Facet
-from .fields import Field
-from .query import (
+from django_sift.core.exceptions import FieldError
+from django_sift.core.fields import Field
+from django_sift.core.query.facets import Facet
+from django_sift.core.query.lookups import Q
+from django_sift.core.query.nodes import (
     And,
     Autocomplete,
     FieldBoost,
@@ -14,15 +15,14 @@ from .query import (
     Node,
     Not,
     Or,
-    Q,
     TextNode,
 )
-from .sorting import SCORE, Sort
+from django_sift.core.query.sorting import SCORE, Sort
 
 if TYPE_CHECKING:
-    from .backends.base import BaseBackend
-    from .index import Index
-    from .results import Results
+    from django_sift.core.backends.base import BaseBackend
+    from django_sift.core.index import Index
+    from django_sift.core.results import Results
 
 
 @dataclass(frozen=True)
@@ -125,7 +125,7 @@ class Search[I: "Index"]:
         return self.alias or self.index._meta.backends[0]
 
     def get_backend(self) -> "BaseBackend":
-        from .backends.handler import backends
+        from django_sift.core.backends.handler import backends
 
         return backends[self.backend_alias]
 

@@ -3,13 +3,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
-from .exceptions import ConfigurationError, FieldError
-from .fields import Field, TextField
-from .query import FieldBoost
+from django_sift.core.exceptions import ConfigurationError, FieldError
+from django_sift.core.fields import Field, TextField
+from django_sift.core.query.nodes import FieldBoost
 
 if TYPE_CHECKING:
-    from .query import Node
-    from .search import Search
+    from django_sift.core.query.nodes import Node
+    from django_sift.core.query.search import Search
 
 
 @dataclass(frozen=True)
@@ -147,7 +147,7 @@ class Index:
         e.g. ``[ArticleIndex.title.boosted(3), ArticleIndex.body]``; by
         default all searchable fields with their declared boosts are used.
         """
-        from .search import Search
+        from django_sift.core.query.search import Search
 
         return Search(cls).query(query, fields=fields)
 

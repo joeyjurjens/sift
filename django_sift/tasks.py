@@ -15,13 +15,13 @@ except ImportError:  # Django < 6.0
 @task
 def sync_index(name: str, changes: dict[str, str]) -> None:
     """Sync recorded changes (primary key -> document id) of index ``name``."""
-    from .tracking import sync
+    from django_sift.tracking import sync
 
     sync(name, changes)
 
 
 @task
 def run_index_job(job_id: int) -> None:
-    from .jobs import run_job
+    from django_sift.jobs import run_job
 
     run_job(job_id)

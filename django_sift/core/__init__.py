@@ -4,7 +4,7 @@ Nothing under this package may import Django (enforced by a ruff rule and
 a test), so it can later be extracted into its own distribution.
 """
 
-from .backends import (
+from django_sift.core.backends import (
     BaseBackend,
     Compiler,
     Issue,
@@ -12,10 +12,17 @@ from .backends import (
     WriteResult,
     handles,
 )
-from .backends import (
+from django_sift.core.backends import (
     backends as search_backends,
 )
-from .exceptions import (
+from django_sift.core.backends.features import (
+    Feature,
+    Features,
+    Limits,
+    Support,
+    WriteVisibility,
+)
+from django_sift.core.exceptions import (
     ConfigurationError,
     FieldError,
     InvalidBackend,
@@ -23,9 +30,7 @@ from .exceptions import (
     SiftError,
     UnsupportedFeature,
 )
-from .facets import Bucket, CalendarInterval, FacetResult, HistogramFacet, TermsFacet
-from .features import Feature, Features, Limits, Support, WriteVisibility
-from .fields import (
+from django_sift.core.fields import (
     BooleanField,
     DateField,
     DateTimeField,
@@ -39,8 +44,16 @@ from .fields import (
     ListField,
     TextField,
 )
-from .index import Document, Index
-from .query import (
+from django_sift.core.index import Document, Index
+from django_sift.core.query.facets import (
+    Bucket,
+    CalendarInterval,
+    FacetResult,
+    HistogramFacet,
+    TermsFacet,
+)
+from django_sift.core.query.lookups import Q, register_lookup
+from django_sift.core.query.nodes import (
     Autocomplete,
     Comparison,
     FieldBoost,
@@ -49,13 +62,11 @@ from .query import (
     Node,
     Operator,
     Phrase,
-    Q,
-    register_lookup,
 )
-from .registry import register, registry
-from .results import Highlights, Hit, Results
-from .search import Search, SearchSpec
-from .sorting import Sort, score
+from django_sift.core.query.search import Search, SearchSpec
+from django_sift.core.query.sorting import Sort, score
+from django_sift.core.registry import register, registry
+from django_sift.core.results import Highlights, Hit, Results
 
 __all__ = [
     "Autocomplete",

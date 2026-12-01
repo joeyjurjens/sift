@@ -12,9 +12,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from ..core import highlight
-from ..core.backends.base import BaseBackend, Compiler, Rebuild, WriteResult, handles
-from ..core.facets import (
+from django_sift.core.backends import highlight
+from django_sift.core.backends.base import BaseBackend, Rebuild, WriteResult
+from django_sift.core.backends.compiler import Compiler, handles
+from django_sift.core.backends.features import Feature, Features
+from django_sift.core.index import Document
+from django_sift.core.query.facets import (
     Bucket,
     CalendarInterval,
     Facet,
@@ -22,9 +25,7 @@ from ..core.facets import (
     HistogramFacet,
     TermsFacet,
 )
-from ..core.features import Feature, Features
-from ..core.index import Document
-from ..core.query import (
+from django_sift.core.query.nodes import (
     And,
     AnyOf,
     Autocomplete,
@@ -43,12 +44,12 @@ from ..core.query import (
     StartsWith,
     TextNode,
 )
-from ..core.results import FacetResults, Highlights, Hit, Results
-from ..core.sorting import SCORE
+from django_sift.core.query.sorting import SCORE
+from django_sift.core.results import FacetResults, Highlights, Hit, Results
 
 if TYPE_CHECKING:
-    from ..core.index import Index
-    from ..core.search import SearchSpec
+    from django_sift.core.index import Index
+    from django_sift.core.query.search import SearchSpec
 
 type Data = Mapping[str, Any]
 type Predicate = Callable[[Data], bool]

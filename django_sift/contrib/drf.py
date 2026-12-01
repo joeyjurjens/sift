@@ -39,9 +39,9 @@ from rest_framework.response import Response
 from rest_framework.schemas.openapi import AutoSchema
 from rest_framework.views import APIView
 
-from ..core.results import Results
-from ..core.search import Search
-from ..forms import FacetField, RangeField, SearchForm
+from django_sift.core.query.search import Search
+from django_sift.core.results import Results
+from django_sift.forms import FacetField, RangeField, SearchForm
 
 ALL_FIELDS = "__all__"
 MAX_QUERY_LENGTH = 200

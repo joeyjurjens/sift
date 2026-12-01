@@ -24,7 +24,8 @@ The goals:
 11. [What backends support](#what-backends-support)
 12. [Escape hatches](#escape-hatches)
 13. [Writing a backend](#writing-a-backend)
-14. [Development](#development)
+14. [Package layout](#package-layout)
+15. [Development](#development)
 
 ## Installation
 
@@ -604,7 +605,7 @@ ArticleIndex.search("climate").native(recent_and_relevant).execute()
 **Engine query nodes** bring engine features into the same expression tree as the common API. They compile only on their engine and raise `UnsupportedFeature` everywhere else:
 
 ```python
-from django_sift.backends import esquery as es
+from django_sift.backends.esfamily import query as es
 
 ArticleIndex.search(
     es.FunctionScore(
@@ -648,6 +649,45 @@ class TestMyBackend(BackendConformance):
     def alias(self):
         return "my_backend"
 ```
+
+## Package layout
+
+```
+django_sift/
+├── core/                  the engine-neutral API; no Django imports
+│   ├── fields.py          field types: typed query references and document values
+│   ├── index.py           Index: what gets indexed, from what source
+│   ├── registry.py        registered indexes
+│   ├── query/             building searches
+│   │   ├── search.py      Search, the immutable builder, and SearchSpec
+│   │   ├── nodes.py       the query tree: text, filters, boolean logic
+│   │   ├── lookups.py     Q() and keyword lookups (field__gte=...)
+│   │   ├── facets.py      terms and histogram facets, buckets
+│   │   └── sorting.py     Sort and score
+│   ├── results.py         Results, Hit, facet results
+│   ├── backends/          the backend contract
+│   │   ├── base.py        BaseBackend, Rebuild, WriteResult, Issue
+│   │   ├── compiler.py    Compiler and @handles
+│   │   ├── features.py    Feature, Features, Limits
+│   │   ├── handler.py     search_backends: configured backends by alias
+│   │   └── highlight.py   safe highlight markup
+│   ├── indexing.py        update, rebuild, delete, clear
+│   └── testing.py         the shared backend test suite
+├── backends/              every backend, by engine
+│   ├── memory.py
+│   ├── postgres.py, sqlite.py, sql.py       database backends and their shared SQL helpers
+│   ├── elasticsearch.py, opensearch.py
+│   └── esfamily/          shared by Elasticsearch and OpenSearch: base.py, query.py (engine nodes)
+├── indexes.py             ModelIndex
+├── tracking.py            keeping model indexes in sync on save/delete
+├── tasks.py, jobs.py      background tasks and recorded index jobs
+├── forms.py, views.py     search forms and views
+├── admin/                 the admin: registrations, sandbox.py, status.py
+├── contrib/drf.py         Django REST Framework integration
+└── apps.py, checks.py, models.py, management/, templates/, migrations/
+```
+
+`core` and the engine backends (memory, Elasticsearch, OpenSearch) don't import Django, which a test enforces, so they could become a separate framework-agnostic package.
 
 ## Development
 

@@ -2,12 +2,12 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from .facets import FacetResult
-from .fields import Field
+from django_sift.core.fields import Field
+from django_sift.core.query.facets import FacetResult
 
 if TYPE_CHECKING:
-    from .index import Index
-    from .search import SearchSpec
+    from django_sift.core.index import Index
+    from django_sift.core.query.search import SearchSpec
 
 type Highlights = Mapping[str, tuple[str, ...]]
 """Marked-up fragments per field name."""

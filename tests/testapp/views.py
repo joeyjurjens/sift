@@ -6,9 +6,8 @@ from django_sift.views import (
     SearchJsonView,
     SearchView,
 )
-
-from .forms import ArticleSearchForm
-from .search import ArticleIndex
+from tests.testapp.forms import ArticleSearchForm
+from tests.testapp.search import ArticleIndex
 
 
 class ArticleSearchView(SearchView):

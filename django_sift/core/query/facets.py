@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, ClassVar, Self
 
-from .features import Feature
+from django_sift.core.backends.features import Feature
 
 
 class CalendarInterval(StrEnum):

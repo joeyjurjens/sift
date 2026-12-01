@@ -4,12 +4,12 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
 
-from ...core import indexing
-from ...core.backends.handler import backends
-from ...core.exceptions import RegistryError
-from ...core.features import Feature
-from ...core.index import Index
-from ...core.registry import registry
+from django_sift.core import indexing
+from django_sift.core.backends.features import Feature
+from django_sift.core.backends.handler import backends
+from django_sift.core.exceptions import RegistryError
+from django_sift.core.index import Index
+from django_sift.core.registry import registry
 
 ACTIONS = {
     "status": "Show each index, its backends and document counts.",

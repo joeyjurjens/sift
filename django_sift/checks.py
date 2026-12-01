@@ -2,9 +2,9 @@ from typing import Any
 
 from django.core import checks
 
-from .core.backends.base import Issue, Level
-from .core.backends.handler import backends
-from .core.exceptions import SiftError
+from django_sift.core.backends.base import Issue, Level
+from django_sift.core.backends.handler import backends
+from django_sift.core.exceptions import SiftError
 
 
 def _to_message(issue: Issue, alias: str) -> checks.CheckMessage:

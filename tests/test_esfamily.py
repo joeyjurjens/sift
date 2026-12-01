@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 
 import django_sift as sift
-from django_sift.backends import esquery as es
-from django_sift.backends.esfamily import ESFamilyBackend, mapping_for
+from django_sift.backends.esfamily import query as es
+from django_sift.backends.esfamily.base import ESFamilyBackend, mapping_for
 from django_sift.core.backends.handler import backends
 from django_sift.core.testing import BackendConformance, ConformancePlaceIndex
 

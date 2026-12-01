@@ -38,9 +38,9 @@ from django.db.models.signals import m2m_changed, post_delete, post_save, pre_de
 
 from asgiref.local import Local
 
-from .core.backends.handler import backends
-from .core.registry import registry
-from .indexes import ModelIndex
+from django_sift.core.backends.handler import backends
+from django_sift.core.registry import registry
+from django_sift.indexes import ModelIndex
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +144,7 @@ def flush(using: str) -> None:
 
 def _enqueue(name: str, changes: Changes) -> None:
     try:
-        from .tasks import sync_index
+        from django_sift.tasks import sync_index
     except ImportError as exc:
         raise ImproperlyConfigured(
             'SEARCH_INDEXING["mode"] = "task" needs Django 6.0+ or the django-tasks package.'

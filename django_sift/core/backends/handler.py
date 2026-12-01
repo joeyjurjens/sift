@@ -3,8 +3,8 @@ from collections.abc import Callable, Iterator, Mapping
 from importlib import import_module
 from typing import Any
 
-from ..exceptions import InvalidBackend
-from .base import BaseBackend
+from django_sift.core.backends.base import BaseBackend
+from django_sift.core.exceptions import InvalidBackend
 
 type BackendConfig = Mapping[str, Mapping[str, Any]]
 

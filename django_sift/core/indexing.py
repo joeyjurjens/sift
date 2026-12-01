@@ -4,9 +4,9 @@ from collections.abc import Callable, Iterable, Sequence
 from itertools import batched
 from typing import Any
 
-from .backends.base import WriteResult
-from .backends.handler import backends
-from .index import Index
+from django_sift.core.backends.base import WriteResult
+from django_sift.core.backends.handler import backends
+from django_sift.core.index import Index
 
 
 def update(

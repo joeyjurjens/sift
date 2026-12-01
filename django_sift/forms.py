@@ -27,13 +27,13 @@ from typing import Any, Protocol, cast
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 
-from .core.facets import Bucket, TermsFacet
-from .core.fields import Field, ListField
-from .core.index import Index
-from .core.query import FieldBoost, Range
-from .core.results import Results
-from .core.search import Search
-from .core.sorting import Sort
+from django_sift.core.fields import Field, ListField
+from django_sift.core.index import Index
+from django_sift.core.query.facets import Bucket, TermsFacet
+from django_sift.core.query.nodes import FieldBoost, Range
+from django_sift.core.query.search import Search
+from django_sift.core.query.sorting import Sort
+from django_sift.core.results import Results
 
 type Labels = Mapping[Any, str] | Callable[[Any], str]
 

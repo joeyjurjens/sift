@@ -1,8 +1,8 @@
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from .core.exceptions import ConfigurationError
-from .core.index import Index, IndexOptions
+from django_sift.core.exceptions import ConfigurationError
+from django_sift.core.index import Index, IndexOptions
 
 if TYPE_CHECKING:
     from django.db.models import Model, QuerySet

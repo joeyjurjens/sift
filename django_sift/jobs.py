@@ -11,11 +11,11 @@ from typing import Any
 from django.db.models import F
 from django.utils import timezone
 
-from .core import indexing
-from .core.backends.handler import backends
-from .core.index import Index
-from .core.registry import registry
-from .models import IndexJob
+from django_sift.core import indexing
+from django_sift.core.backends.handler import backends
+from django_sift.core.index import Index
+from django_sift.core.registry import registry
+from django_sift.models import IndexJob
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ def start_job(
         requested_by=user if getattr(user, "is_authenticated", False) else None,
     )
     try:
-        from .tasks import run_index_job
+        from django_sift.tasks import run_index_job
     except ImportError:  # no tasks framework installed
         run_job(job.pk)
     else:

@@ -10,9 +10,9 @@ class SiftConfig(AppConfig):
         from django.core import checks
         from django.utils.module_loading import autodiscover_modules
 
-        from . import tracking
-        from .checks import check_backends
-        from .core.backends.handler import backends
+        from django_sift import tracking
+        from django_sift.checks import check_backends
+        from django_sift.core.backends.handler import backends
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
         checks.register(check_backends, "search")

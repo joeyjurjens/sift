@@ -48,8 +48,8 @@ FRAMEWORK_AGNOSTIC = [
     "django_sift.core.indexing",
     "django_sift.core.testing",
     "django_sift.backends.memory",
-    "django_sift.backends.esfamily",
-    "django_sift.backends.esquery",
+    "django_sift.backends.esfamily.base",
+    "django_sift.backends.esfamily.query",
     "django_sift.backends.elasticsearch",
     "django_sift.backends.opensearch",
 ]

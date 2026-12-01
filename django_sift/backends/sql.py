@@ -4,10 +4,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from ..core.backends.base import Rebuild, WriteResult
+from django_sift.core.backends.base import Rebuild, WriteResult
 
 if TYPE_CHECKING:
-    from ..core.index import Document, Index
+    from django_sift.core.index import Document, Index
 
 
 @dataclass(frozen=True)

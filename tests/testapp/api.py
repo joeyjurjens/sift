@@ -6,10 +6,9 @@ from django_sift.contrib.drf import (
     SearchPagination,
     SearchSchema,
 )
-
-from .forms import ArticleSearchForm
-from .models import Article
-from .search import ArticleIndex
+from tests.testapp.forms import ArticleSearchForm
+from tests.testapp.models import Article
+from tests.testapp.search import ArticleIndex
 
 
 class ArticleSerializer(serializers.ModelSerializer):
