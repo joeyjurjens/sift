@@ -17,10 +17,12 @@ The goals:
 4. [Keeping indexes up to date](#keeping-indexes-up-to-date)
 5. [Searching](#searching)
 6. [Results](#results)
-7. [What backends support](#what-backends-support)
-8. [Escape hatches](#escape-hatches)
-9. [Writing a backend](#writing-a-backend)
-10. [Development](#development)
+7. [Forms, views and REST framework](#forms-views-and-rest-framework)
+8. [Sync and async](#sync-and-async)
+9. [What backends support](#what-backends-support)
+10. [Escape hatches](#escape-hatches)
+11. [Writing a backend](#writing-a-backend)
+12. [Development](#development)
 
 ## Installation
 
@@ -335,6 +337,133 @@ results.facets[ArticleIndex.category].buckets  # (Bucket(value, count, selected)
 results.objects()  # the model instances, in hit order
 results.raw  # the backend's native response or request
 ```
+
+## Forms, views and REST framework
+
+### Search forms
+
+A `SearchForm` turns request parameters into a search. Each search field applies its own value, and facet fields fill their choices (with counts) from the results:
+
+```python
+from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, SortField
+
+
+class ArticleSearchForm(SearchForm):
+    q = QueryField()
+    category = FacetField(ArticleIndex.category, labels={"dev": "Development"})
+    topics = FacetField(ArticleIndex.topics, size=20)
+    views = RangeField(ArticleIndex.views)  # inputs views_min / views_max
+    sort = SortField(
+        {
+            "relevance": ("Relevance", sift.score.desc()),
+            "newest": ("Newest", ArticleIndex.published_at.desc()),
+        }
+    )
+
+    class Meta:
+        index = ArticleIndex
+```
+
+| Field | Renders | Applies |
+|---|---|---|
+| `QueryField(fields=...)` | a search input | text search, optionally on given fields |
+| `FacetField(index_field, multi=True, size=10, labels=..., show_counts=True)` | checkboxes, choices from the results | a terms facet with the ticked values selected |
+| `RangeField(index_field)` | `<name>_min` / `<name>_max` inputs, typed from the field | `index_field.range(min, max)` |
+| `SortField({key: (label, sort)})` | a select; the first option is the default | `order_by(...)` |
+
+`FacetField` only accepts fields that can be faceted, and `RangeField` only numbers and dates, so the type checker catches e.g. a facet on a `TextField`. Choice values are converted to the index field's type, so an integer facet gets integers.
+
+Invalid fields are left out of the search and show their errors, instead of failing the whole page. After a search, a facet field's `buckets` holds the raw counts for custom rendering.
+
+**Custom fields** mix in `SearchInput` and implement `apply()` (and optionally `update_from()`):
+
+```python
+from django import forms
+from django_sift.forms import SearchInput
+
+
+class InStockField(SearchInput, forms.BooleanField):
+    def apply(self, search, value):
+        return search.filter(ProductIndex.stock > 0) if value else search
+```
+
+Outside views, use a form directly:
+
+```python
+form = ArticleSearchForm(data=request.GET)
+results = form.get_search().execute()
+form.update_from(results)
+```
+
+### Views
+
+```python
+from django_sift.views import SearchView
+
+
+class ArticleSearchView(SearchView):
+    form_class = ArticleSearchForm
+    template_name = "blog/search.html"
+    paginate_by = 20
+    load_objects = True  # also put the model instances in the context
+
+    def get_base_search(self, form):
+        return (
+            super()
+            .get_base_search(form)
+            .filter(ArticleIndex.site == self.request.site.pk)
+        )
+```
+
+The template gets `form`, `results`, `hits`, `page_obj`, `paginator`, `is_paginated`, and `object_list` with `load_objects = True`. `page_obj` and `paginator` are real Django `Page` and `Paginator` objects, so existing pagination templates work. Invalid or out-of-range page numbers are a 404.
+
+| View | Responds with |
+|---|---|
+| `SearchView` / `AsyncSearchView` | a rendered template |
+| `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors |
+
+### Django REST Framework
+
+`pip install django-sift[drf]`.
+
+```python
+from django_sift.contrib.drf import SearchAPIView, SearchFilter
+
+
+class ArticleSearchAPI(SearchAPIView):
+    form_class = ArticleSearchForm  # the same form as the HTML view
+    serializer_class = ArticleSerializer  # optional: serialize model objects
+    page_size_query_param = "size"
+
+
+class ArticleViewSet(viewsets.ReadOnlyModelViewSet):  # an existing viewset
+    queryset = Article.objects.all()
+    serializer_class = ArticleSerializer
+    filter_backends = [SearchFilter]
+    search_index = ArticleIndex  # ?q=... narrows to hits, in relevance order
+```
+
+`SearchAPIView` responds like DRF's page-number pagination, with facets added:
+
+```json
+{"count": 42, "next": "...?page=3", "previous": "...?page=1",
+ "results": [{"id": "7", "score": 3.2, "highlights": {}, "document": {...}}],
+ "facets": {"category": [{"value": "dev", "label": "Development (12)", "count": 12, "selected": true}]}}
+```
+
+Invalid parameters are a 400 with the form's errors. `SearchFilter` considers at most `search_max_results` (default 1000) hits.
+
+## Sync and async
+
+Everything that touches a backend has an async counterpart:
+
+| Sync | Async |
+|---|---|
+| `search.execute()` | `await search.aexecute()` |
+| `results.objects()` | `await results.aobjects()` (Django's async ORM for model indexes) |
+| `SearchView`, `SearchJsonView` | `AsyncSearchView`, `AsyncSearchJsonView` |
+
+Elasticsearch and OpenSearch use their native async clients; the database backends run their queries through Django's `sync_to_async`. Indexing is synchronous and runs after commit, in a task, or from the management command, so it doesn't block requests. DRF's views are synchronous, so `SearchAPIView` is too.
 
 ## What backends support
 

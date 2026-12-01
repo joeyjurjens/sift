@@ -38,6 +38,9 @@ elasticsearch = [
 opensearch = [
     "opensearch-py[async]>=3.0,<4",
 ]
+drf = [
+    "djangorestframework>=3.16",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -58,6 +61,8 @@ markers = [
 [dependency-groups]
 dev = [
     "django-stubs>=6.1.2",
+    "djangorestframework>=3.16",
+    "djangorestframework-stubs>=3.16",
     "elasticsearch[async]>=9.0,<10",
     "opensearch-py[async]>=3.0,<4",
     "psycopg[binary]>=3.3.9",

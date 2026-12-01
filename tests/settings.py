@@ -3,6 +3,7 @@ SECRET_KEY = "test-secret-key-for-testing-only"
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",
+    "rest_framework",
     "django_sift",
     "tests.testapp",
 ]

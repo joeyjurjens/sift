@@ -1,10 +1,18 @@
-from django.urls import path
+from django.urls import include, path
 
-from tests.testapp import views
+from rest_framework.routers import SimpleRouter
+
+from tests.testapp import api, views
+
+router = SimpleRouter()
+router.register("api/articles", api.ArticleViewSet)
 
 urlpatterns = [
     path("search/", views.ArticleSearchView.as_view()),
     path("async/search/", views.AsyncArticleSearchView.as_view()),
     path("search.json", views.ArticleSearchJsonView.as_view()),
     path("async/search.json", views.AsyncArticleSearchJsonView.as_view()),
+    path("api/search/", api.ArticleSearchAPI.as_view()),
+    path("api/search/objects/", api.ArticleObjectSearchAPI.as_view()),
+    path("", include(router.urls)),
 ]
