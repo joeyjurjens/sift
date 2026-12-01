@@ -1,0 +1,19 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<body>
+<form id="search" method="get"><input type="search" name="q"></form>
+<p id="total"></p><ul id="hits"></ul>
+<script type="module">
+  import { searchForm } from "{% static 'django_sift/sift.js' %}";
+  searchForm(document.getElementById("search"), {
+    mode: "json",
+    url: "/search.json",
+    render(data) {
+      document.getElementById("total").textContent = `${data.total} results`;
+      document.getElementById("hits").replaceChildren(...data.hits.map((hit) =>
+        Object.assign(document.createElement("li"), { textContent: hit.document.title })));
+    },
+  });
+</script>
+</body>
+</html>

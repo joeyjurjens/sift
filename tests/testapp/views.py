@@ -54,3 +54,7 @@ class FilteredJsonView(SearchJsonView):
     form_class = ArticleSearchForm
     filterset_class = ArticleFilterSet
     document_fields = ["title"]
+
+
+class LiveSearchView(ArticleSearchView):
+    template_name = "testapp/live.html"

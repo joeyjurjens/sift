@@ -1,0 +1,26 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<body>
+<form id="search" method="get" action="/live/">
+  {{ form.q }}
+  <div data-sift-facets>
+    {% for field in form.facet_fields %}
+      <fieldset><legend>{{ field.name }}</legend>
+      {% for choice in field %}{{ choice.tag }}<label for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>{% endfor %}
+      </fieldset>
+    {% endfor %}
+  </div>
+  <div data-sift-results>
+    <p id="total">{{ results.total }} results</p>
+    <ul>{% for hit in hits %}<li>{{ hit.doc.title }}</li>{% endfor %}</ul>
+    {% if page_obj.has_next %}<a id="next" href="/live/?q={{ form.q.value|default:''|urlencode }}&amp;page={{ page_obj.next_page_number }}">next</a>{% endif %}
+  </div>
+</form>
+<script type="module">
+  import { searchForm, autocomplete } from "{% static 'django_sift/sift.js' %}";
+  const form = document.getElementById("search");
+  searchForm(form, { mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"] });
+  autocomplete(form.querySelector("[name=q]"), { url: "/autocomplete/" });
+</script>
+</body>
+</html>

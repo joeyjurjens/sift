@@ -470,6 +470,44 @@ class ArticleAutocomplete(AutocompleteView):
 
 `GET ?q=climate pol` returns `{"results": [{"id": "7", "label": "Climate policy", "document": {"category": "news"}}]}`. Queries shorter than `min_length` (2) return no suggestions, longer than `max_length` (100) are a 400, and `limit` (10) caps the suggestions. Override `get_base_search()` to scope them. `QueryField(autocomplete_url=reverse_lazy("article-autocomplete"))` renders the URL as `data-autocomplete-url` on the input for your front-end code.
 
+### JavaScript
+
+`django_sift/static/django_sift/sift.js` is a small ES module with no dependencies and no build step:
+
+```html
+{% load static %}
+<script type="module">
+  import { searchForm, autocomplete } from "{% static 'django_sift/sift.js' %}";
+
+  const form = document.querySelector("#search");
+  searchForm(form, { mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"] });
+  autocomplete(form.querySelector("[data-autocomplete-url]"));
+</script>
+```
+
+**`searchForm(form, options)`** runs searches without page reloads. `mode` is required:
+- `"html"` fetches your normal `SearchView` page and swaps the elements matching `targets`. Your templates stay the single source of markup, and the page also works without JavaScript.
+- `"json"` fetches `url` (a `SearchJsonView` or the DRF `SearchAPIView`) and calls `render(data, {form, url})`, so you render however you like.
+
+Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, pagination links inside the targets load in place, and the URL stays shareable (`history`, with back/forward working). The form gets a `sift-loading` class while loading and dispatches `sift:loading`, `sift:loaded` and `sift:error` events. It returns `{refresh(), load(params), destroy()}`.
+
+**`autocomplete(input, options)`** turns an input into an accessible combobox (ARIA roles, arrow keys, Enter, Escape) fed by an `AutocompleteView`. It reads `data-autocomplete-url` (set by `QueryField(autocomplete_url=...)`) unless you pass `url`. By default each suggestion shows the server's `highlighted` label. Pass `render(item, query)` to build your own: return a DOM node, or an HTML string (escape what you add yourself). For example, an image from a field listed in `document_fields`:
+
+```js
+autocomplete(input, {
+  render(item) {
+    const row = document.createElement("span");
+    row.innerHTML = item.highlighted;  // already escaped by the server
+    const image = Object.assign(document.createElement("img"), { src: item.document.image_url, alt: "" });
+    row.prepend(image);
+    return row;
+  },
+  onSelect(item) { location.href = `/products/${item.id}/`; },  // default: fill in and submit
+});
+```
+
+Options: `minLength` (2), `debounce` (150 ms), `param` (`"q"`). The list is a `ul.sift-autocomplete` placed after the input with `li.sift-autocomplete__option` items (`aria-selected` marks the active one); style it as you like.
+
 ### django-filter
 
 `pip install django-sift[filters]` and add `"django_filters"` to `INSTALLED_APPS` (django-filter needs it for its widget templates). A `SearchFilterSet` is a django-filter `FilterSet` that filters a search instead of a queryset, so the familiar filters work on every backend:
@@ -784,6 +822,7 @@ django_sift/
 ```bash
 uv sync
 uv run pytest            # starts containers as needed (Docker or Podman)
+uv run pytest -m browser # sift.js in headless Chromium (once: uv run playwright install chromium)
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check

@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.urls import include, path
+from django.views.generic import TemplateView
 
 from rest_framework.routers import SimpleRouter
 
@@ -9,6 +10,8 @@ router = SimpleRouter()
 router.register("api/articles", api.ArticleViewSet)
 
 urlpatterns = [
+    path("live/", views.LiveSearchView.as_view()),
+    path("live-json/", TemplateView.as_view(template_name="testapp/live_json.html")),
     path("admin/", admin.site.urls),
     path("search/", views.ArticleSearchView.as_view()),
     path("async/search/", views.AsyncArticleSearchView.as_view()),
