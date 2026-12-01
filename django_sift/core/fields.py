@@ -137,6 +137,24 @@ class Field[V]:
         """Shape a prepared value before it's stored; runs after ``prepare_*``."""
         return value
 
+    def to_json(self, value: Any) -> Any:
+        """The JSON-compatible form used by backends that store JSON.
+
+        It also defines how filter values compare in those backends: ISO
+        dates and UTC datetimes sort correctly as text, decimals keep their
+        precision as strings.
+        """
+        return None if value is None else self.encode(value)
+
+    def from_json(self, value: Any) -> Any:
+        return None if value is None else self.decode(value)
+
+    def encode(self, value: Any) -> Any:
+        return value
+
+    def decode(self, value: Any) -> Any:
+        return value
+
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {getattr(self, 'name', '?')}>"
 
@@ -281,6 +299,9 @@ class KeywordField(Field[_Str], Filterable[str]):
 class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
     type_name = "integer"
 
+    def decode(self, value: Any) -> Any:
+        return int(value)
+
     @overload
     def __init__(
         self: "IntegerField[int]",
@@ -301,6 +322,9 @@ class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
 
 class FloatField(Field[_Float], Filterable[float], Ordered[float], Numeric):
     type_name = "float"
+
+    def decode(self, value: Any) -> Any:
+        return float(value)
 
     @overload
     def __init__(
@@ -323,6 +347,12 @@ class FloatField(Field[_Float], Filterable[float], Ordered[float], Numeric):
 class DecimalField(Field[_Decimal], Filterable[Decimal], Ordered[Decimal], Numeric):
     type_name = "decimal"
 
+    def encode(self, value: Any) -> Any:
+        return str(value)
+
+    def decode(self, value: Any) -> Any:
+        return Decimal(str(value))
+
     @overload
     def __init__(
         self: "DecimalField[Decimal]",
@@ -344,6 +374,13 @@ class DecimalField(Field[_Decimal], Filterable[Decimal], Ordered[Decimal], Numer
 class BooleanField(Field[_Bool], Filterable[bool]):
     type_name = "boolean"
 
+    def decode(self, value: Any) -> Any:
+        return (
+            value
+            if isinstance(value, bool)
+            else str(value).lower() in ("true", "t", "1")
+        )
+
     @overload
     def __init__(
         self: "BooleanField[bool]",
@@ -364,6 +401,12 @@ class BooleanField(Field[_Bool], Filterable[bool]):
 
 class DateField(Field[_Date], Filterable[dt.date], Ordered[dt.date], Temporal):
     type_name = "date"
+
+    def encode(self, value: Any) -> Any:
+        return value.isoformat()
+
+    def decode(self, value: Any) -> Any:
+        return value if isinstance(value, dt.date) else dt.date.fromisoformat(value)
 
     @overload
     def __init__(
@@ -388,6 +431,16 @@ class DateTimeField(
 ):
     type_name = "datetime"
 
+    def encode(self, value: Any) -> Any:
+        return (value.astimezone(dt.UTC) if value.tzinfo else value).isoformat()
+
+    def decode(self, value: Any) -> Any:
+        return (
+            value
+            if isinstance(value, dt.datetime)
+            else dt.datetime.fromisoformat(value)
+        )
+
     @overload
     def __init__(
         self: "DateTimeField[dt.datetime]",
@@ -408,6 +461,12 @@ class DateTimeField(
 
 class GeoPointField(Field[_Geo], Present):
     type_name = "geo_point"
+
+    def encode(self, value: Any) -> Any:
+        return {"lat": value.lat, "lon": value.lon}
+
+    def decode(self, value: Any) -> Any:
+        return GeoPoint(float(value["lat"]), float(value["lon"]))
 
     @overload
     def __init__(
@@ -443,3 +502,9 @@ class ListField[T](Field[list[T]], Filterable[T]):
 
     def normalize(self, value: Any) -> Any:
         return [] if value is None else list(value)
+
+    def encode(self, value: Any) -> Any:
+        return [self.inner.to_json(item) for item in value]
+
+    def decode(self, value: Any) -> Any:
+        return [self.inner.from_json(item) for item in value]

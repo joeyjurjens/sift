@@ -122,6 +122,7 @@ class BackendConformance:
     @pytest.fixture(autouse=True)
     def places(self, backend: BaseBackend) -> Iterator[None]:
         index = ConformancePlaceIndex
+        backend.setup(index)
         backend.clear(index).wait()
         backend.upsert(index, [index.prepare(place) for place in PLACES]).wait()
         yield
@@ -219,6 +220,17 @@ class BackendConformance:
     ) -> None:
         _requires(backend, Feature.TEXT_MATCH)
         assert ids(search.query("sea").order_by(score.desc()))[0] == "4"
+
+    def test_filter_values_of_every_type(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        assert ids(search.filter(index.listed == dt.date(2026, 2, 20))) == ["3"]
+        assert ids(search.filter(index.price.any_of([90, 200]))) in (
+            ["2", "3"],
+            ["3", "2"],
+        )
+        assert sorted(ids(search.filter(index.amenities != "wifi"))) == ["3", "4"]
 
     def test_typed_documents_round_trip(
         self, search: Search[ConformancePlaceIndex]

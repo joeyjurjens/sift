@@ -22,6 +22,8 @@ def update(
     """
     source = index.get_documents() if objs is None else objs
     aliases = tuple(using or index._meta.backends)
+    for alias in aliases:
+        backends[alias].setup(index)
     results: list[WriteResult] = []
     for batch in batched(source, batch_size):
         docs = [index.prepare(obj) for obj in batch]

@@ -170,6 +170,19 @@ class Index:
         return Document(doc._id, doc._data)
 
     @classmethod
+    def to_json(cls, data: Mapping[str, Any]) -> dict[str, Any]:
+        """Document data in JSON-compatible form, for JSON-storing backends."""
+        return {
+            name: field.to_json(data.get(name)) for name, field in cls._fields.items()
+        }
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            name: field.from_json(data.get(name)) for name, field in cls._fields.items()
+        }
+
+    @classmethod
     def from_document(cls, document: Document) -> Self:
         """The typed document for search hits; used by backends."""
         return cls(document.data, id=document.id)

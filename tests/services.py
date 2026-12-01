@@ -107,11 +107,15 @@ class Services:
 
     def __init__(self) -> None:
         self._urls: dict[str, str] = {}
+        self._failures: dict[str, str] = {}
         self._running: list[AbstractContextManager[str]] = []
 
     def url(self, name: str) -> str:
         if name in self._urls:
             return self._urls[name]
+        if name in self._failures:
+            # Starting failed once already; don't pay the timeout per test.
+            _unavailable(self._failures[name])
         service = SERVICES[name]
         if url := os.environ.get(service.env_var):
             self._urls[name] = url
@@ -125,11 +129,12 @@ class Services:
         context = service.start()
         try:
             self._urls[name] = context.__enter__()
-        except DockerException as exc:
-            _unavailable(
+        except (DockerException, TimeoutError) as exc:
+            self._failures[name] = (
                 f"Couldn't start the {name} service via {host}: {exc}. "
                 f"Check the container runtime or set {service.env_var}."
             )
+            _unavailable(self._failures[name])
         self._running.append(context)
         return self._urls[name]
 

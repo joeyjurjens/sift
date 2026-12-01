@@ -161,6 +161,12 @@ class BaseBackend:
         self.validate(spec)
         return await self._aexecute(index, spec)
 
+    def setup(self, index: type["Index"]) -> None:
+        """Create whatever storage ``index`` needs (tables, mappings, settings).
+
+        Must be idempotent: it runs before every indexing pass.
+        """
+
     def upsert(self, index: type["Index"], docs: Iterable["Document"]) -> WriteResult:
         return self._upsert(index, list(docs))
 
