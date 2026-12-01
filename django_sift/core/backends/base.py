@@ -1,10 +1,11 @@
 import asyncio
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
-from django_sift.core.backends.features import Feature, Features
+from django_sift.core.backends.cache import ResultCache
+from django_sift.core.backends.features import Feature, Features, WriteVisibility
 from django_sift.core.exceptions import UnsupportedFeature
 from django_sift.core.query.facets import TermsFacet
 
@@ -81,6 +82,24 @@ class DirectRebuild(Rebuild):
         pass
 
 
+class InvalidatingRebuild(Rebuild):
+    """Wraps a rebuild so cached results are dropped once the new documents are live."""
+
+    def __init__(self, rebuild: Rebuild, invalidate: Callable[[], None]) -> None:
+        self.rebuild = rebuild
+        self.invalidate = invalidate
+
+    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
+        return self.rebuild.upsert(docs)
+
+    def promote(self) -> None:
+        self.rebuild.promote()
+        self.invalidate()
+
+    def abort(self) -> None:
+        self.rebuild.abort()
+
+
 class BaseBackend:
     """One configured search engine.
 
@@ -98,6 +117,7 @@ class BaseBackend:
         self.alias = alias
         self.params = params
         self.options: Mapping[str, Any] = params.get("OPTIONS", {})
+        self.cache: ResultCache | None = None
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.alias!r}>"
@@ -142,15 +162,64 @@ class BaseBackend:
                 hint=f"The maximum is {limits.max_page_size}.",
             )
 
+    def _cache_for(self, spec: "SearchSpec") -> "ResultCache | None":
+        # Native hooks are code, which can't be part of a cache key.
+        return self.cache if spec.cache and not spec.native else None
+
     def execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         self.validate(spec)
-        return self._execute(index, spec)
+        cache = self._cache_for(spec)
+        if cache is None:
+            return self._execute(index, spec)
+        key = cache.key(self.alias, index, spec, cache.generation(self.alias, index))
+        cached = cache.store.get(key)
+        if cached is not None:
+            return replace(cached, from_cache=True)
+        results = self._execute(index, spec)
+        cache.store.set(key, results, cache.timeout_for(spec))
+        return results
 
     async def aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
         self.validate(spec)
-        return await self._aexecute(index, spec)
+        cache = self._cache_for(spec)
+        if cache is None:
+            return await self._aexecute(index, spec)
+        generation = await cache.ageneration(self.alias, index)
+        key = cache.key(self.alias, index, spec, generation)
+        cached = await cache.store.aget(key)
+        if cached is not None:
+            return replace(cached, from_cache=True)
+        results = await self._aexecute(index, spec)
+        await cache.store.aset(key, results, cache.timeout_for(spec))
+        return results
+
+    def invalidate(self, index: type["Index"]) -> None:
+        """Drop cached results of ``index``; writes do this themselves."""
+        if self.cache is not None:
+            self.cache.invalidate(self.alias, index)
+
+    def _written(self, index: type["Index"], result: WriteResult) -> WriteResult:
+        """Invalidate after a write, and again once it's visible to searches.
+
+        On refresh-based engines a search between the write and the refresh
+        would otherwise cache the old documents under the new generation.
+        """
+        self.invalidate(index)
+        if (
+            self.cache is None
+            or self.features.write_visibility is WriteVisibility.IMMEDIATE
+        ):
+            return result
+        waiter = result.waiter
+
+        def wait(timeout: float | None) -> None:
+            if waiter is not None:
+                waiter(timeout)
+            self.invalidate(index)
+
+        return replace(result, waiter=wait)
 
     def setup(self, index: type["Index"]) -> None:
         """Create whatever storage ``index`` needs (tables, mappings, settings).
@@ -159,13 +228,13 @@ class BaseBackend:
         """
 
     def upsert(self, index: type["Index"], docs: Iterable["Document"]) -> WriteResult:
-        return self._upsert(index, list(docs))
+        return self._written(index, self._upsert(index, list(docs)))
 
     def delete(self, index: type["Index"], ids: Sequence[str]) -> WriteResult:
-        return self._delete(index, list(ids))
+        return self._written(index, self._delete(index, list(ids)))
 
     def clear(self, index: type["Index"]) -> WriteResult:
-        return self._clear(index)
+        return self._written(index, self._clear(index))
 
     def start_rebuild(self, index: type["Index"]) -> Rebuild:
         """Begin replacing every document of ``index``; see ``Rebuild``.
@@ -173,9 +242,12 @@ class BaseBackend:
         Creates whatever storage the rebuild needs, so callers don't run
         ``setup()`` first.
         """
-        if self.features.has(Feature.ATOMIC_REBUILD):
-            return self._start_rebuild(index)
-        return DirectRebuild(self, index)
+        rebuild = (
+            self._start_rebuild(index)
+            if self.features.has(Feature.ATOMIC_REBUILD)
+            else DirectRebuild(self, index)
+        )
+        return InvalidatingRebuild(rebuild, lambda: self.invalidate(index))
 
     def check(self) -> list[Issue]:
         return []

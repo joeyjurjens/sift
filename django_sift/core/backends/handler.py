@@ -4,6 +4,7 @@ from importlib import import_module
 from typing import Any
 
 from django_sift.core.backends.base import BaseBackend
+from django_sift.core.backends.cache import ResultCache
 from django_sift.core.exceptions import InvalidBackend
 
 type BackendConfig = Mapping[str, Mapping[str, Any]]
@@ -32,6 +33,9 @@ class BackendHandler:
         self._source = config
         self._backends: dict[str, BaseBackend] = {}
         self._lock = threading.Lock()
+        # Turns a backend's CACHE setting into a ResultCache; set by framework
+        # integrations, since the store (e.g. Django's cache) lives there.
+        self.cache_factory: Callable[[Mapping[str, Any]], ResultCache] | None = None
 
     def configure(self, config: BackendConfig | Callable[[], BackendConfig]) -> None:
         self.close_all()
@@ -74,7 +78,15 @@ class BackendHandler:
             raise InvalidBackend(
                 f"{params['BACKEND']!r} is not a BaseBackend subclass."
             )
-        return backend_class(alias, params)
+        backend = backend_class(alias, params)
+        if "CACHE" in params:
+            if self.cache_factory is None:
+                raise InvalidBackend(
+                    f"Search backend {alias!r} sets CACHE, but no cache integration is "
+                    "configured (django_sift's app config sets one up for Django)."
+                )
+            backend.cache = self.cache_factory(params["CACHE"])
+        return backend
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.settings)

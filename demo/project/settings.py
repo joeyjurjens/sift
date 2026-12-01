@@ -54,8 +54,13 @@ DATABASES = {
     "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}
 }
 
+# Results are cached for a minute in Django's default (local memory) cache;
+# any write to an index invalidates its cached results.
 SEARCH_BACKENDS = {
-    "default": {"BACKEND": "django_sift.backends.sqlite.SQLiteBackend"},
+    "default": {
+        "BACKEND": "django_sift.backends.sqlite.SQLiteBackend",
+        "CACHE": {"ALIAS": "default", "TIMEOUT": 60},
+    },
 }
 if url := os.environ.get("DEMO_ELASTICSEARCH_URL"):
     SEARCH_BACKENDS["elasticsearch"] = {

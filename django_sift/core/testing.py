@@ -16,6 +16,7 @@ counts, never exact relevance scores. Requires pytest.
 
 import asyncio
 import datetime as dt
+import pickle
 from collections.abc import Iterator
 
 import pytest
@@ -341,6 +342,17 @@ class BackendConformance:
         _requires(backend, Feature.TEXT_MATCH)
         results = asyncio.run(search.query("loft").aexecute())
         assert [hit.id for hit in results] == ["2"]
+
+    def test_results_survive_pickling(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Results must pickle, so result caches (e.g. Django's) can store them."""
+        index = ConformancePlaceIndex
+        results = search.query("sea").facet(index.kind.terms()).execute()
+        restored = pickle.loads(pickle.dumps(results))
+        assert [hit.id for hit in restored] == [hit.id for hit in results]
+        assert restored.hits[0].doc.title == results.hits[0].doc.title
+        assert restored.facets[index.kind].buckets == results.facets[index.kind].buckets
 
     def test_writes_are_visible_after_wait(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

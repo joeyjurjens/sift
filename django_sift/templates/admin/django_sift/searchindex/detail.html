@@ -133,7 +133,7 @@
       {% if sandbox.error %}
         <p class="errornote">{{ sandbox.error }}</p>
       {% else %}
-        <p style="padding: 0 0.75rem">{% blocktranslate with total=sandbox.results.total ms=sandbox.milliseconds|floatformat:1 %}{{ total }} matches in {{ ms }} ms{% endblocktranslate %}</p>
+        <p style="padding: 0 0.75rem">{% blocktranslate with total=sandbox.results.total ms=sandbox.milliseconds|floatformat:1 %}{{ total }} matches in {{ ms }} ms{% endblocktranslate %}{% if sandbox.results.from_cache %} — {% translate "served from the result cache" %}{% endif %}</p>
         <table style="width: 100%">
           <thead><tr><th>{% translate "Id" %}</th><th>{% translate "Score" %}</th><th>{% translate "Document" %}</th></tr></thead>
           <tbody>

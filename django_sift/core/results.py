@@ -68,6 +68,7 @@ class Results[I: "Index"]:
     total_is_exact: bool = True
     facets: FacetResults = field(default_factory=lambda: FacetResults({}))
     raw: Any = None
+    from_cache: bool = False
 
     def __iter__(self) -> Iterator[Hit[I]]:
         return iter(self.hits)

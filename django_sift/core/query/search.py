@@ -41,7 +41,11 @@ class SearchSpec:
     highlight: tuple[str, ...] = ()
     page: int = 1
     page_size: int = 20
-    native: tuple[Callable[[Any], Any], ...] = field(default=(), compare=False)
+    native: tuple[Callable[[Any], Any], ...] = field(
+        default=(), compare=False, repr=False
+    )
+    cache: bool = field(default=True, compare=False, repr=False)
+    cache_timeout: float | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -108,6 +112,10 @@ class Search[I: "Index"]:
         if number < 1:
             raise ValueError("Page numbers start at 1.")
         return self._with(page=number, page_size=size or self.spec.page_size)
+
+    def cache(self, enabled: bool = True, *, timeout: float | None = None) -> Self:
+        """Opt this search out of the backend's result cache, or change its timeout."""
+        return self._with(cache=enabled, cache_timeout=timeout)
 
     def using(self, alias: str) -> Self:
         return replace(self, alias=alias)

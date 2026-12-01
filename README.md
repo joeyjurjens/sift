@@ -20,12 +20,13 @@ The goals:
 7. [Forms, views and REST framework](#forms-views-and-rest-framework)
 8. [Sync and async](#sync-and-async)
 9. [Admin](#admin)
-10. [Security and limits](#security-and-limits)
-11. [What backends support](#what-backends-support)
-12. [Escape hatches](#escape-hatches)
-13. [Writing a backend](#writing-a-backend)
-14. [Package layout](#package-layout)
-15. [Development](#development)
+10. [Caching results](#caching-results)
+11. [Security and limits](#security-and-limits)
+12. [What backends support](#what-backends-support)
+13. [Escape hatches](#escape-hatches)
+14. [Writing a backend](#writing-a-backend)
+15. [Package layout](#package-layout)
+16. [Development](#development)
 
 ## Installation
 
@@ -512,6 +513,25 @@ Jobs run as Django tasks when the tasks framework is available (Django 6+, or th
 
 Permissions: viewing needs `django_sift.view_indexjob`; running jobs needs `django_sift.add_indexjob`. Superusers have both.
 
+## Caching results
+
+Identical searches can be served from Django's cache, so bots hammering facet combinations hit the cache instead of the engine:
+
+```python
+SEARCH_BACKENDS = {
+    "default": {
+        "BACKEND": "django_sift.backends.postgres.PostgresBackend",
+        "CACHE": {"ALIAS": "default", "TIMEOUT": 60, "KEY_PREFIX": "sift"},
+    },
+}
+```
+
+- `ALIAS` is any entry in `CACHES` (Redis, Memcached, database, local memory).
+- The key covers the backend, the index and the whole search: text, filters, facets and selections, sorting, page and page size. Results are cached whole (hits, totals, facets) and `results.from_cache` says where they came from.
+- **Invalidation is automatic.** Every write to an index (tracked saves, `update`, `delete`, `clear`, a rebuild's swap) replaces that index's generation token, which makes all its cached results unreachable at once, across every process sharing the cache. Engines that show writes after a refresh are invalidated again once the write is visible.
+- Per search: `.cache(False)` skips the cache, `.cache(timeout=300)` changes how long this one is kept. Searches with `.native()` hooks are never cached, as code can't be part of a key.
+- The core only needs a store with `get`/`set` (and `aget`/`aset`), so other frameworks can plug in their own cache.
+
 ## Security and limits
 
 django-sift is designed so request input can only do what your index and forms allow.
@@ -667,6 +687,7 @@ django_sift/
 │   ├── results.py         Results, Hit, facet results
 │   ├── backends/          the backend contract
 │   │   ├── base.py        BaseBackend, Rebuild, WriteResult, Issue
+│   │   ├── cache.py       result caching: keys, generations, the store protocol
 │   │   ├── compiler.py    Compiler and @handles
 │   │   ├── features.py    Feature, Features, Limits
 │   │   ├── handler.py     search_backends: configured backends by alias
@@ -680,6 +701,7 @@ django_sift/
 │   └── esfamily/          shared by Elasticsearch and OpenSearch: base.py, query.py (engine nodes)
 ├── indexes.py             ModelIndex
 ├── tracking.py            keeping model indexes in sync on save/delete
+├── cache.py               result caching on Django's cache framework
 ├── tasks.py, jobs.py      background tasks and recorded index jobs
 ├── forms.py, views.py     search forms and views
 ├── admin/                 the admin: registrations, sandbox.py, status.py
