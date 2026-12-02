@@ -68,6 +68,7 @@ from django_sift.core.query.nodes import (
     Autocomplete,
     Compare,
     Comparison,
+    DocumentIds,
     Exists,
     FieldBoost,
     GeoDistance,
@@ -77,6 +78,7 @@ from django_sift.core.query.nodes import (
     Operator,
     Or,
     Phrase,
+    Pinned,
     Range,
     StartsWith,
     TextNode,
@@ -92,6 +94,7 @@ if TYPE_CHECKING:
 
 _WORD = re.compile(r"\w+")
 _NUMERIC = {"integer", "float", "decimal"}
+PINNED_SCORE = 1e9
 _OPERATORS = {
     Comparison.EQ: "=",
     Comparison.NE: "<>",
@@ -260,6 +263,13 @@ class FilterCompiler(Compiler[Sql]):
             ),
         )
 
+    @handles(DocumentIds)
+    def document_ids(self, node: DocumentIds) -> Sql:
+        if not node.ids:
+            return FALSE
+        placeholders = ", ".join("%s" for _ in node.ids)
+        return Sql(f"d.doc_id IN ({placeholders})", node.ids)
+
     @handles(TextNode)
     def text(self, node: TextNode) -> Sql:
         raise TypeError("Text queries belong in search(), not filter().")
@@ -342,6 +352,31 @@ class TextCompiler(Compiler[TextSql]):
         terms = [f'"{word}"' for word in words[:-1]] + [f'"{words[-1]}"*']
         return self._subquery(node, " AND ".join(terms))
 
+    @handles(Pinned)
+    def pinned(self, node: Pinned) -> TextSql:
+        """Pinned documents match regardless, and outrank everything in their order."""
+        organic = self.compile(node.query)
+        if not node.ids:
+            return organic
+        placeholders = ", ".join("%s" for _ in node.ids)
+        condition = Sql(
+            f"({organic.condition.text}) OR d.doc_id IN ({placeholders})",
+            (*organic.condition.params, *node.ids),
+        )
+        cases = " ".join("WHEN %s THEN %s" for _ in node.ids)
+        rank = Sql(
+            f"CASE d.doc_id {cases} ELSE ({organic.rank.text}) END",
+            (
+                *(
+                    value
+                    for position, doc_id in enumerate(node.ids)
+                    for value in (doc_id, PINNED_SCORE - position)
+                ),
+                *organic.rank.params,
+            ),
+        )
+        return TextSql(condition, rank, organic.match)
+
     @handles(Phrase)
     def phrase(self, node: Phrase) -> TextSql:
         words = _WORD.findall(node.text)
@@ -395,6 +430,7 @@ class SQLiteBackend(BaseBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FACET_TERMS,

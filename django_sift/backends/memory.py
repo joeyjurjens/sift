@@ -33,6 +33,7 @@ from django_sift.core.query.nodes import (
     Autocomplete,
     Compare,
     Comparison,
+    DocumentIds,
     Exists,
     FieldBoost,
     GeoDistance,
@@ -42,6 +43,7 @@ from django_sift.core.query.nodes import (
     Operator,
     Or,
     Phrase,
+    Pinned,
     Range,
     StartsWith,
     TextNode,
@@ -59,6 +61,8 @@ type Scorer = Callable[[Data], float]
 type Row = tuple[str, Data, float | None]
 
 _WORD = re.compile(r"\w+")
+ID_KEY = "\x00id"
+PINNED_SCORE = 1e9
 _COMPARATORS: dict[Comparison, Callable[[Any, Any], bool]] = {
     Comparison.EQ: lambda a, b: a == b,
     Comparison.NE: lambda a, b: a != b,
@@ -171,6 +175,11 @@ class FilterCompiler(Compiler[Predicate]):
 
         return matches
 
+    @handles(DocumentIds)
+    def document_ids(self, node: DocumentIds) -> Predicate:
+        wanted = set(node.ids)
+        return lambda data: data.get(ID_KEY) in wanted
+
     @handles(TextNode)
     def text(self, node: TextNode) -> Predicate:
         raise TypeError("Text queries belong in search(), not filter().")
@@ -242,6 +251,19 @@ class TextCompiler(Compiler[Scorer]):
 
         return score
 
+    @handles(Pinned)
+    def pinned(self, node: Pinned) -> Scorer:
+        organic = self.compile(node.query)
+        positions = {doc_id: position for position, doc_id in enumerate(node.ids)}
+
+        def score(data: Data) -> float:
+            position = positions.get(data.get(ID_KEY))
+            if position is not None:
+                return PINNED_SCORE - position
+            return organic(data)
+
+        return score
+
     @handles(Phrase)
     def phrase(self, node: Phrase) -> Scorer:
         phrase = " ".join(_tokens(node.text))
@@ -283,6 +305,7 @@ class MemoryBackend(BaseBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FACET_TERMS,
@@ -332,10 +355,11 @@ class MemoryBackend(BaseBackend):
 
         matched: list[Row] = []
         for doc_id, data in self.documents(index).items():
-            score = scorer(data) if scorer is not None else None
+            view = {**data, ID_KEY: doc_id}  # lets id filters and pinning see the id
+            score = scorer(view) if scorer is not None else None
             if score is not None and score <= 0:
                 continue
-            if all(predicate(data) for predicate in predicates):
+            if all(predicate(view) for predicate in predicates):
                 matched.append((doc_id, data, score))
 
         selections = {

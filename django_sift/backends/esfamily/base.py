@@ -19,7 +19,7 @@ import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from django_sift.core.backends import highlight
 from django_sift.core.backends.base import BaseBackend, Rebuild, WriteResult
@@ -46,6 +46,7 @@ from django_sift.core.query.nodes import (
     Autocomplete,
     Compare,
     Comparison,
+    DocumentIds,
     Exists,
     FieldBoost,
     Fuzzy,
@@ -54,6 +55,7 @@ from django_sift.core.query.nodes import (
     Not,
     Or,
     Phrase,
+    Pinned,
     Range,
     StartsWith,
     TextNode,
@@ -87,6 +89,7 @@ _RANGE_KEYS = {
 # Terms buckets of these types are read from key_as_string, not the raw key.
 _STRING_KEYS = {"boolean", "date", "datetime"}
 ID_FIELD = "sift_id"
+PINNED_SCORE = 1e6
 _INVALID_NAME = re.compile(r'[\\/*?"<>| ,#:]')
 
 
@@ -192,6 +195,10 @@ class FilterCompiler(Compiler[Json]):
             }
         }
 
+    @handles(DocumentIds)
+    def document_ids(self, node: DocumentIds) -> Json:
+        return {"ids": {"values": list(node.ids)}}
+
     @handles(TextNode)
     def text(self, node: TextNode) -> Json:
         raise TypeError("Text queries belong in search(), not filter().")
@@ -202,9 +209,36 @@ class TextCompiler(Compiler[Json]):
         self,
         default_fields: tuple[FieldBoost, ...],
         shingled: frozenset[str] = frozenset(),
+        native_pinned: bool = False,
     ) -> None:
         self.default_fields = default_fields
         self.shingled = shingled
+        self.native_pinned = native_pinned
+
+    @handles(Pinned)
+    def pinned(self, node: Pinned) -> Json:
+        organic = self.compile(node.query)
+        if self.native_pinned:
+            return {"pinned": {"ids": list(node.ids), "organic": organic}}
+        # Emulated: each pinned id matches on its own with a score above any
+        # real relevance score, decreasing in pin order.
+        return {
+            "bool": {
+                "should": [
+                    organic,
+                    *(
+                        {
+                            "constant_score": {
+                                "filter": {"ids": {"values": [doc_id]}},
+                                "boost": PINNED_SCORE - position,
+                            }
+                        }
+                        for position, doc_id in enumerate(node.ids)
+                    ),
+                ],
+                "minimum_should_match": 1,
+            }
+        }
 
     def _fields(self, node: TextNode) -> list[str]:
         return [
@@ -280,13 +314,15 @@ class TextCompiler(Compiler[Json]):
         return _bool(must_not=[self.compile(node.child)])
 
 
-def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
+def build_body(
+    index: type["Index"], spec: "SearchSpec", *, native_pinned: bool = False
+) -> Json:
     """The search request body for a spec, before ``native()`` hooks."""
     filters = FilterCompiler(index)
     text = (
-        TextCompiler(index.searchable_fields(), _autocomplete_names(index)).compile(
-            spec.query
-        )
+        TextCompiler(
+            index.searchable_fields(), _autocomplete_names(index), native_pinned
+        ).compile(spec.query)
         if spec.query is not None
         else None
     )
@@ -532,12 +568,14 @@ class ESFamilyBackend(BaseBackend):
     """
 
     node_families = frozenset({"esfamily"})
+    native_pinned: ClassVar[bool] = False
     features = Features(
         supported=frozenset(
             {
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.PINNED,
                 Feature.TEXT_FUZZY,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
@@ -621,7 +659,7 @@ class ESFamilyBackend(BaseBackend):
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
         """The final request body: ``build_body`` passed through ``native()`` hooks."""
-        body = build_body(index, spec)
+        body = build_body(index, spec, native_pinned=self.native_pinned)
         if not spec.native:
             return body
         request = self.request_object(body)

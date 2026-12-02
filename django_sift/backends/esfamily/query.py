@@ -13,7 +13,7 @@ Elasticsearch/OpenSearch, and raise ``UnsupportedFeature`` elsewhere::
     ).filter(ArticleIndex.category == "news")
 
 ``FunctionScore``, ``RawQuery``, ``decay`` and ``field_value_factor`` work on
-both engines; ``Pinned`` is Elasticsearch-only (OpenSearch has no pinned query).
+both engines. Pinned results are a core feature (``sift.Pinned``).
 """
 
 from collections.abc import Iterator
@@ -63,19 +63,6 @@ class FunctionScore(Node):
         yield self
         if self.query is not None:
             yield from self.query.walk()
-
-
-@dataclass(frozen=True)
-class Pinned(Node):
-    """Put ``ids`` first, in that order, above the hits of ``query``."""
-
-    family = "elasticsearch"
-    ids: tuple[str, ...]
-    query: Node
-
-    def walk(self) -> Iterator[Node]:
-        yield self
-        yield from self.query.walk()
 
 
 def decay[V](
@@ -140,8 +127,3 @@ def _function_score(compiler: TextCompiler, node: FunctionScore) -> Json:
             "boost_mode": node.boost_mode,
         }
     }
-
-
-@TextCompiler.register(Pinned)
-def _pinned(compiler: TextCompiler, node: Pinned) -> Json:
-    return {"pinned": {"ids": list(node.ids), "organic": compiler.compile(node.query)}}

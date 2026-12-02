@@ -756,11 +756,10 @@ ArticleIndex.search(
     )
 ).filter(ArticleIndex.category == "news")
 
-ArticleIndex.search(es.Pinned(("12", "7"), sift.Match("climate")))  # Elasticsearch only
 ArticleIndex.search().filter(es.RawQuery({"match_phrase_prefix": {"title": "clim"}}))
 ```
 
-`FunctionScore`, `RawQuery`, `decay()` and `field_value_factor()` work on Elasticsearch and OpenSearch; `Pinned` is Elasticsearch-only, as OpenSearch has no pinned query. `decay()` encodes `origin` with the field's type, so `origin=date(2026, 3, 1)` works as well as `"now"`.
+`FunctionScore`, `RawQuery`, `decay()` and `field_value_factor()` work on Elasticsearch and OpenSearch. (Pinned results are a core feature now: `sift.Pinned`, on every backend.) `decay()` encodes `origin` with the field's type, so `origin=date(2026, 3, 1)` works as well as `"now"`.
 
 ## Writing a backend
 

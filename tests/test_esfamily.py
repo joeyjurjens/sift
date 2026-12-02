@@ -102,15 +102,6 @@ class TestElasticsearchBackend(ESFamilyConformance):
     backend_path = "django_sift.backends.elasticsearch.ElasticsearchBackend"
     url_fixture = "elasticsearch_url"
 
-    def test_pinned_ids_come_first(self, search) -> None:
-        pinned = es.Pinned(("3",), sift.Match("sea"))
-        assert [hit.id for hit in search.query(pinned).execute()] == [
-            "3",
-            "4",
-            "1",
-            "2",
-        ]
-
     def only_cabins(self, request: Any) -> Any:
         from elasticsearch.dsl import Q
 
@@ -120,12 +111,6 @@ class TestElasticsearchBackend(ESFamilyConformance):
 class TestOpenSearchBackend(ESFamilyConformance):
     backend_path = "django_sift.backends.opensearch.OpenSearchBackend"
     url_fixture = "opensearch_url"
-
-    def test_pinned_is_elasticsearch_only(self, search) -> None:
-        with pytest.raises(
-            sift.UnsupportedFeature, match="only works on elasticsearch"
-        ):
-            search.query(es.Pinned(("3",), sift.Match("sea"))).execute()
 
     def only_cabins(self, request: Any) -> Any:
         from opensearchpy.helpers.query import Q

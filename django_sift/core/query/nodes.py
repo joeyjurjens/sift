@@ -165,3 +165,27 @@ class Autocomplete(TextNode):
     """
 
     requires = Feature.TEXT_AUTOCOMPLETE
+
+
+@dataclass(frozen=True)
+class DocumentIds(Node):
+    """Documents with these ids; ``~DocumentIds(...)`` hides them."""
+
+    ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Pinned(Node):
+    """``ids`` first, in that order, then the results of ``query``.
+
+    Pinned documents appear even if they don't match ``query``. They lead
+    when results are ordered by relevance (the default with text).
+    """
+
+    requires = Feature.PINNED
+    ids: tuple[str, ...]
+    query: Node
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        yield from self.query.walk()

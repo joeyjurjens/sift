@@ -37,7 +37,14 @@ from django_sift.core.fields import (
 from django_sift.core.index import Index
 from django_sift.core.query.cursor import InvalidCursor
 from django_sift.core.query.facets import CalendarInterval
-from django_sift.core.query.nodes import Autocomplete, Fuzzy, Phrase
+from django_sift.core.query.nodes import (
+    Autocomplete,
+    DocumentIds,
+    Fuzzy,
+    Match,
+    Phrase,
+    Pinned,
+)
 from django_sift.core.query.search import Search
 from django_sift.core.query.sorting import score
 
@@ -179,6 +186,20 @@ class BackendConformance:
         )
         (fragment,) = hit.highlights["title"]
         assert "<mark>cott" in fragment.lower()
+
+    def test_document_ids_filter(self, search: Search[ConformancePlaceIndex]) -> None:
+        assert sorted(ids(search.filter(DocumentIds(("1", "3"))))) == ["1", "3"]
+        assert sorted(ids(search.exclude(DocumentIds(("1", "3"))))) == ["2", "4"]
+
+    def test_pinned_documents_lead_even_without_matching(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.PINNED, Feature.TEXT_MATCH)
+        results = search.query(Pinned(("3", "2"), Match("sea"))).execute()
+        found = [hit.id for hit in results]
+        assert found[:2] == ["3", "2"], "pinned, in their order; 3 doesn't match 'sea'"
+        assert sorted(found[2:]) == ["1", "4"]
+        assert results.total == 4
 
     def test_fuzzy_matches_misspellings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

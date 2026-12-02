@@ -56,12 +56,14 @@ from django_sift.core.query.lookups import Q, register_lookup
 from django_sift.core.query.nodes import (
     Autocomplete,
     Comparison,
+    DocumentIds,
     FieldBoost,
     Fuzzy,
     Match,
     Node,
     Operator,
     Phrase,
+    Pinned,
 )
 from django_sift.core.query.search import Search, SearchSpec
 from django_sift.core.query.sorting import Sort, score
@@ -70,6 +72,8 @@ from django_sift.core.results import Highlights, Hit, Results
 
 __all__ = [
     "Autocomplete",
+    "DocumentIds",
+    "Pinned",
     "BaseBackend",
     "BooleanField",
     "Bucket",

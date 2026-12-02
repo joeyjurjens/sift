@@ -36,6 +36,7 @@ from django_sift.core.exceptions import ConfigurationError
 
 class ElasticsearchBackend(ESFamilyBackend):
     family = "elasticsearch"
+    native_pinned = True  # the `pinned` query; OpenSearch emulates it
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)

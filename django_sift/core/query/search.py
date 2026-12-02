@@ -16,6 +16,7 @@ from django_sift.core.query.nodes import (
     Node,
     Not,
     Or,
+    Pinned,
     TextNode,
 )
 from django_sift.core.query.sorting import SCORE, Sort
@@ -173,6 +174,8 @@ class Search[I: "Index"]:
             )
         if isinstance(node, Not):
             return Not(self._resolve_autocomplete(node.child))
+        if isinstance(node, Pinned):
+            return Pinned(node.ids, self._resolve_autocomplete(node.query))
         return node
 
     def _with(self, **changes: Any) -> Self:
