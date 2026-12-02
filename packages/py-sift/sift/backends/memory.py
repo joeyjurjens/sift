@@ -40,6 +40,7 @@ from sift.query.nodes import (
     DocumentIds,
     Exists,
     FieldBoost,
+    GeoBox,
     GeoDistance,
     Match,
     Nearest,
@@ -91,6 +92,25 @@ def _values(value: Any) -> list[Any]:
     if value is None:
         return []
     return list(value) if isinstance(value, list | tuple) else [value]
+
+
+GEO_KEY = "\x00geo:"
+"""Sort keys for distance sorts: ``GEO_KEY`` + field, lat and lon."""
+
+
+def _sort_name(sort: Any) -> str:
+    if sort.origin is None:
+        return sort.field
+    lat, lon = sort.origin
+    return f"{GEO_KEY}{sort.field}:{lat!r}:{lon!r}"
+
+
+def _distance(data: Data, name: str) -> float | None:
+    field, lat, lon = name[len(GEO_KEY) :].split(":")
+    point = data.get(field)
+    if point is None:
+        return None
+    return _haversine_km(point.lat, point.lon, float(lat), float(lon))
 
 
 def _in_range(value: Any, bounds: tuple[Any, Any]) -> bool:
@@ -183,6 +203,18 @@ class FilterCompiler(Compiler[Predicate]):
                 point is not None
                 and _haversine_km(point[0], point[1], node.lat, node.lon) <= node.km
             )
+
+        return matches
+
+    @handles(GeoBox)
+    def geo_box(self, node: GeoBox) -> Predicate:
+        def matches(data: Data) -> bool:
+            point = data.get(node.field)
+            if point is None or not node.bottom <= point.lat <= node.top:
+                return False
+            if node.left <= node.right:
+                return node.left <= point.lon <= node.right
+            return point.lon >= node.left or point.lon <= node.right
 
         return matches
 
@@ -334,6 +366,7 @@ class MemoryBackend(BaseBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.SORT_GEO,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -418,10 +451,14 @@ class MemoryBackend(BaseBackend):
             for facet in spec.facets
         }
 
-        keys = [(sort.field, sort.descending) for sort in spec.sort] or (
+        keys = [(_sort_name(sort), sort.descending) for sort in spec.sort] or (
             [(SCORE, True)] if scorer is not None else []
         )
-        fields = {name: index.get_field(name) for name, _ in keys if name != SCORE}
+        fields = {
+            name: index.get_field(name)
+            for name, _ in keys
+            if name != SCORE and not name.startswith(GEO_KEY)
+        }
         compare = functools.cmp_to_key(lambda a, b: _compare(a[0], b[0], keys))
         ordered = sorted(((self._key(row, keys), row) for row in rows), key=compare)
         if spec.after is not None:
@@ -526,7 +563,14 @@ class MemoryBackend(BaseBackend):
     def _key(row: Row, keys: list[tuple[str, bool]]) -> tuple[Any, ...]:
         """Sort values for a row: one per sort key, then the document id."""
         doc_id, data, score = row
-        values = [score if name == SCORE else data.get(name) for name, _ in keys]
+        values = [
+            score
+            if name == SCORE
+            else _distance(data, name)
+            if name.startswith(GEO_KEY)
+            else data.get(name)
+            for name, _ in keys
+        ]
         return (*values, doc_id)
 
     @staticmethod
@@ -534,7 +578,7 @@ class MemoryBackend(BaseBackend):
         key: tuple[Any, ...], keys: list[tuple[str, bool]], fields: dict[str, Any]
     ) -> tuple[Any, ...]:
         encoded = [
-            value if name == SCORE else fields[name].to_json(value)
+            value if name not in fields else fields[name].to_json(value)
             for (name, _), value in zip(keys, key, strict=False)
         ]
         return (*encoded, key[-1])
@@ -546,7 +590,7 @@ class MemoryBackend(BaseBackend):
         if len(key) != len(keys) + 1:
             raise InvalidCursor("This cursor doesn't match the search's sort.")
         decoded = [
-            value if name == SCORE else fields[name].from_json(value)
+            value if name not in fields else fields[name].from_json(value)
             for (name, _), value in zip(keys, key, strict=False)
         ]
         return (*decoded, str(key[-1]))

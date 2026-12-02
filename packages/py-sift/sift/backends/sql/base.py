@@ -40,6 +40,7 @@ from sift.query.nodes import (
     Comparison,
     DocumentIds,
     Exists,
+    GeoBox,
     GeoDistance,
     Node,
     Not,
@@ -240,6 +241,16 @@ class FilterCompiler(Compiler[Condition]):
     def geo_distance(self, node: GeoDistance) -> Condition:
         return self.backend.within(node)
 
+    @handles(GeoBox)
+    def geo_box(self, node: GeoBox) -> Condition:
+        lat, lon = self.backend.coordinates(node.field)
+        across = (
+            sa.and_(lon >= node.left, lon <= node.right)
+            if node.left <= node.right
+            else sa.or_(lon >= node.left, lon <= node.right)
+        )
+        return sa.and_(lat >= node.bottom, lat <= node.top, across)
+
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> Condition:
         if not node.ids:
@@ -361,8 +372,16 @@ class SqlBackend(BaseBackend):
     def starts_with(self, expr: Expr, prefix: str) -> Condition:
         raise NotImplementedError
 
-    def within(self, node: GeoDistance) -> Condition:
+    def coordinates(self, name: str) -> tuple[Expr, Expr]:
+        """A geo field's latitude and longitude as numbers (null when missing)."""
         raise NotImplementedError
+
+    def distance_km(self, name: str, lat: float, lon: float) -> Expr:
+        """Great-circle distance from a geo field to a point."""
+        raise NotImplementedError
+
+    def within(self, node: GeoDistance) -> Condition:
+        return self.distance_km(node.field, node.lat, node.lon) <= node.km
 
     def compile_text(
         self, index: type["Index"], node: Node, candidates: Condition
@@ -524,10 +543,19 @@ class SqlBackend(BaseBackend):
     ) -> list[SortKey]:
         """The ORDER BY keys, always ending in the document id so the order is total."""
         keys: list[SortKey] = []
-        sorts = [(sort.field, sort.descending) for sort in spec.sort] or (
-            [(SCORE, True)] if text is not None else []
+        sorts = [(sort.field, sort.descending, sort.origin) for sort in spec.sort] or (
+            [(SCORE, True, None)] if text is not None else []
         )
-        for name, descending in sorts:
+        for name, descending, origin in sorts:
+            if origin is not None:
+                keys.append(
+                    SortKey(
+                        self.distance_km(name, *origin),
+                        descending,
+                        lambda v: sa.literal(float(v), sa.Float()),
+                    )
+                )
+                continue
             if name == SCORE:
                 score = text.rank if text is not None else self.null_score()
                 keys.append(

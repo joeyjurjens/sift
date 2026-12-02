@@ -149,6 +149,8 @@ class BaseBackend:
                 self.require(Feature.FACET_DISJUNCTIVE)
         if spec.highlight:
             self.require(Feature.HIGHLIGHT)
+        if any(sort.origin is not None for sort in spec.sort):
+            self.require(Feature.SORT_GEO)
         if spec.after is not None:
             self.require(Feature.CURSOR_PAGINATION)
             if spec.query is not None and (

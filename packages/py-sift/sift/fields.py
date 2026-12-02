@@ -42,6 +42,7 @@ from sift.query.nodes import (
     Comparison,
     Exists,
     FieldBoost,
+    GeoBox,
     GeoDistance,
     Nearest,
     Range,
@@ -550,6 +551,24 @@ class GeoPointField(Field[_Geo], Present):
 
     def within(self, point: GeoPoint, *, km: float) -> GeoDistance:
         return GeoDistance(self.name, lat=point.lat, lon=point.lon, km=km)
+
+    def within_box(self, top_left: GeoPoint, bottom_right: GeoPoint) -> GeoBox:
+        """Points inside the box between two corners, e.g. a map's visible area."""
+        if top_left.lat < bottom_right.lat:
+            raise ValueError(
+                "The top-left corner must be north of the bottom-right one."
+            )
+        return GeoBox(
+            self.name,
+            top=top_left.lat,
+            left=top_left.lon,
+            bottom=bottom_right.lat,
+            right=bottom_right.lon,
+        )
+
+    def by_distance(self, point: GeoPoint, *, descending: bool = False) -> Sort:
+        """Sort by distance from ``point``, nearest first; for ``order_by()``."""
+        return Sort(self.name, descending=descending, origin=(point.lat, point.lon))
 
 
 class VectorField(Field[_Vector], Present):

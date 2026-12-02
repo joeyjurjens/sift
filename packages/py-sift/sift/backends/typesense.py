@@ -91,6 +91,7 @@ from sift.query.nodes import (
     Exists,
     FieldBoost,
     Fuzzy,
+    GeoBox,
     GeoDistance,
     Match,
     Nearest,
@@ -351,6 +352,17 @@ class FilterCompiler(Compiler[str]):
     def geo_distance(self, node: GeoDistance) -> str:
         return f"{GEO_PREFIX}{node.field}:({node.lat!r}, {node.lon!r}, {node.km!r} km)"
 
+    @handles(GeoBox)
+    def geo_box(self, node: GeoBox) -> str:
+        corners = [
+            (node.top, node.left),
+            (node.top, node.right),
+            (node.bottom, node.right),
+            (node.bottom, node.left),
+        ]
+        points = ", ".join(f"{lat!r}, {lon!r}" for lat, lon in corners)
+        return f"{GEO_PREFIX}{node.field}:({points})"
+
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> str:
         if not node.ids:
@@ -433,6 +445,9 @@ def sort_by(index: type["Index"], spec: "SearchSpec") -> str | None:
         direction = "desc" if item.descending else "asc"
         if item.field == SCORE:
             parts.append(f"_text_match:{direction}")
+        elif item.origin is not None:
+            lat, lon = item.origin
+            parts.append(f"{GEO_PREFIX}{item.field}({lat!r}, {lon!r}):{direction}")
         else:
             name = attribute(index, item.field)
             parts.append(f"{name}(missing_values: last):{direction}")
@@ -551,6 +566,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.SORT_GEO,
                 Feature.FACET_TERMS,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,

@@ -132,6 +132,19 @@ class GeoDistance(FieldNode):
 
 
 @dataclass(frozen=True)
+class GeoBox(FieldNode):
+    """Points inside a box (a map view): ``top``/``bottom`` latitudes,
+    ``left``/``right`` longitudes. ``left`` > ``right`` crosses the 180th
+    meridian."""
+
+    requires = Feature.FILTER_GEO
+    top: float
+    left: float
+    bottom: float
+    right: float
+
+
+@dataclass(frozen=True)
 class TextNode(Node):
     """Free-text matching. Empty ``fields`` means the index's searchable fields."""
 

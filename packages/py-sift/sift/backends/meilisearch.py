@@ -97,6 +97,7 @@ from sift.query.nodes import (
     Exists,
     FieldBoost,
     Fuzzy,
+    GeoBox,
     GeoDistance,
     Match,
     Nearest,
@@ -210,6 +211,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     geo = geo_field(index)
     if geo is not None and fields[geo].filterable:
         filterable.add(GEO_FIELD)
+        sortable.add(GEO_FIELD)  # sorting by distance
     settings: Json = {
         "searchableAttributes": [boost.field for boost in searchable] or ["*"],
         "filterableAttributes": sorted(filterable),
@@ -311,6 +313,20 @@ class FilterCompiler(Compiler[str]):
                 hint="Meilisearch has one geo point per document: the first geo field.",
             )
         return f"_geoRadius({node.lat!r}, {node.lon!r}, {node.km * 1000!r})"
+
+    @handles(GeoBox)
+    def geo_box(self, node: GeoBox) -> str:
+        if node.field != geo_field(self.index):
+            raise UnsupportedFeature(
+                f"geo filters on {node.field!r}",
+                backend=self.alias,
+                hint="Meilisearch has one geo point per document: the first geo field.",
+            )
+        # Top-right corner first, then bottom-left.
+        return (
+            f"_geoBoundingBox([{node.top!r}, {node.right!r}], "
+            f"[{node.bottom!r}, {node.left!r}])"
+        )
 
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> str:
@@ -439,10 +455,21 @@ def sort_for(index: type["Index"], spec: "SearchSpec", alias: str) -> list[str]:
             backend=alias,
             hint="Meilisearch sorts by fields first, then relevance.",
         )
-    return [
-        f"{attribute(index, item.field)}:{'desc' if item.descending else 'asc'}"
-        for item in items
-    ]
+    pairs = []
+    for item in items:
+        direction = "desc" if item.descending else "asc"
+        if item.origin is None:
+            pairs.append(f"{attribute(index, item.field)}:{direction}")
+            continue
+        if item.field != geo_field(index):
+            raise UnsupportedFeature(
+                f"sorting by distance on {item.field!r}",
+                backend=alias,
+                hint="Meilisearch has one geo point per document: the first geo field.",
+            )
+        lat, lon = item.origin
+        pairs.append(f"_geoPoint({lat!r}, {lon!r}):{direction}")
+    return pairs
 
 
 @dataclass(frozen=True)
@@ -504,7 +531,16 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
     }
     result = Plan(main, common=common, narrowed=narrowed)
     keys = sort_keys(index, spec, alias)
-    if keys and text.k is None and not text.pinned:
+    by_distance = any(item.origin is not None for item in spec.sort)
+    if by_distance and spec.after is not None:
+        raise UnsupportedFeature(
+            "cursors over a distance sort",
+            backend=alias,
+            hint="Meilisearch can't filter on distance; page by number instead.",
+        )
+    if keys and by_distance:
+        main["sort"] = [f"{name}:{'desc' if desc else 'asc'}" for name, desc in keys]
+    elif keys and text.k is None and not text.pinned:
         main["sort"] = [f"{name}:{'desc' if desc else 'asc'}" for name, desc in keys]
         result.cursor_keys = keys
         if spec.after is not None:
@@ -614,6 +650,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.SORT_GEO,
                 Feature.FACET_TERMS,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,

@@ -307,6 +307,30 @@ class BackendConformance:
         amsterdam = GeoPoint(52.37, 4.90)
         assert ids(search.filter(index.location.within(amsterdam, km=5))) == ["1"]
 
+    def test_geo_bounding_box(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_GEO)
+        index = ConformancePlaceIndex
+        box = index.location.within_box(GeoPoint(52.5, 4.8), GeoPoint(52.0, 5.2))
+        assert sorted(ids(search.filter(box))) == ["1", "3"]
+        assert ids(search.filter(box, index.kind == "cabin")) == ["3"]
+
+    def test_sort_by_distance(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.SORT_GEO)
+        index = ConformancePlaceIndex
+        utrecht = GeoPoint(52.09, 5.12)
+        nearest = search.order_by(index.location.by_distance(utrecht))
+        assert ids(nearest) == ["3", "1", "2", "4"], "no location sorts last"
+        located = search.filter(index.location.exists())
+        farthest = located.order_by(
+            index.location.by_distance(utrecht, descending=True)
+        )
+        assert ids(farthest) == ["2", "1", "3"]
+        assert ids(nearest.query("sea")) == ["1", "2", "4"]
+
     def test_sort_and_pagination(self, search: Search[ConformancePlaceIndex]) -> None:
         ordered = search.order_by(ConformancePlaceIndex.price.desc())
         assert ids(ordered.page(1, size=2)) == ["2", "4"]

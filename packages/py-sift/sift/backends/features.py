@@ -20,6 +20,7 @@ class Feature(StrEnum):
     it, sift expands queries instead."""
     FILTER_STARTSWITH = "filters.startswith"
     FILTER_GEO = "filters.geo"
+    SORT_GEO = "sorting.geo_distance"
     FACET_TERMS = "facets.terms"
     FACET_DISJUNCTIVE = "facets.disjunctive"
     FACET_HISTOGRAM = "facets.histogram"

@@ -335,6 +335,7 @@ Filters are expressions on the index's fields:
 .filter(ArticleIndex.category.any_of(["news", "blog"]))
 .filter(ArticleIndex.category.startswith("tech-"))
 .filter(ArticleIndex.location.within(GeoPoint(52.37, 4.90), km=5))
+.filter(ArticleIndex.location.within_box(GeoPoint(52.5, 4.7), GeoPoint(52.2, 5.1)))  # a map's view
 .exclude(ArticleIndex.category == "draft")
 ```
 
@@ -369,6 +370,7 @@ Range bounds are `(lower, upper)` pairs: lower is inclusive, upper exclusive, an
 
 ```python
 .order_by(ArticleIndex.published_at.desc(), score.desc())   # score = relevance
+.order_by(ArticleIndex.location.by_distance(GeoPoint(52.37, 4.90)))  # nearest first
 .highlight(ArticleIndex.title, ArticleIndex.body)            # wraps matches in <mark>
 .page(3, size=50)                                            # pages start at 1
 .using("other_backend")                                      # search another alias
@@ -932,9 +934,10 @@ sift.search_backends["default"].features.as_dict()
 | Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ (always on) | ✓ |
 | Pinned results | ✓ | ✓ | ✓ | ✓ | ✓ (extra queries) | ✓ (`pinned_hits`) |
 | Synonyms | query expansion | query expansion | query expansion | query expansion | native | native (synonym sets) |
-| Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
+| Filters, `startswith`, geo distance and bounding box | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
 | Range facets, stats (min/max) | ✓ | ✓ | ✓ | ✓ (`range`/`stats` aggregations) | ✓ (`facetStats` + count queries) | ✓ (range facets, stats) |
+| Sort by distance | ✓ | ✓ | ✓ | ✓ (`_geo_distance`) | ✓ (`_geoPoint`; no cursors) | ✓ |
 | Histogram facets | ✓ | ✓ | ✓ | ✓ | ✓ (stats + a count per bucket, up to 100 buckets) | ✓ (stats + range facets, up to 100 buckets) |
 | Highlighting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Cursor pagination | ✓ | ✓ (keyset) | ✓ (keyset) | ✓ (`search_after`) | ✓ (keyset filters; not by relevance) | |

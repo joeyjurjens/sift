@@ -53,6 +53,7 @@ from sift.query.nodes import (
     Exists,
     FieldBoost,
     Fuzzy,
+    GeoBox,
     GeoDistance,
     Match,
     Nearest,
@@ -236,6 +237,17 @@ class FilterCompiler(Compiler[Json]):
             "geo_distance": {
                 "distance": f"{node.km}km",
                 node.field: {"lat": node.lat, "lon": node.lon},
+            }
+        }
+
+    @handles(GeoBox)
+    def geo_box(self, node: GeoBox) -> Json:
+        return {
+            "geo_bounding_box": {
+                node.field: {
+                    "top_left": {"lat": node.top, "lon": node.left},
+                    "bottom_right": {"lat": node.bottom, "lon": node.right},
+                }
             }
         }
 
@@ -429,6 +441,14 @@ def build_body(
     sort = [
         {"_score": {"order": "desc" if item.descending else "asc"}}
         if item.field == SCORE
+        else {
+            "_geo_distance": {
+                item.field: {"lat": item.origin[0], "lon": item.origin[1]},
+                "order": "desc" if item.descending else "asc",
+                "unit": "km",
+            }
+        }
+        if item.origin is not None
         else {
             item.field: {
                 "order": "desc" if item.descending else "asc",
@@ -708,6 +728,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.TEXT_FUZZY,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.SORT_GEO,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,

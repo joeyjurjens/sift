@@ -60,7 +60,6 @@ from sift.query.nodes import (
     Autocomplete,
     FieldBoost,
     Fuzzy,
-    GeoDistance,
     Match,
     Nearest,
     Node,
@@ -306,6 +305,7 @@ class PostgresBackend(SqlBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.SORT_GEO,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -409,24 +409,28 @@ class PostgresBackend(SqlBackend):
     def starts_with(self, expr: Expr, prefix: str) -> Condition:
         return expr.startswith(prefix, autoescape=True)
 
-    def within(self, node: GeoDistance) -> Condition:
-        point = self.table.c.data.op("->", return_type=pg.JSONB())(_key(node.field))
-        lat = sa.cast(point.op("->>", return_type=sa.Text())("lat"), sa.Float())
-        lon = sa.cast(point.op("->>", return_type=sa.Text())("lon"), sa.Float())
+    def coordinates(self, name: str) -> tuple[Expr, Expr]:
+        point = self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
+        return (
+            sa.cast(point.op("->>", return_type=sa.Text())("lat"), sa.Float()),
+            sa.cast(point.op("->>", return_type=sa.Text())("lon"), sa.Float()),
+        )
+
+    def distance_km(self, name: str, lat: float, lon: float) -> Expr:
+        point_lat, point_lon = self.coordinates(name)
         f = sa.func
-        distance = (
+        return (
             6371.0
             * 2
             * f.asin(
                 f.sqrt(
-                    f.power(f.sin(f.radians(lat - node.lat) / 2), 2)
-                    + f.cos(f.radians(node.lat))
-                    * f.cos(f.radians(lat))
-                    * f.power(f.sin(f.radians(lon - node.lon) / 2), 2)
+                    f.power(f.sin(f.radians(point_lat - lat) / 2), 2)
+                    + f.cos(f.radians(lat))
+                    * f.cos(f.radians(point_lat))
+                    * f.power(f.sin(f.radians(point_lon - lon) / 2), 2)
                 )
             )
         )
-        return sa.and_(f.jsonb_typeof(point) == "object", distance <= node.km)
 
     def compile_text(
         self, index: type["Index"], node: Node, candidates: Condition

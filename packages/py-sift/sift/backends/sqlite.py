@@ -58,7 +58,6 @@ from sift.query.nodes import (
     And,
     Autocomplete,
     FieldBoost,
-    GeoDistance,
     Match,
     Nearest,
     Node,
@@ -280,6 +279,7 @@ class SQLiteBackend(SqlBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.SORT_GEO,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -366,15 +366,15 @@ class SQLiteBackend(SqlBackend):
         # substr() rather than LIKE: LIKE ignores ASCII case in SQLite.
         return sa.func.substr(expr, 1, len(prefix)) == prefix
 
-    def within(self, node: GeoDistance) -> Condition:
+    def coordinates(self, name: str) -> tuple[Expr, Expr]:
         data = self.table.c.data
-        distance = sa.func.sift_distance_km(
-            sa.func.json_extract(data, f"{_path(node.field)}.lat"),
-            sa.func.json_extract(data, f"{_path(node.field)}.lon"),
-            node.lat,
-            node.lon,
+        return (
+            sa.func.json_extract(data, f"{_path(name)}.lat"),
+            sa.func.json_extract(data, f"{_path(name)}.lon"),
         )
-        return distance <= node.km
+
+    def distance_km(self, name: str, lat: float, lon: float) -> Expr:
+        return sa.func.sift_distance_km(*self.coordinates(name), lat, lon)
 
     def compile_text(
         self, index: type["Index"], node: Node, candidates: Condition

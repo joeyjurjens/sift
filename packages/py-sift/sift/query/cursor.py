@@ -108,6 +108,8 @@ def check_key(
         if value is None:
             continue
         kind = "float" if name == SCORE else index.get_field(name).type_name
+        if kind == "geo_point":
+            kind = "float"  # sorted by distance
         if kind in ("integer", "float", "decimal"):
             if isinstance(value, bool):
                 raise InvalidCursor("Malformed cursor.")

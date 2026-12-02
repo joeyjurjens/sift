@@ -128,7 +128,13 @@ class Search[I: "Index"]:
 
     def order_by(self, *sorts: Sort) -> Self:
         for sort in sorts:
-            if sort.field != SCORE:
+            if sort.origin is not None:
+                if self.index.get_field(sort.field).type_name != "geo_point":
+                    raise FieldError(
+                        f"{sort.field!r} isn't a geo field to sort by distance."
+                    )
+                self._require_flag(sort.field, "filterable")
+            elif sort.field != SCORE:
                 self._require_flag(sort.field, "sortable")
         return self._with(sort=sorts)
 

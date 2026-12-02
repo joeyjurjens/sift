@@ -7,6 +7,8 @@ SCORE = "_score"
 class Sort:
     field: str
     descending: bool = False
+    origin: tuple[float, float] | None = None
+    """For geo fields: sort by distance from this (lat, lon) instead of by value."""
 
 
 class _ScoreRef:
