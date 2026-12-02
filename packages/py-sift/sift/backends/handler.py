@@ -1,11 +1,14 @@
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sift.backends.base import BaseBackend
 from sift.backends.cache import ResultCache
 from sift.exceptions import InvalidBackend
+
+if TYPE_CHECKING:
+    from sift.backends.features import Feature
 
 type BackendConfig = Mapping[str, Mapping[str, Any]]
 
@@ -90,6 +93,19 @@ class BackendHandler:
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.settings)
+
+    def supporting(self, feature: "Feature") -> list[str]:
+        """The aliases of backends that support ``feature``. A backend that
+        can't be created (misconfigured, or its client not installed) is
+        left out rather than failing the question."""
+        found = []
+        for alias in self:
+            try:
+                if self[alias].features.has(feature):
+                    found.append(alias)
+            except Exception:  # noqa: BLE001, S112 - unusable backends support nothing
+                continue
+        return found
 
     def all(self, *, initialized_only: bool = False) -> list[BaseBackend]:
         if initialized_only:

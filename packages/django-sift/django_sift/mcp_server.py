@@ -1,0 +1,512 @@
+"""An MCP server, so an assistant can help set up search: look at the
+indexes and their documents, try analyzers and searches, and (when allowed)
+change the configuration the admin edits.
+
+Run it with ``manage.py sift_mcp``. It only reads unless started with
+``--write``; rebuilding indexes also needs ``--allow-rebuild``. Changes are
+written to the same rows as the admin's, so everything an assistant does
+shows up there, and can be undone there.
+"""
+
+import functools
+from collections.abc import Callable
+from typing import Any, Literal
+
+from django.db import close_old_connections
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+
+from django_sift import changes, configuration
+from django_sift.admin.sandbox import Sandbox
+from django_sift.models import AddedField, Analyzer, FieldSetting
+from sift.analysis import FILTERS, PRESETS, TOKENIZERS
+from sift.analysis import Analyzer as Spec
+from sift.attributes import sample
+from sift.backends.features import Feature
+from sift.backends.handler import backends
+from sift.fields import ListField, TextField
+from sift.index import Index
+from sift.registry import registry
+
+INSTRUCTIONS = """\
+This server configures search in a Django project that uses django-sift.
+
+Indexes are defined in code; the project's admin can override their fields
+(labels, which are searchable, filterable, facetable or sortable, boosts,
+languages, analyzers) and add fields read from attribute sources. These tools
+read and write that same configuration.
+
+A good way to work:
+1. list_indexes, then describe_index to see fields and what is pending.
+2. sample_attributes to see what the documents hold beyond the code's fields.
+3. Before changing how text matches, use try_analyzer with real text from the
+   documents and the searches people would type, comparing analyzers. Built-in
+   analyzers (list_analyzers) can be used as they are; save_analyzer only for
+   different steps.
+4. search to check results before and after.
+Changes to analyzers, languages and added fields need a rebuild before the
+engine uses them; describe_index lists them as pending. Labels, facets and
+form order apply at once.
+"""
+
+READ = ToolAnnotations(read_only_hint=True)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)
+REBUILD = ToolAnnotations(read_only_hint=False, destructive_hint=True)
+
+Tri = Literal["yes", "no", "default"]
+
+
+def _reported[F: Callable[..., Any]](fn: F) -> F:
+    """Failures reach the assistant as their message, so it can fix the
+    call, instead of the SDK's bare "Error executing tool"."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except ToolError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the message is the point
+            raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+        finally:
+            close_old_connections()  # tools run in worker threads
+
+    return wrapper  # ty: ignore[invalid-explicit-return]
+
+
+def _index(name: str) -> type[Index]:
+    if name not in registry:
+        known = ", ".join(index._meta.name for index in registry)
+        raise ToolError(f"No index {name!r}. Indexes: {known}.")
+    return registry.get(name)
+
+
+def _backend(
+    index: type[Index] | None, alias: str | None, feature: Feature | None = None
+) -> str:
+    choices = list(index._meta.backends) if index is not None else list(backends)
+    if feature is not None:
+        supporting = backends.supporting(feature)
+        choices = [choice for choice in choices if choice in supporting]
+    if alias is None:
+        if not choices:
+            needs = (
+                f" ({feature.name.lower().replace('_', ' ')})"
+                if feature is not None
+                else ""
+            )
+            raise ToolError(
+                f"None of the backends ({', '.join(backends)}) can do this{needs}. "
+                "Trying analyzers needs Elasticsearch, OpenSearch or Solr."
+                if feature is Feature.ANALYZERS
+                else f"None of the backends ({', '.join(backends)}) can do this{needs}."
+            )
+        return choices[0]
+    if alias not in choices:
+        raise ToolError(
+            f"Backend {alias!r} can't do this. Backends: {', '.join(choices)}."
+        )
+    return alias
+
+
+def _field_info(
+    index: type[Index], name: str, declared: Any, origin: str
+) -> dict[str, Any]:
+    inner = declared.inner if isinstance(declared, ListField) else declared
+    info: dict[str, Any] = {
+        "name": name,
+        "type": inner.type_name + ("[]" if isinstance(declared, ListField) else ""),
+        "label": declared.label,
+        "origin": origin,
+        **{flag: getattr(declared, flag) for flag in changes.FLAGS},
+    }
+    if isinstance(inner, TextField):
+        info["boost"] = inner.boost
+        info["language"] = inner.language
+        info["analyzer"] = inner.analyzer.name if inner.analyzer else None
+    return info
+
+
+def _analyzer_info(analyzer: Spec, **extra: Any) -> dict[str, Any]:
+    return {
+        "name": analyzer.name,
+        "label": analyzer.label,
+        "tokenizer": analyzer.tokenizer.kind,
+        "steps": [{"kind": step.kind, **step.options} for step in analyzer.filters],
+        **extra,
+    }
+
+
+def list_indexes() -> list[dict[str, Any]]:
+    """Every search index: its fields, backends and their document counts,
+    and configuration changes waiting for a rebuild."""
+    found = []
+    for index in registry:
+        statuses = []
+        for alias in index._meta.backends:
+            try:
+                documents: int | str = (
+                    index.search().using(alias).page(1, size=1).execute().total
+                )
+            except Exception as exc:  # noqa: BLE001 - reported per backend
+                documents = f"unavailable: {type(exc).__name__}: {exc}"
+            statuses.append(
+                {
+                    "backend": alias,
+                    "documents": documents,
+                    "pending": configuration.pending_changes(index, alias),
+                }
+            )
+        found.append(
+            {
+                "name": index._meta.name,
+                "fields": list(index.get_fields()),
+                "attribute_sources": list(index._attributes),
+                "backends": statuses,
+            }
+        )
+    return found
+
+
+def describe_index(index: str) -> dict[str, Any]:
+    """One index's effective fields (code, admin-configured or added), where
+    each comes from, and any drift between the admin's settings and the code."""
+    found = _index(index)
+    name = found._meta.name
+    added = set(
+        AddedField.objects.filter(index_name=name).values_list("name", flat=True)
+    )
+    configured = set(
+        FieldSetting.objects.filter(index_name=name).values_list(
+            "field_name", flat=True
+        )
+    )
+    fields = []
+    for field_name, declared in found.get_fields().items():
+        origin = (
+            "added"
+            if field_name in added
+            else "configured"
+            if field_name in configured
+            else "code"
+        )
+        fields.append(_field_info(found, field_name, declared, origin))
+    return {
+        "name": name,
+        "fields": fields,
+        "attribute_sources": list(found._attributes),
+        "pending": {
+            alias: configuration.pending_changes(found, alias)
+            for alias in found._meta.backends
+        },
+        "notices": [
+            {"kind": notice.kind, "field": notice.subject, "message": notice.message}
+            for notice in configuration.notices(found)
+        ],
+    }
+
+
+def sample_attributes(index: str, limit: int = 100) -> dict[str, Any]:
+    """The keys the index's attribute sources find on its first ``limit``
+    documents, most common first, with examples, a guessed type, and the
+    field already reading each, if any. Use add_field to index one."""
+    found = _index(index)
+    used = {
+        (row.source, row.key): row.name
+        for row in AddedField.objects.filter(index_name=found._meta.name)
+    }
+    result: dict[str, Any] = {}
+    for source_name, source in found._attributes.items():
+        result[source_name] = [
+            {
+                "key": entry.key,
+                "count": entry.count,
+                "examples": list(entry.examples),
+                "type": entry.type,
+                "many": entry.many,
+                "field": used.get((source_name, entry.key)),
+            }
+            for entry in sample(source, found.get_documents(), limit=min(limit, 1000))
+        ]
+    return result
+
+
+def list_analyzers() -> dict[str, Any]:
+    """Analyzers decide how text becomes the tokens searches compare. Lists
+    the tokenizers and steps they're built from, with what each does, the
+    built-in analyzers (usable as they are) and the project's own."""
+    return {
+        "tokenizers": {
+            name: {
+                "label": kind.label,
+                "explanation": kind.explanation,
+                "example": kind.example,
+            }
+            for name, kind in TOKENIZERS.items()
+        },
+        "steps": {
+            name: {
+                "label": kind.label,
+                "explanation": kind.explanation,
+                "example": kind.example,
+                "options": [option.name for option in kind.options],
+                "stored_text_only": kind.index_only,
+            }
+            for name, kind in FILTERS.items()
+        },
+        "built_in": [
+            _analyzer_info(
+                preset,
+                good_for=preset.good_for,
+                example={"stored": preset.example[0], "search": preset.example[1]},
+            )
+            for preset in PRESETS.values()
+        ],
+        "yours": [
+            _analyzer_info(analyzer.to_spec(), description=analyzer.description)
+            for analyzer in Analyzer.objects.prefetch_related("steps")
+        ],
+        "backends_that_can_try": backends.supporting(Feature.ANALYZERS),
+    }
+
+
+def try_analyzer(
+    text: str,
+    query: str = "",
+    analyzer: str | None = None,
+    tokenizer: str = "standard",
+    steps: list[dict[str, Any]] | None = None,
+    backend: str | None = None,
+) -> dict[str, Any]:
+    """Run text as stored, and optionally a search, through an analyzer on a
+    real engine, showing the tokens after every step and whether the search
+    finds the text. Name an analyzer (built-in or yours), or give
+    ``tokenizer`` and ``steps`` (e.g. [{"kind": "lowercase"}, {"kind":
+    "stemmer", "language": "en"}]) to try one without saving it."""
+    if analyzer:
+        spec = PRESETS.get(analyzer)
+        if spec is None:
+            mine = Analyzer.objects.filter(name=analyzer).first()
+            if mine is None:
+                raise ToolError(f"No analyzer {analyzer!r}; see list_analyzers.")
+            spec = mine.to_spec()
+    else:
+        spec = changes.analyzer_spec(tokenizer, steps or [])
+    alias = _backend(None, backend, Feature.ANALYZERS)
+    stored = backends[alias].explain(spec, text[:2000])
+    searched = (
+        backends[alias].explain(spec, query[:2000], searching=True) if query else []
+    )
+    result: dict[str, Any] = {
+        "backend": alias,
+        "analyzer": _analyzer_info(spec),
+        "stored": [
+            {"step": stage.label, "tokens": list(stage.tokens)} for stage in stored
+        ],
+    }
+    if query:
+        kept = set(stored[-1].tokens) if stored else set()
+        wanted = searched[-1].tokens if searched else ()
+        result["searched"] = [
+            {"step": stage.label, "tokens": list(stage.tokens)} for stage in searched
+        ]
+        result["finds_text"] = bool(wanted) and set(wanted) <= kept
+        result["missing_tokens"] = [token for token in wanted if token not in kept]
+    return result
+
+
+def search(
+    index: str,
+    q: str = "",
+    params: dict[str, str | list[str]] | None = None,
+    filters: list[str] | None = None,
+    backend: str | None = None,
+    size: int = 10,
+) -> dict[str, Any]:
+    """Search like the admin's "Try a search": ``q`` is the text, ``params``
+    the search form's fields (facet values, ``<field>_min``/``_max`` ranges,
+    ``sort``), ``filters`` lines like ``price__range=10,50`` or
+    ``category__in=a,b``. Returns hits with their documents and the facets."""
+    from django.http import QueryDict
+
+    found = _index(index)
+    alias = _backend(found, backend)
+    data = QueryDict(mutable=True)
+    data["f-q"] = q
+    for key, value in (params or {}).items():
+        data.setlist(f"f-{key}", value if isinstance(value, list) else [value])
+    data["filters"] = "\n".join(filters or [])
+    data["size"] = str(size)
+    sandbox = Sandbox.for_request(found, data, alias)
+    if not sandbox.form.is_valid():
+        raise ToolError(f"Invalid search: {sandbox.form.errors.as_text()}")
+    sandbox.run()
+    if sandbox.error:
+        raise ToolError(sandbox.error)
+    assert sandbox.results is not None
+    return {
+        "backend": alias,
+        "milliseconds": round(sandbox.milliseconds or 0, 1),
+        **sandbox.results.to_json(),
+    }
+
+
+def configure_field(
+    index: str,
+    field: str,
+    searchable: Tri | None = None,
+    filterable: Tri | None = None,
+    facetable: Tri | None = None,
+    sortable: Tri | None = None,
+    label: str | None = None,
+    boost: float | None = None,
+    language: str | None = None,
+    analyzer: str | None = None,
+    facet_size: int | None = None,
+    in_form: bool | None = None,
+    position: int | None = None,
+) -> dict[str, Any]:
+    """Change some of a field's settings; what isn't given stays. Flags take
+    "yes", "no" or "default" (the code's). ``label``, ``language`` and
+    ``analyzer`` take "" to go back to the code's; ``analyzer`` is a
+    built-in or your own analyzer's name. Returns the field and what now
+    needs a rebuild."""
+    found = _index(index)
+    values = changes.field_values(found, field)
+    for flag, given in (
+        ("searchable", searchable),
+        ("filterable", filterable),
+        ("facetable", facetable),
+        ("sortable", sortable),
+    ):
+        if given is not None:
+            setattr(values, flag, None if given == "default" else given == "yes")
+    for name, given in (
+        ("label", label),
+        ("boost", boost),
+        ("language", language),
+        ("facet_size", facet_size),
+        ("in_form", in_form),
+        ("position", position),
+    ):
+        if given is not None:
+            setattr(values, name, given)
+    if analyzer is not None:
+        values.analyzer, values.analyzer_preset = changes.resolve_analyzer(analyzer)
+    changes.save_field(found, field, values)
+    configuration.loader.invalidate()
+    return _changed(found, field)
+
+
+def add_field(
+    index: str,
+    source: str,
+    key: str,
+    name: str,
+    type: Literal["keyword", "text", "integer", "float", "boolean", "date"],
+    many: bool = False,
+    label: str = "",
+) -> dict[str, Any]:
+    """Index an attribute (see sample_attributes) as a field of its own:
+    facetable and filterable, or searchable for text. Needs a rebuild."""
+    found = _index(index)
+    changes.add_field(
+        found, source=source, key=key, name=name, type=type, many=many, label=label
+    )
+    configuration.loader.invalidate()
+    return _changed(found, name)
+
+
+def remove_added_field(index: str, name: str) -> dict[str, Any]:
+    """Remove a field added from attributes (code fields can't be removed)."""
+    found = _index(index)
+    changes.remove_added_field(found, name)
+    configuration.loader.invalidate()
+    return {"removed": name, "pending": _pending(found)}
+
+
+def save_analyzer(
+    name: str,
+    steps: list[dict[str, Any]],
+    tokenizer: str = "standard",
+    label: str = "",
+    description: str = "",
+) -> dict[str, Any]:
+    """Create or replace an analyzer of your own. Try it first with
+    try_analyzer. Steps are dicts like {"kind": "stemmer", "language":
+    "en"}; built-in names are reserved. Fields using it need a rebuild when
+    its steps change."""
+    saved = changes.save_analyzer(
+        name, tokenizer=tokenizer, steps=steps, label=label, description=description
+    )
+    configuration.loader.invalidate()
+    return _analyzer_info(saved.to_spec(), description=saved.description)
+
+
+def run_index_job(
+    index: str, backend: str, action: Literal["setup", "update", "rebuild"]
+) -> dict[str, Any]:
+    """Set up an index's storage, update every document in place, or rebuild
+    it (all documents replaced, swapped in at once where the engine can),
+    which applies pending configuration changes. Runs as a Django task when
+    a task backend is configured, otherwise now."""
+    from django_sift.jobs import start_job
+
+    found = _index(index)
+    alias = _backend(found, backend)
+    job = start_job(found, alias, action)
+    return {
+        "job": job.pk,
+        "status": job.status,
+        "documents": job.documents,
+        "error": job.error,
+        "pending": configuration.pending_changes(found, alias),
+    }
+
+
+def _pending(index: type[Index]) -> dict[str, list[str]]:
+    return {
+        alias: configuration.pending_changes(index, alias)
+        for alias in index._meta.backends
+    }
+
+
+def _changed(index: type[Index], field: str) -> dict[str, Any]:
+    declared = index.get_fields().get(field)
+    origin = (
+        "added"
+        if AddedField.objects.filter(index_name=index._meta.name, name=field).exists()
+        else "configured"
+    )
+    return {
+        "field": _field_info(index, field, declared, origin)
+        if declared is not None
+        else None,
+        "pending": _pending(index),
+    }
+
+
+def build_server(*, write: bool = False, rebuild: bool = False) -> MCPServer:
+    server = MCPServer("django-sift", instructions=INSTRUCTIONS)
+    tools: list[tuple[Callable[..., Any], ToolAnnotations]] = [
+        (list_indexes, READ),
+        (describe_index, READ),
+        (sample_attributes, READ),
+        (list_analyzers, READ),
+        (try_analyzer, READ),
+        (search, READ),
+    ]
+    if write:
+        tools += [
+            (configure_field, WRITE),
+            (add_field, WRITE),
+            (remove_added_field, WRITE),
+            (save_analyzer, WRITE),
+        ]
+    if rebuild:
+        tools.append((run_index_job, REBUILD))
+    for fn, annotations in tools:
+        server.add_tool(_reported(fn), annotations=annotations)
+    return server

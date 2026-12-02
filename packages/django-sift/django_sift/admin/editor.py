@@ -14,7 +14,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
-from django_sift import configuration
+from django_sift import changes, configuration
 from django_sift.admin.status import suggested_name
 from django_sift.models import AddedField, Analyzer, FieldSetting
 from sift.analysis import PRESETS
@@ -23,7 +23,7 @@ from sift.fields import Field, ListField, TextField
 from sift.index import Index
 from sift.languages import LANGUAGES
 
-FLAGS = ("searchable", "filterable", "facetable", "sortable")
+FLAGS = changes.FLAGS
 DEFAULT, YES, NO = "", "yes", "no"
 BUILT_IN = "preset:"
 """Marks a built-in analyzer in the choice; yours are slugs, so never clash."""
@@ -37,10 +37,12 @@ def _analyzer_choice(row: FieldSetting | AddedField | None) -> str:
     return BUILT_IN + row.analyzer_preset if row.analyzer_preset else ""
 
 
-def _analyzer_values(choice: str, analyzers: dict[str, Analyzer]) -> dict[str, Any]:
+def _analyzer_values(
+    choice: str, analyzers: dict[str, Analyzer]
+) -> tuple[Analyzer | None, str]:
     if choice.startswith(BUILT_IN):
-        return {"analyzer": None, "analyzer_preset": choice.removeprefix(BUILT_IN)}
-    return {"analyzer": analyzers.get(choice), "analyzer_preset": ""}
+        return None, choice.removeprefix(BUILT_IN)
+    return analyzers.get(choice), ""
 
 
 def _tri(value: bool | None) -> str:
@@ -306,7 +308,7 @@ class FieldsEditor:
             if not new.form.cleaned_data["add"]:
                 continue
             name = new.form.cleaned_data["name"]
-            if not configuration_name_ok(name):
+            if not changes.NAME.match(name):
                 new.form.add_error(
                     "name",
                     _(
@@ -323,102 +325,48 @@ class FieldsEditor:
     @transaction.atomic
     def save(self) -> list[str]:
         """Write the rows; the names of fields added, for the message."""
-        name = self.index._meta.name
         for row in self.rows:
             data = row.form.cleaned_data
-            if row.added is not None:
-                self._save_added(row.added, data, self.analyzers)
+            if row.added is not None and data["remove"]:
+                changes.remove_added_field(self.index, row.name)
                 continue
-            values = {
-                **{flag: _from_tri(data.get(flag) or "") for flag in FLAGS},
-                "label": data["label"],
-                "boost": data["boost"] if row.text else None,
-                "language": (data["language"] or "") if row.text else "",
-                **_analyzer_values(
-                    (data.get("analyzer") or "") if row.text else "", self.analyzers
-                ),
-                "facet_size": data["facet_size"],
-                "in_form": data["in_form"],
-                "position": data["position"],
+            analyzer, preset = _analyzer_values(
+                data.get("analyzer") or "", self.analyzers
+            )
+            flags = {
+                flag: _from_tri(data.get(flag) or "")
+                if row.added is None
+                else data.get(flag) == YES
+                for flag in FLAGS
             }
-            declared = self.index._fields[row.name]
-            options = row.setting.options if row.setting else {}
-            if not options and self._all_defaults(
-                values, self.default_positions[row.name]
-            ):
-                FieldSetting.objects.filter(
-                    index_name=name, field_name=row.name
-                ).delete()
-                continue
-            FieldSetting.objects.update_or_create(
-                index_name=name,
-                field_name=row.name,
-                defaults={
-                    **values,
-                    "code_defaults": configuration.code_defaults(declared),
-                },
+            changes.save_field(
+                self.index,
+                row.name,
+                changes.FieldValues(
+                    **flags,
+                    label=data["label"],
+                    boost=data["boost"],
+                    language=data["language"] or "",
+                    analyzer=analyzer,
+                    analyzer_preset=preset,
+                    facet_size=data["facet_size"],
+                    in_form=data["in_form"],
+                    position=data["position"],
+                ),
             )
         created = []
         for new in self.new_rows:
             data = new.form.cleaned_data
             if not data.get("add"):
                 continue
-            AddedField.objects.create(
-                index_name=name,
-                name=data["name"],
-                label=data["label"],
+            changes.add_field(
+                self.index,
                 source=new.source,
                 key=new.found.key,
+                name=data["name"],
                 type=data["type"],
                 many=data["many"],
-                facetable=data["type"] not in ("text",),
-                filterable=data["type"] not in ("text",),
-                searchable=data["type"] == "text",
-                position=10_000 + len(created),
+                label=data["label"],
             )
             created.append(data["name"])
         return created
-
-    @staticmethod
-    def _save_added(
-        row: AddedField, data: dict[str, Any], analyzers: dict[str, Analyzer]
-    ) -> None:
-        if data["remove"]:
-            row.delete()
-            return
-        for flag in FLAGS:
-            setattr(row, flag, data.get(flag) == YES)
-        if row.many:
-            row.sortable = False
-        row.label = data["label"]
-        if data["boost"] is not None:
-            row.boost = data["boost"]
-        row.language = data["language"] or ""
-        for key, value in _analyzer_values(
-            data.get("analyzer") or "", analyzers
-        ).items():
-            setattr(row, key, value)
-        row.in_form = data["in_form"]
-        row.position = data["position"]
-        row.facet_size = data["facet_size"]
-        row.save()
-
-    @staticmethod
-    def _all_defaults(values: dict[str, Any], default_position: int) -> bool:
-        return (
-            all(values[flag] is None for flag in FLAGS)
-            and not values["label"]
-            and values["boost"] is None
-            and not values["language"]
-            and values["analyzer"] is None
-            and not values["analyzer_preset"]
-            and values["facet_size"] is None
-            and values["in_form"]
-            and values["position"] == default_position
-        )
-
-
-def configuration_name_ok(name: str) -> bool:
-    import re
-
-    return bool(re.match(r"^[a-z][a-z0-9_]{0,62}$", name))

@@ -55,14 +55,7 @@ class Trial:
 
 
 def analyzing_backends() -> list[str]:
-    found = []
-    for alias in backends:
-        try:
-            if backends[alias].features.has(Feature.ANALYZERS):
-                found.append(alias)
-        except Exception:  # noqa: BLE001, S112 - misconfigured backends aren't offered
-            continue
-    return found
+    return backends.supporting(Feature.ANALYZERS)
 
 
 @admin.register(Analyzer)

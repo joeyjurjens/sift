@@ -17,6 +17,7 @@ test = [
     "httpx>=0.27",
     "inflection>=0.5.1",
     "meilisearch>=0.43,<1",
+    "mcp>=2",
     "opensearch-py[async]>=3.0,<4",
     "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
