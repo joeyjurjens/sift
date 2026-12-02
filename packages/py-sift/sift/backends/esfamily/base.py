@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from sift import languages
 from sift.backends import highlight
 from sift.backends.base import FACET_SCAN, BaseBackend, Rebuild, WriteResult
 from sift.backends.compiler import Compiler, handles
@@ -176,6 +177,10 @@ def _field_mapping(
     if autocomplete:
         # A text field plus prefix-friendly shingle subfields.
         mapping = {"type": "search_as_you_type"}
+    language = languages.get(getattr(_element(field), "language", None))
+    if language is not None and mapping.get("type") in ("text", "search_as_you_type"):
+        # The language's built-in analyzer, unless the options name another.
+        mapping["analyzer"] = language.elasticsearch
     mapping.update(field.options.get(family, {}))
     return _named(mapping)
 
@@ -995,6 +1000,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.TEXT_LANGUAGE,
                 Feature.PINNED,
                 Feature.TEXT_FUZZY,
                 Feature.FILTER_STARTSWITH,

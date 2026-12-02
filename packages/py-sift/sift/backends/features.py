@@ -13,6 +13,8 @@ class Feature(StrEnum):
     TEXT_MATCH = "text.match"
     TEXT_PHRASE = "text.phrase"
     TEXT_FUZZY = "text.fuzzy"
+    TEXT_LANGUAGE = "text.language"
+    """Text fields analysed in their own ``language`` (stemming per field)."""
     TEXT_AUTOCOMPLETE = "text.autocomplete"
     PINNED = "text.pinned"
     STOPWORDS = "text.stopwords"

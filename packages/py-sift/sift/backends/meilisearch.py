@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any
 import meilisearch
 from meilisearch.errors import MeilisearchApiError
 
+from sift import languages
 from sift.backends import highlight
 from sift.backends.base import (
     BaseBackend,
@@ -276,6 +277,13 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
         "sortableAttributes": sorted(sortable),
         "rankingRules": ["sort", *(rule for rule in ranking_rules if rule != "sort")],
     }
+    localized = [
+        {"attributePatterns": [name], "locales": [language.iso3]}
+        for name, declared in fields.items()
+        if (language := languages.get(getattr(declared, "language", None)))
+    ]
+    # Tokenization per language; Meilisearch doesn't stem.
+    settings["localizedAttributes"] = localized or None
     vector_fields = vectors_of(index)
     if vector_fields:
         # Vectors come with the documents, unless Meilisearch embeds them.

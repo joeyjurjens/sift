@@ -97,6 +97,23 @@ The views build on Django's own mixins, so the usual hooks apply: `FormMixin`'s 
 | `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors. Set `document_fields` to a list of fields, or `"__all__"`; with a list, only those fields are fetched ([`only()`](../searching.md#results)). |
 | `FacetValuesView` / `AsyncFacetValuesView` | JSON: one facet's values matching typed text, for a search box over a long facet. See [below](#searching-facet-values). |
 
+## Forms from the admin
+
+A search view with an `index` and no `form_class` builds its form from the index's configuration, so it follows what's set in the [admin](admin.md#managing-fields):
+
+```python
+class ProductSearchView(SearchView):
+    index = ProductIndex
+    template_name = "shop/search.html"
+```
+
+- **Which fields:** a facet per facetable keyword, boolean or text field, a range per filterable number or date field, and a sort over the sortable fields. Fields set to not show in forms are left out.
+- **Order, labels, sizes:** as configured: by position, with each field's label (or its name, made readable) and facet size. Sort options read "Price, low to high", "Released, newest first", "Name, A–Z".
+- **Changes appear without a deploy:** the form is rebuilt when the configuration changes. A facet turned on, or a field added, shows up on the page.
+- The template should render the form's fields generically, e.g. by looping over `form.facet_fields` and the other fields. The demo's `shop/configured.html` does.
+
+`configured_form(index)` returns the form class for use elsewhere, and `SearchJsonView` with an `index` describes it in its JSON (`form`), so a JavaScript page can follow the admin too. Hand-written forms keep working and are untouched by the configuration, apart from the fields' own settings.
+
 ## Autocomplete
 
 ```python

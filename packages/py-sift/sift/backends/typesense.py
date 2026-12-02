@@ -249,6 +249,9 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         }
         if declared.sortable and inner.type_name in ("text", "keyword") and not many:
             spec["sort"] = True
+        if inner.type_name == "text" and inner.language:
+            # Tokenized and stemmed (Snowball) in the field's language.
+            spec.update(locale=inner.language, stem=True)
         # Per-field Typesense settings, e.g. {"locale": "nl", "stem": True}.
         spec.update(declared.options.get("typesense", {}))
         fields.append(spec)
@@ -809,6 +812,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.TEXT_LANGUAGE,
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,

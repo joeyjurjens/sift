@@ -128,6 +128,42 @@ FieldError: 'category' is not sortable on blog.article; declare it with sortable
 
 Declare only what you use: each flag costs index space, and on Meilisearch and Typesense, write time too. Changing flags later is fine. Run `backend.setup(index)` (with Django, `manage.py sift setup`) to apply them; where an engine can't change a field in place, `setup` tells you to rebuild.
 
+## Labels and languages
+
+```python
+title = sift.TextField(label="Headline", language="nl")
+```
+
+- **`label`** names a field for people: facet headings, generated forms, the admin. Without one, the name is made readable (`in_stock` → "In stock").
+- **`language`** (`"en"`, `"nl"`, `"de"`, … see `sift.languages`) analyses a text field in that language: stemming and stopwords, so "fietsen" finds "fiets". Changing it needs a rebuild.
+
+| Backend | Per-field language |
+|---|---|
+| Elasticsearch, OpenSearch | the language's built-in analyzer, unless `options` name another |
+| Solr | the configset's `text_<language>` type (these don't use sift's managed synonyms and stopwords) |
+| Typesense | `locale` and `stem` |
+| Meilisearch | `localizedAttributes`: tokenization per language. Meilisearch doesn't stem |
+| PostgreSQL | one language per backend, its `config`: per-field languages would need each query parsed per language |
+| SQLite, memory | not available |
+
+## Attributes: fields added without code
+
+Sites differ in what they filter on: one shop needs color and size, another wattage. An index declares where such values come from, once; which of them become fields is configuration, e.g. [in the admin](django/admin.md#managing-fields):
+
+```python
+class ProductIndex(sift.ModelIndex):
+    specs = sift.Attributes("specs")  # a JSON field or any mapping attribute
+    values = sift.Attributes(  # or anything a function returns
+        lambda product: {v.attribute.code: v.value for v in product.values.all()}
+    )
+```
+
+A source gives a mapping of keys to values per object, with lists for several values. Attributes aren't stored themselves; fields added from them are, with their values converted to the field's type ("40" becomes 40). A value that doesn't fit is left out of that document instead of failing it.
+
+**Configuration without Django.** `sift.configuration.use(provider)` sets where configuration comes from: `provider(index)` returns `IndexSettings` with `FieldSettings` (overrides per field) and `AddedField`s. `Index.get_fields()` and everything built on it then use the configured fields. django-sift's admin is such a provider.
+
+**Using added fields in code.** They have no class attribute, so they're reached by name: `ProductIndex.field("color").terms()`, `.filter(color="red")`, `hit.doc.color`.
+
 ## Field options
 
 | Option | Meaning |

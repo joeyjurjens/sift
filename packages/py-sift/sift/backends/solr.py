@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from sift import languages
 from sift.backends import highlight
 from sift.backends.base import BaseBackend, Issue, Level, Rebuild, WriteResult
 from sift.backends.compiler import Compiler, handles
@@ -324,9 +325,14 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
             fields.append({"name": solr_name(name), "type": kind, "stored": False})
             continue
         inner = element(declared)
+        language = languages.get(inner.language) if inner.type_name == "text" else None
         spec: Json = {
             "name": solr_name(name),
-            "type": _TYPES[inner.type_name],
+            # The configset's type for the language (text_nl, ...): it stems,
+            # without sift's managed synonyms and stopwords.
+            "type": language.solr
+            if language and language.solr
+            else _TYPES[inner.type_name],
             "stored": False,
             "multiValued": many,
         }
@@ -640,6 +646,7 @@ class SolrBackend(BaseBackend):
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.TEXT_LANGUAGE,
                 Feature.USER_SYNTAX,
                 Feature.SYNONYMS,
                 Feature.STOPWORDS,

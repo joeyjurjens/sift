@@ -84,8 +84,10 @@ Recording what visitors search for; see [Admin](django/admin.md#search-analytics
 | `sift.query.cursor.set_secret(key)` | sign cursors |
 | `sift.query.synonyms.use(...)`, `sift.query.stopwords.use(...)`, `sift.query.curation.use(...)` | relevance rules; see [Relevance tuning](relevance.md) |
 | `sift.register_rewriter(fn)` | your own query rewriter |
+| `sift.configuration.use(provider)` | [index configuration](indexes.md#attributes-fields-added-without-code): field overrides and added fields, per index |
 
 ## Per index and per field
 
 - [Meta options](indexes.md#meta-options): `name`, `model`, `description`, `backends`, `related`, `abstract`.
-- [Field flags and options](indexes.md#what-a-field-is-used-for-flags): `searchable`, `filterable`, `facetable`, `sortable`, `null`, `source`, `boost`, `autocomplete`, `options` (per engine).
+- [Field flags and options](indexes.md#what-a-field-is-used-for-flags): `searchable`, `filterable`, `facetable`, `sortable`, `null`, `source`, `boost`, `autocomplete`, `label`, `language`, `options` (per engine).
+- [Attribute sources](indexes.md#attributes-fields-added-without-code): `sift.Attributes(source)`.

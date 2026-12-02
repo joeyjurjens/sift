@@ -201,6 +201,19 @@ STORIES = [
 ]
 
 
+class ConformanceDutchIndex(Index):
+    text = TextField(language="nl")
+
+    class Meta:
+        name = "sift_conformance_dutch"
+
+
+DUTCH = [
+    {"id": "bike", "text": "Mijn fiets is rood"},
+    {"id": "cat", "text": "De kat slaapt"},
+]
+
+
 def ids(search: Search[ConformancePlaceIndex]) -> list[str]:
     return [hit.id for hit in search.execute()]
 
@@ -918,6 +931,17 @@ class BackendConformance:
         finally:
             configuration.use(None)
             backend.setup(index)
+
+    def test_text_in_its_language(self, backend: BaseBackend, alias: str) -> None:
+        """Dutch stemming: "fietsen" (cycling) finds "fiets" (bike)."""
+        _requires(backend, Feature.TEXT_LANGUAGE)
+        index = ConformanceDutchIndex
+        backend.setup(index)
+        backend.clear(index).wait()
+        backend.upsert(index, index.prepare_many(DUTCH)).wait()
+        found = index.search("fietsen").using(alias).execute()
+        assert [hit.id for hit in found] == ["bike"]
+        backend.clear(index).wait()
 
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
