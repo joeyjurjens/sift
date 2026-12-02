@@ -26,6 +26,7 @@ from django.views.generic.base import TemplateResponseMixin
 from django.views.generic.edit import FormMixin
 
 from django_sift.forms import FacetField, SearchForm
+from django_sift.throttling import ThrottleMixin
 from sift.fields import Field
 from sift.index import Index
 from sift.query.cursor import InvalidCursor
@@ -73,8 +74,8 @@ class SearchMixin(FormMixin):
         return self.paginate_by
 
     def get_base_search(self, form: SearchForm) -> Search[Any]:
-        """The search before form fields apply; override to scope it (user, site...)."""
-        return form.index.search()
+        """The search before form fields apply: ``index.restrict()``ed to the request."""
+        return form.index.search_for(self.request)
 
     def get_page_number(self) -> int:
         raw = self.request.GET.get(self.page_kwarg) or "1"
@@ -139,7 +140,7 @@ class SearchMixin(FormMixin):
         return self.get_context_data(**context)
 
 
-class SearchView(SearchMixin, TemplateResponseMixin, View):
+class SearchView(ThrottleMixin, SearchMixin, TemplateResponseMixin, View):
     """Render search results with a template."""
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
@@ -163,7 +164,7 @@ class AsyncSearchView(SearchView):
         return self.render_to_response(self.get_search_context(form, results, objects))
 
 
-class SearchJsonView(SearchMixin, View):
+class SearchJsonView(ThrottleMixin, SearchMixin, View):
     """Results as JSON: hits, totals, paging, facets (with labels) and form errors.
 
     ``document_fields`` must name the document fields to return, or be
@@ -171,6 +172,7 @@ class SearchJsonView(SearchMixin, View):
     """
 
     document_fields: Collection[str] | Literal["__all__"] | None = None
+    throttle_json = True
 
     def get_document_fields(self) -> Collection[str] | None:
         if self.document_fields is None:
@@ -226,7 +228,7 @@ class AsyncSearchJsonView(SearchJsonView):
         return JsonResponse(self.get_json(form, results))
 
 
-class AutocompleteView(View):
+class AutocompleteView(ThrottleMixin, View):
     """Suggestions as you type: ``GET ?q=sea vi`` -> ``{"results": [{"id", "label"}]}``.
 
         class ArticleAutocomplete(AutocompleteView):
@@ -244,6 +246,8 @@ class AutocompleteView(View):
     index: type[Index]
     label_field: Field[Any] | str
     document_fields: Collection[str] = ()
+    search_throttle_scope: str | None = "autocomplete"
+    throttle_json = True
     query_param: str = "q"
     min_length: int = 2
     max_length: int = 100
@@ -251,8 +255,8 @@ class AutocompleteView(View):
     using: str | None = None
 
     def get_base_search(self) -> Search[Any]:
-        """Override to scope suggestions (user, site...)."""
-        return self.index.search()
+        """The search suggestions come from: ``index.restrict()``ed to the request."""
+        return self.index.search_for(self.request)
 
     def label_name(self) -> str:
         return (

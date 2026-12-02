@@ -140,7 +140,12 @@ class SearchFilterSet(FilterSet):
         request: Any = None,
         prefix: str | None = None,
     ) -> None:
-        base = search if search is not None else self.get_index().search()
+        if search is None:
+            index = self.get_index()
+            search = (
+                index.search_for(request) if request is not None else index.search()
+            )
+        base = search
         super().__init__(data, FilterableSearch(base), request=request, prefix=prefix)
 
     @classmethod

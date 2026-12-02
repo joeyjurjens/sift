@@ -38,10 +38,12 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.schemas.openapi import AutoSchema
+from rest_framework.settings import api_settings
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.views import APIView
 
 from django_sift.forms import FacetField, SearchForm
+from django_sift.throttling import SearchRateThrottle
 from sift.params import MAX_TEXT_LENGTH
 from sift.query.cursor import InvalidCursor
 from sift.query.search import Search
@@ -265,6 +267,9 @@ class SearchAPIView(GenericAPIView):
 
     form_class: type[SearchForm]
     pagination_class = SearchPagination
+    # DRF's configured throttles, plus SEARCH_THROTTLE (inactive until set).
+    throttle_classes = [*api_settings.DEFAULT_THROTTLE_CLASSES, SearchRateThrottle]
+    search_throttle_scope: str | None = "search"
     filter_backends = [SearchFormFilter]
     schema = SearchSchema()
     document_fields: Collection[str] | Literal["__all__"] | None = None
@@ -280,8 +285,8 @@ class SearchAPIView(GenericAPIView):
         return get_model()._default_manager.none() if callable(get_model) else []
 
     def get_base_search(self, form: SearchForm) -> Search[Any]:
-        """The search before form fields apply; override to scope it."""
-        return form.index.search()
+        """The search before form fields apply: ``index.restrict()``ed to the request."""
+        return form.index.search_for(self.request)
 
     def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         form = self.get_form()
@@ -356,7 +361,8 @@ class SearchFilter(BaseFilterBackend):
                 f"{type(view).__name__} uses SearchFilter but sets no search_index."
             )
         limit = getattr(view, "search_max_results", 1000)
-        ids = [hit.id for hit in index.search(text).page(1, size=limit).execute()]
+        search = index.search_for(request).query(text).page(1, size=limit)
+        ids = [hit.id for hit in search.execute()]
         if not ids:
             return queryset.none()
         order = Case(

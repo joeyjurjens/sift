@@ -632,7 +632,7 @@ class ArticleAutocomplete(AutocompleteView):
     document_fields = ["category"]  # optional extra fields per suggestion
 ```
 
-`GET ?q=climate pol` returns `{"results": [{"id": "7", "label": "Climate policy", "document": {"category": "news"}}]}`. Queries shorter than `min_length` (2) return no suggestions, longer than `max_length` (100) are a 400, and `limit` (10) caps the suggestions. Override `get_base_search()` to scope them. `QueryField(autocomplete_url=reverse_lazy("article-autocomplete"))` renders the URL as `data-autocomplete-url` on the input for your front-end code.
+`GET ?q=climate pol` returns `{"results": [{"id": "7", "label": "Climate policy", "document": {"category": "news"}}]}`. Queries shorter than `min_length` (2) return no suggestions, longer than `max_length` (100) are a 400, and `limit` (10) caps the suggestions. They're limited by `Index.restrict()` like every other search; override `get_base_search()` for more scoping. `QueryField(autocomplete_url=reverse_lazy("article-autocomplete"))` renders the URL as `data-autocomplete-url` on the input for your front-end code.
 
 ### JavaScript
 
@@ -766,7 +766,7 @@ Run `manage.py migrate` once for the job history table. The Django admin then ge
 
 Jobs run as Django tasks when the tasks framework is available (Django 6+, or the `django-tasks` backport), so a configured worker runs long rebuilds in the background. Otherwise they run during the request. From code, `django_sift.jobs.start_job(index, alias, "rebuild")` records and runs a job the same way.
 
-Permissions: viewing needs `django_sift.view_indexjob`; running jobs needs `django_sift.add_indexjob`. Superusers have both.
+Permissions: viewing needs `django_sift.view_indexjob`, running jobs needs `django_sift.add_indexjob`, and the search sandbox needs `django_sift.use_sandbox`, because it shows every stored field. Superusers have all three.
 
 ## Synonyms and curations
 
@@ -858,7 +858,18 @@ sift is designed so request input can only do what your index and your search pa
 **Output**
 - **Highlights are safe HTML.** Backends mark matches with private markers, which text fields strip from indexed text. The core HTML-escapes the fragment and only then adds `<mark>` tags. Render them with `|safe`: markup in indexed text comes out escaped, whatever the engine does.
 - **JSON and DRF views publish only the fields you list** in `document_fields` (or `serializer_class`); there's no default that exposes everything.
-- **Scope searches per user** by overriding `get_base_search()` (views, DRF) to add filters, e.g. a tenant or visibility field. Facet counts are computed within that scope too.
+- **Scope searches per user in one place:** override `Index.restrict()`. Every request-driven search goes through it: the search and JSON views, autocomplete, `SearchAPIView`, `SearchFilter`, `SearchFilterSet`, and `SearchParams.parse(...).search(request=request)`. So a new endpoint, or an autocomplete you forgot about, can't leak documents. Facet counts are computed within the restriction too, and cached results are kept apart, because the restriction is part of the cache key:
+
+  ```python
+  class ArticleIndex(sift.ModelIndex):
+      @classmethod
+      def restrict(cls, search, request):
+          if request.user.is_staff:
+              return search
+          return search.filter(ArticleIndex.published == True)
+  ```
+
+  Per-view scoping (a site, a section) still goes in `get_base_search()`, which calls `restrict()` first.
 
 **Limits**
 
@@ -871,7 +882,19 @@ sift is designed so request input can only do what your index and your search pa
 | Engine result window | 10,000 | Elasticsearch/OpenSearch `index_settings["max_result_window"]`; deeper pages raise `UnsupportedFeature` before the request is sent |
 | Hits considered by `SearchFilter` | 1,000 | `search_max_results` |
 
-**Not built in:** rate limiting. Search endpoints cost more than most pages, so throttle them with DRF's throttles, your proxy or middleware. Also keep the admin sandbox permission (`view_indexjob`) for trusted staff: it shows every stored field of every document.
+**Rate limiting.** Search endpoints cost more than most pages, and autocomplete fires on every keystroke. One setting limits them per client:
+
+```python
+SEARCH_THROTTLE = {"search": "120/min", "autocomplete": "600/min"}
+```
+
+- **What it covers:** `SearchView`, `SearchJsonView`, the autocomplete views and `SearchAPIView`, through `SearchRateThrottle`, which is added to DRF's own throttles. Over the limit, they answer 429 with `Retry-After`.
+- **How clients are told apart:** by user when logged in, otherwise by `REMOTE_ADDR`. Counts are kept in Django's cache, so use a shared cache (Redis, Memcached) when you run several processes.
+- **Exempting a view:** set its `search_throttle_scope` to another key, or to `None`.
+
+It's off until configured, because behind a proxy or load balancer `REMOTE_ADDR` is the proxy's address. On by default, it would throttle every visitor as one client. Behind a proxy, set `SEARCH_THROTTLE["client"]` to a function that reads the address your proxy sets.
+
+**The admin sandbox** shows every stored field of every document, so it needs its own permission, `django_sift.use_sandbox` ("Can try searches in the admin"). Viewing index status (`view_indexjob`) doesn't grant it.
 
 **Bulk writes** go in batches: 500 documents per batch when indexing (`batch_size=`), with Elasticsearch/OpenSearch bulk requests chunked by their client, and deletes chunked under SQLite's parameter limit. Tracked changes are flushed in batches of 500 as well.
 

@@ -15,6 +15,12 @@ class SearchIndex(models.Model):
     class Meta:
         managed = False
         default_permissions = ()
+        permissions = [
+            (
+                "use_sandbox",
+                "Can try searches in the admin, seeing every stored field",
+            )
+        ]
         verbose_name = _("search index")
         verbose_name_plural = _("search indexes")
 

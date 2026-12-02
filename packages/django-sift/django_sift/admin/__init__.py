@@ -2,7 +2,8 @@
 
 Indexes live in code, so "Search indexes" is backed by the registry and the
 backends rather than a table. Viewing needs ``django_sift.view_indexjob``;
-running jobs needs ``django_sift.add_indexjob``.
+running jobs needs ``django_sift.add_indexjob``; the search sandbox, which
+shows every stored field, needs ``django_sift.use_sandbox``.
 """
 
 from typing import Any
@@ -31,6 +32,8 @@ from sift.registry import registry
 
 VIEW_PERMISSION = "django_sift.view_indexjob"
 RUN_PERMISSION = "django_sift.add_indexjob"
+# Separate from viewing: the sandbox shows every stored field of every document.
+SANDBOX_PERMISSION = "django_sift.use_sandbox"
 
 
 def has_perm(request: HttpRequest, permission: str) -> bool:
@@ -132,7 +135,8 @@ class SearchIndexAdmin(admin.ModelAdmin):
         backend = request.GET.get("backend", aliases[0])
         if backend not in backends:
             backend = aliases[0]
-        ran = "sandbox" in request.GET
+        can_sandbox = has_perm(request, SANDBOX_PERMISSION)
+        ran = can_sandbox and "sandbox" in request.GET
         sandbox = Sandbox.for_request(index, request.GET if ran else None, backend)
         if ran:
             sandbox.run()
@@ -147,6 +151,7 @@ class SearchIndexAdmin(admin.ModelAdmin):
             actions=IndexJob.Action.choices,
             sandbox=sandbox,
             sandbox_ran=ran,
+            can_sandbox=can_sandbox,
             sandbox_backends=list(backends),
             run_url=reverse("admin:django_sift_searchindex_run", args=[name]),
         )

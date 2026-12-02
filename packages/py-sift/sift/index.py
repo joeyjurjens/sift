@@ -152,6 +152,25 @@ class Index:
         return Search(cls).query(query, fields=fields)
 
     @classmethod
+    def restrict(cls, search: "Search[Self]", request: Any) -> "Search[Self]":
+        """Limit what one request may find; every request-driven search goes through it.
+
+        Override to keep documents from users who mustn't see them, e.g.
+        ``return search.filter(ArticleIndex.published == True)`` unless
+        ``request.user.is_staff``. ``request`` is whatever the integration
+        has: Django's ``HttpRequest``, Starlette's ``Request``, or ``None``.
+        django-sift's views, autocomplete, DRF view and filters, and
+        ``SearchParams``, all apply it, so one override covers every entry
+        point. The admin sandbox doesn't.
+        """
+        return search
+
+    @classmethod
+    def search_for(cls, request: Any) -> "Search[Self]":
+        """``search()``, limited to what ``request`` may find (see ``restrict``)."""
+        return cls.restrict(cls.search(), request)
+
+    @classmethod
     def get_documents(cls) -> Iterable[Any]:
         """Source objects to index on a full rebuild."""
         raise NotImplementedError(f"{cls.__qualname__} must implement get_documents().")

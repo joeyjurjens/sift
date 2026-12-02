@@ -94,6 +94,9 @@
 
   <div class="module sift-sandbox">
     <h2>{% translate "Try a search" %}</h2>
+    {% if not can_sandbox %}
+    <p style="padding: 0 0.75rem 0.75rem" class="help">{% translate "Trying searches here shows every stored field of every document, so it needs the “Can try searches in the admin” permission." %}</p>
+    {% else %}
     <form method="get" style="padding: 0 0.75rem 0.75rem">
       <input type="hidden" name="sandbox" value="1">
       <p class="help">{% translate "This form is generated from the index's fields with searchform_factory(), like a search page would use. Facet values and counts appear after a search." %}</p>
@@ -159,6 +162,7 @@
         {% endif %}
         <details style="padding: 0 0.75rem 0.75rem"><summary>{% translate "Raw response" %}</summary><pre class="sift-code">{{ sandbox.response }}</pre></details>
       {% endif %}
+    {% endif %}
     {% endif %}
   </div>
 </div>
