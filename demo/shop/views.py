@@ -9,18 +9,23 @@ from .forms import ProductSearchForm
 from .sift import ProductIndex
 
 
-class ProductSearchView(SearchView):
-    form_class = ProductSearchForm
-    template_name = "shop/search.html"
+class Highlighted:
+    """Both pages mark matches in the name and description."""
+
     paginate_by = 12
-    load_objects = True
 
     def get_search(self, form):
         return (
-            super()
+            super()  # ty: ignore[missing-attribute]
             .get_search(form)
             .highlight(ProductIndex.name, ProductIndex.description)
         )
+
+
+class ProductSearchView(Highlighted, SearchView):
+    form_class = ProductSearchForm
+    template_name = "shop/search.html"
+    load_objects = True
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -36,9 +41,20 @@ class AsyncProductSearchView(AsyncSearchView, ProductSearchView):
     """The same page, served by the async view (works under runserver too)."""
 
 
-class ProductSearchJsonView(SearchJsonView):
+class ProductSearchJsonView(Highlighted, SearchJsonView):
+    """What the JSON mode page renders: the same search as the HTML page."""
+
     form_class = ProductSearchForm
-    document_fields = ["name", "brand", "category", "price", "rating", "in_stock"]
+    document_fields = [
+        "name",
+        "description",
+        "brand",
+        "category",
+        "price",
+        "rating",
+        "in_stock",
+        "tags",
+    ]
 
 
 class ProductAutocomplete(AutocompleteView):

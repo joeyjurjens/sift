@@ -72,3 +72,34 @@ def test_json_mode_renders_with_the_callback(page: Page, site: str) -> None:
     page.fill("[name=q]", "gardening")
     expect(page.locator("#total")).to_have_text("1 results")
     expect(page.locator("#hits li")).to_have_text("Gardening")
+
+
+def test_typing_is_one_history_entry_and_back_restores_the_form(
+    page: Page, site: str
+) -> None:
+    page.goto(f"{site}/live/")
+    start = page.evaluate("history.length")
+    page.locator("[name=q]").press_sequentially("search", delay=120)
+    expect(page.locator("#total")).to_have_text("3 results")
+    assert page.evaluate("history.length") == start + 1, "one entry for the typed text"
+    page.get_by_label("food (1)").check()
+    expect(page.locator("#total")).to_have_text("1 results")
+    assert page.evaluate("history.length") == start + 2
+    page.go_back()
+    expect(page.locator("#total")).to_have_text("3 results")
+    expect(page.locator("[name=q]")).to_have_value("search")
+    page.go_back()
+    expect(page.locator("[name=q]")).to_have_value("")
+    expect(page.locator("#total")).to_have_text("4 results")
+
+
+def test_json_mode_starts_from_the_url_and_back_restores(page: Page, site: str) -> None:
+    page.goto(f"{site}/live-json/?q=gardening")
+    expect(page.locator("[name=q]")).to_have_value("gardening")
+    expect(page.locator("#total")).to_have_text("1 results")
+    page.fill("[name=q]", "food")
+    expect(page.locator("#total")).to_have_text("1 results")
+    expect(page.locator("#hits li")).to_have_text("Search for food")
+    page.go_back()
+    expect(page.locator("[name=q]")).to_have_value("gardening")
+    expect(page.locator("#hits li")).to_have_text("Gardening")

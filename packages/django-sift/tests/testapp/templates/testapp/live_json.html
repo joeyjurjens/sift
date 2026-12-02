@@ -5,7 +5,7 @@
 <p id="total"></p><ul id="hits"></ul>
 <script type="module">
   import { searchForm } from "{% static 'django_sift/sift.js' %}";
-  searchForm(document.getElementById("search"), {
+  const form = searchForm(document.getElementById("search"), {
     mode: "json",
     url: "/search.json",
     render(data) {
@@ -14,6 +14,7 @@
         Object.assign(document.createElement("li"), { textContent: hit.document.title })));
     },
   });
+  if (location.search) form.refresh();
 </script>
 </body>
 </html>

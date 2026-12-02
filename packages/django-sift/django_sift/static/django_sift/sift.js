@@ -28,6 +28,24 @@ function debounced(fn, wait) {
   };
 }
 
+/** Set the form's controls from URL parameters (after back/forward, or on load). */
+function syncForm(form, params) {
+  for (const element of form.elements) {
+    if (!element.name || element.type === "submit" || element.type === "button") continue;
+    const values = params.getAll(element.name);
+    if (element.type === "checkbox" || element.type === "radio") {
+      element.checked = values.includes(element.value);
+    } else if (element.tagName === "SELECT") {
+      for (const option of element.options) {
+        option.selected = element.multiple ? values.includes(option.value) : values[0] === option.value;
+      }
+      if (!element.multiple && values.length === 0) element.selectedIndex = 0;
+    } else if (element.type !== "file") {
+      element.value = values[0] ?? "";
+    }
+  }
+}
+
 function queryOf(form) {
   const params = new URLSearchParams();
   for (const [name, value] of new FormData(form)) {
@@ -45,6 +63,8 @@ function queryOf(form) {
  * @param {(data: any, context: {form: HTMLFormElement, url: URL}) => void} [options.render] json mode: required.
  * @param {number} [options.debounce=300] Delay for text input, in ms.
  * @param {boolean} [options.history=true] Keep the URL in sync (back/forward work).
+ *   Typing updates the current history entry rather than adding one per
+ *   keystroke; picking a facet, a page or a sort adds an entry.
  */
 export function searchForm(form, options = {}) {
   const { mode, targets = [], render, debounce = 300, history = true } = options;
@@ -62,7 +82,9 @@ export function searchForm(form, options = {}) {
 
   const emit = (name, detail) => form.dispatchEvent(new CustomEvent(`sift:${name}`, { detail }));
 
-  async function load(params, { push = true } = {}) {
+  // How a load changes history: "push" a new entry, "replace" the current
+  // one, or "none" (back/forward, which already moved through history).
+  async function load(params, { history: entry = "push", typing = false } = {}) {
     controller?.abort();
     controller = new AbortController();
     const url = new URL(endpoint);
@@ -88,10 +110,13 @@ export function searchForm(form, options = {}) {
         }
         emit("loaded", { url, document: page });
       }
-      if (history && push) {
+      if (history && entry !== "none") {
         const visible = new URL(location.href);
         visible.search = params.toString();
-        window.history.pushState({ sift: true }, "", visible);
+        const same = visible.search === location.search;
+        // Keep typing in one entry: replace while the current entry is typed text.
+        const replace = entry === "replace" || same || (typing && window.history.state?.siftTyping);
+        window.history[replace ? "replaceState" : "pushState"]({ sift: true, siftTyping: typing }, "", visible);
       }
     } catch (error) {
       if (error.name !== "AbortError") emit("error", { error });
@@ -101,7 +126,7 @@ export function searchForm(form, options = {}) {
   }
 
   const fromForm = () => load(queryOf(form));
-  const typed = debounced(fromForm, debounce);
+  const typed = debounced(() => load(queryOf(form), { typing: true }), debounce);
   // Delegated, so listeners survive the swapped markup.
   const onInput = (event) => {
     if (event.target.matches("input[type=search], input[type=text]")) typed();
@@ -113,17 +138,26 @@ export function searchForm(form, options = {}) {
     event.preventDefault();
     fromForm();
   };
-  // Pagination and other links that point at the search page itself.
+  // Pagination and other links that point at the search page itself,
+  // inside the swapped targets or the form.
   const onClick = (event) => {
     const link = event.target.closest("a[href]");
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.button !== 0) return;
     const href = new URL(link.href);
     if (href.origin !== location.origin || href.pathname !== location.pathname) return;
-    if (!targets.some((selector) => link.closest(selector))) return;
+    if (!form.contains(link) && !targets.some((selector) => link.closest(selector))) return;
     event.preventDefault();
+    syncForm(form, href.searchParams);
     load(href.searchParams);
   };
-  const onPopState = () => load(new URLSearchParams(location.search), { push: false });
+  const onPopState = () => {
+    const params = new URLSearchParams(location.search);
+    syncForm(form, params);
+    load(params, { history: "none" });
+  };
+
+  // Start from the URL, so a shared or reloaded link shows the same search.
+  if (history && location.search) syncForm(form, new URLSearchParams(location.search));
 
   form.addEventListener("input", onInput);
   form.addEventListener("change", onChange);
@@ -132,7 +166,8 @@ export function searchForm(form, options = {}) {
   if (history) window.addEventListener("popstate", onPopState);
 
   return {
-    refresh: fromForm,
+    /** Search with the form as it is, updating the current history entry. */
+    refresh: () => load(queryOf(form), { history: "replace" }),
     load: (params) => load(new URLSearchParams(params)),
     destroy() {
       controller?.abort();

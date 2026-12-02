@@ -104,6 +104,16 @@ class TestViews:
         assert labels["dev"] == "Development (2)"
         assert data["errors"] == {}
 
+    def test_json_view_describes_the_form(self):
+        data = Client().get("/search.json", {"q": "search", "sort": "popular"}).json()
+        form = data["form"]
+        assert form["q"] == {"label": "Q", "kind": "query", "value": "search"}
+        assert form["category"] == {"label": "Category", "kind": "facet"}
+        assert form["views"]["kind"] == "range"
+        assert form["views"]["names"] == ["views_min", "views_max"]
+        assert form["sort"]["value"] == "popular"
+        assert [c["value"] for c in form["sort"]["choices"]] == ["relevance", "popular"]
+
     def test_json_view_reports_form_errors(self):
         data = Client().get("/search.json", {"views_min": "lots"}).json()
         assert "views" in data["errors"]

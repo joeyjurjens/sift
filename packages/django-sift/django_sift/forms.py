@@ -329,6 +329,45 @@ class SearchForm(forms.Form):
         attrs["Meta"] = type("Meta", (), {"index": index})
         return type(f"{cls.__name__}Params", (SearchParams,), attrs)
 
+    def describe(self) -> dict[str, dict[str, Any]]:
+        """The fields as JSON, so a JavaScript front end can render the form
+        (labels, sort options, current values) without repeating it.
+
+        ``kind`` is ``query``, ``facet`` (its values and counts are in the
+        results' facets), ``range`` (inputs ``names``), ``sort`` (with
+        ``choices``), ``boolean`` or ``other``.
+        """
+        described: dict[str, dict[str, Any]] = {}
+        for name, field in self.fields.items():
+            bound = self[name]
+            entry: dict[str, Any] = {"label": str(bound.label)}
+            if isinstance(field, QueryField):
+                entry.update(kind="query", value=bound.value() or "")
+            elif isinstance(field, FacetField):
+                entry["kind"] = "facet"
+            elif isinstance(field, RangeField):
+                raw = bound.value() or ["", ""]
+                entry.update(
+                    kind="range",
+                    names=[f"{name}_min", f"{name}_max"],
+                    values=[value or "" for value in raw],
+                )
+            elif isinstance(field, SortField):
+                entry.update(
+                    kind="sort",
+                    value=bound.value() or next(iter(field.param.labels), ""),
+                    choices=[
+                        {"value": key, "label": str(label)}
+                        for key, label in field.param.labels.items()
+                    ],
+                )
+            elif isinstance(field, forms.BooleanField):
+                entry.update(kind="boolean", value=bool(bound.value()))
+            else:
+                entry.update(kind="other", value=bound.value())
+            described[name] = entry
+        return described
+
     def facet_fields(self) -> list[forms.BoundField]:
         """The bound facet fields, for templates that render them apart."""
         return [

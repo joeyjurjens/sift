@@ -144,7 +144,14 @@ class ProductFacetValues(FacetValuesView):
 - `"html"` fetches your normal `SearchView` page and swaps the elements matching `targets`. Your templates stay the single source of markup, and the page also works without JavaScript.
 - `"json"` fetches `url` (a `SearchJsonView` or the DRF `SearchAPIView`) and calls `render(data, {form, url})`, so you render however you like.
 
-Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, pagination links inside the targets load in place, and the URL stays shareable (`history`, with back/forward working). The form gets a `sift-loading` class while loading and dispatches `sift:loading`, `sift:loaded` and `sift:error` events. It returns `{refresh(), load(params), destroy()}`.
+Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, and pagination links inside the targets or the form load in place. The form gets a `sift-loading` class while loading and dispatches `sift:loading`, `sift:loaded` and `sift:error` events. It returns `{refresh(), load(params), destroy()}`.
+
+**The URL and back/forward** (`history`, on by default):
+- Typing updates the current history entry, so a typed query is one step back, not one per keystroke. Picking a facet, a sort or a page adds an entry.
+- Back and forward put the form's values (text, checkboxes, selects, ranges) back and reload the results.
+- On load, the form takes its values from the URL, so shared and reloaded links show the same search. In JSON mode, call `refresh()` once to render the first results; it doesn't add a history entry.
+
+**Rendering a JSON form.** `SearchJsonView`'s response includes `form`: every field's `label`, `kind` (`query`, `facet`, `range`, `sort`, `boolean`), current `value`, a range's input `names` and a sort's `choices`. A JavaScript page can build the whole form from it; the demo's JSON page does.
 
 **`autocomplete(input, options)`** turns an input into an accessible combobox (ARIA roles, arrow keys, Enter, Escape) fed by an `AutocompleteView`. It reads `data-autocomplete-url` (set by `QueryField(autocomplete_url=...)`) unless you pass `url`. By default each suggestion shows the server's `highlighted` label. Pass `render(item, query)` to build your own: return a DOM node, or an HTML string (escape what you add yourself). For example, an image from a field listed in `document_fields`:
 

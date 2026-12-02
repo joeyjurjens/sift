@@ -233,6 +233,7 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
                 for item, bucket in zip(data["facets"][name], buckets, strict=True):
                     item["label"] = field.label_for(bucket)
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
+        data["form"] = form.describe()
         if self.filterset is not None and self.filterset.is_bound:
             data["errors"] |= self.filterset.errors.get_json_data()
         return data

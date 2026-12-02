@@ -2,55 +2,155 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JSON mode – django-sift demo shop</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 1000px; margin: 1.5rem auto; padding: 0 1rem; color: #111827; }
-    main { display: grid; grid-template-columns: 220px 1fr; gap: 1.5rem; }
-    ul { list-style: none; padding: 0; } li { margin: 0.25rem 0; }
-    .meta { color: #6b7280; font-size: 0.85rem; }
-    input[type=search] { width: 100%; font-size: 1rem; padding: 0.5rem; box-sizing: border-box; }
-  </style>
+  <link rel="stylesheet" href="{% static 'shop/shop.css' %}">
 </head>
 <body>
-  <p><a href="{% url 'search' %}">← HTML mode page</a> · This page renders everything in JavaScript from the DRF search API.</p>
-  <form id="search-form" method="get">
-    <input type="search" name="q" placeholder="Search products" autocomplete="off">
-    <main>
-      <aside id="facets"></aside>
-      <section><p id="summary" class="meta"></p><ul id="results"></ul><button type="button" id="more" hidden>Load more</button></section>
-    </main>
-  </form>
-  <script type="module">
-    import { searchForm } from "{% static 'django_sift/sift.js' %}";
+<header>
+  <h1>django-sift demo shop <small class="meta">JSON mode</small></h1>
+  <nav>
+    <a href="{% url 'search' %}">HTML mode page</a>
+    <a href="{% url 'search-json' %}">JSON</a>
+    <a href="{% url 'admin:django_sift_searchindex_changelist' %}">Admin</a>
+  </nav>
+</header>
+{# The same page as the HTML one, rendered in the browser from search.json: #}
+{# the form's labels, sort options and facets all come from the response.  #}
+<form method="get" id="search-form">
+<main>
+  <aside>
+    <div id="facets"></div>
+    <div id="controls"></div>
+    <fieldset><button type="submit">Apply</button> <a href="{% url 'json-page' %}">Reset</a></fieldset>
+  </aside>
+  <section>
+    <div class="search">
+      <input type="search" name="q" placeholder="Search products" autocomplete="off"
+             data-autocomplete-url="{% url 'autocomplete' %}" aria-label="Search">
+      <ul class="errorlist" id="q-errors" hidden></ul>
+    </div>
+    <div data-sift-results>
+      <div class="toolbar"><span id="summary"></span><label id="sort"></label></div>
+      <ul class="results" id="results"></ul>
+      <nav class="pagination" id="pages"></nav>
+    </div>
+  </section>
+</main>
+</form>
+<script type="module">
+  import { searchForm, autocomplete } from "{% static 'django_sift/sift.js' %}";
 
-    const form = document.getElementById("search-form");
-    const facets = document.getElementById("facets");
-    const list = document.getElementById("results");
+  const form = document.getElementById("search-form");
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, ...children) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children);
+    return node;
+  };
+  // Highlights are safe HTML from the server: the text escaped, matches in <mark>.
+  const marked = (tag, fragment, text) => {
+    const node = el(tag);
+    if (fragment) node.innerHTML = fragment;
+    else node.textContent = text ?? "";
+    return node;
+  };
 
-    function render(data) {
-      document.getElementById("summary").textContent = `${data.count} products`;
-      list.replaceChildren(...data.results.map((product) => {
-        const item = document.createElement("li");
-        item.textContent = `${product.name} — ${product.brand}, € ${product.price}`;
-        return item;
-      }));
-      // Facets come back with labels, counts and what's selected.
-      facets.replaceChildren(...Object.entries(data.facets).map(([name, buckets]) => {
-        const group = document.createElement("fieldset");
-        group.append(Object.assign(document.createElement("legend"), { textContent: name }));
-        for (const bucket of buckets) {
-          const label = document.createElement("label");
-          const box = Object.assign(document.createElement("input"), {
-            type: "checkbox", name, value: String(bucket.value), checked: bucket.selected,
-          });
-          label.append(box, ` ${bucket.label}`);
-          group.append(label, document.createElement("br"));
-        }
-        return group;
-      }));
+  // Controls that aren't facets are built once, from the form description;
+  // later responses only move their values (searchForm keeps them in sync).
+  let built = false;
+  function buildControls(fields) {
+    for (const [name, field] of Object.entries(fields)) {
+      if (field.kind === "range") {
+        const inputs = field.names.map((input, n) =>
+          el("input", { type: "number", name: input, step: "any", placeholder: n ? "max" : "min", value: field.values[n] }));
+        $("controls").append(el("fieldset", {}, el("label", { className: "group", textContent: field.label }),
+          el("div", { className: "range" }, ...inputs)));
+      } else if (field.kind === "boolean") {
+        const box = el("input", { type: "checkbox", name, value: "on", checked: field.value });
+        $("controls").append(el("fieldset", {}, el("label", {}, box, ` ${field.label}`)));
+      } else if (field.kind === "sort") {
+        const select = el("select", { name }, ...field.choices.map((choice) =>
+          el("option", { value: choice.value, textContent: choice.label, selected: choice.value === field.value })));
+        $("sort").append(`${field.label} `, select);
+      }
     }
+  }
 
-    searchForm(form, { mode: "json", url: "{% url 'api-search' %}", render }).refresh();
-  </script>
+  function renderFacets(fields, facets) {
+    $("facets").replaceChildren(...Object.entries(fields)
+      .filter(([, field]) => field.kind === "facet")
+      .map(([name, field]) => {
+        const buckets = facets[name] || [];
+        const items = buckets.map((bucket, n) => {
+          const id = `id_${name}_${n}`;
+          const box = el("input", { type: "checkbox", name, id, value: String(bucket.value), checked: bucket.selected });
+          return el("li", {}, box, " ", el("label", { htmlFor: id, textContent: bucket.label }));
+        });
+        if (!items.length) items.push(el("li", { className: "meta", textContent: "No values" }));
+        return el("fieldset", {}, el("legend", { textContent: field.label }), el("ul", {}, ...items));
+      }));
+  }
+
+  function renderHit(hit) {
+    const doc = hit.document;
+    const meta = [doc.brand, doc.category, `€ ${doc.price}`];
+    if (doc.rating !== null) meta.push(`★ ${doc.rating}`);
+    meta.push(doc.in_stock ? "in stock" : "sold out");
+    if (doc.tags?.length) meta.push(doc.tags.join(", "));
+    if (hit.score !== null) meta.push(`score ${hit.score.toFixed(2)}`);
+    return el("li", {},
+      marked("h2", hit.highlights.name?.[0], doc.name),
+      el("div", { className: "meta", textContent: meta.join(" · ") }),
+      marked("p", hit.highlights.description?.[0], doc.description));
+  }
+
+  function pageLinks(data, url) {
+    if (data.num_pages < 2) return [];
+    const link = (number) => {
+      if (number === data.page) return el("span", { className: "current", textContent: number });
+      const params = new URLSearchParams(url.search);
+      params.set("page", number);
+      return el("a", { href: `?${params}`, textContent: number });
+    };
+    const numbers = [];
+    for (let n = 1; n <= data.num_pages; n++) {
+      if (n === 1 || n === data.num_pages || Math.abs(n - data.page) <= 2) numbers.push(n);
+      else if (numbers.at(-1) !== "…") numbers.push("…");
+    }
+    return numbers.map((n) => (n === "…" ? el("span", { textContent: "…" }) : link(n)));
+  }
+
+  function render(data, { url }) {
+    if (!built) { buildControls(data.form); built = true; }
+    renderFacets(data.form, data.facets);
+    const query = data.form.q?.value;
+    $("summary").textContent = `${data.total} product${data.total === 1 ? "" : "s"}${query ? ` for “${query}”` : ""}`;
+    const hits = data.hits.map(renderHit);
+    if (!hits.length) hits.push(el("li", { textContent: "No products match. Try fewer filters." }));
+    $("results").replaceChildren(...hits);
+    $("pages").replaceChildren(...pageLinks(data, url));
+    const errors = Object.values(data.errors).flat().map((error) => el("li", { textContent: error.message }));
+    $("q-errors").replaceChildren(...errors);
+    $("q-errors").hidden = !errors.length;
+  }
+
+  searchForm(form, { mode: "json", url: "{% url 'search-json' %}", render }).refresh();
+
+  // The same suggestions as the HTML page.
+  const colors = { Kitchen: "#f59e0b", Outdoor: "#10b981", Home: "#6366f1", Audio: "#ef4444", Garden: "#84cc16" };
+  autocomplete(form.querySelector("[data-autocomplete-url]"), {
+    render(item) {
+      const swatch = el("span", { className: "swatch" });
+      swatch.style.background = colors[item.document.category] || "#9ca3af";
+      const text = marked("span", item.highlighted);
+      text.className = "suggestion";
+      text.append(el("small", { textContent: `${item.document.brand} · € ${item.document.price}` }));
+      const row = document.createDocumentFragment();
+      row.append(swatch, text);
+      return row;
+    },
+  });
+</script>
 </body>
 </html>
