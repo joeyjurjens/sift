@@ -49,7 +49,7 @@ data = parsed.to_json(results, fields=["title", "category"])
 | `Range(field)` | `name_min`, `name_max` | `field.range(min, max)` |
 | `Sort({key: (label, sort)})` | `name` | `order_by(...)`; the first option is the default |
 | `Page(size=20, size_param=None, max_size=100, max_results=10_000)` | `name`, plus `size_param` | `page(number, size=...)` |
-| `Cursor(size=20)` | `name` | keyset pagination with `next_cursor` |
+| `Cursor(size=20, snapshot=None)` | `name` | keyset pagination with `next_cursor`; `snapshot=60` pages over a [snapshot](searching.md#paging-and-cursors) kept open 60 seconds |
 
 Other useful methods:
 - `ArticleSearch.openapi()` returns OpenAPI parameter objects for every parameter.

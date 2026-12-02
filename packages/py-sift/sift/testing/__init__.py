@@ -688,6 +688,49 @@ class BackendConformance:
         except UnsupportedFeature as error:
             pytest.skip(str(error))
 
+    def test_snapshot_pages_ignore_later_writes(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.SNAPSHOT)
+        index = ConformancePlaceIndex
+        ordered = search.order_by(index.price.asc()).snapshot().page(1, size=2)
+        first = ordered.execute()
+        assert [hit.id for hit in first] == ["3", "1"]
+        cursor = first.next_cursor
+        assert cursor is not None
+        # Between pages: a new place that would sort next, and a deleted one.
+        added = {**PLACES[0], "id": 99, "price": 130}
+        backend.upsert(index, [index.prepare(added)]).wait()
+        backend.delete(index, ["2"]).wait()
+        second = ordered.after(cursor).execute()
+        assert [hit.id for hit in second] == ["4", "2"]
+        assert second.spec.snapshot is not None
+        backend.close_snapshot(second.spec.snapshot)
+        # Without a snapshot, the same walk sees the writes.
+        live = search.order_by(index.price.asc()).page(1, size=2)
+        assert [hit.id for hit in live.after(live.execute().next_cursor).execute()] == [
+            "99",
+            "4",
+        ]
+
+    def test_scan_returns_every_hit(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.CURSOR_PAGINATION)
+        index = ConformancePlaceIndex
+        scanned = [hit.id for hit in search.order_by(index.price.asc()).scan(size=3)]
+        assert scanned == ["3", "1", "4", "2"]
+        assert sorted(hit.id for hit in search.scan(size=3)) == ["1", "2", "3", "4"]
+        filtered = search.filter(index.kind == "apartment").order_by(index.price.desc())
+        assert [hit.id for hit in filtered.scan(size=1)] == ["2", "4"]
+
+        async def collect() -> list[str]:
+            return [
+                hit.id async for hit in search.order_by(index.price.asc()).ascan(size=2)
+            ]
+
+        assert asyncio.run(collect()) == ["3", "1", "4", "2"]
+
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

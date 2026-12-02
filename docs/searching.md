@@ -233,6 +233,32 @@ more = (
 - **The cursor itself.** `next_cursor` is an opaque string, `None` after the last page. A cursor only works with the sort it came from; any other sort raises `InvalidCursor`.
 - **Forged cursors.** django-sift signs cursors with your `SECRET_KEY`, so forged ones are refused. Without Django, call `sift.query.cursor.set_secret(...)`.
 - **Backends.** Supported everywhere except Typesense. Meilisearch can't continue a relevance order, so its cursors need an `order_by()` on fields.
+- **Writes during a walk.** A cursor continues after the last hit as the index is *now*: documents added, changed or removed meanwhile can appear, move or vanish between pages. For a consistent walk, use a snapshot.
+
+**Snapshots** page over the index as it was when the first page ran (a point in time, on Elasticsearch and OpenSearch):
+
+```python
+walk = search.order_by(ArticleIndex.published_at.desc()).snapshot(keep_alive=60)
+first = walk.page(1, size=100).execute()
+more = walk.page(1, size=100).after(first.next_cursor).execute()  # same snapshot
+```
+
+- **The snapshot travels in the cursor** (signed like the rest), so later pages need only `after(cursor)`, e.g. from a `?cursor=` parameter.
+- **Lifetime.** Each page keeps it open another `keep_alive` seconds (1 to 3600). Once it expires, its cursors raise `InvalidCursor`. `backend.close_snapshot(results.spec.snapshot)` releases it early.
+- **Cost.** A snapshot holds index segments on the engine, which has a limit on how many are open. Don't open one per visitor without rate limiting.
+- **Other backends** raise `UnsupportedFeature`; plain cursors are the closest they have.
+
+**Every hit**, for exports and batch jobs: `scan()` pages through all matches with cursors, over a snapshot where the backend has one, and closes it at the end:
+
+```python
+for hit in ArticleIndex.search().filter(ArticleIndex.category == "news").scan(size=500):
+    export(hit.doc)
+
+async for hit in search.ascan(size=500):
+    ...
+```
+
+It leaves facets and highlights out, and works where cursors do. Without a sort it walks in the backend's own order.
 
 ## One hit per group
 

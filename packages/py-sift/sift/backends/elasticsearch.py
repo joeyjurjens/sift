@@ -30,8 +30,14 @@ from elasticsearch import (
 from elasticsearch import helpers as es_helpers
 from elasticsearch.dsl import Search
 
-from sift.backends.esfamily.base import ESFamilyBackend, Json, has_vectors
+from sift.backends.esfamily.base import (
+    ESFamilyBackend,
+    Json,
+    expired_snapshot,
+    has_vectors,
+)
 from sift.exceptions import ConfigurationError
+from sift.query.cursor import Snapshot
 
 if TYPE_CHECKING:
     from sift.index import Index
@@ -141,3 +147,22 @@ class ElasticsearchBackend(ESFamilyBackend):
 
     async def asearch(self, alias: str, body: Json) -> Json:
         return (await self.async_client.search(index=alias, body=body)).body
+
+    def open_snapshot(self, alias: str, keep_alive: str) -> str:
+        return self.client.open_point_in_time(index=alias, keep_alive=keep_alive)["id"]
+
+    def search_snapshot(self, body: Json) -> Json:
+        try:
+            return self.client.search(body=body).body
+        except NotFoundError as error:
+            raise expired_snapshot() from error
+
+    async def asearch_snapshot(self, body: Json) -> Json:
+        try:
+            return (await self.async_client.search(body=body)).body
+        except NotFoundError as error:
+            raise expired_snapshot() from error
+
+    def close_snapshot(self, snapshot: Snapshot) -> None:
+        if snapshot.id is not None:
+            self.client.close_point_in_time(id=snapshot.id)

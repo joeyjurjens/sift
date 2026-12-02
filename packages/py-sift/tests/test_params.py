@@ -277,3 +277,16 @@ def test_text_with_search_syntax():
 
     found = Typed.parse({"q": "sea -apartment"}).search().execute()
     assert sorted(hit.id for hit in found) == ["1", "2"]
+
+
+def test_cursor_param_can_start_a_snapshot():
+    from sift.query.cursor import Snapshot
+    from sift.testing import ConformancePlaceIndex
+
+    param = sift.params.Cursor(size=5, snapshot=30)
+    search = param.apply(ConformancePlaceIndex.search(), None)
+    assert search.spec.snapshot == Snapshot(30)
+    assert (
+        sift.params.Cursor().apply(ConformancePlaceIndex.search(), None).spec.snapshot
+        is None
+    )

@@ -47,6 +47,8 @@ class Feature(StrEnum):
     HIGHLIGHT = "highlight"
     ATOMIC_REBUILD = "indexing.atomic_rebuild"
     CURSOR_PAGINATION = "pagination.cursor"
+    SNAPSHOT = "cursor.snapshot"
+    """Paging over a point-in-time view of the index (``snapshot()``)."""
     CURSOR_BY_RELEVANCE = "pagination.cursor_by_relevance"
     """Cursors also work for searches ordered by relevance (score)."""
     VECTOR_SEARCH = "vectors.nearest"

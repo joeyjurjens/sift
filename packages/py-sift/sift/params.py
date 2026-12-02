@@ -539,16 +539,26 @@ class Page(Param[PageRequest]):
 
 
 class Cursor(Param[str]):
-    """Keyset pagination: ``cursor`` is the previous page's ``next_cursor``."""
+    """Keyset pagination: ``cursor`` is the previous page's ``next_cursor``.
 
-    def __init__(self, *, size: int = 20, name: str = "") -> None:
+    ``snapshot=60`` pages over a point-in-time view kept open that many
+    seconds between pages (``Search.snapshot()``; Elasticsearch and
+    OpenSearch). Each first page opens one, so rate-limit the endpoint.
+    """
+
+    def __init__(
+        self, *, size: int = 20, snapshot: int | None = None, name: str = ""
+    ) -> None:
         self.size = size
+        self.snapshot = snapshot
         self.name = name
 
     def convert(self, raw: Any) -> str:
         return str(raw)
 
     def apply(self, search: "Search[Any]", value: str | None) -> "Search[Any]":
+        if self.snapshot is not None and not value:
+            search = search.snapshot(keep_alive=self.snapshot)
         try:
             return search.page(1, size=self.size).after(value)
         except InvalidCursor as exc:

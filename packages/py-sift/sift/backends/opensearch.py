@@ -21,8 +21,14 @@ from opensearchpy import AsyncOpenSearch, NotFoundError, OpenSearch, RequestErro
 from opensearchpy import helpers as os_helpers
 from opensearchpy.helpers.search import Search
 
-from sift.backends.esfamily.base import ESFamilyBackend, Json, has_vectors
+from sift.backends.esfamily.base import (
+    ESFamilyBackend,
+    Json,
+    expired_snapshot,
+    has_vectors,
+)
 from sift.exceptions import ConfigurationError
+from sift.query.cursor import Snapshot
 
 if TYPE_CHECKING:
     from sift.index import Index
@@ -133,3 +139,25 @@ class OpenSearchBackend(ESFamilyBackend):
 
     async def asearch(self, alias: str, body: Json) -> Json:
         return await self.async_client.search(index=alias, body=body)
+
+    def open_snapshot(self, alias: str, keep_alive: str) -> str:
+        response = self.client.create_pit(
+            index=alias, params={"keep_alive": keep_alive}
+        )
+        return response["pit_id"]
+
+    def search_snapshot(self, body: Json) -> Json:
+        try:
+            return self.client.search(body=body)
+        except NotFoundError as error:
+            raise expired_snapshot() from error
+
+    async def asearch_snapshot(self, body: Json) -> Json:
+        try:
+            return await self.async_client.search(body=body)
+        except NotFoundError as error:
+            raise expired_snapshot() from error
+
+    def close_snapshot(self, snapshot: Snapshot) -> None:
+        if snapshot.id is not None:
+            self.client.delete_pit(body={"pit_id": [snapshot.id]})

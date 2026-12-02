@@ -94,6 +94,8 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Collapse (`collapse()`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | More like this (`similar_to()`) | E | E | E | ✓ | E | E |
 | "Did you mean" (`suggest()`) | ✓ | with `fuzzy: True` | ✓ | ✓ | E | E |
+| Snapshots (`snapshot()`, consistent paging) | | | | ✓ point in time | | |
+| `scan()` (every hit) | ✓ | ✓ | ✓ | ✓ over a snapshot | ✓ (text searches need `order_by()`) | |
 | Cursors | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | |
 | Vector search | ✓ exact | with `vectors: True` | ✓ exact | ✓ | ✓ cosine only | ✓ cosine, inner product |
 | Hybrid search | E (rank fusion, all backends with vectors) | E | E | E | E | E |

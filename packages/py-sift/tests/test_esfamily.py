@@ -10,6 +10,7 @@ import sift
 from sift.backends.esfamily import query as es
 from sift.backends.esfamily.base import ESFamilyBackend, mapping_for
 from sift.backends.handler import backends
+from sift.query.cursor import InvalidCursor
 from sift.testing import BackendConformance, ConformancePlaceIndex
 
 pytestmark = pytest.mark.containers
@@ -36,6 +37,14 @@ class ESFamilyConformance(BackendConformance):
         results = search.native(self.only_cabins).execute()
         assert [hit.id for hit in results] == ["3"]
         assert "hits" in results.raw
+
+    def test_closed_snapshot_cursor_is_refused(self, backend, search) -> None:
+        paged = search.order_by(ConformancePlaceIndex.price.asc()).snapshot()
+        first = paged.page(1, size=2).execute()
+        assert first.spec.snapshot is not None
+        backend.close_snapshot(first.spec.snapshot)
+        with pytest.raises(InvalidCursor, match="expired"):
+            paged.page(1, size=2).after(first.next_cursor).execute()
 
     def test_rebuild_moves_the_alias_and_drops_the_old_index(self, backend) -> None:
         assert isinstance(backend, ESFamilyBackend)

@@ -29,7 +29,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Collapse with `inner_hits` | `collapse()` is **API**; `inner_hits`: **native()** |
 | Highlighter options (type, fragmenter, order) | sift highlights whole fields and cuts snippets itself; other options: **native()** |
 | `track_total_hits` | sift asks for exact totals; lower it for speed with **native()** |
-| Point in time (consistent deep paging) | **not yet**: cursors use `search_after` without a PIT, so a cursor walk sees writes made during it |
+| Point in time (consistent deep paging) | **API** (`snapshot()`, `scan()`): the point-in-time id travels in signed cursors |
 | Object and nested fields | **API** (`ObjectField`, `NestedField`, `match()` as a `nested` query); [how they're mapped](../indexes.md#how-backends-store-them) |
 | Nested aggregations, `inner_hits` | **native()** |
 | Parent/child joins (`join` field, `has_child`) | **not yet**: index each child's data on its parent with a `NestedField` |

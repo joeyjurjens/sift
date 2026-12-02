@@ -172,6 +172,11 @@ class BaseBackend:
                     backend=self.alias,
                     hint="Page collapsed results by number.",
                 )
+        if spec.snapshot is not None:
+            self.require(
+                Feature.SNAPSHOT,
+                hint="Page with plain cursors; they may see writes made meanwhile.",
+            )
         if spec.after is not None:
             self.require(Feature.CURSOR_PAGINATION)
             if spec.query is not None and (
@@ -209,7 +214,10 @@ class BaseBackend:
 
     def _cache_for(self, spec: "SearchSpec") -> "ResultCache | None":
         # Native hooks are code, which can't be part of a cache key.
-        return self.cache if spec.cache and not spec.native else None
+        # Snapshot searches see a point in time, not the index as cached.
+        if not spec.cache or spec.native or spec.snapshot is not None:
+            return None
+        return self.cache
 
     def execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         if similar.find(spec) is not None and not self.features.has(
@@ -403,6 +411,9 @@ class BaseBackend:
         scan = replace(spec, facets=(TermsFacet(field, size=FACET_SCAN),))
         buckets = self.execute(index, scan).facets[field].buckets
         return [b for b in buckets if value_matches(b.value, prefix)][:size]
+
+    def close_snapshot(self, snapshot: cursor.Snapshot) -> None:
+        """Release a snapshot before it expires; ``scan()`` does this itself."""
 
     def analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
         """The tokens ``field``'s text analysis makes of ``text`` (``Feature.ANALYZE``).

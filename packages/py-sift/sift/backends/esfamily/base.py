@@ -14,10 +14,11 @@ the alias in one atomic call, which is also how mapping changes are applied:
 to rebuild.
 """
 
+import asyncio
 import datetime as dt
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -34,6 +35,7 @@ from sift.exceptions import UnsupportedFeature
 from sift.fields import Field, ListField, TextField, VectorField
 from sift.index import Document
 from sift.objects import ElementsField, nested_parent
+from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
     TEXT_TYPES,
     Bucket,
@@ -643,6 +645,13 @@ def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Jso
     return {}
 
 
+def expired_snapshot() -> InvalidCursor:
+    return InvalidCursor(
+        "This cursor's snapshot has expired; start again from the first page "
+        "(or keep it open longer with snapshot(keep_alive=...))."
+    )
+
+
 def word_prefix_pattern(prefix: str) -> str:
     """A Lucene regular expression for values with a word starting with
     ``prefix``, ignoring case (``include`` patterns have no flag for it)."""
@@ -928,6 +937,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,
+                Feature.SNAPSHOT,
                 Feature.CURSOR_BY_RELEVANCE,
                 Feature.VECTOR_SEARCH,
             }
@@ -1123,14 +1133,69 @@ class ESFamilyBackend(BaseBackend):
         return [b for b in buckets if value_matches(b.value, prefix)][:size]
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        if spec.snapshot is not None:
+            spec, body = self._snapshot_request(index, spec, self.open_snapshot)
+            return self._snapshot_results(index, spec, self.search_snapshot(body))
         body = self.search(self.alias_name(index), self.request(index, spec))
         return parse_response(index, spec, body)
 
     async def _aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
+        if spec.snapshot is not None:
+            spec, body = await asyncio.to_thread(
+                self._snapshot_request, index, spec, self.open_snapshot
+            )
+            response = await self.asearch_snapshot(body)
+            return self._snapshot_results(index, spec, response)
         body = await self.asearch(self.alias_name(index), self.request(index, spec))
         return parse_response(index, spec, body)
+
+    def _snapshot_request(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        open_snapshot: Callable[[str, str], str],
+    ) -> tuple["SearchSpec", Json]:
+        """The request over a point in time: the one in the cursor, or a new one."""
+        snapshot = spec.snapshot
+        assert snapshot is not None
+        keep_alive = f"{snapshot.keep_alive}s"
+        pit = snapshot.id or open_snapshot(self.alias_name(index), keep_alive)
+        spec = replace(spec, snapshot=replace(snapshot, id=pit))
+        body = self.request(index, spec)
+        # A point-in-time search names no index: the point in time does.
+        body["pit"] = {"id": pit, "keep_alive": keep_alive}
+        return spec, body
+
+    def _snapshot_results[I: "Index"](
+        self, index: type[I], spec: "SearchSpec", response: Json
+    ) -> "Results[I]":
+        snapshot = spec.snapshot
+        assert snapshot is not None
+        if response.get("pit_id") and response["pit_id"] != snapshot.id:
+            # The engine may hand out a new id; later pages must use it.
+            spec = replace(spec, snapshot=replace(snapshot, id=response["pit_id"]))
+        results = parse_response(index, spec, response)
+        # Elasticsearch appends an implicit _shard_doc tiebreaker to the sort
+        # values; sift_id already makes the order exact, so cursors leave it.
+        width = len(spec.sort or ((SCORE,) if spec.query is not None else ())) + 1
+        hits = tuple(
+            replace(hit, sort_key=tuple(hit.sort_key[:width]))
+            if hit.sort_key is not None and len(hit.sort_key) > width
+            else hit
+            for hit in results.hits
+        )
+        return replace(results, hits=hits)
+
+    def open_snapshot(self, alias: str, keep_alive: str) -> str:
+        raise NotImplementedError
+
+    def search_snapshot(self, body: Json) -> Json:
+        raise NotImplementedError
+
+    async def asearch_snapshot(self, body: Json) -> Json:
+        raise NotImplementedError
 
     def request_object(self, body: Json) -> Any:
         raise NotImplementedError

@@ -104,7 +104,7 @@ class Results[I: "Index"]:
         fingerprint = cursor.sort_fingerprint(
             self.spec.sort, self.spec.query is not None
         )
-        return cursor.encode(self.hits[-1].sort_key, fingerprint)
+        return cursor.encode(self.hits[-1].sort_key, fingerprint, self.spec.snapshot)
 
     @property
     def has_next(self) -> bool:

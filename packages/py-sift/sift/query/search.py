@@ -1,9 +1,10 @@
 import asyncio
 import datetime as dt
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
+from sift.backends.features import Feature
 from sift.backends.highlight import Snippets
 from sift.exceptions import FieldError
 from sift.fields import Field, ListField
@@ -33,7 +34,7 @@ if TYPE_CHECKING:
     from sift.backends.base import BaseBackend
     from sift.index import Index
     from sift.query.spelling import Suggestion
-    from sift.results import Results
+    from sift.results import Hit, Results
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,8 @@ class SearchSpec:
     after: tuple[Any, ...] | None = None
     """The sort key to continue after (from a cursor), instead of an offset."""
     after_sort: str = ""
+    snapshot: cursor_tokens.Snapshot | None = None
+    """Page over a point-in-time view (``Search.snapshot()``)."""
     native: tuple[Callable[[Any], Any], ...] = field(
         default=(), compare=False, repr=False
     )
@@ -221,7 +224,7 @@ class Search[I: "Index"]:
         """
         if not cursor:
             return self._with(after=None, after_sort="")
-        key, fingerprint = cursor_tokens.decode(cursor)
+        key, fingerprint, snapshot = cursor_tokens.decode(cursor)
         if fingerprint == cursor_tokens.sort_fingerprint(
             self.spec.sort, self.spec.query is not None
         ):
@@ -230,7 +233,75 @@ class Search[I: "Index"]:
             cursor_tokens.check_key(
                 self.index, self.spec.sort, self.spec.query is not None, key
             )
+        if snapshot is not None:
+            # The cursor came from a snapshot search: keep paging over it.
+            return self._with(after=key, after_sort=fingerprint, snapshot=snapshot)
         return self._with(after=key, after_sort=fingerprint)
+
+    def snapshot(self, *, keep_alive: int = 60) -> Self:
+        """Page over a point-in-time view of the index, so a walk through
+        the results isn't disturbed by writes made meanwhile.
+
+        Native on Elasticsearch and OpenSearch (a point in time). Its id
+        travels in ``results.next_cursor``; each page keeps it open another
+        ``keep_alive`` seconds, after which it expires and the cursor is
+        refused (``InvalidCursor``).
+        """
+        return self._with(snapshot=cursor_tokens.Snapshot(keep_alive))
+
+    def scan(self, *, size: int = 500) -> "Iterator[Hit[I]]":
+        """Every hit, a page of ``size`` at a time, for exports and batch jobs.
+
+        Pages with cursors (``Feature.CURSOR_PAGINATION``), over a snapshot
+        where the backend has one, which is closed at the end. Facets and
+        highlights are left out.
+        """
+        backend = self.get_backend()
+        search = self._scanning(backend, size)
+        snapshot = None
+        try:
+            while True:
+                results = search.execute()
+                snapshot = results.spec.snapshot
+                yield from results.hits
+                following = results.next_cursor
+                if following is None:
+                    return
+                search = search.after(following)
+        finally:
+            if snapshot is not None:
+                backend.close_snapshot(snapshot)
+
+    async def ascan(self, *, size: int = 500) -> "AsyncIterator[Hit[I]]":
+        backend = self.get_backend()
+        search = self._scanning(backend, size)
+        snapshot = None
+        try:
+            while True:
+                results = await search.aexecute()
+                snapshot = results.spec.snapshot
+                for hit in results.hits:
+                    yield hit
+                following = results.next_cursor
+                if following is None:
+                    return
+                search = search.after(following)
+        finally:
+            if snapshot is not None:
+                await asyncio.to_thread(backend.close_snapshot, snapshot)
+
+    def _scanning(self, backend: "BaseBackend", size: int) -> Self:
+        backend.require(Feature.CURSOR_PAGINATION, hint="scan() pages with cursors.")
+        search = self._with(facets=(), highlight=(), snippets=None, after=None)
+        search = search.page(1, size=size)
+        if self.spec.query is not None and not self.spec.sort:
+            backend.require(
+                Feature.CURSOR_BY_RELEVANCE,
+                hint="Order the search by fields to scan it on this backend.",
+            )
+        if backend.features.has(Feature.SNAPSHOT) and self.spec.snapshot is None:
+            search = search.snapshot()
+        return search
 
     def using(self, alias: str) -> Self:
         return replace(self, alias=alias)

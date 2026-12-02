@@ -3,7 +3,8 @@
 A cursor holds the last hit's sort key (backend-specific, JSON-compatible
 values ending with the document id) and a fingerprint of the sort it came
 from, so a cursor used with a different sort is rejected instead of silently
-skipping or repeating results.
+skipping or repeating results. Cursors of a ``snapshot()`` search also carry
+the engine's point-in-time id, so later pages see the same data.
 """
 
 import base64
@@ -12,6 +13,7 @@ import hmac
 import json
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from sift.exceptions import SiftError
@@ -20,6 +22,10 @@ from sift.query.sorting import Sort
 
 class InvalidCursor(SiftError, ValueError):
     pass
+
+
+MAX_CURSOR = 8192
+"""Characters; snapshot ids make cursors longer, but not this long."""
 
 
 def sort_fingerprint(sort: Sequence[Sort], has_text: bool) -> str:
@@ -44,9 +50,25 @@ def set_secret(secret: str | bytes | None) -> None:
     _secret = hashlib.sha256(b"sift.cursor:" + raw).digest()
 
 
-def _signature(key: list[Any], fingerprint: str) -> str:
+MAX_KEEP_ALIVE = 3600
+"""Seconds a snapshot may be kept open between pages, at most."""
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """A point-in-time view a search pages over; ``id`` is the engine's."""
+
+    keep_alive: int = 60
+    id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.keep_alive <= MAX_KEEP_ALIVE:
+            raise ValueError(f"keep_alive must be 1 to {MAX_KEEP_ALIVE} seconds.")
+
+
+def _signature(key: list[Any], fingerprint: str, snapshot: Any = None) -> str:
     assert _secret is not None
-    message = json.dumps([key, fingerprint], separators=(",", ":")).encode()
+    message = json.dumps([key, fingerprint, snapshot], separators=(",", ":")).encode()
     return hmac.new(_secret, message, hashlib.sha256).hexdigest()[:32]
 
 
@@ -56,20 +78,28 @@ def _scalar(value: Any) -> bool:
     return value is None or isinstance(value, str | int | bool)
 
 
-def encode(key: Sequence[Any], fingerprint: str) -> str:
+def encode(
+    key: Sequence[Any], fingerprint: str, snapshot: Snapshot | None = None
+) -> str:
     data: dict[str, Any] = {"k": list(key), "s": fingerprint}
+    if snapshot is not None and snapshot.id is not None:
+        data["p"] = [snapshot.id, snapshot.keep_alive]
     if _secret is not None:
-        data["h"] = _signature(data["k"], fingerprint)
+        data["h"] = _signature(data["k"], fingerprint, data.get("p"))
     payload = json.dumps(data, separators=(",", ":"))
     return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
 
 
-def decode(cursor: str) -> tuple[tuple[Any, ...], str]:
+def decode(cursor: str) -> tuple[tuple[Any, ...], str, Snapshot | None]:
+    if len(cursor) > MAX_CURSOR:
+        raise InvalidCursor("Malformed cursor.")
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
         key, fingerprint = payload["k"], payload["s"]
-    except (ValueError, KeyError, TypeError) as exc:
+        pit = payload.get("p")
+        snapshot = None if pit is None else Snapshot(int(pit[1]), str(pit[0]))
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
         raise InvalidCursor("Malformed cursor.") from exc
     if (
         not isinstance(key, list)
@@ -82,10 +112,10 @@ def decode(cursor: str) -> tuple[tuple[Any, ...], str]:
     if _secret is not None:
         signature = payload.get("h")
         if not isinstance(signature, str) or not hmac.compare_digest(
-            signature, _signature(key, fingerprint)
+            signature, _signature(key, fingerprint, payload.get("p"))
         ):
             raise InvalidCursor("This cursor wasn't issued by this application.")
-    return tuple(key), fingerprint
+    return tuple(key), fingerprint, snapshot
 
 
 def check_key(
