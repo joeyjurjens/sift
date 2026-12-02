@@ -28,6 +28,7 @@ So the ORM doesn't query this table. Search through sift's API instead, which co
 ```python
 import django_sift as sift
 
+
 class ArticleIndex(sift.ModelIndex):
     @classmethod
     def restrict(cls, search, request):
@@ -50,9 +51,11 @@ For anything else, `search.native(hook)` gets the query before it runs: a `SqlRe
 ```python
 import sqlalchemy as sa
 
+
 def long_reads(request):
     words = request.table.c.data["word_count"].astext.cast(sa.Integer)
     request.where.append(words > 2000)
+
 
 ArticleIndex.search("climate").native(long_reads)
 ```
