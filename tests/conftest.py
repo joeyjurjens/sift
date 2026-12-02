@@ -71,3 +71,8 @@ def elasticsearch_url(services: Services) -> str:
 @pytest.fixture(scope="session")
 def opensearch_url(services: Services) -> str:
     return services.url("opensearch")
+
+
+@pytest.fixture(scope="session")
+def meilisearch_url(services: Services) -> str:
+    return services.url("meilisearch")

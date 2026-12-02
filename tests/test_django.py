@@ -52,6 +52,7 @@ FRAMEWORK_AGNOSTIC = [
     "django_sift.backends.esfamily.query",
     "django_sift.backends.elasticsearch",
     "django_sift.backends.opensearch",
+    "django_sift.backends.meilisearch",
 ]
 
 

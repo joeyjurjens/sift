@@ -1,0 +1,774 @@
+"""Meilisearch backend (``pip install django-sift[meilisearch]``).
+
+    SEARCH_BACKENDS = {
+        "default": {
+            "BACKEND": "django_sift.backends.meilisearch.MeilisearchBackend",
+            "OPTIONS": {
+                "url": "http://localhost:7700",
+                "api_key": "...",
+                "index_prefix": "myproject_",
+                "max_total_hits": 1000,      # how deep paging can go
+                "max_values_per_facet": 100,
+                "index_settings": {"typoTolerance": {"enabled": True}},
+                "task_timeout": 30,          # seconds wait() blocks per write
+            },
+        },
+    }
+
+How sift maps onto Meilisearch:
+
+- Field boosts become the order of ``searchableAttributes``: Meilisearch ranks
+  by attribute order, not by numeric weights.
+- ``sort`` is moved to the front of the ranking rules, so an explicit
+  ``order_by()`` wins over relevance, as on the other backends.
+- Dates, datetimes and decimals are also stored as numbers in hidden
+  ``sift_n_<field>`` attributes, which filters and sorting use; the first geo
+  field is stored as ``_geo``.
+- Meilisearch has one query string per search, so text queries must be a
+  single ``Match``/``Phrase``/``Fuzzy``/``Autocomplete`` (optionally
+  ``Pinned``); ``And``/``Or`` of text raises ``UnsupportedFeature``. Every
+  word is typo-tolerant, so ``Fuzzy`` is a plain query here.
+- Pinned results and disjunctive facets are emulated with extra queries, sent
+  together in one multi-search request.
+- Writes are tasks: ``WriteResult.wait()`` waits for the task and raises if
+  it failed. Document ids may only contain ``a-z A-Z 0-9 - _``.
+- Rebuilds fill a staging index and swap it in atomically.
+
+``Search.native()`` hooks receive the main query's parameters (a dict) and
+return a modified copy. ``backend.client`` is the native client.
+"""
+
+import datetime as dt
+import json
+import re
+import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
+
+import meilisearch
+from meilisearch.errors import MeilisearchApiError
+
+from django_sift.core.backends import highlight
+from django_sift.core.backends.base import (
+    BaseBackend,
+    Issue,
+    Level,
+    Rebuild,
+    WriteResult,
+)
+from django_sift.core.backends.compiler import Compiler, handles
+from django_sift.core.backends.features import (
+    Feature,
+    Features,
+    Limits,
+    WriteVisibility,
+)
+from django_sift.core.exceptions import SiftError, UnsupportedFeature
+from django_sift.core.fields import Field, GeoPointField, ListField
+from django_sift.core.index import Document
+from django_sift.core.query.facets import Bucket, FacetResult, TermsFacet
+from django_sift.core.query.nodes import (
+    And,
+    AnyOf,
+    Autocomplete,
+    Compare,
+    Comparison,
+    DocumentIds,
+    Exists,
+    FieldBoost,
+    Fuzzy,
+    GeoDistance,
+    Match,
+    Node,
+    Not,
+    Operator,
+    Or,
+    Phrase,
+    Pinned,
+    Range,
+    StartsWith,
+    TextNode,
+)
+from django_sift.core.query.sorting import SCORE
+from django_sift.core.results import FacetResults, Hit, Results
+
+if TYPE_CHECKING:
+    from django_sift.core.index import Index
+    from django_sift.core.query.search import SearchSpec
+
+type Json = dict[str, Any]
+
+ID_FIELD = "sift_id"
+GEO_FIELD = "_geo"
+NUMBER_PREFIX = "sift_n_"
+_NUMERIC_SHADOW = {"date", "datetime", "decimal"}
+_VALID_ID = re.compile(r"^[A-Za-z0-9_-]{1,511}$")
+_INVALID_NAME = re.compile(r"[^A-Za-z0-9_-]")
+_COMPARISONS = {
+    Comparison.GT: ">",
+    Comparison.GTE: ">=",
+    Comparison.LT: "<",
+    Comparison.LTE: "<=",
+}
+
+
+class TaskFailed(SiftError):
+    pass
+
+
+def _element(field: Field[Any]) -> Field[Any]:
+    return field.inner if isinstance(field, ListField) else field
+
+
+def _number(element: Field[Any], value: Any) -> float | int:
+    """Dates, datetimes and decimals as the numbers Meilisearch filters on."""
+    if element.type_name == "date":
+        return (value - dt.date(1970, 1, 1)).days * 86400
+    if element.type_name == "datetime":
+        aware = value if value.tzinfo else value.replace(tzinfo=dt.UTC)
+        return aware.timestamp()
+    return float(Decimal(value))
+
+
+def geo_field(index: type["Index"]) -> str | None:
+    """The field stored as ``_geo``; Meilisearch has one geo point per document."""
+    return next(
+        (
+            name
+            for name, f in index.get_fields().items()
+            if isinstance(f, GeoPointField)
+        ),
+        None,
+    )
+
+
+def attribute(index: type["Index"], name: str) -> str:
+    """The attribute filters and sorting use for a field."""
+    if _element(index.get_field(name)).type_name in _NUMERIC_SHADOW:
+        return NUMBER_PREFIX + name
+    return name
+
+
+def to_meili(index: type["Index"], doc: Document) -> Json:
+    if not _VALID_ID.match(doc.id):
+        raise ValueError(
+            f"Meilisearch ids may only contain a-z, A-Z, 0-9, - and _ (up to 511 "
+            f"characters); {doc.id!r} doesn't. Override get_document_id()."
+        )
+    body = {**index.to_json(doc.data), ID_FIELD: doc.id}
+    for name, declared in index.get_fields().items():
+        element = _element(declared)
+        if element.type_name in _NUMERIC_SHADOW:
+            value = doc.data.get(name)
+            body[NUMBER_PREFIX + name] = (
+                None
+                if value is None
+                else [_number(element, v) for v in value]
+                if isinstance(declared, ListField)
+                else _number(element, value)
+            )
+    geo = geo_field(index)
+    if geo is not None:
+        point = doc.data.get(geo)
+        body[GEO_FIELD] = (
+            None if point is None else {"lat": point.lat, "lng": point.lon}
+        )
+    return body
+
+
+def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
+    fields = index.get_fields()
+    # Meilisearch ranks matches in earlier attributes higher; a stable sort
+    # keeps declaration order among equal boosts.
+    searchable = sorted(index.searchable_fields(), key=lambda boost: -boost.boost)
+    filterable = {ID_FIELD}
+    sortable = set()
+    for name, declared in fields.items():
+        if declared.filterable or declared.facetable:
+            filterable.add(name)
+            filterable.add(attribute(index, name))
+        if declared.sortable:
+            sortable.add(attribute(index, name))
+    geo = geo_field(index)
+    if geo is not None and fields[geo].filterable:
+        filterable.add(GEO_FIELD)
+    return {
+        "searchableAttributes": [boost.field for boost in searchable] or ["*"],
+        "filterableAttributes": sorted(filterable),
+        "sortableAttributes": sorted(sortable),
+        "rankingRules": ["sort", *(rule for rule in ranking_rules if rule != "sort")],
+    }
+
+
+def quote(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return repr(value)
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def all_of(clauses: Iterable[str]) -> str | None:
+    clauses = [clause for clause in clauses if clause]
+    if not clauses:
+        return None
+    return " AND ".join(f"({clause})" for clause in clauses)
+
+
+class FilterCompiler(Compiler[str]):
+    """Sift filter nodes as a Meilisearch filter expression."""
+
+    def __init__(self, index: type["Index"], alias: str) -> None:
+        self.index = index
+        self.alias = alias
+
+    def _value(self, name: str, value: Any) -> str:
+        element = _element(self.index.get_field(name))
+        if element.type_name in _NUMERIC_SHADOW:
+            return quote(_number(element, value))
+        return quote(element.to_json(value))
+
+    @handles(And)
+    def and_(self, node: And) -> str:
+        return all_of(self.compile(child) for child in node.children) or "true"
+
+    @handles(Or)
+    def or_(self, node: Or) -> str:
+        return " OR ".join(f"({self.compile(child)})" for child in node.children)
+
+    @handles(Not)
+    def not_(self, node: Not) -> str:
+        return f"NOT ({self.compile(node.child)})"
+
+    @handles(Compare)
+    def compare(self, node: Compare) -> str:
+        name = attribute(self.index, node.field)
+        value = self._value(node.field, node.value)
+        if node.op is Comparison.EQ:
+            return f"{name} = {value}"
+        if node.op is Comparison.NE:
+            # NOT keeps documents without the field, like the other backends.
+            return f"NOT {name} = {value}"
+        return f"{name} {_COMPARISONS[node.op]} {value}"
+
+    @handles(AnyOf)
+    def any_of(self, node: AnyOf) -> str:
+        values = ", ".join(self._value(node.field, value) for value in node.values)
+        return f"{attribute(self.index, node.field)} IN [{values}]"
+
+    @handles(Range)
+    def range(self, node: Range) -> str:
+        name = attribute(self.index, node.field)
+        bounds = [
+            f"{name} {symbol} {self._value(node.field, value)}"
+            for symbol, value in ((">=", node.gte), ("<=", node.lte))
+            if value is not None
+        ]
+        return " AND ".join(bounds) or f"{ID_FIELD} EXISTS"
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> str:
+        name = node.field
+        return f"NOT ({name} NOT EXISTS OR {name} IS NULL OR {name} IS EMPTY)"
+
+    @handles(StartsWith)
+    def startswith(self, node: StartsWith) -> str:
+        return f"{node.field} STARTS WITH {quote(node.value)}"
+
+    @handles(GeoDistance)
+    def geo_distance(self, node: GeoDistance) -> str:
+        if node.field != geo_field(self.index):
+            raise UnsupportedFeature(
+                f"geo filters on {node.field!r}",
+                backend=self.alias,
+                hint="Meilisearch has one geo point per document: the first geo field.",
+            )
+        return f"_geoRadius({node.lat!r}, {node.lon!r}, {node.km * 1000!r})"
+
+    @handles(DocumentIds)
+    def document_ids(self, node: DocumentIds) -> str:
+        if not node.ids:
+            return f"{ID_FIELD} NOT EXISTS"
+        return f"{ID_FIELD} IN [{', '.join(quote(doc_id) for doc_id in node.ids)}]"
+
+    @handles(TextNode)
+    def text(self, node: TextNode) -> str:
+        raise TypeError("Text queries belong in search(), not filter().")
+
+
+@dataclass(frozen=True)
+class TextQuery:
+    q: str = ""
+    params: Json = field(default_factory=dict)
+    pinned: tuple[str, ...] = ()
+
+
+def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery:
+    """The single query string (plus pinned ids) a spec's text query becomes."""
+    if node is None:
+        return TextQuery()
+    if isinstance(node, Pinned):
+        inner = text_query(index, node.query, alias)
+        return replace(inner, pinned=node.ids)
+    if not isinstance(node, TextNode):
+        raise UnsupportedFeature(
+            f"{type(node).__qualname__} text queries",
+            backend=alias,
+            hint="Meilisearch takes one query string; combine words in one Match.",
+        )
+    params: Json = {}
+    fields: tuple[FieldBoost, ...] = node.fields
+    if isinstance(node, Autocomplete) and not fields:
+        fields = index.autocomplete_fields()
+    if fields:
+        params["attributesToSearchOn"] = [boost.field for boost in fields]
+    if isinstance(node, Phrase):
+        return TextQuery(f'"{node.text.replace(chr(34), " ")}"', params)
+    if isinstance(node, Autocomplete):
+        # The last word is matched as a prefix; every word must match.
+        return TextQuery(node.text, {**params, "matchingStrategy": "all"})
+    strategy = (
+        "all" if isinstance(node, Match) and node.operator is Operator.AND else "last"
+    )
+    # A trailing space stops Meilisearch from matching the last word as a prefix.
+    q = node.text if isinstance(node, Fuzzy) else f"{node.text} "
+    return TextQuery(q, {**params, "matchingStrategy": strategy})
+
+
+def sort_for(index: type["Index"], spec: "SearchSpec", alias: str) -> list[str]:
+    items = list(spec.sort)
+    if items and items[-1].field == SCORE:
+        if items[-1].descending is False:
+            raise UnsupportedFeature("sorting by ascending relevance", backend=alias)
+        # Relevance is what Meilisearch falls back to after the sort rule.
+        items.pop()
+    if any(item.field == SCORE for item in items):
+        raise UnsupportedFeature(
+            "relevance before other sort fields",
+            backend=alias,
+            hint="Meilisearch sorts by fields first, then relevance.",
+        )
+    return [
+        f"{attribute(index, item.field)}:{'desc' if item.descending else 'asc'}"
+        for item in items
+    ]
+
+
+@dataclass(frozen=True)
+class PinnedPlan:
+    """Extra queries for pinned ids.
+
+    ``fetch`` gets the pinned documents that pass the filters, ``matching``
+    counts those the text matches too, and ``counts`` counts all matches, so
+    pinned documents are merged in front without being counted twice.
+    """
+
+    fetch: Json
+    matching: Json
+    counts: Json
+
+
+@dataclass
+class Plan:
+    """The queries one search needs, sent together as a multi-search.
+
+    ``main`` returns the hits; ``facets`` holds one query per disjunctive
+    facet, without that facet's own selection.
+    """
+
+    main: Json
+    pinned: PinnedPlan | None = None
+    facets: dict[str, Json] = field(default_factory=dict)
+
+    def queries(self) -> list[Json]:
+        pinned = (
+            [self.pinned.fetch, self.pinned.matching, self.pinned.counts]
+            if self.pinned
+            else []
+        )
+        return [self.main, *pinned, *self.facets.values()]
+
+
+def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan:
+    filters = FilterCompiler(index, alias)
+    text = text_query(index, spec.query, alias)
+    base = [filters.compile(node) for node in spec.filters]
+    selections = {
+        facet.field: filters.compile(AnyOf(facet.field, facet.selected))
+        for facet in spec.facets
+        if isinstance(facet, TermsFacet) and facet.selected
+    }
+    narrowed = all_of([*base, *selections.values()])
+    facet_names = [facet.field for facet in spec.facets]
+    common: Json = {"indexUid": uid, "q": text.q, **text.params}
+    main: Json = {
+        **common,
+        "filter": narrowed,
+        "showRankingScore": text.q != "",
+    }
+    sort = sort_for(index, spec, alias)
+    if sort:
+        main["sort"] = sort
+    if spec.highlight:
+        main["attributesToHighlight"] = list(spec.highlight)
+        main["highlightPreTag"] = highlight.START
+        main["highlightPostTag"] = highlight.END
+    disjunctive = {
+        facet.field
+        for facet in spec.facets
+        if isinstance(facet, TermsFacet) and facet.multi and facet.selected
+    }
+    plain_facets = [name for name in facet_names if name not in disjunctive]
+    result = Plan(main)
+    for name in sorted(disjunctive):
+        others = [s for field_name, s in selections.items() if field_name != name]
+        result.facets[name] = {
+            **common,
+            "filter": all_of([*base, *others]),
+            "facets": [name],
+            "page": 1,
+            "hitsPerPage": 0,
+        }
+    start = (spec.page - 1) * spec.page_size
+    if not text.pinned:
+        main.update(page=spec.page, hitsPerPage=spec.page_size)
+        if plain_facets:
+            main["facets"] = plain_facets
+        return result
+    pinned_filter = filters.compile(DocumentIds(text.pinned))
+    result.pinned = PinnedPlan(
+        fetch={
+            "indexUid": uid,
+            "q": "",
+            "filter": all_of([narrowed or "", pinned_filter]),
+            "limit": len(text.pinned),
+        },
+        matching={
+            **common,
+            "filter": all_of([narrowed or "", pinned_filter]),
+            "page": 1,
+            "hitsPerPage": 0,
+        },
+        counts={
+            **common,
+            "filter": narrowed,
+            "page": 1,
+            "hitsPerPage": 0,
+            **({"facets": plain_facets} if plain_facets else {}),
+        },
+    )
+    # Offsets are fixed up in execute(), once we know how many pins passed.
+    main.update(
+        filter=all_of([narrowed or "", f"NOT ({pinned_filter})"]),
+        offset=start,
+        limit=spec.page_size,
+    )
+    return result
+
+
+class MeilisearchRebuild(Rebuild):
+    """Fill a staging index, then swap it with the live one in one task."""
+
+    def __init__(self, backend: "MeilisearchBackend", index: type["Index"]) -> None:
+        self.backend = backend
+        self.index = index
+        self.live = backend.index_uid(index)
+        self.staging = f"{self.live}__rebuild_{uuid.uuid4().hex[:8]}"
+        backend.create_index(index, self.staging)
+
+    def upsert(self, docs: Iterable[Document]) -> WriteResult:
+        return self.backend.add_documents(self.staging, self.index, list(docs))
+
+    def promote(self) -> None:
+        client = self.backend.client
+        if self.backend.index_exists(self.live):
+            self.backend.wait(
+                client.swap_indexes([{"indexes": [self.live, self.staging]}])
+            )
+            self.backend.wait(client.delete_index(self.staging))
+        else:
+            self.backend.wait(
+                client.swap_indexes(
+                    [{"indexes": [self.staging, self.live], "rename": True}]
+                )
+            )
+
+    def abort(self) -> None:
+        self.backend.wait(self.backend.client.delete_index(self.staging))
+
+
+class MeilisearchBackend(BaseBackend):
+    family = "meilisearch"
+    features = Features(
+        supported=frozenset(
+            {
+                Feature.TEXT_MATCH,
+                Feature.TEXT_PHRASE,
+                Feature.TEXT_FUZZY,
+                Feature.TEXT_AUTOCOMPLETE,
+                Feature.FILTER_STARTSWITH,
+                Feature.FILTER_GEO,
+                Feature.FACET_TERMS,
+                Feature.HIGHLIGHT,
+                Feature.ATOMIC_REBUILD,
+            }
+        ),
+        emulated=frozenset({Feature.PINNED, Feature.FACET_DISJUNCTIVE}),
+        write_visibility=WriteVisibility.TASK,
+    )
+
+    def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
+        super().__init__(alias, params)
+        self.url: str = self.options.get("url", "http://localhost:7700")
+        self.api_key: str | None = self.options.get("api_key")
+        self.index_prefix: str = self.options.get("index_prefix", "")
+        self.index_settings: Json = dict(self.options.get("index_settings", {}))
+        self.max_total_hits = int(self.options.get("max_total_hits", 1000))
+        self.max_values_per_facet = int(self.options.get("max_values_per_facet", 100))
+        self.task_timeout = float(self.options.get("task_timeout", 30))
+        self.features = replace(
+            type(self).features, limits=Limits(max_total_hits=self.max_total_hits)
+        )
+        self._client: meilisearch.Client | None = None
+        self._ranking_rules: list[str] | None = None
+
+    @property
+    def client(self) -> meilisearch.Client:
+        """The native client, for anything sift doesn't cover."""
+        if self._client is None:
+            self._client = meilisearch.Client(self.url, self.api_key)
+        return self._client
+
+    def index_uid(self, index: type["Index"]) -> str:
+        return _INVALID_NAME.sub("_", self.index_prefix + index._meta.name)
+
+    def wait(self, task: Any, timeout: float | None = None) -> None:
+        seconds = self.task_timeout if timeout is None else timeout
+        done = self.client.wait_for_task(
+            task.task_uid, timeout_in_ms=int(seconds * 1000)
+        )
+        if done.status != "succeeded":
+            raise TaskFailed(f"Meilisearch task {done.uid} {done.status}: {done.error}")
+
+    def index_exists(self, uid: str) -> bool:
+        try:
+            self.client.get_raw_index(uid)
+        except MeilisearchApiError as exc:
+            if exc.code == "index_not_found":
+                return False
+            raise
+        return True
+
+    def ranking_rules(self) -> list[str]:
+        """The server's default ranking rules; their names changed across versions."""
+        if self._ranking_rules is None:
+            probe = f"{self.index_prefix}sift_probe_{uuid.uuid4().hex[:8]}"
+            self.wait(self.client.create_index(probe, {"primaryKey": ID_FIELD}))
+            try:
+                self._ranking_rules = self.client.index(probe).get_ranking_rules()
+            finally:
+                self.wait(self.client.delete_index(probe))
+        return self._ranking_rules
+
+    def create_index(self, index: type["Index"], uid: str) -> None:
+        if not self.index_exists(uid):
+            self.wait(self.client.create_index(uid, {"primaryKey": ID_FIELD}))
+        settings = {
+            **settings_for(index, self.ranking_rules()),
+            "pagination": {"maxTotalHits": self.max_total_hits},
+            "faceting": {"maxValuesPerFacet": self.max_values_per_facet},
+            **self.index_settings,
+        }
+        self.wait(self.client.index(uid).update_settings(settings))
+
+    def setup(self, index: type["Index"]) -> None:
+        self.create_index(index, self.index_uid(index))
+
+    def add_documents(
+        self, uid: str, index: type["Index"], docs: list[Document]
+    ) -> WriteResult:
+        if not docs:
+            return WriteResult(self.alias, 0)
+        task = self.client.index(uid).add_documents(
+            [to_meili(index, doc) for doc in docs], primary_key=ID_FIELD
+        )
+        return WriteResult(
+            self.alias, len(docs), waiter=lambda timeout: self.wait(task, timeout)
+        )
+
+    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
+        return self.add_documents(self.index_uid(index), index, docs)
+
+    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        if not ids:
+            return WriteResult(self.alias, 0)
+        # By filter: deleting by id list is deprecated in the client.
+        task = self.client.index(self.index_uid(index)).delete_documents(
+            filter=FilterCompiler(index, self.alias).compile(DocumentIds(tuple(ids)))
+        )
+        return WriteResult(
+            self.alias, len(ids), waiter=lambda timeout: self.wait(task, timeout)
+        )
+
+    def _clear(self, index: type["Index"]) -> WriteResult:
+        task = self.client.index(self.index_uid(index)).delete_all_documents()
+        return WriteResult(
+            self.alias, 0, waiter=lambda timeout: self.wait(task, timeout)
+        )
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+        return MeilisearchRebuild(self, index)
+
+    def plan(self, index: type["Index"], spec: "SearchSpec") -> Plan:
+        result = plan(index, spec, self.index_uid(index), self.alias)
+        for hook in spec.native:
+            result.main = hook(dict(result.main)) or result.main
+        return result
+
+    def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
+        """The multi-search request a spec becomes, for the admin sandbox."""
+        return {"queries": self.plan(index, spec).queries()}
+
+    def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        search_plan = self.plan(index, spec)
+        extra = search_plan.pinned
+        if extra is None:
+            responses = self.client.multi_search(search_plan.queries())["results"]
+            return self._results(index, spec, search_plan, responses)
+        # Pinned documents fill the first slots; fetch them first to know how
+        # far the main query's window shifts.
+        pinned, matching = self.client.multi_search([extra.fetch, extra.matching])[
+            "results"
+        ]
+        start = (spec.page - 1) * spec.page_size
+        found = len(pinned["hits"])
+        search_plan.main.update(
+            offset=max(0, start - found),
+            limit=max(0, spec.page_size - max(0, found - start)),
+        )
+        rest = [search_plan.main, extra.counts, *search_plan.facets.values()]
+        responses = self.client.multi_search(rest)["results"]
+        return self._results(
+            index, spec, search_plan, [responses[0], pinned, matching, *responses[1:]]
+        )
+
+    def _results[I: "Index"](
+        self,
+        index: type[I],
+        spec: "SearchSpec",
+        search_plan: Plan,
+        responses: list[Json],
+    ) -> "Results[I]":
+        main, *rest = responses
+        hits = [self._hit(index, spec, raw) for raw in main["hits"]]
+        distribution = dict(main.get("facetDistribution") or {})
+        if search_plan.pinned is not None:
+            pinned, matching, counts, *facet_responses = rest
+            order = {doc_id: n for n, doc_id in enumerate(index_pins(spec))}
+            pinned_hits = sorted(
+                (self._hit(index, spec, raw, pinned=True) for raw in pinned["hits"]),
+                key=lambda hit: order.get(hit.id, len(order)),
+            )
+            start = (spec.page - 1) * spec.page_size
+            hits = pinned_hits[start : start + spec.page_size] + hits
+            total = counts["totalHits"] + len(pinned["hits"]) - matching["totalHits"]
+            distribution.update(counts.get("facetDistribution") or {})
+        else:
+            facet_responses = rest
+            total = main["totalHits"]
+        for name, response in zip(search_plan.facets, facet_responses, strict=True):
+            distribution[name] = (response.get("facetDistribution") or {}).get(name, {})
+        facets = {
+            facet.field: self._facet(index, facet, distribution.get(facet.field, {}))
+            for facet in spec.facets
+            if isinstance(facet, TermsFacet)
+        }
+        return Results(
+            index=index,
+            spec=spec,
+            hits=tuple(hits),
+            total=total,
+            total_is_exact=total < self.max_total_hits,
+            facets=FacetResults(facets),
+            raw=responses if len(responses) > 1 else main,
+        )
+
+    def _hit[I: "Index"](
+        self, index: type[I], spec: "SearchSpec", raw: Json, *, pinned: bool = False
+    ) -> Hit[I]:
+        data = {name: raw.get(name) for name in index.get_fields()}
+        doc_id = str(raw[ID_FIELD])
+        formatted = raw.get("_formatted") or {}
+        highlights = {}
+        for name in spec.highlight:
+            value = formatted.get(name)
+            fragments = value if isinstance(value, list) else [value]
+            marked = tuple(
+                highlight.render(fragment)
+                for fragment in fragments
+                if isinstance(fragment, str) and highlight.has_match(fragment)
+            )
+            if marked:
+                highlights[name] = marked
+        return Hit(
+            id=doc_id,
+            doc=index.from_document(Document(doc_id, index.from_json(data))),
+            score=None if pinned or spec.query is None else raw.get("_rankingScore"),
+            highlights=highlights,
+        )
+
+    def _facet(
+        self, index: type["Index"], facet: TermsFacet, distribution: Mapping[str, int]
+    ) -> FacetResult:
+        element = _element(index.get_field(facet.field))
+        ranked = sorted(distribution.items(), key=lambda item: (-item[1], item[0]))
+        counts = {
+            _facet_value(element, key): count for key, count in ranked[: facet.size]
+        }
+        for value in facet.selected:
+            counts.setdefault(value, distribution.get(str(element.to_json(value)), 0))
+        selected = set(facet.selected)
+        return FacetResult(
+            facet.field,
+            tuple(
+                Bucket(value, count, value in selected)
+                for value, count in counts.items()
+            ),
+        )
+
+    def check(self) -> list[Issue]:
+        try:
+            self.client.health()
+        except Exception as exc:  # noqa: BLE001 - any failure means unreachable
+            return [
+                Issue(
+                    Level.WARNING,
+                    f"Meilisearch at {self.url} is unreachable: {exc}",
+                    id="sift.W010",
+                )
+            ]
+        return []
+
+    def close(self) -> None:
+        self._client = None
+
+
+def index_pins(spec: "SearchSpec") -> tuple[str, ...]:
+    query = spec.query
+    return query.ids if isinstance(query, Pinned) else ()
+
+
+def _facet_value(element: Field[Any], key: str) -> Any:
+    """Facet keys come back as strings; turn them into the field's values."""
+    if element.type_name == "integer":
+        return int(float(key))
+    if element.type_name == "float":
+        return float(key)
+    if element.type_name in ("boolean", "date", "datetime", "decimal"):
+        return element.from_json(key)
+    if element.type_name == "geo_point":
+        return element.from_json(json.loads(key))
+    return key

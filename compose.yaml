@@ -5,6 +5,7 @@
 #   export SIFT_TEST_POSTGRES_URL=postgresql://sift:sift@localhost:54329/sift
 #   export SIFT_TEST_ELASTICSEARCH_URL=http://localhost:59200
 #   export SIFT_TEST_OPENSEARCH_URL=http://localhost:59201
+#   export SIFT_TEST_MEILISEARCH_URL=http://localhost:57700
 
 services:
   postgres:
@@ -35,3 +36,11 @@ services:
       OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
     ports:
       - "59201:9200"
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.59.0
+    environment:
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_ENV: development
+    ports:
+      - "57700:7700"

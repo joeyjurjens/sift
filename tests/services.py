@@ -155,6 +155,27 @@ def _opensearch() -> Generator[str]:
         container.stop()
 
 
+@contextmanager
+def _meilisearch() -> Generator[str]:
+    from testcontainers.core.wait_strategies import HttpWaitStrategy
+
+    def make() -> DockerContainer:
+        return (
+            DockerContainer("getmeili/meilisearch:v1.59.0")
+            .with_env("MEILI_NO_ANALYTICS", "true")
+            .with_env("MEILI_ENV", "development")
+            .with_exposed_ports(7700)
+            .waiting_for(HttpWaitStrategy(7700, "/health"))
+        )
+
+    container = _start(make)
+    try:
+        host = container.get_container_host_ip()
+        yield f"http://{host}:{container.get_exposed_port(7700)}"
+    finally:
+        container.stop()
+
+
 @dataclass(frozen=True)
 class Service:
     name: str
@@ -171,6 +192,7 @@ SERVICES = {
         Service("postgres", _postgres),
         Service("elasticsearch", _elasticsearch),
         Service("opensearch", _opensearch),
+        Service("meilisearch", _meilisearch),
     ]
 }
 

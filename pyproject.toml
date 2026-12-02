@@ -38,6 +38,9 @@ elasticsearch = [
 opensearch = [
     "opensearch-py[async]>=3.0,<4",
 ]
+meilisearch = [
+    "meilisearch>=0.43,<1",
+]
 drf = [
     "djangorestframework>=3.16",
 ]
@@ -72,6 +75,7 @@ dev = [
     "djangorestframework-stubs>=3.16",
     "elasticsearch[async]>=9.0,<10",
     "inflection>=0.5.1",
+    "meilisearch>=0.43,<1",
     "opensearch-py[async]>=3.0,<4",
     "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",

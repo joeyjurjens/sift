@@ -61,6 +61,7 @@ SEARCH_BACKENDS = {
 | SQLite (FTS5) | `django_sift.backends.sqlite.SQLiteBackend` | `database`; `table`; `tokenize`: FTS5 tokenizer (default `"unicode61 remove_diacritics 2"`, use `"porter unicode61"` for English stemming) |
 | Elasticsearch 9 | `django_sift.backends.elasticsearch.ElasticsearchBackend` | `hosts` (default `["http://localhost:9200"]`); `index_prefix`; `index_settings`, e.g. `{"number_of_replicas": 1}`; `client`: extra client arguments such as `api_key` or TLS settings. Install with `django-sift[elasticsearch]`. |
 | OpenSearch 2/3 | `django_sift.backends.opensearch.OpenSearchBackend` | Same as Elasticsearch; pass AWS SigV4 auth through `client`. Install with `django-sift[opensearch]`. |
+| Meilisearch 1.x | `django_sift.backends.meilisearch.MeilisearchBackend` | `url` (default `"http://localhost:7700"`); `api_key`; `index_prefix`; `max_total_hits`: how deep paging can go (default 1000); `max_values_per_facet` (default 100); `index_settings`: extra index settings, e.g. `{"typoTolerance": {...}}`; `task_timeout`: seconds `wait()` blocks per write (default 30). Install with `django-sift[meilisearch]`. |
 | In-memory | `django_sift.backends.memory.MemoryBackend` | none. For tests and as the reference implementation. |
 
 The database backends store every index in one shared table that they create themselves, so your indexes never need migrations. The search engines get one index per sift index, behind an alias. Run `manage.py sift setup` once, or let `rebuild`/`update` do it.
@@ -732,17 +733,28 @@ sift.search_backends["default"].features.as_dict()
 # {"text": {"match": Support.NATIVE, "fuzzy": None, ...}, "facets": {...}, ...}
 ```
 
-| Feature | Memory | PostgreSQL | SQLite | Elasticsearch / OpenSearch |
-|---|---|---|---|---|
-| Text match, phrase, field boosts | ✓ (word counts) | ✓ (`ts_rank`) | ✓ (BM25) | ✓ (BM25) |
-| Autocomplete | ✓ | ✓ (prefix `tsquery`) | ✓ (FTS5 prefix) | ✓ (`search_as_you_type`) |
-| Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ |
-| Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ |
-| Terms facets, multi-select, histograms | ✓ | ✓ | ✓ | ✓ |
-| Highlighting | ✓ | ✓ | ✓ | ✓ |
-| Cursor pagination | ✓ | ✓ (keyset) | ✓ (keyset) | ✓ (`search_after`) |
-| Atomic rebuild | ✓ | ✓ | ✓ | ✓ (alias swap) |
-| Writes visible | immediately | immediately | immediately | after refresh (`WriteResult.wait()`) |
+| Feature | Memory | PostgreSQL | SQLite | Elasticsearch / OpenSearch | Meilisearch |
+|---|---|---|---|---|---|
+| Text match, phrase, field boosts | ✓ (word counts) | ✓ (`ts_rank`) | ✓ (BM25) | ✓ (BM25) | ✓ (boosts order the attributes) |
+| Combining text queries (`Match(...) \| Match(...)`) | ✓ | ✓ | ✓ | ✓ | one text query per search |
+| Autocomplete | ✓ | ✓ (prefix `tsquery`) | ✓ (FTS5 prefix) | ✓ (`search_as_you_type`) | ✓ |
+| Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ (always on) |
+| Pinned results | ✓ | ✓ | ✓ | ✓ | ✓ (extra queries) |
+| Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) |
+| Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) |
+| Histogram facets | ✓ | ✓ | ✓ | ✓ | |
+| Highlighting | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Cursor pagination | ✓ | ✓ (keyset) | ✓ (keyset) | ✓ (`search_after`) | |
+| Atomic rebuild | ✓ | ✓ | ✓ | ✓ (alias swap) | ✓ (index swap) |
+| Writes visible | immediately | immediately | immediately | after refresh (`WriteResult.wait()`) | after the task (`WriteResult.wait()`) |
+
+Meilisearch notes:
+
+- Meilisearch ranks by the order of attributes, not by numeric weights, so boosts set the order of `searchableAttributes`.
+- `order_by()` takes precedence over relevance, because sift moves the `sort` rule first. Relevance can only come last: `order_by(price.asc(), score.desc())` works, but `score` before a field raises.
+- Dates, datetimes and decimals are also stored as numbers, in hidden `sift_n_<field>` attributes, so they filter and sort correctly.
+- Document ids may only contain `a-z A-Z 0-9 - _`.
+- `native()` hooks receive the main query's parameters as a dict.
 
 Errors you may see:
 - **`FieldError`**: an unknown field, a field used for something it isn't declared for, or an unknown lookup.
