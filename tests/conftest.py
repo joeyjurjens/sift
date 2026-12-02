@@ -15,6 +15,15 @@ def fresh_backends() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def fresh_cache() -> Iterator[None]:
+    """Result caches and outbox flags live in Django's cache; start each test empty."""
+    from django.core.cache import cache
+
+    cache.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def fresh_throttles() -> Iterator[None]:
     """Throttle windows are per process; don't let them carry over between tests."""
     from django_sift import tracking

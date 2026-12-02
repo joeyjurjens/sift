@@ -204,7 +204,7 @@ SEARCH_INDEXING = {"mode": "on_commit"}
 | Mode | Behaviour |
 |---|---|
 | `"on_commit"` (default) | After the transaction commits, with all of its changes batched into one write |
-| `"task"` | After commit, as a Django task (`django.tasks` on Django 6+, or the `django-tasks` backport). Optional `"task_backend"` and `"queue_name"` keys. |
+| `"task"` | Through an outbox table and a Django task (`django.tasks` on Django 6+, or the `django-tasks` backport), with retries; see below. Optional `"task_backend"` and `"queue_name"` keys. |
 | `"inline"` | Immediately, during the save |
 | `"off"` | Nothing; you index manually |
 
@@ -215,6 +215,13 @@ Changes are re-read through `get_queryset()` before writing. An object that's no
 ```python
 SEARCH_INDEXING = {"mode": "on_commit", "batch_window": 0.5}
 ```
+
+**Task mode is lossless and retries.** Run `manage.py migrate` for its table. Changed objects go to an outbox (`PendingChange`) in the *same transaction* as your save, so a rolled-back save leaves nothing and a committed one survives restarts and search outages. A task then syncs the outbox in batches:
+- A failed sync keeps its rows, records the attempt and error, and retries with exponential backoff (5 s, 10 s, 20 s … up to an hour). The task re-schedules itself where the task backend can defer (`run_after`).
+- A row is only removed if it didn't change while it was being synced, so updates that arrive mid-flush aren't lost.
+- With a task backend that can defer (a real worker), commits within `batch_window` share one flush.
+- `manage.py sift flush` (`--include-waiting` to skip the backoff) drains it too; run it from cron as a safety net, especially with task backends that can't defer.
+- The admin shows each index's backlog and failures on the overview, and lists pending changes with their errors and a "Retry now" action.
 
 `QuerySet.update()`, `bulk_create()` and raw SQL send no Django signals, so re-index those objects yourself:
 
@@ -232,6 +239,7 @@ manage.py sift setup     # create tables/mappings (idempotent)
 manage.py sift update    # index everything, overwriting existing documents
 manage.py sift rebuild   # replace everything
 manage.py sift clear     # remove all documents
+manage.py sift flush     # sync task mode's pending changes now
 ```
 
 Each action takes `--index NAME` and `--backend ALIAS` (both repeatable); `update` and `rebuild` take `--batch-size`.
@@ -815,6 +823,7 @@ django_sift/
 ├── throttle.py            coalescing bursts of index updates
 ├── cache.py               result caching on Django's cache framework
 ├── tasks.py, jobs.py      background tasks and recorded index jobs
+├── outbox.py              task mode's outbox: pending changes, retries
 ├── forms.py, views.py     search forms and views
 ├── admin/                 the admin: registrations, sandbox.py, status.py
 ├── contrib/drf.py         Django REST Framework integration

@@ -26,7 +26,7 @@ from django_sift.core.backends.handler import backends
 from django_sift.core.index import Index
 from django_sift.core.registry import registry
 from django_sift.jobs import start_job
-from django_sift.models import IndexJob, SearchIndex
+from django_sift.models import IndexJob, PendingChange, SearchIndex
 
 VIEW_PERMISSION = "django_sift.view_indexjob"
 RUN_PERMISSION = "django_sift.add_indexjob"
@@ -112,6 +112,10 @@ class SearchIndexAdmin(admin.ModelAdmin):
                         backend_status(index, alias) for alias in index._meta.backends
                     ],
                     "last_job": IndexJob.objects.filter(index_name=name).first(),
+                    "pending": PendingChange.objects.filter(index_name=name).count(),
+                    "failing": PendingChange.objects.filter(
+                        index_name=name, attempts__gt=0
+                    ).count(),
                     "url": reverse("admin:django_sift_searchindex_detail", args=[name]),
                 }
             )
@@ -203,3 +207,44 @@ class IndexJobAdmin(admin.ModelAdmin):
     @admin.display(description="Duration (s)")
     def duration(self, job: IndexJob) -> str:
         return f"{job.duration:.1f}" if job.duration is not None else "—"
+
+
+@admin.register(PendingChange)
+class PendingChangeAdmin(admin.ModelAdmin):
+    """Task mode's outbox: changes waiting to be synced, and failures being retried."""
+
+    list_display = [
+        "index_name",
+        "object_pk",
+        "changed_at",
+        "attempts",
+        "retry_at",
+        "short_error",
+    ]
+    list_filter = ["index_name", "attempts"]
+    search_fields = ["index_name", "object_pk", "last_error"]
+    readonly_fields = [field.name for field in PendingChange._meta.fields]
+    actions = ["retry_now"]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    @admin.display(description="Last error")
+    def short_error(self, change: PendingChange) -> str:
+        return change.last_error[:120]
+
+    @admin.action(description="Retry the selected changes now")
+    def retry_now(self, request: HttpRequest, queryset: Any) -> None:
+        from django_sift.outbox import flush
+
+        queryset.update(retry_at=None)
+        report = flush()
+        level = messages.ERROR if report.failed else messages.SUCCESS
+        self.message_user(
+            request,
+            f"Synced {report.synced} pending changes, {report.failed} failed.",
+            level,
+        )

@@ -20,6 +20,7 @@
           <th scope="col">{% translate "Source" %}</th>
           <th scope="col">{% translate "Backends" %}</th>
           <th scope="col">{% translate "Last job" %}</th>
+          <th scope="col">{% translate "Pending changes" %}</th>
         </tr>
       </thead>
       <tbody>
@@ -43,9 +44,12 @@
             {% if row.last_job %}{{ row.last_job.get_action_display }} — {{ row.last_job.get_status_display }}<div class="help">{{ row.last_job.created_at|timesince }} {% translate "ago" %}</div>
             {% else %}—{% endif %}
           </td>
+          <td>
+            {% if row.pending %}<a href="{% url 'admin:django_sift_pendingchange_changelist' %}?index_name={{ row.name|urlencode }}">{{ row.pending }}</a>{% if row.failing %} <span class="errornote" style="display: inline; padding: 2px 6px">{{ row.failing }} {% translate "failing" %}</span>{% endif %}{% else %}—{% endif %}
+          </td>
         </tr>
       {% empty %}
-        <tr><td colspan="4">{% translate "No search indexes are registered. Define them in a search.py module of an installed app." %}</td></tr>
+        <tr><td colspan="5">{% translate "No search indexes are registered. Define them in a search.py module of an installed app." %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

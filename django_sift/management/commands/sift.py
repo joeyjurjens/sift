@@ -20,6 +20,7 @@ ACTIONS = {
         "Replace all documents. Backends with atomic rebuilds keep serving the "
         "old ones until the new set is complete."
     ),
+    "flush": "Sync task mode's pending changes (the outbox) now, e.g. from cron.",
 }
 
 
@@ -46,8 +47,17 @@ class Command(BaseCommand):
             )
             if name in ("update", "rebuild"):
                 action.add_argument("--batch-size", type=int, default=500)
+            if name == "flush":
+                action.add_argument(
+                    "--include-waiting",
+                    action="store_true",
+                    help="Also retry changes still backing off after a failure.",
+                )
 
     def handle(self, *args: Any, action: str, **options: Any) -> None:
+        if action == "flush":
+            self.flush(options)
+            return
         handlers: dict[
             str, Callable[[type[Index], tuple[str, ...], dict[str, Any]], None]
         ] = {
@@ -69,6 +79,16 @@ class Command(BaseCommand):
         except RegistryError as exc:
             known = ", ".join(sorted(index._meta.name for index in registry)) or "none"
             raise CommandError(f"{exc} Registered: {known}.") from exc
+
+    def flush(self, options: dict[str, Any]) -> None:
+        from django_sift.outbox import flush
+
+        report = flush(include_waiting=options["include_waiting"])
+        self.stdout.write(
+            f"Synced {report.synced} pending changes, {report.failed} failed."
+        )
+        for name, error in report.errors.items():
+            self.stdout.write(self.style.ERROR(f"  {name}: {error}"))
 
     def status(
         self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]

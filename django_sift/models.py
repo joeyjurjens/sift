@@ -111,3 +111,73 @@ class IndexJob(models.Model):
         if self.started_at and self.finished_at:
             return (self.finished_at - self.started_at).total_seconds()
         return None
+
+
+class PendingChange(models.Model):
+    """A changed object waiting to be synced to its search index (task mode's outbox).
+
+    Written in the same transaction as the change itself, so a rolled-back
+    save leaves nothing behind and a committed one survives crashes and search
+    outages until a flush succeeds.
+    """
+
+    index_name = models.CharField(
+        _("index"),
+        max_length=200,
+        help_text=_(
+            "Name of the registered search index to update, e.g. blog.article."
+        ),
+    )
+    object_pk = models.CharField(
+        _("object"),
+        max_length=255,
+        help_text=_(
+            "Primary key of the changed object; it is re-read from the database when synced."
+        ),
+    )
+    document_id = models.CharField(
+        _("document id"),
+        max_length=255,
+        help_text=_(
+            "The object's document id, used to remove it if it no longer belongs in the index."
+        ),
+    )
+    changed_at = models.DateTimeField(
+        _("changed"),
+        help_text=_(
+            "When the object last changed; a flush only removes rows it has fully synced."
+        ),
+    )
+    attempts = models.PositiveIntegerField(
+        _("failed attempts"),
+        default=0,
+        help_text=_(
+            "How many flushes failed for this row; retries back off exponentially."
+        ),
+    )
+    last_error = models.TextField(
+        _("last error"),
+        blank=True,
+        help_text=_("The error of the last failed attempt."),
+    )
+    retry_at = models.DateTimeField(
+        _("retry at"),
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text=_("After a failure, the earliest time this row is tried again."),
+    )
+
+    class Meta:
+        ordering = ["changed_at"]
+        verbose_name = _("pending index change")
+        verbose_name_plural = _("pending index changes")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "object_pk"],
+                name="django_sift_pending_change_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.index_name} #{self.object_pk}"

@@ -13,11 +13,11 @@ except ImportError:  # Django < 6.0
 
 
 @task
-def sync_index(name: str, changes: dict[str, str]) -> None:
-    """Sync recorded changes (primary key -> document id) of index ``name``."""
-    from django_sift.tracking import sync
+def flush_index_outbox() -> None:
+    """Sync the outbox (task mode's pending changes); see ``django_sift.outbox``."""
+    from django_sift.outbox import flush
 
-    sync(name, changes)
+    flush()
 
 
 @task

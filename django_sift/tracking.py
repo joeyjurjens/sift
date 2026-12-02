@@ -12,9 +12,11 @@ Configured with ``SEARCH_INDEXING``:
 
 - ``{"mode": "on_commit"}`` (default): flush after the transaction commits,
   batching every change made in it.
-- ``{"mode": "task"}``: after commit, enqueue the flush as a Django task
-  (``django.tasks``, or the ``django-tasks`` backport before Django 6.0).
-  Optional ``"task_backend"`` and ``"queue_name"`` pick where it runs.
+- ``{"mode": "task"}``: changes go to an outbox table in the same
+  transaction and a Django task (``django.tasks``, or the ``django-tasks``
+  backport before Django 6.0) syncs them, retrying failures with backoff
+  (see ``django_sift.outbox``). Optional ``"task_backend"`` and
+  ``"queue_name"`` pick where it runs.
 - ``{"mode": "inline"}``: flush during the signal, before the transaction
   commits.
 - ``{"mode": "off"}``: don't track; index with ``manage.py sift update`` or
@@ -123,6 +125,9 @@ def record(instance: models.Model, using: str, *, itself: bool = True) -> None:
         affected += [(index, instance) for index in indexes_for(type(instance))]
     if not affected:
         return
+    if mode is IndexingMode.TASK:
+        _record_in_outbox(affected, using)
+        return
     pending = _pending(using)
     for index, obj in affected:
         pending[index._meta.name][str(obj.pk)] = index.get_document_id(obj)
@@ -137,13 +142,10 @@ def flush(using: str) -> None:
     """Sync every recorded change for database ``using`` to the search backends."""
     by_alias: dict[str, Pending] = getattr(_state, "pending", None) or {}
     pending = by_alias.pop(using, None) or {}
-    as_task = indexing_mode() is IndexingMode.TASK
-    throttle = None if as_task else _throttle()
+    throttle = _throttle()
     for name, changes in pending.items():
         try:
-            if as_task:
-                _enqueue(name, changes)
-            elif throttle is not None:
+            if throttle is not None:
                 throttle.submit(name, changes)
             else:
                 sync(name, changes)
@@ -171,22 +173,19 @@ def drain() -> None:
         throttle.drain()
 
 
-def _enqueue(name: str, changes: Changes) -> None:
+def _record_in_outbox(affected: list[tuple[type[ModelIndex], Any]], using: str) -> None:
     try:
-        from django_sift.tasks import sync_index
+        from django_sift import outbox
+        from django_sift.tasks import flush_index_outbox  # noqa: F401 - checks the framework
     except ImportError as exc:
         raise ImproperlyConfigured(
             'SEARCH_INDEXING["mode"] = "task" needs Django 6.0+ or the django-tasks package.'
         ) from exc
-
-    config = _config()
-    options = {
-        key: config[setting]
-        for key, setting in (("backend", "task_backend"), ("queue_name", "queue_name"))
-        if setting in config
-    }
-    task = sync_index.using(**options) if options else sync_index
-    task.enqueue(name, changes)
+    by_index: dict[str, Changes] = defaultdict(dict)
+    for index, obj in affected:
+        by_index[index._meta.name][str(obj.pk)] = index.get_document_id(obj)
+    for name, changes in by_index.items():
+        outbox.record(name, changes, using)
 
 
 def sync(name: str, changes: Changes) -> None:
