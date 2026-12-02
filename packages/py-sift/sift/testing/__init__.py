@@ -16,6 +16,7 @@ counts, never exact relevance scores. Requires pytest.
 
 import asyncio
 import datetime as dt
+import os
 import pickle
 from collections.abc import Iterator
 
@@ -163,6 +164,31 @@ PRODUCTS: list[dict[str, object]] = [
         ],
     },
     {"id": 3, "title": "Hiking boot", "author": None, "variants": []},
+]
+
+
+class ConformanceStoryIndex(Index):
+    """Vectors the engines embed themselves (opt-in: models are downloaded)."""
+
+    title = TextField()
+    meaning = VectorField(
+        embed_from=["title"],
+        options={
+            "meilisearch": {"embedder": True},
+            "typesense": {"embed": True},
+            "opensearch": {"model": True},
+        },
+    )
+
+    class Meta:
+        name = "sift_conformance_stories"
+
+
+STORIES = [
+    {"id": "cat", "title": "A cat sleeps on the warm sofa"},
+    {"id": "market", "title": "Stock markets fell sharply on Monday"},
+    {"id": "kitten", "title": "The kitten naps on a soft couch"},
+    {"id": "rain", "title": "Heavy rain floods the city streets"},
 ]
 
 
@@ -756,6 +782,24 @@ class BackendConformance:
             ]
 
         assert asyncio.run(collect()) == ["3", "1", "4", "2"]
+
+    def test_engine_embedding(self, backend: BaseBackend, alias: str) -> None:
+        if not os.environ.get("SIFT_TEST_ENGINE_EMBEDDING"):
+            pytest.skip("set SIFT_TEST_ENGINE_EMBEDDING=1 (downloads a model)")
+        index = ConformanceStoryIndex
+        if "meaning" not in backend.engine_embedded(index):
+            pytest.skip(f"{alias} doesn't embed in the engine")
+        backend.setup(index)
+        backend.clear(index).wait()
+        backend.upsert(index, index.prepare_many(STORIES, embed=False)).wait(120)
+        search = index.search().using(alias)
+        nearest = search.query(index.meaning.nearest_text("a sleepy feline", k=2))
+        assert sorted(hit.id for hit in nearest.execute()) == ["cat", "kitten"]
+        mixed = search.hybrid(
+            "markets", index.meaning.nearest_text("finance news"), semantic_ratio=0.5
+        )
+        assert mixed.execute().hits[0].id == "market"
+        backend.clear(index).wait()
 
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

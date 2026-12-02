@@ -74,9 +74,31 @@ def test_cached_embedder_remembers_queries():
 
 
 def test_misconfigurations_fail_early():
-    with pytest.raises(ValueError, match="needs an embedder"):
-        sift.VectorField(dims=3, embed_from=["title"])
+    with pytest.raises(ValueError, match="needs dims"):
+        sift.VectorField()
     with pytest.raises(ValueError, match="3-dimensional"):
         sift.VectorField(dims=4, embedder=embedder)
-    with pytest.raises(ValueError, match="no embedder"):
-        sift.VectorField(dims=3).nearest_text("x")
+
+
+def test_text_without_any_embedder_fails_when_used():
+    class BareIndex(sift.Index):
+        title = sift.TextField()
+        meaning = sift.VectorField(embed_from=["title"])
+
+        class Meta:
+            name = "bare"
+
+    with pytest.raises(sift.ConfigurationError, match="no Python embedder"):
+        indexing.update(BareIndex, [{"id": "1", "title": "sea"}])
+    with pytest.raises(sift.ConfigurationError, match="no Python embedder"):
+        BareIndex.search().query(BareIndex.meaning.nearest_text("sea")).execute()
+    with pytest.raises(sift.ConfigurationError, match="has no dims"):
+        BareIndex.meaning.dims
+
+
+def test_documents_keep_their_text_until_written():
+    (doc,) = TripIndex.prepare_many([TRIPS[0]], embed=False)
+    assert doc.data["meaning"] == "Sea and more sea\nwaves"
+    (embedded,) = TripIndex.embed_documents([doc])
+    assert isinstance(embedded.data["meaning"], tuple)
+    assert doc.data["meaning"] == "Sea and more sea\nwaves", "the original is unchanged"

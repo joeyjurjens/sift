@@ -36,6 +36,7 @@ from sift.fields import Field, ListField, TextField, VectorField
 from sift.index import Document
 from sift.objects import ElementsField, nested_parent
 from sift.query.cursor import InvalidCursor
+from sift.query.embedding import find_text
 from sift.query.facets import (
     TEXT_TYPES,
     Bucket,
@@ -64,6 +65,7 @@ from sift.query.nodes import (
     GeoPolygon,
     Match,
     Nearest,
+    NearestText,
     Not,
     Or,
     Phrase,
@@ -115,7 +117,9 @@ def _element(field: Field[Any]) -> Field[Any]:
     return field.inner if isinstance(field, ListField) else field
 
 
-def mapping_for(index: type["Index"], family: str) -> Json:
+def mapping_for(
+    index: type["Index"], family: str, dims: Mapping[str, int] | None = None
+) -> Json:
     """The mapping for an index's fields.
 
     A field's ``options[family]`` (e.g. ``options={"elasticsearch":
@@ -142,7 +146,10 @@ def mapping_for(index: type["Index"], family: str) -> Json:
             }
             continue
         properties[name] = _field_mapping(
-            field, family, autocomplete=name in autocomplete
+            field,
+            family,
+            autocomplete=name in autocomplete,
+            dims=(dims or {}).get(name),
         )
     # The document id as a sortable keyword: the tiebreak that makes cursor
     # pagination exact (Elasticsearch 9 can't sort on _id).
@@ -150,9 +157,20 @@ def mapping_for(index: type["Index"], family: str) -> Json:
     return {"dynamic": False, "properties": properties}
 
 
-def _field_mapping(field: Field[Any], family: str, *, autocomplete: bool) -> Json:
+ENGINE_OPTIONS = frozenset({"model"})
+"""Field option keys that configure the engine's embedding, not the mapping."""
+
+
+def _field_mapping(
+    field: Field[Any], family: str, *, autocomplete: bool, dims: int | None = None
+) -> Json:
     if isinstance(field, VectorField):
-        return {**_vector_mapping(field, family), **field.options.get(family, {})}
+        options = {
+            key: value
+            for key, value in field.options.get(family, {}).items()
+            if key not in ENGINE_OPTIONS
+        }
+        return {**_vector_mapping(field, family, dims), **options}
     mapping = dict(_MAPPING_TYPES[_element(field).type_name])
     if autocomplete:
         # A text field plus prefix-friendly shingle subfields.
@@ -216,7 +234,8 @@ def analysis_for(index: type["Index"], family: str) -> Json:
     return analysis
 
 
-def _vector_mapping(field: VectorField, family: str) -> Json:
+def _vector_mapping(field: VectorField, family: str, dims: int | None = None) -> Json:
+    size = dims if dims is not None else field.dims
     if family == "opensearch":
         space = {
             Similarity.COSINE: "cosinesimil",
@@ -225,7 +244,7 @@ def _vector_mapping(field: VectorField, family: str) -> Json:
         }[field.similarity]
         return {
             "type": "knn_vector",
-            "dimension": field.dims,
+            "dimension": size,
             # Lucene's HNSW filters while searching, so filtered searches
             # still find k neighbours.
             "method": {"name": "hnsw", "engine": "lucene", "space_type": space},
@@ -237,7 +256,7 @@ def _vector_mapping(field: VectorField, family: str) -> Json:
     }[field.similarity]
     return {
         "type": "dense_vector",
-        "dims": field.dims,
+        "dims": size,
         "index": True,
         "similarity": similarity,
     }
@@ -364,12 +383,24 @@ class TextCompiler(Compiler[Json]):
         native_pinned: bool = False,
         family: str = "elasticsearch",
         filters: list[Json] | None = None,
+        models: Mapping[str, str] | None = None,
     ) -> None:
         self.default_fields = default_fields
         self.shingled = shingled
         self.native_pinned = native_pinned
         self.family = family
         self.filters = filters or []
+        self.models = dict(models or {})
+
+    @handles(NearestText)
+    def nearest_text(self, node: NearestText) -> Json:
+        model = self.models.get(node.field)
+        if model is None:
+            raise TypeError(f"{node.field!r} isn't embedded by the engine.")
+        clause: Json = {"query_text": node.text, "model_id": model, "k": node.k}
+        if self.filters:
+            clause["filter"] = _bool(filter=self.filters)
+        return {"neural": {node.field: clause}}
 
     @handles(Nearest)
     def nearest(self, node: Nearest) -> Json:
@@ -520,8 +551,13 @@ def build_body(
     *,
     native_pinned: bool = False,
     family: str = "elasticsearch",
+    models: Mapping[str, str] | None = None,
 ) -> Json:
-    """The search request body for a spec, before ``native()`` hooks."""
+    """The search request body for a spec, before ``native()`` hooks.
+
+    ``models`` are the engine's embedding models by vector field, for
+    ``nearest_text()`` queries the engine embeds (OpenSearch).
+    """
     filters = FilterCompiler(index)
     compiled_filters = [filters.compile(node) for node in spec.filters]
     text = (
@@ -531,6 +567,7 @@ def build_body(
             native_pinned,
             family,
             compiled_filters,
+            models or {},
         ).compile(spec.query)
         if spec.query is not None
         else None
@@ -974,10 +1011,21 @@ class ESFamilyBackend(BaseBackend):
 
     def create_physical_index(self, index: type["Index"]) -> str:
         name = f"{self.alias_name(index)}-{uuid.uuid4().hex[:8]}"
-        self.create_index(
-            name, mapping_for(index, self.family), self.settings_for(index)
-        )
+        self.create_index(name, self.mapping_for(index), self.settings_for(index))
         return name
+
+    def mapping_for(self, index: type["Index"]) -> Json:
+        return mapping_for(index, self.family)
+
+    def source_for(self, index: type["Index"], doc: Document) -> Json:
+        return source_for(index, doc)
+
+    def embedding_models(self, index: type["Index"]) -> dict[str, str]:
+        """Model ids by vector field, for fields the engine embeds."""
+        return {}
+
+    def engine_embedded(self, index: type["Index"]) -> frozenset[str]:
+        return frozenset(self.embedding_models(index))
 
     def settings_for(self, index: type["Index"]) -> Json:
         """Index settings: ``index_settings``, plus what the index's fields need.
@@ -996,7 +1044,7 @@ class ESFamilyBackend(BaseBackend):
         if not self.alias_exists(alias):
             self.put_alias(self.create_physical_index(index), alias)
         else:
-            self.put_mapping(alias, mapping_for(index, self.family))
+            self.put_mapping(alias, self.mapping_for(index))
 
     def bulk_index(
         self, target: str, index: type["Index"], docs: list[Document]
@@ -1006,7 +1054,7 @@ class ESFamilyBackend(BaseBackend):
                 {
                     "_index": target,
                     "_id": doc.id,
-                    "_source": source_for(index, doc),
+                    "_source": self.source_for(index, doc),
                 }
                 for doc in docs
             ],
@@ -1110,7 +1158,11 @@ class ESFamilyBackend(BaseBackend):
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
         """The final request body: ``build_body`` passed through ``native()`` hooks."""
         body = build_body(
-            index, spec, native_pinned=self.native_pinned, family=self.family
+            index,
+            spec,
+            native_pinned=self.native_pinned,
+            family=self.family,
+            models=self.embedding_models(index) if find_text(spec.query) else None,
         )
         if not spec.native:
             return body

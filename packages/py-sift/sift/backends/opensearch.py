@@ -14,6 +14,7 @@ e.g. AWS SigV4 auth through ``OPTIONS["client"]``.
 See ``esfamily`` for the behaviour shared with Elasticsearch.
 """
 
+import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -26,28 +27,201 @@ from sift.backends.esfamily.base import (
     Json,
     expired_snapshot,
     has_vectors,
+    mapping_for,
 )
 from sift.exceptions import ConfigurationError
+from sift.fields import VectorField
+from sift.index import Document
 from sift.query.cursor import Snapshot
 
 if TYPE_CHECKING:
     from sift.index import Index
 
 
+DEFAULT_MODEL: Json = {
+    "name": "huggingface/sentence-transformers/all-MiniLM-L6-v2",
+    "version": "1.0.2",
+    "model_format": "TORCH_SCRIPT",
+    "dims": 384,
+}
+"""What ``options={"opensearch": {"model": True}}`` uses: one of OpenSearch's
+pretrained models, registered and deployed by sift on first use."""
+
+
+def text_attribute(name: str) -> str:
+    """The source field the ingest pipeline embeds into vector field ``name``."""
+    return f"sift_text_{name}"
+
+
+def model_spec(declared: VectorField) -> Json | None:
+    """How OpenSearch embeds the field: a deployed model's id, or a
+    pretrained model to register (``name``, ``version``, ``model_format``,
+    ``dims``). ``None`` when the field's vectors come from elsewhere."""
+    configured = declared.options.get("opensearch", {}).get("model")
+    if not configured:
+        return None
+    if configured is True:
+        return dict(DEFAULT_MODEL)
+    if isinstance(configured, str):
+        return {"model_id": configured}
+    return dict(configured)
+
+
 class OpenSearchBackend(ESFamilyBackend):
+    """OpenSearch; vector fields with ``options={"opensearch": {"model": ...}}``
+    are embedded by OpenSearch's ML Commons (an ingest pipeline at indexing,
+    ``neural`` queries at search time)."""
+
     family = "opensearch"
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
         self._client: OpenSearch | None = None
         self._async_client: AsyncOpenSearch | None = None
+        self.model_timeout: float = float(self.options.get("model_timeout", 600))
+        self._models: dict[tuple[str, str], str] = {}
 
     def settings_for(self, index: type["Index"]) -> Json:
         # Vector fields need the k-NN plugin enabled on the index.
         settings = super().settings_for(index)
         if has_vectors(index):
-            return {**settings, "index.knn": True}
+            settings = {**settings, "index.knn": True}
+        if self.embedding_models(index):
+            settings = {**settings, "index.default_pipeline": self.pipeline_name(index)}
         return settings
+
+    def model_fields(self, index: type["Index"]) -> dict[str, Json]:
+        return {
+            name: spec
+            for name, declared in index.get_fields().items()
+            if isinstance(declared, VectorField)
+            and (spec := model_spec(declared)) is not None
+        }
+
+    def embedding_models(self, index: type["Index"]) -> dict[str, str]:
+        return {
+            name: self.model_id(spec) for name, spec in self.model_fields(index).items()
+        }
+
+    def model_id(self, spec: Json) -> str:
+        """The id of a deployed model: given, or registered and deployed."""
+        if "model_id" in spec:
+            return str(spec["model_id"])
+        key = (str(spec["name"]), str(spec["version"]))
+        if key not in self._models:
+            self._models[key] = self._deploy(spec)
+        return self._models[key]
+
+    def _ml(self, method: str, path: str, body: Json | None = None) -> Json:
+        return self.client.transport.perform_request(
+            method, f"/_plugins/_ml{path}", body=body
+        )
+
+    def _deploy(self, spec: Json) -> str:
+        found = self._ml(
+            "POST",
+            "/models/_search",
+            {"query": {"term": {"name.keyword": spec["name"]}}, "size": 100},
+        )
+        model_id = None
+        for hit in found["hits"]["hits"]:
+            source = hit["_source"]
+            if "chunk_number" in source:
+                continue  # a piece of a model's file, not a model
+            model_id = hit["_id"]
+            if source.get("model_state") == "DEPLOYED":
+                return model_id
+        if model_id is None:
+            task = self._ml(
+                "POST",
+                "/models/_register?deploy=true",
+                {
+                    "name": spec["name"],
+                    "version": spec["version"],
+                    "model_format": spec.get("model_format", "TORCH_SCRIPT"),
+                },
+            )
+            model_id = self._wait_for_task(task["task_id"])["model_id"]
+        else:
+            self._ml("POST", f"/models/{model_id}/_deploy")
+        self._wait_for_model(model_id)
+        return model_id
+
+    def _wait_for_task(self, task_id: str) -> Json:
+        deadline = time.monotonic() + self.model_timeout
+        while True:
+            task = self._ml("GET", f"/tasks/{task_id}")
+            if task.get("state") == "COMPLETED":
+                return task
+            if task.get("state") in ("FAILED", "COMPLETED_WITH_ERROR"):
+                raise ConfigurationError(
+                    f"OpenSearch couldn't load the model: {task.get('error')}"
+                )
+            if time.monotonic() > deadline:
+                raise ConfigurationError(
+                    "Timed out waiting for OpenSearch to load the model."
+                )
+            time.sleep(1)
+
+    def _wait_for_model(self, model_id: str) -> None:
+        deadline = time.monotonic() + self.model_timeout
+        while self._ml("GET", f"/models/{model_id}").get("model_state") != "DEPLOYED":
+            if time.monotonic() > deadline:
+                raise ConfigurationError(
+                    f"Timed out waiting for OpenSearch to deploy model {model_id}."
+                )
+            time.sleep(1)
+
+    def pipeline_name(self, index: type["Index"]) -> str:
+        return f"{self.alias_name(index)}-sift-embed"
+
+    def ensure_pipeline(self, index: type["Index"]) -> None:
+        """The ingest pipeline that embeds each document's text."""
+        models = self.embedding_models(index)
+        if not models:
+            return
+        processors = [
+            {
+                "text_embedding": {
+                    "model_id": model,
+                    "field_map": {text_attribute(name): name},
+                }
+            }
+            for name, model in models.items()
+        ]
+        self.client.ingest.put_pipeline(
+            id=self.pipeline_name(index), body={"processors": processors}
+        )
+
+    def create_physical_index(self, index: type["Index"]) -> str:
+        self.ensure_pipeline(index)
+        return super().create_physical_index(index)
+
+    def setup(self, index: type["Index"]) -> None:
+        self.ensure_pipeline(index)
+        super().setup(index)
+
+    def mapping_for(self, index: type["Index"]) -> Json:
+        dims = {}
+        for name, spec in self.model_fields(index).items():
+            declared = index.get_field(name)
+            assert isinstance(declared, VectorField)
+            size = spec.get("dims") or declared._dims
+            if size is None:
+                raise ConfigurationError(
+                    f"{index._meta.name}.{name}: declare dims= to match the model "
+                    "OpenSearch embeds it with."
+                )
+            dims[name] = int(size)
+        return mapping_for(index, self.family, dims)
+
+    def source_for(self, index: type["Index"], doc: Document) -> Json:
+        source = super().source_for(index, doc)
+        for name in self.model_fields(index):
+            if isinstance(source.get(name), str):
+                # The ingest pipeline embeds this text into the vector field.
+                source[text_attribute(name)] = source.pop(name)
+        return source
 
     @property
     def client(self) -> OpenSearch:

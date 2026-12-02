@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from sift.exceptions import ConfigurationError, FieldError
-from sift.fields import Field, Record, TextField
+from sift.fields import Field, Record, TextField, VectorField
 from sift.objects import Composite, NestedField, ObjectField, is_leaf
 from sift.query.nodes import FieldBoost
 
@@ -208,20 +208,48 @@ class Index(Record):
         return cls.prepare_many([obj])[0]
 
     @classmethod
-    def prepare_many(cls, objs: Iterable[Any]) -> list[Document]:
-        """Build documents for several objects; embedders run once per batch."""
+    def prepare_many(cls, objs: Iterable[Any], *, embed: bool = True) -> list[Document]:
+        """Build documents for several objects.
+
+        Vector fields that embed text get their vectors from Python
+        embedders, one batch per field. ``embed=False`` leaves the text, for
+        backends to embed when writing (their engine, or the embedder):
+        ``sift.indexing`` does that, so engines that embed get text.
+        """
         docs = [cls._prepare_one(obj) for obj in objs]
-        for name, field in cls._fields.items():
-            embedder = getattr(field, "embedder", None)
-            if embedder is None:
-                continue
-            pending = [doc for doc in docs if isinstance(doc.data.get(name), str)]
+        return cls.embed_documents(docs) if embed else docs
+
+    @classmethod
+    def embed_documents(
+        cls, docs: Sequence[Document], *, skip: Collection[str] = ()
+    ) -> list[Document]:
+        """``docs`` with the text of vector fields embedded by their Python
+        embedders, except fields in ``skip`` (those the engine embeds).
+
+        Returns new documents; ``docs`` keep their text, so one prepared
+        batch can go to backends that embed differently.
+        """
+        pending_fields = {
+            name: field
+            for name, field in cls._fields.items()
+            if isinstance(field, VectorField) and name not in skip
+        }
+        if not pending_fields:
+            return list(docs)
+        embedded = [Document(doc.id, dict(doc.data)) for doc in docs]
+        for name, field in pending_fields.items():
+            pending = [doc for doc in embedded if isinstance(doc.data.get(name), str)]
             if not pending:
                 continue
-            vectors = embedder.embed([doc.data[name] for doc in pending])
+            if field.embedder is None:
+                raise ConfigurationError(
+                    f"{cls._meta.name}.{name} has text to embed but no Python "
+                    "embedder, and this backend's engine doesn't embed it."
+                )
+            vectors = field.embedder.embed([doc.data[name] for doc in pending])
             for doc, vector in zip(pending, vectors, strict=True):
                 doc.data[name] = field.normalize(vector)  # ty: ignore[invalid-assignment]
-        return docs
+        return embedded
 
     @classmethod
     def _prepare_one(cls, obj: Any) -> Document:

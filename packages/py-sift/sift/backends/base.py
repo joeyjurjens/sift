@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from sift.backends.cache import ResultCache
 from sift.backends.features import Feature, Features, WriteVisibility
 from sift.exceptions import UnsupportedFeature
-from sift.query import cursor, hybrid, similar, spelling
+from sift.query import cursor, embedding, hybrid, similar, spelling
 from sift.query.facets import Bucket, TermsFacet, value_matches
 from sift.query.nodes import AnyOf
 from sift.query.sorting import SCORE
@@ -95,14 +95,22 @@ class DirectRebuild(Rebuild):
 
 
 class InvalidatingRebuild(Rebuild):
-    """Wraps a rebuild so cached results are dropped once the new documents are live."""
+    """Wraps a rebuild: documents are prepared for the backend (vector text
+    embedded where the engine doesn't), and cached results are dropped once
+    the new documents are live."""
 
-    def __init__(self, rebuild: Rebuild, invalidate: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        rebuild: Rebuild,
+        invalidate: Callable[[], None],
+        prepare: Callable[[Iterable["Document"]], list["Document"]],
+    ) -> None:
         self.rebuild = rebuild
         self.invalidate = invalidate
+        self.prepare = prepare
 
     def upsert(self, docs: Iterable["Document"]) -> WriteResult:
-        return self.rebuild.upsert(docs)
+        return self.rebuild.upsert(self.prepare(docs))
 
     def promote(self) -> None:
         self.rebuild.promote()
@@ -219,12 +227,26 @@ class BaseBackend:
             return None
         return self.cache
 
+    def engine_embedded(self, index: type["Index"]) -> frozenset[str]:
+        """The vector fields of ``index`` this backend's engine embeds itself.
+
+        Documents reach it with their text, and ``nearest_text()`` queries
+        with the query text; other vector fields use Python embedders.
+        """
+        return frozenset()
+
+    def native_hybrid(self, index: type["Index"], spec: "SearchSpec") -> bool:
+        """Whether the engine runs this hybrid search itself; otherwise sift
+        fuses a text and a vector search (``sift.query.hybrid``)."""
+        return False
+
     def execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        spec = embedding.resolve(index, spec, self.engine_embedded(index))
         if similar.find(spec) is not None and not self.features.has(
             Feature.MORE_LIKE_THIS
         ):
             spec = similar.emulate(self, index, spec)
-        if hybrid.find_hybrid(spec) is not None:
+        if hybrid.find_hybrid(spec) is not None and not self.native_hybrid(index, spec):
             self.require(Feature.HYBRID_SEARCH)
             return hybrid.execute(self, index, spec)
         self.validate(spec, index)
@@ -242,11 +264,17 @@ class BaseBackend:
     async def aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
+        engine_embedded = self.engine_embedded(index)
+        if embedding.needs_embedding(spec, engine_embedded):
+            # Embedders may call a model or an API; keep that off the loop.
+            spec = await asyncio.to_thread(
+                embedding.resolve, index, spec, engine_embedded
+            )
         if similar.find(spec) is not None and not self.features.has(
             Feature.MORE_LIKE_THIS
         ):
             spec = await asyncio.to_thread(similar.emulate, self, index, spec)
-        if hybrid.find_hybrid(spec) is not None:
+        if hybrid.find_hybrid(spec) is not None and not self.native_hybrid(index, spec):
             self.require(Feature.HYBRID_SEARCH)
             return await hybrid.aexecute(self, index, spec)
         self.validate(spec, index)
@@ -294,8 +322,15 @@ class BaseBackend:
         Must be idempotent: it runs before every indexing pass.
         """
 
+    def prepare_writes(
+        self, index: type["Index"], docs: Iterable["Document"]
+    ) -> list["Document"]:
+        """Documents as this backend stores them: vector text embedded in
+        Python, except where the engine embeds it."""
+        return index.embed_documents(list(docs), skip=self.engine_embedded(index))
+
     def upsert(self, index: type["Index"], docs: Iterable["Document"]) -> WriteResult:
-        docs = list(docs)
+        docs = self.prepare_writes(index, docs)
         result = self._written(index, self._upsert(index, docs))
         target = self.rebuilding(index)
         if target is not None:
@@ -478,7 +513,11 @@ class BaseBackend:
             if self.features.has(Feature.ATOMIC_REBUILD)
             else DirectRebuild(self, index)
         )
-        return InvalidatingRebuild(rebuild, lambda: self.invalidate(index))
+        return InvalidatingRebuild(
+            rebuild,
+            lambda: self.invalidate(index),
+            lambda docs: self.prepare_writes(index, docs),
+        )
 
     def check(self) -> list[Issue]:
         return []

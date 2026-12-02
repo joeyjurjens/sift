@@ -22,9 +22,9 @@ SEARCH_BACKENDS = {
 |---|---|
 | [PostgreSQL](backends/postgres.md) | `database` (`"default"`), `table` (`"sift_documents"`), `config` (`"english"`), `rank` (`"ts_rank"`), `fuzzy` (`False`), `vectors` (`False`) |
 | [SQLite](backends/sqlite.md) | `database` (`"default"`), `table` (`"sift_documents"`), `tokenize` (`"unicode61 remove_diacritics 2"`) |
-| [Elasticsearch / OpenSearch](backends/elasticsearch.md) | `hosts` (`["http://localhost:9200"]`), `index_prefix` (`""`), `index_settings` (`{}`), `client` (`{}`) |
+| [Elasticsearch / OpenSearch](backends/elasticsearch.md) | `hosts` (`["http://localhost:9200"]`), `index_prefix` (`""`), `index_settings` (`{}`), `client` (`{}`); OpenSearch also `model_timeout` (`600`) |
 | [Meilisearch](backends/meilisearch.md) | `url` (`"http://localhost:7700"`), `api_key`, `index_prefix`, `max_total_hits` (`1000`), `max_values_per_facet` (`100`), `index_settings` (`{}`), `task_timeout` (`30`) |
-| [Typesense](backends/typesense.md) | `nodes` (`["http://localhost:8108"]`), `api_key`, `index_prefix`, `collection_settings` (`{}`), `client` (`{}`) |
+| [Typesense](backends/typesense.md) | `nodes` (`["http://localhost:8108"]`), `api_key`, `index_prefix`, `collection_settings` (`{}`), `client` (`{}`), `model_timeout` (`600`, seconds to wait for [engine embedding](vectors.md#embedding-in-the-engine) models) |
 | [Memory](backends/memory.md) | none |
 
 `CACHE` (see [Caching](caching.md)):

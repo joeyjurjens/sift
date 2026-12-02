@@ -1,6 +1,7 @@
 """Elasticsearch and OpenSearch run the shared suite plus these family tests."""
 
 import datetime as dt
+import os
 from collections.abc import Iterator
 from typing import Any
 
@@ -117,6 +118,20 @@ class TestElasticsearchBackend(ESFamilyConformance):
 class TestOpenSearchBackend(ESFamilyConformance):
     backend_path = "sift.backends.opensearch.OpenSearchBackend"
     url_fixture = "opensearch_url"
+
+    @pytest.fixture(autouse=True)
+    def ml_on_data_nodes(self, backend) -> None:
+        # A one-node test cluster has no ML nodes; let models run on it.
+        if os.environ.get("SIFT_TEST_ENGINE_EMBEDDING"):
+            backend.client.cluster.put_settings(
+                body={
+                    "persistent": {
+                        "plugins.ml_commons.only_run_on_ml_node": False,
+                        "plugins.ml_commons.native_memory_threshold": 100,
+                        "plugins.ml_commons.jvm_heap_memory_threshold": 100,
+                    }
+                }
+            )
 
     def only_cabins(self, request: Any) -> Any:
         from opensearchpy.helpers.query import Q

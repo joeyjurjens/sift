@@ -21,7 +21,9 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Script score, rescoring, runtime fields, `min_score` | **native()**: `search.extra(...)`, `RawQuery` |
 | Pinned query | **API** (`Pinned`, curations) |
 | kNN, `dense_vector`/`knn_vector` | **API** (`nearest()`, `VectorField`); `num_candidates` is derived from `k` |
-| RRF retriever (native hybrid) | not used: sift fuses with RRF itself so hybrid search behaves the same everywhere. A native retriever query is possible through **native()**. |
+| RRF retriever (native hybrid) | not used: sift fuses with RRF itself. A native retriever query is possible through **native()**. |
+| `semantic_text`, inference endpoints | **not used**: they need a paid licence. sift's Python embedders fill vector fields instead |
+| OpenSearch ML Commons (ingest `text_embedding`, `neural` queries) | **API** (`options={"opensearch": {"model": ...}}`); see [embedding in the engine](../vectors.md#embedding-in-the-engine). OpenSearch's `hybrid` query: not used yet, sift fuses |
 | More like this | **API** (`similar_to()`) |
 | Term suggester | **API** (`suggest()`); completion and phrase suggesters: **native()** |
 | `terms` aggregation `include` patterns | **API** for searching within facet values (`facet_values()`); other patterns: **native()** |
@@ -49,7 +51,8 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Facet distribution and stats | **API** (`terms()`, `stats()`, `ranges()`, `histogram()`) |
 | Matching strategy `frequency`, ranking score threshold, ranking score details, matches position | **native()**: add the parameter in a hook |
 | User-provided vectors | **API** (`VectorField`, `nearest()`) |
-| AI embedders (OpenAI, Hugging Face, REST) and native hybrid (`semanticRatio`) | **not yet**: sift embeds in Python ([embedders](../vectors.md#embedders)) and fuses hybrid results itself, so that vectors and hybrid search work the same everywhere |
+| AI embedders (Hugging Face, OpenAI, Ollama, REST) | **API** (`options={"meilisearch": {"embedder": ...}}`); see [embedding in the engine](../vectors.md#embedding-in-the-engine) |
+| Native hybrid (`semanticRatio`) | **API** (`hybrid()`) |
 | Federated multi-search | not used: [`MultiSearch`](../searching.md#several-indexes-at-once) merges with RRF on any backend |
 | Nested attributes (objects, arrays of objects) | **API** (`ObjectField`, `NestedField`); Meilisearch has no filter within one array element, so `match()` is unsupported |
 | Facet search (searching within facet values) | **API** (`facet_values()`); Meilisearch's typo-tolerant matches are narrowed to word prefixes, like other backends |
@@ -69,7 +72,8 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Typo settings (`num_typos`, `typo_tokens_threshold`), drop tokens, exhaustive search, `prioritize_*` | **native()**; sift sets some for `Fuzzy`, `Match` AND and `Autocomplete` |
 | Sorting by `_text_match` buckets, `_eval` (score boosting by conditions) | **native()**: `sort_by` in a hook |
 | Vector search (`float[]`, `vec_dist`) | **API** |
-| Auto-embedding (built-in or remote models) | **not yet**: use [sift's embedders](../vectors.md#embedders) |
+| Auto-embedding (built-in or remote models) | **API** (`options={"typesense": {"embed": ...}}`); see [embedding in the engine](../vectors.md#embedding-in-the-engine) |
+| Hybrid search (`q` with an embedding field, `alpha`) | **API** (`hybrid()`) for engine-embedded fields |
 | Nested objects (`enable_nested_fields`, `object[]`, filters within one element) | **API** (`ObjectField`, `NestedField`, `match()`) |
 | Geo radius, bounding box and polygons | **API** |
 | Conversational search, natural-language search, analytics rules, presets, scoped API keys | **native()**: `backend.client` |

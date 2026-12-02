@@ -102,8 +102,10 @@ from sift.query.nodes import (
     GeoBox,
     GeoDistance,
     GeoPolygon,
+    Hybrid,
     Match,
     Nearest,
+    NearestText,
     Node,
     Not,
     Operator,
@@ -186,13 +188,56 @@ def to_meili(index: type["Index"], doc: Document) -> Json:
             }
     vector_fields = vectors_of(index)
     if vector_fields:
-        body["_vectors"] = {
-            embedder(name): (
-                None if doc.data.get(name) is None else list(doc.data[name])
-            )
-            for name in vector_fields
-        }
+        vectors: Json = {}
+        for name in vector_fields:
+            value = doc.data.get(name)
+            if name not in engine_embedded(index):
+                vectors[embedder(name)] = None if value is None else list(value)
+                continue
+            # The engine's vectors stay in Meilisearch; the document keeps no copy.
+            body.pop(name, None)
+            if isinstance(value, str):
+                # Meilisearch embeds this text, through the documentTemplate.
+                body[text_attribute(name)] = value
+            elif value is not None:
+                # A vector from the application: kept, not re-embedded.
+                vectors[embedder(name)] = {
+                    "embeddings": list(value),
+                    "regenerate": False,
+                }
+        if vectors:
+            body["_vectors"] = vectors
     return body
+
+
+DEFAULT_EMBEDDER: Json = {"source": "huggingFace", "model": "BAAI/bge-small-en-v1.5"}
+"""What ``options={"meilisearch": {"embedder": True}}`` uses: a small local
+model Meilisearch downloads and runs itself, with no API key."""
+
+
+def text_attribute(name: str) -> str:
+    """The attribute holding the text Meilisearch embeds for vector field ``name``."""
+    return f"sift_text_{name}"
+
+
+def engine_embedder(declared: VectorField) -> Json | None:
+    """The field's Meilisearch embedder settings, if Meilisearch embeds it."""
+    configured = declared.options.get("meilisearch", {}).get("embedder")
+    if not configured:
+        return None
+    settings = dict(DEFAULT_EMBEDDER if configured is True else configured)
+    settings.setdefault(
+        "documentTemplate", f"{{{{doc.{text_attribute(declared.name)}}}}}"
+    )
+    return settings
+
+
+def engine_embedded(index: type["Index"]) -> frozenset[str]:
+    return frozenset(
+        name
+        for name, declared in vectors_of(index).items()
+        if engine_embedder(declared) is not None
+    )
 
 
 def embedder(name: str) -> str:
@@ -233,9 +278,10 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     }
     vector_fields = vectors_of(index)
     if vector_fields:
-        # Vectors come with the documents; Meilisearch only stores them.
+        # Vectors come with the documents, unless Meilisearch embeds them.
         settings["embedders"] = {
-            embedder(name): {"source": "userProvided", "dimensions": declared.dims}
+            embedder(name): engine_embedder(declared)
+            or {"source": "userProvided", "dimensions": declared.dims}
             for name, declared in vector_fields.items()
         }
     return settings
@@ -372,6 +418,17 @@ class TextQuery:
     """For nearest-vector searches: how many hits at most."""
 
 
+def _check_similarity(index: type["Index"], name: str, alias: str) -> None:
+    declared = index.get_field(name)
+    assert isinstance(declared, VectorField)
+    if declared.similarity is not Similarity.COSINE:
+        raise UnsupportedFeature(
+            f"{declared.similarity} vectors",
+            backend=alias,
+            hint="Meilisearch compares vectors by cosine similarity only.",
+        )
+
+
 def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery:
     """The single query string (plus pinned ids) a spec's text query becomes."""
     if node is None:
@@ -385,23 +442,26 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
                 hint="Filter by DocumentIds instead, or pin on a text search.",
             )
         return replace(inner, pinned=node.ids)
-    if isinstance(node, Nearest):
-        declared = index.get_field(node.field)
-        assert isinstance(declared, VectorField)
-        if declared.similarity is not Similarity.COSINE:
-            raise UnsupportedFeature(
-                f"{declared.similarity} vectors",
-                backend=alias,
-                hint="Meilisearch compares vectors by cosine similarity only.",
-            )
+    if isinstance(node, Nearest | NearestText):
+        _check_similarity(index, node.field, alias)
+        semantic = {"embedder": embedder(node.field), "semanticRatio": 1.0}
+        if isinstance(node, NearestText):
+            # Meilisearch embeds the query text with the field's embedder.
+            return TextQuery(node.text, {"hybrid": semantic}, k=node.k)
         return TextQuery(
-            "",
-            {
-                "vector": list(node.vector),
-                "hybrid": {"embedder": embedder(node.field), "semanticRatio": 1.0},
-            },
-            k=node.k,
+            "", {"vector": list(node.vector), "hybrid": semantic}, k=node.k
         )
+    if isinstance(node, Hybrid):
+        _check_similarity(index, node.vector.field, alias)
+        text = text_query(index, node.text, alias)
+        hybrid = {
+            "embedder": embedder(node.vector.field),
+            "semanticRatio": node.semantic_ratio,
+        }
+        params = {**text.params, "hybrid": hybrid}
+        if isinstance(node.vector, Nearest):
+            params["vector"] = list(node.vector.vector)
+        return replace(text, params=params)
     if not isinstance(node, TextNode):
         raise UnsupportedFeature(
             f"{type(node).__qualname__} text queries",
@@ -1084,7 +1144,9 @@ class MeilisearchBackend(BaseBackend):
             distribution.update(counts.get("facetDistribution") or {})
         else:
             facet_responses = rest
-            nearest = find_nearest(spec.query)
+            nearest = find_nearest(spec.query) or (
+                spec.query if isinstance(spec.query, NearestText) else None
+            )
             total = (
                 min(nearest.k, main["estimatedTotalHits"])
                 if nearest is not None
@@ -1201,6 +1263,19 @@ class MeilisearchBackend(BaseBackend):
                     counts[token] = counts.get(token, 0) + 1
             found[word] = counts
         return found
+
+    def engine_embedded(self, index: type["Index"]) -> frozenset[str]:
+        return engine_embedded(index)
+
+    def native_hybrid(self, index: type["Index"], spec: "SearchSpec") -> bool:
+        # Meilisearch's hybrid search, unless pins (emulated) or a sort or
+        # cursor (which hybrid ranking can't follow) are involved.
+        return (
+            isinstance(spec.query, Hybrid)
+            and isinstance(spec.query.text, TextNode)
+            and not spec.sort
+            and spec.after is None
+        )
 
     def check(self) -> list[Issue]:
         try:

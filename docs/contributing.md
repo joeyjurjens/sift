@@ -63,5 +63,7 @@ docker compose up -d     # or: podman compose up -d
 export SIFT_TEST_POSTGRES_URL=postgresql://sift:sift@localhost:54329/sift
 ```
 
+`SIFT_TEST_<SERVICE>_URL` works for each service (`POSTGRES`, `ELASTICSEARCH`, `OPENSEARCH`, `MEILISEARCH`, `TYPESENSE`). `SIFT_TEST_ENGINE_EMBEDDING=1` also runs the tests of [embedding in the engine](vectors.md#embedding-in-the-engine) on Meilisearch, Typesense and OpenSearch; they download small models, so they're off by default.
+
 See [`docs/plan.md`](design/plan.md) for the architecture and roadmap, and [`docs/research.md`](design/research.md) for the engine comparison behind it.
 

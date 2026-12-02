@@ -102,8 +102,10 @@ from sift.query.nodes import (
     GeoBox,
     GeoDistance,
     GeoPolygon,
+    Hybrid,
     Match,
     Nearest,
+    NearestText,
     Node,
     Not,
     Operator,
@@ -186,6 +188,16 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         many = isinstance(declared, ListField)
         indexed = name in searchable or declared.filterable or declared.facetable
         if isinstance(declared, VectorField):
+            embed = engine_embed(declared)
+            if embed is not None:
+                # Typesense embeds the text field itself, with its model.
+                fields.append(
+                    {"name": text_attribute(name), "type": "string", "optional": True}
+                )
+                fields.append(
+                    {"name": name, "type": "float[]", "embed": embed, "optional": True}
+                )
+                continue
             fields.append(
                 {
                     "name": name,
@@ -289,8 +301,47 @@ def _element_value(declared: Field[Any], value: Any) -> Any:
     return inner.to_json(value)
 
 
+DEFAULT_EMBED_MODEL: Json = {"model_name": "ts/all-MiniLM-L12-v2"}
+"""What ``options={"typesense": {"embed": True}}`` uses: a built-in model
+Typesense downloads and runs itself, with no API key."""
+
+
+def text_attribute(name: str) -> str:
+    """The field holding the text Typesense embeds for vector field ``name``."""
+    return f"sift_text_{name}"
+
+
+def engine_embed(declared: VectorField) -> Json | None:
+    """The field's ``embed`` schema settings, if Typesense embeds it.
+
+    ``True`` uses the built-in default model; a mapping is Typesense's own
+    ``model_config`` (e.g. an OpenAI model and key), or a whole ``embed``.
+    """
+    configured = declared.options.get("typesense", {}).get("embed")
+    if not configured:
+        return None
+    if configured is True:
+        configured = {"model_config": DEFAULT_EMBED_MODEL}
+    elif "model_config" not in configured:
+        configured = {"model_config": dict(configured)}
+    return {"from": [text_attribute(declared.name)], **configured}
+
+
+def engine_embedded(index: type["Index"]) -> frozenset[str]:
+    return frozenset(
+        name
+        for name, declared in index.get_fields().items()
+        if isinstance(declared, VectorField) and engine_embed(declared) is not None
+    )
+
+
 def to_typesense(index: type["Index"], doc: Document) -> Json:
     body = {**index.to_json(doc.data), "id": doc.id}
+    for name in engine_embedded(index):
+        value = body.get(name)
+        if isinstance(value, str):
+            # Typesense embeds this text into the vector field.
+            body[text_attribute(name)] = body.pop(name)
     present = []
     for name, declared in index.get_fields().items():
         value = doc.data.get(name)
@@ -519,6 +570,26 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
             "pinned_hits": pins,
             "filter_curated_hits": True,
         }
+    if isinstance(node, NearestText):
+        # Typesense embeds the query with the field's model: a semantic search.
+        return {
+            "q": node.text,
+            "query_by": node.field,
+            "vector_query": f"{node.field}:([], k:{node.k})",
+            "exclude_fields": node.field,
+            "prefix": "false",
+        }
+    if isinstance(node, Hybrid):
+        # Typesense's hybrid search: keywords and the embedded query, fused
+        # with alpha as the vector side's weight.
+        text = text_params(index, node.text, alias)
+        field = node.vector.field
+        text["query_by"] = f"{text['query_by']},{field}"
+        if "query_by_weights" in text:
+            text["query_by_weights"] = f"{text['query_by_weights']},10"
+        text["vector_query"] = f"{field}:([], alpha:{node.semantic_ratio!r})"
+        text["exclude_fields"] = field
+        return text
     if isinstance(node, Nearest):
         declared = index.get_field(node.field)
         assert isinstance(declared, VectorField)
@@ -774,27 +845,48 @@ class TypesenseBackend(BaseBackend):
             self.options.get("collection_settings", {})
         )
         self.client_options: Json = dict(self.options.get("client", {}))
+        self.model_timeout: float = float(self.options.get("model_timeout", 600))
         self._client: typesense.Client | None = None
+        self._model_client: typesense.Client | None = None
 
     @property
     def client(self) -> typesense.Client:
         """The native client, for anything sift doesn't cover."""
         if self._client is None:
-            nodes = []
-            for url in self.nodes:
-                parts = urlsplit(url)
-                nodes.append(
-                    {
-                        "host": parts.hostname or "localhost",
-                        "port": str(
-                            parts.port or (443 if parts.scheme == "https" else 8108)
-                        ),
-                        "protocol": parts.scheme or "http",
-                    }
-                )
-            config = {"api_key": self.api_key, "nodes": nodes, **self.client_options}
-            self._client = typesense.Client(cast(Any, config))
+            self._client = self._new_client()
         return self._client
+
+    def client_for(self, index: type["Index"]) -> typesense.Client:
+        """The client for writes: a patient one where Typesense embeds, as
+        creating the collection downloads the model and imports run it."""
+        if not engine_embedded(index):
+            return self.client
+        if self._model_client is None:
+            self._model_client = self._new_client(
+                connection_timeout_seconds=self.model_timeout, num_retries=0
+            )
+        return self._model_client
+
+    def _new_client(self, **overrides: Any) -> typesense.Client:
+        nodes = []
+        for url in self.nodes:
+            parts = urlsplit(url)
+            nodes.append(
+                {
+                    "host": parts.hostname or "localhost",
+                    "port": str(
+                        parts.port or (443 if parts.scheme == "https" else 8108)
+                    ),
+                    "protocol": parts.scheme or "http",
+                }
+            )
+        config = {
+            "api_key": self.api_key,
+            "nodes": nodes,
+            **self.client_options,
+            **overrides,
+        }
+        return typesense.Client(cast(Any, config))
 
     def alias_name(self, index: type["Index"]) -> str:
         return _INVALID_NAME.sub("_", self.index_prefix + index._meta.name)
@@ -839,7 +931,7 @@ class TypesenseBackend(BaseBackend):
             "synonym_sets": [self.synonym_set(index)],
             **self.collection_settings,
         }
-        self.client.collections.create(cast(Any, schema))
+        self.client_for(index).collections.create(cast(Any, schema))
         return name
 
     def setup(self, index: type["Index"]) -> None:
@@ -880,8 +972,12 @@ class TypesenseBackend(BaseBackend):
     ) -> WriteResult:
         if not docs:
             return WriteResult(self.alias, 0)
-        results = self.client.collections[collection].documents.import_(
-            [to_typesense(index, doc) for doc in docs], {"action": "upsert"}
+        results = (
+            self.client_for(index)
+            .collections[collection]
+            .documents.import_(
+                [to_typesense(index, doc) for doc in docs], {"action": "upsert"}
+            )
         )
         failures = [result for result in results if not result.get("success")]
         if failures:
@@ -1246,6 +1342,22 @@ class TypesenseBackend(BaseBackend):
                     counts[token] = counts.get(token, 0) + 1
             found[word] = counts
         return found
+
+    def engine_embedded(self, index: type["Index"]) -> frozenset[str]:
+        return engine_embedded(index)
+
+    def native_hybrid(self, index: type["Index"], spec: "SearchSpec") -> bool:
+        # Typesense's hybrid search needs the query text embedded by the
+        # engine; with vectors from the application, sift fuses instead.
+        query = spec.query
+        return (
+            isinstance(query, Hybrid)
+            and isinstance(query.text, TextNode)
+            and isinstance(query.vector, NearestText)
+            and query.vector.field in engine_embedded(index)
+            and not spec.sort
+            and spec.after is None
+        )
 
     def check(self) -> list[Issue]:
         try:

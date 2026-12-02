@@ -19,6 +19,7 @@ from sift.query.nodes import (
     Hybrid,
     Match,
     Nearest,
+    NearestText,
     Node,
     Not,
     Or,
@@ -102,13 +103,18 @@ class Search[I: "Index"]:
         return self._with(query=query)
 
     def hybrid(
-        self, text: str | Node, vector: Nearest, *, semantic_ratio: float = 0.5
+        self,
+        text: str | Node,
+        vector: Nearest | NearestText,
+        *,
+        semantic_ratio: float = 0.5,
     ) -> Self:
         """Rank by text relevance and vector nearness together.
 
-        Both rankings are fused with reciprocal rank fusion, which needs no
-        score normalisation: ``semantic_ratio`` weighs the vector side (0 is
-        text only, 1 vector only). Filters apply to both.
+        ``semantic_ratio`` weighs the vector side (0 is text only, 1 vector
+        only). Filters apply to both. Engines with hybrid search of their
+        own (Meilisearch, Typesense) run it natively; elsewhere sift fuses
+        the two rankings with reciprocal rank fusion.
         """
         if not 0 <= semantic_ratio <= 1:
             raise ValueError("semantic_ratio is between 0 and 1.")
@@ -463,7 +469,9 @@ class Search[I: "Index"]:
                     "search() or use a KeywordField."
                 )
         result = nodes + ((Q(**lookups),) if lookups else ())
-        if any(isinstance(n, Nearest) for root in result for n in root.walk()):
+        if any(
+            isinstance(n, Nearest | NearestText) for root in result for n in root.walk()
+        ):
             raise TypeError(
                 f"nearest() is a query; pass it to query(), not {method}()."
             )
@@ -473,7 +481,7 @@ class Search[I: "Index"]:
     def _check_nodes(self, nodes: tuple[Node, ...]) -> None:
         for root in nodes:
             for node in root.walk():
-                if isinstance(node, Nearest):
+                if isinstance(node, Nearest | NearestText):
                     if self.index.get_field(node.field).type_name != "vector":
                         raise FieldError(
                             f"{node.field!r} on {self.index._meta.name} isn't a "

@@ -44,6 +44,7 @@ ArticleIndex.search().query(
 
 - **What gets embedded.** `embed_from` names the fields whose text is embedded, joined by new lines. Alternatively, a `prepare_<field>()` hook can return text, and that text is embedded.
 - **Batches.** Documents are embedded a batch at a time, in one embedder call per indexing batch, never one call per document.
+- **When.** Documents are embedded when they're written (`sift.indexing`, Django's syncing), per backend, so a backend whose engine embeds the field gets the text instead.
 - **Queries.** `nearest_text(text, k=)` embeds the query with the same embedder. In hybrid search: `search.hybrid("sea", ArticleIndex.embedding.nearest_text("sea"))`.
 - **`CachedEmbedder`** remembers recent texts per process, so a popular query isn't embedded again on every search.
 
@@ -55,7 +56,38 @@ ArticleIndex.search().query(
 
 An embedder is any object with `dims` and `embed(texts) -> list of vectors`, so writing your own takes a few lines.
 
-**Engine-side embedding.** Meilisearch, Typesense and Elasticsearch can also embed text themselves, with their own embedder or inference settings. sift doesn't configure those: it embeds on the Python side, so the same vectors work on every backend. You can still use the engines' own embedding through `native()` and `index_settings`.
+## Embedding in the engine
+
+Meilisearch, Typesense and OpenSearch can embed text themselves. Turn it on per engine in the field's `options`; sift then sends text instead of vectors, both for documents and for `nearest_text()` queries, and the engine embeds it the way it does natively:
+
+```python
+embedding = sift.VectorField(
+    embed_from=["title", "body"],
+    options={
+        "meilisearch": {"embedder": True},
+        "typesense": {"embed": True},
+        "opensearch": {"model": True},
+    },
+    embedder=SentenceTransformerEmbedder(),  # optional: for the other backends
+)
+```
+
+| Engine | Option | `True` means | Other settings | How sift uses it |
+|---|---|---|---|---|
+| Meilisearch | `{"embedder": ...}` | `huggingFace` with `BAAI/bge-small-en-v1.5`, run by Meilisearch | Meilisearch's own embedder settings: `{"source": "openAi", "model": "text-embedding-3-small", "apiKey": "..."}`, `ollama`, `rest`, ... | An embedder per vector field. Its `documentTemplate` reads the text sift stores in `sift_text_<field>`, unless you give your own template. Queries are `q` with `hybrid` |
+| Typesense | `{"embed": ...}` | the built-in `ts/all-MiniLM-L12-v2` | a `model_config`: `{"model_name": "openai/text-embedding-3-small", "api_key": "..."}`, other built-in or remote models | An auto-embedding field that embeds `sift_text_<field>`. Queries are `q` on the embedding field |
+| OpenSearch | `{"model": ...}` | the pretrained `huggingface/sentence-transformers/all-MiniLM-L6-v2` (384 dims), registered and deployed by sift on first use | a deployed model's id (`"model": "<id>"`, with `dims=` on the field), or another pretrained model (`{"name", "version", "model_format", "dims"}`) | An ingest pipeline with a `text_embedding` processor, as the index's default pipeline. Queries are `neural` queries |
+| Elasticsearch | | | | Not available: its inference API needs a paid licence (the free Basic licence refuses it), so Elasticsearch uses Python embedders |
+| PostgreSQL, SQLite, memory | | | | Python embedders |
+
+- **Defaults need no API key.** The default models are small and run inside the engine, downloaded the first time.
+- **Both at once.** With engine options and a Python `embedder`, each backend uses its engine where it embeds and the embedder elsewhere. Without an embedder, a backend that can't embed raises `ConfigurationError` when documents with text reach it.
+- **`dims`** may be left out when an embedder or the engine's model knows it. OpenSearch needs it for a model given by id.
+- **Vectors from your code** for an engine-embedded field: on Meilisearch, a vector instead of text is stored as is (`regenerate: false`).
+- **Changing the model** changes the vectors, so rebuild the index. Typesense collections and OpenSearch pipelines get the model when they're created.
+- **Slow first start.** Creating the index downloads the model. Typesense's `model_timeout` option (default 600 seconds) and OpenSearch's (the same) say how long sift waits for it.
+- **OpenSearch cluster settings.** Models run on ML nodes. On a cluster without them, allow data nodes: `plugins.ml_commons.only_run_on_ml_node: false`.
+- **Meilisearch** embeds at most `documentTemplateMaxBytes` (400 by default) of each text; raise it in the embedder settings for long texts.
 
 - **Filters first.** Filters are applied before the `k` nearest are picked, so a filtered search still finds up to `k` hits instead of fewer.
 - **Results.** You get at most `k` hits, closest first, and `total` is at most `k`. Pages go through those `k` hits.
@@ -81,10 +113,17 @@ ArticleIndex.search().hybrid(
 ).filter(ArticleIndex.category == "travel")
 ```
 
-It works on every backend with both text and vector search. sift runs the text search and the vector search with the same filters, then fuses the two rankings with reciprocal rank fusion. RRF only looks at positions, so the incomparable scores of the two sides don't matter.
+It works on every backend with both text and vector search, the way each engine does it:
+
+| Backend | Hybrid search |
+|---|---|
+| Meilisearch | native: `q` plus `hybrid.semanticRatio`, with your vector or the engine's embedding |
+| Typesense | native for engine-embedded fields: keywords and the embedding in `query_by`, `alpha` as the ratio. With your own vectors, sift fuses |
+| Others | sift runs the text search and the vector search with the same filters, then fuses the two rankings with reciprocal rank fusion. RRF only looks at positions, so the incomparable scores of the two sides don't matter |
+
+So scores and the exact order differ per engine; the ratio means the same everywhere (0 text only, 1 vector only).
 
 - Hybrid searches always rank by relevance, so `order_by()` and cursors raise.
-- Facets and highlights come from the text side.
-- `total` counts the text matches plus the vector hits the text didn't find.
+- With sift's fusion: facets and highlights come from the text side, and `total` counts the text matches plus the vector hits the text didn't find. Native hybrid searches use the engine's facets and totals.
 - Synonyms expand the text side, and curations can pin results on top.
 

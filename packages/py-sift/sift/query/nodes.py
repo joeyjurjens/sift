@@ -269,6 +269,20 @@ class Nearest(FieldNode):
 
 
 @dataclass(frozen=True)
+class NearestText(FieldNode):
+    """The ``k`` documents closest to ``text``, once embedded.
+
+    Engines that embed the field themselves get the text; elsewhere the
+    field's Python embedder turns it into a ``Nearest`` before the search
+    runs (see ``sift.query.rewrite``).
+    """
+
+    requires = Feature.VECTOR_SEARCH
+    text: str
+    k: int = 10
+
+
+@dataclass(frozen=True)
 class Hybrid(Node):
     """A text query and a vector query, their rankings fused into one.
 
@@ -277,7 +291,7 @@ class Hybrid(Node):
     """
 
     text: Node
-    vector: Nearest
+    vector: Nearest | NearestText
     semantic_ratio: float = 0.5
 
     def walk(self) -> Iterator[Node]:

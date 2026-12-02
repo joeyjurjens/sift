@@ -29,6 +29,7 @@ from typing import (
     overload,
 )
 
+from sift.exceptions import ConfigurationError
 from sift.query.facets import (
     CalendarInterval,
     HistogramFacet,
@@ -46,6 +47,7 @@ from sift.query.nodes import (
     GeoDistance,
     GeoPolygon,
     Nearest,
+    NearestText,
     Range,
     Similarity,
     StartsWith,
@@ -605,11 +607,20 @@ class VectorField(Field[_Vector], Present):
     """An embedding: a fixed number of floats, searched with ``nearest()``.
 
     ``similarity`` is part of the field because engines build their vector
-    indexes for one metric. Supply vectors like any other value, or give an
-    ``embedder`` (see ``sift.embedders``): the field then embeds the text of
-    ``embed_from`` (field names), or text its ``prepare_<name>()`` hook
-    returns, in batches at indexing time, and ``nearest_text()`` embeds
-    queries.
+    indexes for one metric. Vectors come from one of three places:
+
+    - your code: a vector like any other value;
+    - a Python ``embedder`` (see ``sift.embedders``), which embeds the text
+      of ``embed_from`` (field names), or text a ``prepare_<name>()`` hook
+      returns, in batches when documents are written;
+    - the engine itself, configured in ``options`` (Meilisearch embedders,
+      Typesense auto-embedding): sift sends the text and the engine embeds
+      it, at indexing and at search time.
+
+    A field may have both a Python embedder and engine options: backends
+    whose engine embeds use the engine, the others the embedder.
+    ``nearest_text()`` searches by text either way. ``dims`` may be left out
+    when the embedder knows it, or when only engines embed.
     """
 
     type_name = "vector"
@@ -618,7 +629,7 @@ class VectorField(Field[_Vector], Present):
     def __init__(
         self: "VectorField[tuple[float, ...]]",
         *,
-        dims: int,
+        dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
         embedder: Any = None,
         embed_from: Sequence[str] = (),
@@ -629,7 +640,7 @@ class VectorField(Field[_Vector], Present):
     def __init__(
         self: "VectorField[tuple[float, ...] | None]",
         *,
-        dims: int,
+        dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
         embedder: Any = None,
         embed_from: Sequence[str] = (),
@@ -639,7 +650,7 @@ class VectorField(Field[_Vector], Present):
     def __init__(
         self,
         *,
-        dims: int,
+        dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
         embedder: Any = None,
         embed_from: Sequence[str] = (),
@@ -647,58 +658,95 @@ class VectorField(Field[_Vector], Present):
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         super().__init__(null=null, **kwargs)
-        if dims < 1:
+        if dims is not None and dims < 1:
             raise ValueError("A vector needs at least one dimension.")
-        self.dims = dims
+        self._dims = dims
         self.similarity = similarity
         self.embedder = embedder
         self.embed_from = tuple(embed_from)
-        if embed_from and embedder is None:
-            raise ValueError("embed_from needs an embedder.")
+        if dims is None and embedder is None and not embed_from:
+            raise ValueError("A vector field needs dims, an embedder or embed_from.")
         # A dims property may load a model; only compare declared sizes.
         lazy = isinstance(getattr(type(embedder), "dims", None), property)
         embedder_dims = None if lazy else getattr(embedder, "dims", None)
-        if embedder_dims is not None and embedder_dims != dims:
+        if dims is not None and embedder_dims is not None and embedder_dims != dims:
             raise ValueError(
                 f"The embedder makes {embedder_dims}-dimensional vectors, not {dims}."
             )
 
+    @property
+    def dims(self) -> int:
+        """The vector size: declared, or the Python embedder's."""
+        if self._dims is not None:
+            return self._dims
+        if self.embedder is not None:
+            return int(self.embedder.dims)
+        raise ConfigurationError(
+            f"{getattr(self, 'name', 'This vector field')} has no dims: declare "
+            "dims=, or give it an embedder, for backends that store vectors."
+        )
+
+    @property
+    def embeds(self) -> bool:
+        """Whether documents give text to embed rather than vectors."""
+        return self.embedder is not None or bool(self.embed_from)
+
     def normalize(self, value: Any) -> Any:
         if value is None:
             return None
-        if isinstance(value, str) and self.embedder is not None:
-            return value  # text, embedded by Index.prepare_many()
+        if isinstance(value, str):
+            return value  # text, embedded when written (or by the engine)
         vector = tuple(float(x) for x in value)
-        if len(vector) != self.dims:
+        if self._dims is not None and len(vector) != self._dims:
             raise ValueError(
-                f"{self.name} has {self.dims} dimensions; got a vector of {len(vector)}."
+                f"{self.name} has {self._dims} dimensions; got a vector of {len(vector)}."
             )
         return vector
 
     def encode(self, value: Any) -> Any:
-        return list(value)
+        return value if isinstance(value, str) else list(value)
 
     def decode(self, value: Any) -> Any:
+        if value is None or isinstance(value, str):
+            return value
         return tuple(float(x) for x in value)
 
-    def nearest_text(self, text: str, *, k: int = 10) -> Nearest:
-        """The ``k`` documents closest to ``text``, embedded with the field's embedder."""
+    def nearest_text(self, text: str, *, k: int = 10) -> NearestText:
+        """The ``k`` documents closest to ``text``.
+
+        The text is embedded by the engine where it embeds this field, and
+        by the field's Python embedder elsewhere.
+        """
+        if k < 1:
+            raise ValueError("k must be at least 1.")
+        if not text.strip():
+            raise ValueError("nearest_text() needs some text.")
+        return NearestText(self.name, text[:MAX_EMBED_TEXT], k)
+
+    def embed_query(self, node: NearestText) -> Nearest:
+        """``node`` as a vector query, embedded with the Python embedder."""
         if self.embedder is None:
-            name = getattr(self, "name", "This vector field")
-            raise ValueError(f"{name} has no embedder; pass a vector to nearest().")
-        (vector,) = self.embedder.embed([text])
-        return self.nearest(vector, k=k)
+            raise ConfigurationError(
+                f"{self.name} has no Python embedder, and this backend's engine "
+                "doesn't embed it; give the field an embedder= or engine options."
+            )
+        (vector,) = self.embedder.embed([node.text])
+        return self.nearest(vector, k=node.k)
 
     def nearest(self, vector: Iterable[float], *, k: int = 10) -> Nearest:
         """The ``k`` documents closest to ``vector``; use as the search's query."""
         query = tuple(float(x) for x in vector)
-        if len(query) != self.dims:
+        if self._dims is not None and len(query) != self._dims:
             raise ValueError(
-                f"{self.name} has {self.dims} dimensions; got a vector of {len(query)}."
+                f"{self.name} has {self._dims} dimensions; got a vector of {len(query)}."
             )
         if k < 1:
             raise ValueError("k must be at least 1.")
         return Nearest(self.name, query, k)
+
+
+MAX_EMBED_TEXT = 2000
+"""Characters of query text ``nearest_text()`` keeps."""
 
 
 class ListField[T](Field[list[T]], Filterable[T]):
