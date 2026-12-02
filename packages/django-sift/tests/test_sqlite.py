@@ -37,6 +37,17 @@ class TestSQLiteBackend(BackendConformance):
         assert [hit.id for hit in results] == ["3"]
         assert isinstance(results.raw, SqlRequest)
 
+    def test_native_conditions_narrow_facets_too(self, search) -> None:
+        def only_cabins(request: SqlRequest) -> None:
+            kind = sa.func.json_extract(request.table.c.data, "$.kind")
+            request.where.append(kind == "cabin")
+
+        index = ConformancePlaceIndex
+        results = search.native(only_cabins).facet(index.kind.terms()).execute()
+        assert {b.value: b.count for b in results.facets[index.kind].buckets} == {
+            "cabin": 1
+        }
+
     def test_values_never_reach_the_sql_text(self, search) -> None:
         index = ConformancePlaceIndex
         assert search.filter(index.kind.startswith("%")).execute().total == 0

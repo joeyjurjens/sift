@@ -613,7 +613,7 @@ class SqlBackend(BaseBackend):
         request = SqlRequest(
             table=table,
             source=source,
-            where=where,
+            where=list(where),  # a copy, to tell what hooks add
             order_by=order_clause(keys),
             score=score if score is not None else self.null_score(),
             limit=spec.page_size,
@@ -621,6 +621,11 @@ class SqlBackend(BaseBackend):
         )
         for hook in spec.native:
             request = hook(request) or request
+        # Conditions hooks added narrow the facets too, like the hits.
+        base = [
+            *base,
+            *(c for c in request.where if not any(c is w for w in where)),
+        ]
         highlighter = text.highlight if text is not None else None
         headlines = (
             [

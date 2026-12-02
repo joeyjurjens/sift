@@ -13,14 +13,18 @@ from typing import Any
 
 from django.db import connections, transaction
 
+import sqlalchemy as sa
 from asgiref.sync import sync_to_async
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.sql.elements import ClauseElement
 from sqlalchemy.sql.expression import Executable
 
+from django_sift import orm
 from sift.backends.base import Issue, Level
+from sift.backends.sql.base import FilterCompiler
 from sift.backends.sql.connection import Executed
+from sift.exceptions import UnsupportedFeature
 
 
 def dialect_for(alias: str) -> Dialect:
@@ -90,8 +94,12 @@ class DjangoConnection:
 
 
 class DjangoDatabase:
-    """Mixin for SQL backends: run on ``OPTIONS["database"]`` (default "default")."""
+    """Mixin for SQL backends: run on ``OPTIONS["database"]`` (default "default").
 
+    They also take ``django_sift.in_queryset()`` filters, run as subqueries.
+    """
+
+    node_families = frozenset({orm.FAMILY})
     vendor: str = ""
     params: Mapping[str, Any]
     options: Mapping[str, Any]
@@ -129,3 +137,18 @@ class DjangoDatabase:
 
     def close(self) -> None:
         self._connection = None
+
+
+@FilterCompiler.register(orm.InQueryset)
+def _in_queryset(compiler: FilterCompiler, node: orm.InQueryset) -> Any:
+    backend = compiler.backend
+    database = getattr(backend, "database", None)
+    if node.database != database:
+        raise UnsupportedFeature(
+            f"a queryset on database {node.database!r}",
+            backend=backend.alias,
+            hint=f"The search table is on {database!r}; use a queryset there "
+            "(queryset.using(...)).",
+        )
+    ids = orm.as_text(node).columns(sa.column("sift_id", sa.Text()))
+    return backend.table.c.doc_id.in_(ids)

@@ -5,8 +5,9 @@ from sift import __all__ as _core_all
 
 if TYPE_CHECKING:
     from django_sift.indexes import ModelIndex
+    from django_sift.orm import in_queryset
 
-__all__ = [*_core_all, "ModelIndex"]
+__all__ = [*_core_all, "ModelIndex", "in_queryset"]
 
 
 def __getattr__(name: str) -> Any:
@@ -16,4 +17,8 @@ def __getattr__(name: str) -> Any:
         from django_sift.indexes import ModelIndex
 
         return ModelIndex
+    if name == "in_queryset":
+        from django_sift.orm import in_queryset
+
+        return in_queryset
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

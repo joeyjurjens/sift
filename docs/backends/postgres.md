@@ -4,6 +4,8 @@ Full-text search in the database you already have: no extra service, writes that
 
 ## Configure
 
+In Django, the backend runs on Django's own connection: SQLAlchemy only builds the SQL. See [PostgreSQL and SQLite in Django](../django/database-backends.md), which also covers filtering with querysets.
+
 ```python
 # Django: runs on a Django database
 SEARCH_BACKENDS = {
@@ -80,7 +82,7 @@ One table holds every index: `index_name`, `doc_id`, `data` (the document as JSO
 
 ## Escape hatches
 
-`search.native(hook)` gets the `SqlRequest`: SQLAlchemy conditions over `request.table` that you can extend:
+`search.native(hook)` gets the `SqlRequest`: SQLAlchemy conditions over `request.table` that you can extend; they narrow hits, totals and facets. With Django, querysets go in through [`sift.in_queryset()`](../django/database-backends.md#using-querysets-in-a-search):
 
 ```python
 import sqlalchemy as sa

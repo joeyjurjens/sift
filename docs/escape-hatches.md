@@ -1,6 +1,6 @@
 # Escape hatches
 
-**`.native(hook)`** edits the backend's own request after everything common has been applied. The hook receives the backend's request object. The database backends pass a mutable `SqlRequest` with `where`, `order_by`, `score`, `limit` and `offset`, holding SQLAlchemy expressions over `request.table` (the documents table). You can add anything SQLAlchemy can express, and values stay bound parameters:
+**`.native(hook)`** edits the backend's own request after everything common has been applied. The hook receives the backend's request object. The database backends pass a mutable `SqlRequest` with `where`, `order_by`, `score`, `limit` and `offset`, holding SQLAlchemy expressions over `request.table` (the documents table). You can add anything SQLAlchemy can express, and values stay bound parameters. Added conditions narrow hits, totals and facets. Django's ORM doesn't apply inside these hooks; to bring in a queryset, use [`sift.in_queryset()`](django/database-backends.md#using-querysets-in-a-search):
 
 ```python
 import sqlalchemy as sa

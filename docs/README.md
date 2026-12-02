@@ -27,6 +27,7 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
 
 - **[Overview and setup](django/README.md)**: what django-sift adds, and its settings.
 - **[Model indexes](django/models.md)**: indexes fed by models, related models, loading instances.
+- **[PostgreSQL and SQLite in Django](django/database-backends.md)**: Django's connections and transactions, querysets in searches, native SQL.
 - **[Keeping model indexes in sync](django/syncing.md)**: automatic syncing, the outbox, management commands.
 - **[Forms, views, autocomplete and sift.js](django/forms-and-views.md)**
 - **[Django REST Framework and django-filter](django/api.md)**

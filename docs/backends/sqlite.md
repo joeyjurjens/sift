@@ -4,6 +4,8 @@ Real full-text search (FTS5) in a file, for small sites, development and tests.
 
 ## Configure
 
+In Django, the backend runs on Django's own connection: SQLAlchemy only builds the SQL. See [PostgreSQL and SQLite in Django](../django/database-backends.md), which also covers filtering with querysets.
+
 ```python
 # Django
 {

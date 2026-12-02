@@ -10,6 +10,7 @@ django-sift builds on py-sift: everything in the core docs works the same, and `
 | [Django REST Framework and django-filter](api.md) | API views, pagination, filter backends |
 | [Admin](admin.md) | index management, the search sandbox, synonyms, stopwords, curations, analytics |
 | [Security](security.md) | rate limiting, per-user restrictions in views, the sandbox permission, signed cursors |
+| [PostgreSQL and SQLite in Django](database-backends.md) | how the database backends run on Django's connections (SQLAlchemy only builds the SQL), filtering with querysets, native SQL |
 
 ## Setup
 
