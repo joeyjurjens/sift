@@ -2,7 +2,7 @@ from django_filters import filters
 
 from django_sift.contrib.filters import SearchFilterSet
 
-from .search import ProductIndex
+from .sift import ProductIndex
 
 
 class ProductFilterSet(SearchFilterSet):

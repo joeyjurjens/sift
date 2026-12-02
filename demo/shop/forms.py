@@ -11,7 +11,7 @@ from django_sift.forms import (
     SortField,
 )
 
-from .search import ProductIndex
+from .sift import ProductIndex
 
 
 class TopRatedField(SearchInput, forms.BooleanField):

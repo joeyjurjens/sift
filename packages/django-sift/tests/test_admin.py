@@ -10,7 +10,7 @@ from sift import indexing
 from sift.backends.features import Feature
 from sift.backends.memory import MemoryBackend
 from tests.testapp.models import Article
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.django_db
 

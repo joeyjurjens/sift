@@ -5,7 +5,7 @@ from django_sift.contrib.drf import SearchAPIView, SearchFilter, SearchPaginatio
 from .filters import ProductFilterSet
 from .forms import ProductSearchForm
 from .models import Product
-from .search import ProductIndex
+from .sift import ProductIndex
 
 
 class ProductSerializer(serializers.ModelSerializer):

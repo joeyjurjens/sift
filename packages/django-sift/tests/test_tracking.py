@@ -6,7 +6,7 @@ from django.db import transaction
 import pytest
 
 from tests.testapp.models import Article, Author, Topic
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.django_db
 

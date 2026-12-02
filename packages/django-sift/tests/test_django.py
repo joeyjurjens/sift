@@ -5,7 +5,7 @@ import pytest
 import django_sift as sift
 from sift import indexing
 from tests.testapp.models import Article
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 
 def test_search_modules_are_autodiscovered():

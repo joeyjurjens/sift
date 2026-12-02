@@ -9,7 +9,7 @@ from django_sift.contrib.filters import SearchFilterSet
 from sift import indexing
 from tests.testapp.filters import ArticleFilterSet
 from tests.testapp.models import Article, Author
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.django_db
 

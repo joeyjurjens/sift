@@ -10,7 +10,7 @@ from django_sift.contrib.drf import (
 from tests.testapp.filters import ArticleFilterSet
 from tests.testapp.forms import ArticleSearchForm
 from tests.testapp.models import Article
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 
 class ArticleSerializer(serializers.ModelSerializer):

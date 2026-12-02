@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from shop.models import Brand, Category, Product, Tag
-from shop.search import ProductIndex
+from shop.sift import ProductIndex
 from sift import indexing
 
 BRANDS = [

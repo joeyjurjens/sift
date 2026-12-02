@@ -36,10 +36,10 @@ python manage.py migrate   # sift's own tables: job history, synonyms, curations
 
 ### 3. Define an index
 
-Put indexes in a `search.py` module of your app. django-sift imports these at startup, like the admin imports `admin.py`.
+Put indexes in a `sift.py` module of your app. django-sift imports these at startup, like the admin imports `admin.py`.
 
 ```python
-# blog/search.py
+# blog/sift.py
 import django_sift as sift
 
 from .models import Article
@@ -94,7 +94,7 @@ For a search page, generate a form and use the view:
 from django_sift.forms import searchform_factory
 from django_sift.views import SearchView
 
-from .search import ArticleIndex
+from .sift import ArticleIndex
 
 
 class ArticleSearchView(SearchView):

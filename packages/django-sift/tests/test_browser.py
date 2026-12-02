@@ -7,7 +7,7 @@ from playwright.sync_api import Page, expect
 
 from sift import indexing
 from tests.testapp.models import Article
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.browser
 

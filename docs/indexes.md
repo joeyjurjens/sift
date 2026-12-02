@@ -185,14 +185,14 @@ Override `get_document_id(cls, obj)` for anything else. Meilisearch only accepts
 
 Registering puts an index in `sift.registry`. That's what the admin, `manage.py sift`, automatic syncing and admin-managed synonyms use to find indexes.
 
-Registering is optional for searching and for `sift.indexing`, which work on any index class. Tools that iterate `sift.registry` only see registered ones. With Django, register in your app's `search.py` ([Model indexes](django/models.md#registering)).
+Registering is optional for searching and for `sift.indexing`, which work on any index class. Tools that iterate `sift.registry` only see registered ones. With Django, register in your app's `sift.py` ([Model indexes](django/models.md#registering)).
 
 ## Reusable apps and overriding indexes
 
 A reusable app can ship an index, and a project can customise it by subclassing it and swapping it in. The subclass keeps the original name, so it uses the same storage:
 
 ```python
-from shop.search import ProductIndex
+from shop.sift import ProductIndex
 
 
 class MyProductIndex(ProductIndex):

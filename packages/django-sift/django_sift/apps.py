@@ -1,5 +1,8 @@
 from django.apps import AppConfig
 
+AUTODISCOVER_MODULE = "sift"
+"""The module django-sift imports from every installed app at startup."""
+
 
 class SiftConfig(AppConfig):
     name = "django_sift"
@@ -22,7 +25,8 @@ class SiftConfig(AppConfig):
         cursor.set_secret(settings.SECRET_KEY)
         backends.cache_factory = result_cache
         checks.register(check_backends, "search")
-        autodiscover_modules("search")
+        # Each app's sift.py: its indexes, registered with @sift.register.
+        autodiscover_modules(AUTODISCOVER_MODULE)
         tracking.connect()
         rewrites.connect()
         register_rewriter(rewrites.apply)

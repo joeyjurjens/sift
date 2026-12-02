@@ -8,7 +8,7 @@
 - stays in sync when objects are saved or deleted (see [Keeping model indexes in sync](syncing.md)).
 
 ```python
-# blog/search.py
+# blog/sift.py
 import django_sift as sift
 
 from .models import Article, Author, Topic
@@ -88,4 +88,4 @@ All other options (`description`, `backends`, `abstract`) are the same as for [a
 
 ## Registering
 
-Decorate model indexes with `@sift.register` in your app's `search.py`. django-sift imports those modules at startup. Unregistered indexes still search, but aren't synced, listed in the admin, or handled by `manage.py sift`.
+Decorate model indexes with `@sift.register` in your app's `sift.py`. django-sift imports those modules at startup. Unregistered indexes still search, but aren't synced, listed in the admin, or handled by `manage.py sift`.

@@ -10,7 +10,7 @@ from django_sift.views import (
 )
 from tests.testapp.filters import ArticleFilterSet
 from tests.testapp.forms import ArticleSearchForm
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 
 class ArticleSearchView(SearchView):

@@ -8,7 +8,7 @@ from django_sift.forms import FacetField
 from sift import indexing
 from tests.testapp.forms import ArticleSearchForm
 from tests.testapp.models import Article
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.django_db
 

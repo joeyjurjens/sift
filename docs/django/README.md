@@ -41,7 +41,7 @@ python manage.py migrate  # sift's tables: jobs, outbox, synonyms, curations, st
 
 ## Where indexes live
 
-Put indexes in a `search.py` module of your app and decorate them with `@sift.register`. django-sift imports every app's `search.py` at startup, as the admin does with `admin.py`. Registered indexes are what the admin, the management commands and automatic syncing work with.
+Put indexes in a `sift.py` module of your app and decorate them with `@sift.register`. django-sift imports every app's `sift.py` at startup, as the admin does with `admin.py`. Registered indexes are what the admin, the management commands and automatic syncing work with.
 
 ## Other settings
 

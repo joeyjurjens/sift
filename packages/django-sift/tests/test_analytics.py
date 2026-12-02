@@ -10,7 +10,7 @@ from django_sift import analytics
 from django_sift.models import SearchQuery
 from sift import indexing
 from tests.testapp.models import Article
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.django_db
 

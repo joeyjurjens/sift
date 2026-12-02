@@ -8,7 +8,7 @@ from django_sift import tracking
 from django_sift.throttle import Throttle
 from sift.backends.memory import MemoryBackend
 from tests.testapp.models import Article
-from tests.testapp.search import ArticleIndex
+from tests.testapp.sift import ArticleIndex
 
 
 class Recorder:

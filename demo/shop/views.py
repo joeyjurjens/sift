@@ -6,7 +6,7 @@ from django_sift.views import (
 )
 
 from .forms import ProductSearchForm
-from .search import ProductIndex
+from .sift import ProductIndex
 
 
 class ProductSearchView(SearchView):

@@ -11,7 +11,7 @@
 
 {% block content %}
 <div id="content-main">
-  <p class="help">{% blocktranslate %}Search indexes are defined in code (search.py modules). Open one to see its fields, run indexing jobs and try searches.{% endblocktranslate %}</p>
+  <p class="help">{% blocktranslate %}Search indexes are defined in code (sift.py modules). Open one to see its fields, run indexing jobs and try searches.{% endblocktranslate %}</p>
   <div class="module">
     <table style="width: 100%">
       <thead>
@@ -49,7 +49,7 @@
           </td>
         </tr>
       {% empty %}
-        <tr><td colspan="5">{% translate "No search indexes are registered. Define them in a search.py module of an installed app." %}</td></tr>
+        <tr><td colspan="5">{% translate "No search indexes are registered. Define them in a sift.py module of an installed app." %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
