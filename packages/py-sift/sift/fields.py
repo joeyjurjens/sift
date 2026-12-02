@@ -110,6 +110,10 @@ class Field[V]:
     analyzer: Any = None
     """A ``sift.analysis.Analyzer`` for the text, on engines with custom
     analysis; ``None`` uses the language's (or the backend's) analysis."""
+    grouped_from: str | None = None
+    """For a grouped field configuration adds: the field whose values it
+    groups, with ``grouping`` (a ``sift.grouping.Grouping``)."""
+    grouping: Any = None
 
     def __init__(
         self,

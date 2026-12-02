@@ -140,7 +140,7 @@ def test_the_fields_tab_saves_buckets_and_refuses_bad_ones(admin_client: Client)
         "turning Facet on in the same save is enough"
     )
     page = admin_client.get(FIELDS).content.decode()
-    assert 'class="sift-buckets-toggle"' in page and 'data-field="views"' in page
+    assert "sift-buckets-toggle" in page and 'data-field="views"' in page
     bad = [{"label": "Backwards", "from": 100, "to": 1}]
     response = admin_client.post(
         FIELDS,

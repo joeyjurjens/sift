@@ -35,7 +35,7 @@ Code defines an index: which objects, which fields, how values are read. An inde
 - **Label**: the name people see, e.g. a facet's heading.
 - **Boost** and **[Language](../indexes.md#labels-and-languages)**, for text fields.
 - **In forms** and **Facet size**, for [search forms built from the configuration](forms-and-views.md#forms-from-the-admin). Drag rows to set their order in those forms.
-- **Buckets**, for number and date fields: named ranges, [below](#buckets).
+- **Facet values**: [buckets](#buckets) of ranges for number and date fields, [value groups](#value-groups) for keyword fields.
 - **Remove**, for added fields; **Advanced**, once a field has settings, for engine options.
 
 **Adding fields from attributes.** Below the table, the attributes the index's [attribute sources](../indexes.md#attributes-fields-added-without-code) have in its first 100 documents are listed with how many documents have each, example values and a guessed type. Tick the ones to add, adjust their name, label and type, and save with the rest: they become filterable facets (text fields: searched), adjustable in the table afterwards.
@@ -59,6 +59,18 @@ A number or date field's **Buckets** button opens an editor below its row, for n
 - **Facets.** Buckets count values, so the field has to be a facet. The editor says so and turns Facet on with one click; that part needs a rebuild. The buckets themselves apply as soon as you save.
 
 The [MCP tools](mcp.md) set buckets too (`sift_configure_field(..., buckets=[...])`).
+
+### Value groups
+
+A keyword field's **Facet values** button opens an editor for showing several raw values as one, the way shops show "navy", "marine blue" and "sky blue" as one **Blue** checkbox.
+
+- **Groups**, each with a label, an optional swatch colour, exact **values** and **words**. A value goes to the group that lists it exactly, or else to the first group whose words it contains as a whole word: "blue" catches "navy blue" and "Blue-grey", not "blueberry". Case and spacing don't matter. Values in no group stay as they are, so nothing disappears from the facet.
+- **Every raw value**, with its count and the group it lands in, as the index will group it: the server does the matching. Ungrouped values stand out, with an **Add to…** menu (or **New group**). Filter the list, or show only the ungrouped ones.
+- **What visitors see**: the facet the groups make, with swatches and counts.
+- **Suggest groups.** When the values are colours, colour families with swatches (Blue for blue, navy, marine, teal…; Red for red, burgundy, ruby…), using only the words the values use. For any field, spelling variants of one value ("XL", "xl", "X-L") under the commonest.
+- **When it applies.** Groups are stored with the documents, so counts are exact (a product in navy and sky blue counts once under Blue); after saving, the index's page offers the rebuild. Pages built from the configuration then offer the groups in the field's facet, under the field's own name: `?color=Blue`.
+
+The [MCP tools](mcp.md) list a field's values (`sift_list_values`) and set groups (`sift_configure_field(..., groups=[...])`).
 
 ## Analyzers
 

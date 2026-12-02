@@ -16,6 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from django_mcp_tools import add_instructions, current_user, tool
 from django_sift import changes, configuration
+from django_sift.admin import value_groups
 from django_sift.admin.sandbox import Sandbox
 from django_sift.models import AddedField, Analyzer, FieldSetting
 from sift.analysis import FILTERS, PRESETS, TOKENIZERS
@@ -37,6 +38,7 @@ read and write that same configuration.
 
 A good way to work:
 1. sift_list_indexes, then sift_describe_index to see fields and what is pending.
+   sift_list_values shows a keyword field's raw values, to group them.
 2. sift_sample_attributes to see what the documents hold beyond the code's fields.
 3. Before changing how text matches, use sift_try_analyzer with real text from the
    documents and the searches people would type, comparing analyzers. Built-in
@@ -67,6 +69,13 @@ BucketSpec = TypedDict(
     {"label": str, "from": int | float | str | None, "to": int | float | str | None},
     total=False,
 )
+
+
+class GroupSpec(TypedDict, total=False):
+    label: str
+    values: list[str]
+    contains: list[str]
+    swatch: str
 
 
 def _reported[F: Callable[..., Any]](fn: F) -> F:
@@ -135,6 +144,9 @@ def _field_info(
         info["boost"] = inner.boost
         info["language"] = inner.language
         info["analyzer"] = inner.analyzer.name if inner.analyzer else None
+    grouped = index.get_fields().get(f"{name}_grouped")
+    if grouped is not None and grouped.grouped_from == name:
+        info["groups"] = grouped.grouping.to_json()
     if configuration.can_have_buckets(declared):
         entry = configuration.form_entries(index).get(name)
         info["buckets"] = [
@@ -368,6 +380,25 @@ def search(
     }
 
 
+def list_values(
+    index: str, field: str, groups: list[GroupSpec] | None = None
+) -> dict[str, Any]:
+    """A keyword field's raw values with their document counts, and the
+    group each lands in: the current groups, or ``groups`` to try some
+    without saving. Also the facet the groups make. Use it before
+    grouping values with sift_configure_field."""
+    found = _index(index)
+    declared = found.get_fields().get(field)
+    if declared is None or not changes.can_have_groups(declared):
+        raise ToolError(f"{field} isn't a keyword field of {index}.")
+    if groups is None:
+        grouped = found.get_fields().get(f"{field}_grouped")
+        current = grouped.grouping.to_json() if grouped is not None else []
+    else:
+        current = changes.checked_groups(found, declared, [dict(g) for g in groups])
+    return value_groups.preview(found, field, current, found._meta.backends[0])
+
+
 def configure_field(
     index: str,
     field: str,
@@ -383,6 +414,7 @@ def configure_field(
     in_form: bool | None = None,
     position: int | None = None,
     buckets: list[BucketSpec] | None = None,
+    groups: list[GroupSpec] | None = None,
 ) -> dict[str, Any]:
     """Change some of a field's settings; what isn't given stays. Flags take
     "yes", "no" or "default" (the code's). ``label``, ``language`` and
@@ -392,8 +424,12 @@ def configure_field(
     checkboxes with counts instead of min/max inputs: e.g. [{"label": "4★ &
     up", "from": 4}, {"label": "Under 50", "to": 50}] ("from" included,
     "to" not; dates as "2026-01-01"); [] removes them. Buckets apply at
-    once, without a rebuild. Returns the field and what now needs a
-    rebuild."""
+    once, without a rebuild. ``groups`` shows a keyword field's raw values
+    as fewer facet values, e.g. [{"label": "Blue", "values": ["navy"],
+    "contains": ["blue"], "swatch": "#2563eb"}]: exact values first, then
+    whole words a value contains; values in no group stay as they are; []
+    removes them. Groups need a rebuild. See sift_list_values for the raw
+    values. Returns the field and what now needs a rebuild."""
     found = _index(index)
     values = changes.field_values(found, field)
     for flag, given in (
@@ -418,6 +454,8 @@ def configure_field(
         values.analyzer, values.analyzer_preset = changes.resolve_analyzer(analyzer)
     if buckets is not None:
         values.buckets = [dict(bucket) for bucket in buckets]
+    if groups is not None:
+        values.groups = [dict(group) for group in groups]
     changes.save_field(found, field, values)
     configuration.loader.invalidate()
     return _changed(found, field)
@@ -518,6 +556,7 @@ for fn, permissions, read_only, destructive in [
     (describe_index, (VIEW,), True, None),
     (sample_attributes, (VIEW, SANDBOX), True, None),
     (list_analyzers, (VIEW,), True, None),
+    (list_values, (VIEW, SANDBOX), True, None),
     (try_analyzer, (VIEW,), True, None),
     (search, (VIEW, SANDBOX), True, None),
     (configure_field, (VIEW, *EDIT_FIELDS), False, False),

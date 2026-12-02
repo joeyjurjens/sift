@@ -28,6 +28,7 @@ from django_sift.admin import analyzers as analyzers_admin  # noqa: F401 - regis
 from django_sift.admin import buckets as bucket_editor
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
+from django_sift.admin import value_groups
 from django_sift.admin.editor import FieldsEditor
 from django_sift.admin.sandbox import Sandbox
 from django_sift.admin.status import backend_status, field_rows
@@ -84,6 +85,11 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/fields/",
                 view(self.fields_view),
                 name="django_sift_searchindex_fields",
+            ),
+            path(
+                "<str:name>/fields/groups/",
+                view(self.groups_view),
+                name="django_sift_searchindex_groups",
             ),
             path(
                 "<str:name>/fields/buckets/",
@@ -223,6 +229,7 @@ class SearchIndexAdmin(admin.ModelAdmin):
             editor=editor,
             can_edit=can_edit,
             buckets_url=reverse("admin:django_sift_searchindex_buckets", args=[name]),
+            groups_url=reverse("admin:django_sift_searchindex_groups", args=[name]),
         )
         return TemplateResponse(
             request, "admin/django_sift/searchindex/fields.html", context
@@ -263,6 +270,33 @@ class SearchIndexAdmin(admin.ModelAdmin):
         except (ValueError, TypeError) as exc:  # bad input, said in the editor
             return JsonResponse({"error": str(exc)}, status=400)
         except SiftError as exc:  # the engine: shown, the editor still works
+            return JsonResponse({"error": f"{type(exc).__name__}: {exc}"}, status=502)
+
+    def groups_view(self, request: HttpRequest, name: str) -> HttpResponse:
+        """The value-group editor's preview (``?field=&groups=[...]``) and
+        suggestions (``&suggest=1``), as JSON."""
+        index = self._index(request, name)
+        field_name = request.GET.get("field", "")
+        declared = index.get_fields().get(field_name)
+        if declared is None or not changes.can_have_groups(declared):
+            return JsonResponse({"error": "Not a keyword field."}, status=400)
+        aliases = list(index._meta.backends)
+        backend = request.GET.get("backend") or aliases[0]
+        if backend not in aliases:
+            return JsonResponse({"error": f"{name} isn't on {backend}."}, status=400)
+        try:
+            if request.GET.get("suggest"):
+                return JsonResponse(
+                    {"groups": value_groups.suggest(index, field_name, backend)}
+                )
+            raw = json.loads(request.GET.get("groups") or "[]")
+            checked = changes.checked_groups(index, declared, raw)
+            return JsonResponse(
+                value_groups.preview(index, field_name, checked, backend)
+            )
+        except (ValueError, TypeError) as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        except SiftError as exc:
             return JsonResponse({"error": f"{type(exc).__name__}: {exc}"}, status=502)
 
     def search_view(self, request: HttpRequest, name: str) -> HttpResponse:

@@ -130,10 +130,17 @@ class ProductSearchView(SearchView):
     template_name = "shop/search.html"
 ```
 
-- **Which fields:** a facet per facetable keyword, boolean or text field, a range per filterable number or date field (or its [buckets](#buckets-named-ranges), when it has some), and a sort over the sortable fields. Fields set to not show in forms are left out.
+- **Which fields:** a facet per facetable keyword, boolean or text field (its [value groups](admin.md#value-groups), when it has some), a range per filterable number or date field (or its [buckets](#buckets-named-ranges), when it has some), and a sort over the sortable fields. Fields set to not show in forms are left out.
 - **Order, labels, sizes:** as configured: by position, with each field's label (or its name, made readable) and facet size. Sort options read "Price, low to high", "Released, newest first", "Name, A–Z".
 - **Changes appear without a deploy:** the form is rebuilt when the configuration changes. A facet turned on, or a field added, shows up on the page.
 - The template should render the form's fields generically, e.g. by looping over `form.facet_fields` and the other fields. The demo's `shop/configured.html` does.
+
+**Swatches.** A value group's colour comes with its checkbox: `data-swatch="#2563eb"` and a `--sift-swatch` custom property on the input, and `"swatch"` in the JSON. To show it as a coloured dot:
+
+```css
+input[data-swatch] { appearance: none; width: 1.1em; height: 1.1em; border-radius: 50%; background: var(--sift-swatch); border: 1px solid #0003; }
+input[data-swatch]:checked { outline: 2px solid currentColor; outline-offset: 2px; }
+```
 
 `configured_form(index)` returns the form class for use elsewhere, and `SearchJsonView` with an `index` describes it in its JSON (`form`), so a JavaScript page can follow the admin too. Hand-written forms keep working and are untouched by the configuration, apart from the fields' own settings.
 

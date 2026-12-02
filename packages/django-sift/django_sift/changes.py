@@ -21,10 +21,13 @@ from django_sift.models import (
     AnalyzerStep,
     FieldSetting,
     validate_buckets,
+    validate_groups,
 )
+from sift import configuration as sift_configuration
 from sift.analysis import FILTERS, PRESETS, TOKENIZERS, Step
 from sift.analysis import Analyzer as Spec
 from sift.fields import Field, ListField, TextField
+from sift.grouping import Grouping
 from sift.index import Index
 from sift.params import Buckets
 
@@ -58,10 +61,42 @@ class FieldValues:
     position: int | None = None
     buckets: list[dict[str, Any]] = field(default_factory=list)
     """Named ranges, ``{"label", "from", "to"}``, for number and date fields."""
+    groups: list[dict[str, Any]] = field(default_factory=list)
+    """Value groups, ``{"label", "values", "contains", "swatch"}``, for keyword fields."""
 
     @classmethod
     def of(cls, row: FieldSetting | AddedField) -> "FieldValues":
         return cls(**{item.name: getattr(row, item.name) for item in fields(cls)})
+
+
+def can_have_groups(declared: Field[Any]) -> bool:
+    """Keyword fields, one value or a list: groups are text values."""
+    inner = declared.inner if isinstance(declared, ListField) else declared
+    return inner.type_name == "keyword"
+
+
+def checked_groups(
+    index: type[Index], declared: Field[Any], groups: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Value groups that fit ``declared``, tidied (trimmed, empty rules
+    dropped); raises ``ChangeError`` saying what's wrong."""
+    if not groups:
+        return []
+    if not can_have_groups(declared):
+        raise ChangeError(
+            f"{declared.name} is a {declared.type_name} field; value groups need a "
+            "keyword field."
+        )
+    taken = sift_configuration.grouped_name(declared.name)
+    if taken in index._fields:
+        raise ChangeError(
+            f"Grouping {declared.name} needs the name {taken!r}, which a field has."
+        )
+    try:
+        validate_groups(groups)
+        return Grouping.from_json(groups).to_json()
+    except ValidationError as exc:
+        raise ChangeError("; ".join(exc.messages)) from exc
 
 
 def checked_buckets(
@@ -157,6 +192,7 @@ def save_field(index: type[Index], name: str, values: FieldValues) -> None:
     if not _is_text(declared):
         values.boost, values.language = None, ""
         values.analyzer, values.analyzer_preset = None, ""
+    values.groups = checked_groups(index, declared, values.groups)
     values.buckets = checked_buckets(
         declared,
         values.buckets,
@@ -187,6 +223,13 @@ def _is_text(declared: Field[Any]) -> bool:
 
 def _save_added(row: AddedField, values: FieldValues, index: type[Index]) -> None:
     declared = index.get_fields().get(row.name)
+    if values.groups and declared is None:
+        raise ChangeError(
+            f"{row.name} isn't in the index: rebuild it before grouping values."
+        )
+    row.groups = (
+        checked_groups(index, declared, values.groups) if declared is not None else []
+    )
     if values.buckets and declared is None:
         raise ChangeError(
             f"{row.name} isn't in the index: rebuild it before adding buckets."
@@ -224,6 +267,7 @@ def _all_defaults(values: FieldValues, default_position: int) -> bool:
         and not values.analyzer_preset
         and values.facet_size is None
         and not values.buckets
+        and not values.groups
         and values.in_form
         and values.position == default_position
     )

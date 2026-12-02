@@ -294,3 +294,39 @@ def test_admin_buckets_with_live_counts_reach_the_configured_page(
     page.locator("form").evaluate("form => form.submit()")
     expect(page.get_by_text("2 results")).to_be_visible()
     expect(page.get_by_label("Under 100 (2)")).to_be_visible()
+
+
+def test_admin_groups_values_into_one_facet_value(page: Page, site: str) -> None:
+    from django_sift import configuration
+
+    Article.objects.create(title="Navy one", category="navy", views=5)
+    Article.objects.create(title="Sky one", category="sky blue", views=5)
+    indexing.update(ArticleIndex)
+    configuration.record_applied(ArticleIndex, "default")
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    fields = "/admin/django_sift/searchindex/testapp.article/fields/"
+    page.goto(f"{site}/admin/login/?next={fields}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.locator(".sift-groups-toggle[data-field=category]").click()
+    editor = page.locator("#sift-groups-category")
+    # Every raw value is listed with its count; none grouped yet.
+    expect(editor.locator(".sift-vg-values li", has_text="sky blue")).to_be_visible()
+    editor.get_by_role("button", name="✨ Suggest groups").click()
+    expect(editor.locator(".sift-vg-label").first).to_have_value("Blue")
+    expect(editor.locator(".sift-vg-card").first).to_contain_text("2 values")
+    # Put an ungrouped value in a new group from the values list.
+    editor.locator(".sift-vg-values li", has_text="food").locator(
+        "select"
+    ).select_option(label="New group")
+    expect(editor.locator(".sift-vg-label").last).to_have_value("Food")
+    expect(editor.locator(".sift-vg-facet")).to_contain_text("Blue")
+    page.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved the fields.")).to_be_visible()
+    page.get_by_role("button", name="Rebuild default").click()
+    configuration.loader.invalidate()
+    page.goto(f"{site}/configured/")
+    page.get_by_label("Blue (2)").check()
+    page.locator("form").evaluate("form => form.submit()")
+    expect(page.get_by_text("2 results")).to_be_visible()

@@ -41,6 +41,7 @@ from sift.fields import (
     TextField,
     VectorField,
 )
+from sift.grouping import Grouping, ValueGroup
 from sift.index import Index
 from sift.objects import NestedField, Object, ObjectField
 from sift.query.cursor import InvalidCursor
@@ -942,6 +943,37 @@ class BackendConformance:
             )
             fourth = search.filter(DocumentIds(("4",))).execute().hits[0]
             assert fourth.doc.beds is None, "a value that doesn't fit is left out"
+        finally:
+            configuration.use(None)
+            backend.setup(index)
+
+    def test_grouped_values(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Grouped values are stored with the documents: exact counts, a
+        document with two values in one group counted once."""
+        _requires(backend, Feature.FACET_TERMS)
+        index = ConformancePlaceIndex
+        retreat = ValueGroup("Retreat", values=("Garden",), contains=("fireplace",))
+        settings = IndexSettings(groupings={"amenities": Grouping((retreat,))})
+        configuration.use(lambda configured: settings if configured is index else None)
+        try:
+            backend.setup(index)
+            backend.upsert(index, index.prepare_many(PLACES)).wait()
+            grouped = index.field("amenities_grouped")
+            results = search.facet(
+                grouped.terms(multi=True).select("Retreat")
+            ).execute()
+            assert sorted(hit.id for hit in results) == ["1", "3"]
+            counts = {
+                b.value: (b.count, b.selected)
+                for b in results.facets["amenities_grouped"].buckets
+            }
+            assert counts == {"Retreat": (2, True), "wifi": (2, False)}, (
+                "place 3 has a garden and a fireplace: one Retreat"
+            )
+            hit = search.filter(DocumentIds(("1",))).execute().hits[0]
+            assert hit.doc.amenities == ["wifi", "garden"], "the raw values stay"
         finally:
             configuration.use(None)
             backend.setup(index)

@@ -239,7 +239,8 @@ class Facet(Param[list[Any]]):
 
     ``multi=True`` (the default) makes the facet disjunctive, so users can
     pick several values, at most ``max_selected``. ``labels`` maps values to
-    display text (a mapping or a callable).
+    display text (a mapping or a callable), ``swatches`` values to colours
+    (``{"Blue": "#1e40af"}``) for colour filters.
     """
 
     def __init__(
@@ -252,6 +253,7 @@ class Facet(Param[list[Any]]):
         labels: Labels | None = None,
         name: str = "",
         help: str = "",
+        swatches: Mapping[Any, str] | None = None,
     ) -> None:
         self.field = field
         self.multi = multi
@@ -260,6 +262,7 @@ class Facet(Param[list[Any]]):
         self.labels = labels
         self.name = name
         self.help = help
+        self.swatches = dict(swatches or {})
 
     def raw(self, data: QueryData) -> list[str]:
         return [value for value in data.getlist(self.name) if value != ""]
@@ -308,15 +311,18 @@ class Facet(Param[list[Any]]):
 
     def describe_buckets(self, buckets: Sequence[Bucket]) -> list[dict[str, Any]]:
         inner = _element(self.field)
-        return [
-            {
+        described = []
+        for bucket in buckets:
+            item = {
                 "value": self.json_value(inner, bucket.value),
                 "label": self.label(bucket.value),
                 "count": bucket.count,
                 "selected": bucket.selected,
             }
-            for bucket in buckets
-        ]
+            if bucket.value in self.swatches:
+                item["swatch"] = self.swatches[bucket.value]
+            described.append(item)
+        return described
 
     def json_value(self, inner: Field[Any], value: Any) -> Any:
         return inner.to_json(value)

@@ -27,7 +27,7 @@ LOOKING = {
     "sift_list_analyzers",
     "sift_try_analyzer",
 }
-SANDBOX = {"sift_sample_attributes", "sift_search"}
+SANDBOX = {"sift_sample_attributes", "sift_search", "sift_list_values"}
 EDITING = {
     "sift_configure_field",
     "sift_add_field",

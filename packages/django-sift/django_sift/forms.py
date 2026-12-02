@@ -124,6 +124,28 @@ class QueryField(SearchInput, forms.CharField):
         return self.param.apply(search, value)
 
 
+class SwatchCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
+    """Checkboxes whose values can carry a colour: ``data-swatch`` and a
+    ``--sift-swatch`` custom property on the input, for CSS to show."""
+
+    swatches: dict[str, str]
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.swatches = {}
+
+    def create_option(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        option = super().create_option(*args, **kwargs)
+        swatch = self.swatches.get(str(option["value"]))
+        if swatch:
+            option["attrs"] = {
+                **option["attrs"],
+                "data-swatch": swatch,
+                "style": f"--sift-swatch: {swatch}",
+            }
+        return option
+
+
 class FacetField(SearchInput, forms.MultipleChoiceField):
     """Checkboxes for a facet; choices and counts come from the results.
 
@@ -153,7 +175,7 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
             )
         self.param = param
         kwargs.setdefault("required", False)
-        kwargs.setdefault("widget", forms.CheckboxSelectMultiple)
+        kwargs.setdefault("widget", SwatchCheckboxSelectMultiple)
         super().__init__(**kwargs)
         self.show_counts = show_counts
         self.buckets: tuple[Bucket, ...] = ()
@@ -187,6 +209,11 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
             (self.param.key(bucket.value), self.label_for(bucket))
             for bucket in self.buckets
         ]
+        if isinstance(self.widget, SwatchCheckboxSelectMultiple):
+            self.widget.swatches = {
+                self.param.key(value): colour
+                for value, colour in self.param.swatches.items()
+            }
 
     def label_for(self, bucket: Bucket) -> str:
         label = self.param.label(bucket.value)
@@ -464,8 +491,17 @@ def configured_form(index: type[Index]) -> type[SearchForm]:
         configured = entries.get(name)
         return configured.position if configured else positions.get(name, 0)
 
+    grouped = {
+        declared.grouped_from: declared
+        for declared in fields.values()
+        if declared.grouped_from
+    }
     ordered = sorted(
-        (name for name in fields if entry(name).in_form),
+        (
+            name
+            for name in fields
+            if entry(name).in_form and not fields[name].grouped_from
+        ),
         key=lambda name: (position(name), declared_order.index(name)),
     )
     ranged = {
@@ -489,6 +525,17 @@ def configured_form(index: type[Index]) -> type[SearchForm]:
         sorts=ordered,
         buckets=banded,
     )
+    for name, grouped_field in grouped.items():
+        if isinstance(definition.params.get(name), params.Facet):
+            # Visitors pick groups; the URL keeps the field's own name.
+            facet = params.Facet(
+                grouped_field,
+                name=name,
+                help=params.label_of(fields[name]),
+                swatches=grouped_field.grouping.swatches(),
+            )
+            definition.params[name] = facet
+            setattr(definition, name, facet)
     for name, param in definition.params.items():
         size = entry(name).facet_size
         if (

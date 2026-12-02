@@ -5,7 +5,7 @@
 <form method="post" id="sift-fields-form">{% csrf_token %}
 <div class="module">
   <h2>{% translate "Fields" %}</h2>
-  <table class="sift-fields" style="width: 100%" data-buckets-url="{{ buckets_url }}" data-can-edit="{{ can_edit|yesno:'true,false' }}">
+  <table class="sift-fields" style="width: 100%" data-buckets-url="{{ buckets_url }}" data-groups-url="{{ groups_url }}" data-can-edit="{{ can_edit|yesno:'true,false' }}">
     <thead>
       <tr>
         <th></th>
@@ -20,7 +20,7 @@
         <th title="{% translate 'How text becomes tokens, on engines with custom analysis' %}">{% translate "Analyzer" %} <a href="{% url 'admin:django_sift_analyzer_changelist' %}" title="{% translate 'Manage analyzers' %}">⚙</a></th>
         <th title="{% translate 'Shown in search forms built from this configuration' %}">{% translate "In forms" %}</th>
         <th>{% translate "Facet size" %}</th>
-        <th title="{% translate 'Named ranges, shown as checkboxes with counts instead of minimum and maximum inputs' %}">{% translate "Buckets" %}</th>
+        <th title="{% translate 'How the facet shows values: buckets of ranges for numbers and dates, groups of values for keywords' %}">{% translate "Facet values" %}</th>
         <th></th>
       </tr>
     </thead>
@@ -43,13 +43,14 @@
         <td>{% if row.text %}{{ form.analyzer }}{% else %}<span class="sift-default">—</span>{% endif %}</td>
         <td>{{ form.in_form }}</td>
         <td>{{ form.facet_size }}</td>
-        <td>{% if row.ranged %}{{ form.buckets }}<button type="button" class="sift-buckets-toggle" data-field="{{ row.name }}" data-type="{{ row.type }}" aria-expanded="false" aria-controls="sift-buckets-{{ row.name }}"></button>{% else %}<span class="sift-default">—</span>{% endif %}</td>
+        <td>{% if row.ranged %}{{ form.buckets }}<button type="button" class="sift-buckets-toggle sift-values-toggle" data-field="{{ row.name }}" data-type="{{ row.type }}" aria-expanded="false" aria-controls="sift-buckets-{{ row.name }}"></button>{% elif row.groupable %}{{ form.groups }}<button type="button" class="sift-groups-toggle sift-values-toggle" data-field="{{ row.name }}" aria-expanded="false" aria-controls="sift-groups-{{ row.name }}"></button>{% else %}<span class="sift-default">—</span>{% endif %}</td>
         <td>
           {% if row.origin == "added" %}<label title="{% translate 'Remove this field' %}">{{ form.remove }} {% translate "Remove" %}</label>{% endif %}
           {% if row.advanced_url %}<div><a href="{{ row.advanced_url }}">{% translate "Advanced" %}</a></div>{% endif %}
         </td>
       </tr>
-      {% if row.ranged %}<tr class="sift-bucket-editor" id="sift-buckets-{{ row.name }}" data-for="{{ row.name }}" hidden><td colspan="14"></td></tr>{% endif %}
+      {% if row.ranged %}<tr class="sift-row-editor sift-bucket-editor" id="sift-buckets-{{ row.name }}" data-for="{{ row.name }}" hidden><td colspan="14"></td></tr>{% endif %}
+      {% if row.groupable %}<tr class="sift-row-editor sift-group-editor" id="sift-groups-{{ row.name }}" data-for="{{ row.name }}" hidden><td colspan="14"></td></tr>{% endif %}
       {% endwith %}
     {% endfor %}
     </tbody>
@@ -94,6 +95,7 @@
 </form>
 
 <script src="{% static 'django_sift/bucket-editor.js' %}" defer></script>
+<script src="{% static 'django_sift/value-groups.js' %}" defer></script>
 {% if can_edit %}
 <script>
   // Drag rows to reorder; positions follow the table's order when saving.
@@ -108,13 +110,13 @@
     body.addEventListener("dragover", (event) => {
       event.preventDefault();
       let over = event.target.closest("tr");
-      if (over?.classList.contains("sift-bucket-editor")) over = over.previousElementSibling;
+      if (over?.classList.contains("sift-row-editor")) over = over.previousElementSibling;
       if (!dragged || !over || over === dragged) return;
-      const editor = dragged.nextElementSibling?.classList.contains("sift-bucket-editor")
+      const editor = dragged.nextElementSibling?.classList.contains("sift-row-editor")
         ? dragged.nextElementSibling : null;
       const after = event.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
       const anchor = after
-        ? (over.nextElementSibling?.classList.contains("sift-bucket-editor") ? over.nextElementSibling : over).nextSibling
+        ? (over.nextElementSibling?.classList.contains("sift-row-editor") ? over.nextElementSibling : over).nextSibling
         : over;
       over.parentNode.insertBefore(dragged, anchor);
       if (editor) dragged.after(editor);

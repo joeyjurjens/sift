@@ -489,6 +489,18 @@ def _step_choices() -> list[tuple[str, str]]:
     return [(name, kind.label) for name, kind in FILTERS.items()]
 
 
+def validate_groups(value: Any) -> None:
+    """The shape and rules of value groups, as ``sift.grouping`` checks them."""
+    from sift.grouping import Grouping
+
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise ValidationError(_("Value groups are a list of groups."))
+    try:
+        Grouping.from_json(value)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
 MAX_BUCKETS = 20
 
 
@@ -788,6 +800,19 @@ class FieldSetting(models.Model):
         blank=True,
         help_text=_("How many values the facet shows, most common first. Empty: 10."),
     )
+    groups = models.JSONField(
+        _("value groups"),
+        default=list,
+        blank=True,
+        validators=[validate_groups],
+        help_text=_(
+            "For keyword fields: raw values shown as one facet value, e.g. "
+            "“navy”, “marine blue” and “sky blue” as “Blue”. Each is "
+            '{"label": …, "values": […], "contains": […], "swatch": "#1e40af"}: '
+            "exact values, then words a value contains. Values in no group "
+            "stay as they are. Needs a rebuild."
+        ),
+    )
     buckets = models.JSONField(
         _("buckets"),
         default=list,
@@ -989,6 +1014,19 @@ class AddedField(models.Model):
         null=True,
         blank=True,
         help_text=_("How many values the facet shows, most common first. Empty: 10."),
+    )
+    groups = models.JSONField(
+        _("value groups"),
+        default=list,
+        blank=True,
+        validators=[validate_groups],
+        help_text=_(
+            "For keyword fields: raw values shown as one facet value, e.g. "
+            "“navy”, “marine blue” and “sky blue” as “Blue”. Each is "
+            '{"label": …, "values": […], "contains": […], "swatch": "#1e40af"}: '
+            "exact values, then words a value contains. Values in no group "
+            "stay as they are. Needs a rebuild."
+        ),
     )
     buckets = models.JSONField(
         _("buckets"),

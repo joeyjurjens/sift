@@ -147,6 +147,35 @@ title = sift.TextField(label="Headline", language="nl")
 | PostgreSQL | one language per backend, its `config`: per-field languages would need each query parsed per language |
 | SQLite, memory | not available |
 
+## Value groups
+
+`sift.configuration` can group a keyword field's values into fewer facet values, stored with the documents in a `<field>_grouped` field (see `sift.grouping`):
+
+```python
+from sift.configuration import IndexSettings
+from sift.grouping import Grouping, ValueGroup
+
+colours = Grouping(
+    (
+        ValueGroup(
+            "Blue", values=("navy",), contains=("blue", "marine"), swatch="#2563eb"
+        ),
+        ValueGroup("Red", contains=("red", "burgundy")),
+    )
+)
+sift.configuration.use(
+    lambda index: (
+        IndexSettings(groupings={"color": colours}) if index is ProductIndex else None
+    )
+)
+
+ProductIndex.search().facet(
+    ProductIndex.field("color_grouped").terms(multi=True).select("Blue")
+)
+```
+
+A value goes to the group listing it exactly, else to the first containing one of its words as a whole word (ignoring case and spacing); values in no group stay as they are. Groups change what's stored, so they need a rebuild. Django's admin edits them per field, with every value, its count and its group in view: see [value groups](django/admin.md#value-groups).
+
 ## Attributes: fields added without code
 
 Sites differ in what they filter on: one shop needs color and size, another wattage. An index declares where such values come from, once; which of them become fields is configuration, e.g. [in the admin](django/admin.md#managing-fields):

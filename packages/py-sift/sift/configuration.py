@@ -5,7 +5,9 @@ read. Configuration adjusts it on top, per index, at runtime:
 
 - ``FieldSettings`` override a field's flags, boost, language, label and
   engine options; ``None`` keeps what the code says;
-- ``AddedField`` adds a field read from an ``Attributes`` source.
+- ``AddedField`` adds a field read from an ``Attributes`` source;
+- ``groupings`` group a field's values into fewer facet values (see
+  ``sift.grouping``), stored in a ``<field>_grouped`` field.
 
 A provider returns the configuration of an index; django-sift's admin is
 one, any other store works through ``use()``:
@@ -45,6 +47,7 @@ from sift.fields import (
     ListField,
     TextField,
 )
+from sift.grouping import Grouping
 
 if TYPE_CHECKING:
     from sift.index import Index
@@ -107,6 +110,8 @@ class IndexSettings:
     added: tuple[AddedField, ...] = ()
     analyzers: Mapping[str, Analyzer] = field(default_factory=dict)
     """Analyzers the settings name, by name."""
+    groupings: Mapping[str, Grouping] = field(default_factory=dict)
+    """Value groups per field name, each stored in ``<field>_grouped``."""
 
     @property
     def version(self) -> str:
@@ -115,6 +120,10 @@ class IndexSettings:
             "fields": {name: asdict(s) for name, s in sorted(self.fields.items())},
             "added": [asdict(a) for a in self.added],
             "analyzers": {n: a.fingerprint for n, a in sorted(self.analyzers.items())},
+            "groupings": {
+                n: [g.fingerprint, g.swatches()]
+                for n, g in sorted(self.groupings.items())
+            },
         }
         raw = json.dumps(data, sort_keys=True, default=str).encode()
         return hashlib.sha256(raw).hexdigest()[:16]
@@ -140,7 +149,9 @@ def settings_for(index: type["Index"]) -> IndexSettings | None:
 def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
     """The index's fields with its configuration applied (see the module docs)."""
     settings = settings_for(index)
-    if settings is None or (not settings.fields and not settings.added):
+    if settings is None or not (
+        settings.fields or settings.added or settings.groupings
+    ):
         return index._fields
     version = settings.version
     cached = _cache.get(index)
@@ -160,8 +171,32 @@ def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
                 f"{index._meta.name}: added field {added.name!r} clashes with a field."
             )
         fields[added.name] = build(index, added, settings.analyzers)
+    for source, grouping in settings.groupings.items():
+        if source not in fields:
+            continue  # its field was removed; the admin reports it
+        name = grouped_name(source)
+        if name in fields:
+            raise ConfigurationError(
+                f"{index._meta.name}: {name!r}, for {source}'s groups, is taken."
+            )
+        fields[name] = grouped(fields[source], grouping)
     _cache[index] = (version, fields)
     return fields
+
+
+def grouped_name(source: str) -> str:
+    return f"{source}_grouped"
+
+
+def grouped(source: Field[Any], grouping: Grouping) -> Field[Any]:
+    """The field holding ``source``'s values grouped: a facet, filterable,
+    with ``source``'s label, filled when documents are prepared."""
+    result: Field[Any] = ListField(KeywordField(), filterable=True, facetable=True)
+    result.name = grouped_name(source.name)
+    result.label = source.label
+    result.grouped_from = source.name
+    result.grouping = grouping
+    return result
 
 
 def configured(
@@ -269,6 +304,7 @@ def schema_signature(index: type["Index"]) -> dict[str, Any]:
             "analyzer": inner.analyzer.fingerprint if inner.analyzer else None,
             "options": json.loads(json.dumps(declared.options, default=str)),
             "attribute": list(declared.attribute) if declared.attribute else None,
+            "grouping": declared.grouping.fingerprint if declared.grouping else None,
         }
     return signature
 

@@ -88,13 +88,20 @@
       this.toggle.title = labels.length
         ? `${labels.length} bucket${labels.length > 1 ? "s" : ""}: ${labels.join(", ")}`
         : "Show named ranges as checkboxes with counts";
-      this.toggle.classList.toggle("sift-has-buckets", labels.length > 0);
+      this.toggle.classList.toggle("sift-has-values", labels.length > 0);
     }
 
     open(show) {
       this.row.hidden = !show;
       this.toggle.setAttribute("aria-expanded", String(show));
       if (show && !this.built) this.build();
+      // The column sits far right in a wide table: bring the editor's start into view.
+      if (show) {
+        requestAnimationFrame(() => {
+          this.row.scrollIntoView({ block: "nearest" });
+          window.scrollTo({ left: 0, top: window.scrollY });
+        });
+      }
       if (show) this.preview();
     }
 

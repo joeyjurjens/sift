@@ -237,12 +237,24 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
         data["next_cursor"] = results.next_cursor
         data["suggestion"] = self.suggestion.text if self.suggestion else None
         for name, field in form.fields.items():
+            source = getattr(getattr(field, "param", None), "field", None)
+            if (
+                isinstance(field, FacetField)
+                and source is not None
+                and source.name != name
+                and source.name in data["facets"]
+            ):
+                # A grouped facet: keyed by the form's (and the URL's) name.
+                data["facets"][name] = data["facets"].pop(source.name)
             if name in data["facets"] and isinstance(field, FacetField):
-                buckets = results.facets[name].buckets
+                buckets = results.facets[field.param.field.name].buckets
                 element = getattr(field.index_field, "inner", field.index_field)
                 for item, bucket in zip(data["facets"][name], buckets, strict=True):
                     item["value"] = field.param.json_value(element, bucket.value)
                     item["label"] = field.label_for(bucket)
+                    swatch = field.param.swatches.get(bucket.value)
+                    if swatch:
+                        item["swatch"] = swatch
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
         data["form"] = form.describe()
         if self.filterset is not None and self.filterset.is_bound:

@@ -29,6 +29,7 @@ from sift import configuration, params
 from sift.analysis import PRESETS
 from sift.configuration import FIELD_TYPES, AddedField, FieldSettings, IndexSettings
 from sift.fields import Field, ListField, TextField, VectorField
+from sift.grouping import Grouping
 from sift.objects import ElementsField
 
 if TYPE_CHECKING:
@@ -137,7 +138,9 @@ def load() -> Loaded:
     for analyzer in Analyzer.objects.prefetch_related("steps"):
         analyzers[analyzer.name] = analyzer.to_spec()
     used: dict[str, set[str]] = {}
+    groupings: dict[str, dict[str, Grouping]] = {}
     for row in FieldSetting.objects.select_related("analyzer"):
+        _add_grouping(groupings, row.index_name, row.field_name, row.groups)
         if row.analyzer_name is not None:
             used.setdefault(row.index_name, set()).add(row.analyzer_name)
         fields.setdefault(row.index_name, {})[row.field_name] = FieldSettings(
@@ -156,6 +159,7 @@ def load() -> Loaded:
         )
     added: dict[str, list[AddedField]] = {}
     for row in AddedRow.objects.filter(enabled=True).select_related("analyzer"):
+        _add_grouping(groupings, row.index_name, row.name, row.groups)
         if row.analyzer_name is not None:
             used.setdefault(row.index_name, set()).add(row.analyzer_name)
         added.setdefault(row.index_name, []).append(
@@ -181,6 +185,7 @@ def load() -> Loaded:
         )
     for name in {*fields, *added}:
         loaded.settings[name] = IndexSettings(
+            groupings=groupings.get(name, {}),
             fields=fields.get(name, {}),
             added=tuple(added.get(name, ())),
             analyzers={
@@ -203,12 +208,26 @@ def provider(index: type["Index"]) -> IndexSettings | None:
     if len(fitting) == len(settings.added):
         return settings
     return IndexSettings(
-        fields=settings.fields, added=fitting, analyzers=settings.analyzers
+        fields=settings.fields,
+        added=fitting,
+        analyzers=settings.analyzers,
+        groupings=settings.groupings,
     )
 
 
 def form_entries(index: type["Index"]) -> dict[str, FormEntry]:
     return loader.get().form.get(index._meta.name, {})
+
+
+def _add_grouping(
+    found: dict[str, dict[str, Grouping]], index_name: str, field: str, raw: Any
+) -> None:
+    if not raw:
+        return
+    try:
+        found.setdefault(index_name, {})[field] = Grouping.from_json(raw)
+    except (ValueError, TypeError, AttributeError):
+        pass  # saved through validation; a hand-edited row mustn't break searches
 
 
 def stored_buckets(raw: Any) -> tuple[tuple[str, Any, Any], ...]:

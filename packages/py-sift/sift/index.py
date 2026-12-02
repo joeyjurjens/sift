@@ -287,7 +287,7 @@ class Index(Record):
                 doc._data, hook(obj) if hook else composite.extract(obj), label
             )
         for name, field in cls.get_fields().items():
-            if is_leaf(field) or name in cls._objects:
+            if is_leaf(field) or name in cls._objects or field.grouped_from:
                 continue
             if field.attribute is not None:
                 source, key = field.attribute
@@ -308,6 +308,11 @@ class Index(Record):
                 )
             doc._data[name] = value
         for name, field in cls.get_fields().items():
+            if field.grouped_from:
+                doc._data[name] = field.grouping.apply(
+                    doc._data.get(field.grouped_from)
+                )
+                continue
             embed_from = getattr(field, "embed_from", ())
             if embed_from and name not in doc._data:
                 text = "\n".join(

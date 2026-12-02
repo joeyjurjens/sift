@@ -74,6 +74,20 @@ class FieldRowForm(forms.Form):
     remove = forms.BooleanField(required=False)
     buckets = forms.CharField(required=False, widget=forms.HiddenInput)
     """JSON, kept in step by the bucket editor's script."""
+    groups = forms.CharField(required=False, widget=forms.HiddenInput)
+    """JSON, kept in step by the value-group editor's script."""
+
+    def clean_groups(self) -> list[dict[str, Any]]:
+        raw = self.cleaned_data.get("groups") or "[]"
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            raise forms.ValidationError(
+                _("The value groups aren't valid JSON.")
+            ) from None
+        if not isinstance(value, list):
+            raise forms.ValidationError(_("Value groups are a list."))
+        return value
 
     def clean_buckets(self) -> list[dict[str, Any]]:
         raw = self.cleaned_data.get("buckets") or "[]"
@@ -149,6 +163,8 @@ class Row:
     """Whether boost and language apply."""
     ranged: bool = False
     """Whether it can have buckets: one number or date value."""
+    groupable: bool = False
+    """Whether its values can be grouped: keywords."""
     setting: FieldSetting | None = None
     added: AddedField | None = None
     source: str = ""
@@ -235,6 +251,7 @@ class FieldsEditor:
                     facet_size=setting.facet_size,
                     analyzer=_analyzer_choice(setting),
                     buckets=json.dumps(setting.buckets or []),
+                    groups=json.dumps(setting.groups or []),
                 )
             inner = declared.inner if isinstance(declared, ListField) else declared
             self.rows.append(
@@ -251,6 +268,7 @@ class FieldsEditor:
                     "code",
                     isinstance(inner, TextField),
                     ranged=configuration.can_have_buckets(declared),
+                    groupable=changes.can_have_groups(declared),
                     setting=setting,
                 )
             )
@@ -265,6 +283,7 @@ class FieldsEditor:
                 "facet_size": row.facet_size,
                 "analyzer": _analyzer_choice(row),
                 "buckets": json.dumps(row.buckets or []),
+                "groups": json.dumps(row.groups or []),
             }
             self.rows.append(
                 Row(
@@ -280,6 +299,7 @@ class FieldsEditor:
                     "added",
                     row.type == AddedField.Type.TEXT,
                     ranged=not row.many and row.type in RANGED_TYPES,
+                    groupable=row.type == AddedField.Type.KEYWORD,
                     added=row,
                     source=f"{row.source}.{row.key}",
                 )
@@ -319,6 +339,19 @@ class FieldsEditor:
     def is_valid(self) -> bool:
         valid = all(row.form.is_valid() for row in self.rows)
         effective = self.index.get_fields()
+        for row in self.rows:
+            if not row.form.is_valid() or not row.form.cleaned_data.get("groups"):
+                continue
+            declared = effective.get(row.name)
+            try:
+                if declared is None:
+                    raise changes.ChangeError(_("Rebuild before grouping values."))
+                row.form.cleaned_data["groups"] = changes.checked_groups(
+                    self.index, declared, row.form.cleaned_data["groups"]
+                )
+            except changes.ChangeError as exc:
+                row.form.add_error(None, str(exc))
+                valid = False
         for row in self.rows:
             if not row.form.is_valid() or not row.form.cleaned_data.get("buckets"):
                 continue
@@ -393,6 +426,7 @@ class FieldsEditor:
                     in_form=data["in_form"],
                     position=data["position"],
                     buckets=data.get("buckets") or [],
+                    groups=data.get("groups") or [],
                 ),
             )
         created = []
