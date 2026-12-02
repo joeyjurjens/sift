@@ -207,3 +207,32 @@ def test_admin_sandbox_searches_and_facets(page: Page, site: str) -> None:
     page.get_by_label("dev (2)").check()
     page.locator(".sift-sandbox").get_by_role("button", name="Search").click()
     expect(page.get_by_text("2 matches in")).to_be_visible()
+
+
+def test_admin_adds_a_facet_that_appears_on_the_configured_page(
+    page: Page, site: str
+) -> None:
+    from django_sift import configuration
+
+    configuration.record_applied(ArticleIndex, "default")
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    detail = "/admin/django_sift/searchindex/testapp.article/"
+    page.goto(f"{site}/admin/login/?next={detail}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    # The attribute "size" is offered; adding it opens a filled-in form.
+    page.locator("tr", has_text="size").get_by_role("link", name="Add as field").click()
+    expect(page.locator("[name=name]")).to_have_value("size")
+    page.fill("[name=label]", "Length")
+    page.get_by_role("button", name="Save", exact=True).click()
+    configuration.loader.invalidate()  # this process's cache; others poll
+    page.goto(f"{site}{detail}")
+    expect(page.get_by_text("size: added").first).to_be_visible()
+    page.locator("tr", has_text="default").get_by_role("button", name="Rebuild").click()
+    expect(page.get_by_text("Up to date").first).to_be_visible()
+    page.goto(f"{site}/configured/")
+    expect(page.get_by_text("Length")).to_be_visible()
+    page.get_by_label("long (2)").check()
+    page.locator("form").evaluate("form => form.submit()")
+    expect(page.get_by_text("2 results")).to_be_visible()

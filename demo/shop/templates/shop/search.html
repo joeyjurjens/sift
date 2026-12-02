@@ -13,6 +13,7 @@
   <nav>
     <a href="{% url 'async-search' %}?{{ request.GET.urlencode }}">Async view</a>
     <a href="{% url 'json-page' %}">JSON mode page</a>
+    <a href="{% url 'configured-search' %}">Configured page</a>
     <a href="{% url 'search-json' %}?{{ request.GET.urlencode }}">JSON</a>
     <a href="{% url 'api-search' %}?{{ request.GET.urlencode }}">DRF search API</a>
     <a href="/api/products/?q={{ form.q.value|default:''|urlencode }}">DRF viewset</a>

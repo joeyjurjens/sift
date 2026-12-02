@@ -11,6 +11,7 @@ router.register("api/products", api.ProductViewSet)
 urlpatterns = [
     path("", views.ProductSearchView.as_view(), name="search"),
     path("async/", views.AsyncProductSearchView.as_view(), name="async-search"),
+    path("configured/", views.ConfiguredSearchView.as_view(), name="configured-search"),
     path("search.json", views.ProductSearchJsonView.as_view(), name="search-json"),
     path(
         "json/", TemplateView.as_view(template_name="shop/json.html"), name="json-page"

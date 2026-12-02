@@ -1,0 +1,65 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configured search – django-sift demo shop</title>
+  <link rel="stylesheet" href="{% static 'shop/shop.css' %}">
+</head>
+<body>
+<header>
+  <h1>django-sift demo shop <small class="meta">configured in the admin</small></h1>
+  <nav>
+    <a href="{% url 'search' %}">HTML mode page</a>
+    <a href="{% url 'admin:django_sift_searchindex_detail' 'shop.product' %}">Configure this page</a>
+  </nav>
+</header>
+{# A generic template: it renders whatever fields the configured form has. #}
+<form method="get" id="search-form">
+<main>
+  <aside>
+    <div data-sift-facets>
+    {% for field in form %}{% if field.name != "q" and field.name != "sort" %}
+      <fieldset>
+        {% if field in form.facet_fields %}
+          <legend>{{ field.label }}</legend>
+          <ul>{% for choice in field %}<li>{{ choice.tag }} <label for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label></li>{% empty %}<li class="meta">No values</li>{% endfor %}</ul>
+        {% else %}
+          <label class="group">{{ field.label }}</label>{{ field.errors }}
+          <div class="range">{{ field }}</div>
+        {% endif %}
+      </fieldset>
+    {% endif %}{% endfor %}
+    </div>
+    <fieldset><button type="submit">Apply</button> <a href="{% url 'configured-search' %}">Reset</a></fieldset>
+  </aside>
+  <section>
+    <div class="search">{{ form.q }}</div>
+    <div data-sift-results>
+      <div class="toolbar">
+        <span>{{ results.total }} product{{ results.total|pluralize }}</span>
+        <label>Sort {{ form.sort }}</label>
+      </div>
+      <ul class="results">
+        {% for hit in hits %}
+          <li>
+            <h2>{% if hit.highlights.name %}{{ hit.highlights.name.0|safe }}{% else %}{{ hit.doc.name }}{% endif %}</h2>
+            <div class="meta">{{ hit.doc.brand }} · {{ hit.doc.category }} · € {{ hit.doc.price }}</div>
+            <p>{% if hit.highlights.description %}{{ hit.highlights.description.0|safe }}{% else %}{{ hit.doc.description }}{% endif %}</p>
+          </li>
+        {% empty %}
+          <li>No products match. Try fewer filters.</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+</main>
+</form>
+<script type="module">
+  import { searchForm } from "{% static 'django_sift/sift.js' %}";
+  searchForm(document.getElementById("search-form"), {
+    mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"],
+  });
+</script>
+</body>
+</html>

@@ -61,3 +61,11 @@ class ProductAutocomplete(AutocompleteView):
     index = ProductIndex
     label_field = ProductIndex.name
     document_fields = ["brand", "category", "price"]
+
+
+class ConfiguredSearchView(Highlighted, SearchView):
+    """No form in code: the form follows the index's configuration in the
+    admin (field settings, added fields), so new facets appear here at once."""
+
+    index = ProductIndex
+    template_name = "shop/configured.html"
