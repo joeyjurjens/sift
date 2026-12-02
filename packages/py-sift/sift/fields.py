@@ -87,6 +87,7 @@ class FieldOptions(TypedDict, total=False):
     sortable: bool
     source: str
     description: str
+    label: str
     options: Mapping[str, Mapping[str, Any]]
 
 
@@ -101,6 +102,11 @@ class Field[V]:
     name: str
     parent: Any = None
     """The object or nested field this is a sub-field of."""
+    language: str | None = None
+    """The text's language (``"en"``, ``"nl"``), for engines that analyse
+    text per language; ``None`` is the backend's default."""
+    attribute: tuple[str, str] | None = None
+    """For fields configuration adds: the attribute source and key read."""
 
     def __init__(
         self,
@@ -112,13 +118,15 @@ class Field[V]:
         sortable: bool = False,
         source: str | None = None,
         description: str = "",
+        label: str = "",
         options: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         """
         ``source`` is a dotted attribute path on the source object (defaults
-        to the field name). ``options`` holds per-backend settings keyed by
-        backend family, e.g. ``{"elasticsearch": {"analyzer": "dutch"}}``;
-        they never leak into the common API.
+        to the field name). ``label`` names the field for people (forms,
+        facets); the name is used when empty. ``options`` holds per-backend
+        settings keyed by backend family, e.g. ``{"elasticsearch":
+        {"analyzer": "dutch"}}``; they never leak into the common API.
         """
         self.null = null
         self.searchable = searchable
@@ -127,6 +135,7 @@ class Field[V]:
         self.sortable = sortable
         self.source = source
         self.description = description
+        self.label = label
         self.options = dict(options or {})
 
     def __set_name__(self, owner: type, name: str) -> None:
@@ -318,6 +327,7 @@ class TextField(Field[_Str]):
         null: Literal[False] = False,
         boost: float = 1.0,
         autocomplete: bool = False,
+        language: str | None = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     @overload
@@ -327,6 +337,7 @@ class TextField(Field[_Str]):
         null: Literal[True],
         boost: float = 1.0,
         autocomplete: bool = False,
+        language: str | None = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     def __init__(
@@ -335,12 +346,14 @@ class TextField(Field[_Str]):
         null: bool = False,
         boost: float = 1.0,
         autocomplete: bool = False,
+        language: str | None = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         kwargs.setdefault("searchable", True)
         super().__init__(null=null, **kwargs)
         self.boost = boost
         self.autocomplete = autocomplete
+        self.language = language
 
 
 class KeywordField(Field[_Str], Filterable[str]):

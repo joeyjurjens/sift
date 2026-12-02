@@ -4,6 +4,7 @@ Nothing here may import Django (enforced by a ruff rule and a test);
 framework integrations such as django-sift build on it.
 """
 
+from sift.attributes import Attributes
 from sift.backends import (
     BaseBackend,
     Compiler,
@@ -128,6 +129,7 @@ __all__ = [
     "KeywordField",
     "Level",
     "Limits",
+    "Attributes",
     "ListField",
     "NestedField",
     "Object",

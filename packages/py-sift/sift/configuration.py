@@ -1,0 +1,280 @@
+"""Index configuration: how fields are used, changed without changing code.
+
+Code defines an index: which documents, which fields, how values are
+read. Configuration adjusts it on top, per index, at runtime:
+
+- ``FieldSettings`` override a field's flags, boost, language, label and
+  engine options; ``None`` keeps what the code says;
+- ``AddedField`` adds a field read from an ``Attributes`` source.
+
+A provider returns the configuration of an index; django-sift's admin is
+one, any other store works through ``use()``:
+
+    sift.configuration.use(lambda index: settings_store.get(index._meta.name))
+
+``Index.get_fields()`` then returns the effective fields, and everything
+(searches, backends, forms) works with them. Typed references such as
+``ArticleIndex.title`` keep naming the field; its effective flags come
+from ``get_field()``.
+
+Changes to search-time settings (boosts, labels, which fields are
+searched) apply at once. Changes to how documents are stored (added
+fields, languages, flags some engines index separately) take effect after
+a rebuild; ``schema_signature()`` tells when one is due.
+"""
+
+import copy
+import hashlib
+import json
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from sift.exceptions import ConfigurationError
+from sift.fields import (
+    BooleanField,
+    DateField,
+    DateTimeField,
+    DecimalField,
+    Field,
+    FloatField,
+    IntegerField,
+    KeywordField,
+    ListField,
+    TextField,
+)
+
+if TYPE_CHECKING:
+    from sift.index import Index
+
+FIELD_TYPES: dict[str, type[Field[Any]]] = {
+    "text": TextField,
+    "keyword": KeywordField,
+    "integer": IntegerField,
+    "float": FloatField,
+    "decimal": DecimalField,
+    "boolean": BooleanField,
+    "date": DateField,
+    "datetime": DateTimeField,
+}
+"""The types an added field can have."""
+
+_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+
+
+@dataclass(frozen=True)
+class FieldSettings:
+    """Overrides for one field; ``None`` (or ``""`` for text) keeps the code's."""
+
+    searchable: bool | None = None
+    filterable: bool | None = None
+    facetable: bool | None = None
+    sortable: bool | None = None
+    boost: float | None = None
+    language: str | None = None
+    label: str = ""
+    options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    """Per-engine options, merged over the field's own (``{"elasticsearch": {...}}``)."""
+
+
+@dataclass(frozen=True)
+class AddedField:
+    """A field configuration adds, read from attribute source ``source``."""
+
+    name: str
+    type: str
+    source: str
+    key: str
+    many: bool = False
+    searchable: bool = False
+    filterable: bool = False
+    facetable: bool = False
+    sortable: bool = False
+    boost: float = 1.0
+    language: str | None = None
+    label: str = ""
+    options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class IndexSettings:
+    fields: Mapping[str, FieldSettings] = field(default_factory=dict)
+    added: tuple[AddedField, ...] = ()
+
+    @property
+    def version(self) -> str:
+        """A fingerprint, so effective fields are rebuilt only when it changes."""
+        data = {
+            "fields": {name: asdict(s) for name, s in sorted(self.fields.items())},
+            "added": [asdict(a) for a in self.added],
+        }
+        raw = json.dumps(data, sort_keys=True, default=str).encode()
+        return hashlib.sha256(raw).hexdigest()[:16]
+
+
+type Provider = Callable[[type["Index"]], IndexSettings | None]
+
+provider: Provider | None = None
+_cache: dict[type["Index"], tuple[str, dict[str, Field[Any]]]] = {}
+
+
+def use(source: Provider | None) -> None:
+    """Configure every index through ``source(index)``; ``None`` turns it off."""
+    global provider
+    provider = source
+    _cache.clear()
+
+
+def settings_for(index: type["Index"]) -> IndexSettings | None:
+    return provider(index) if provider is not None else None
+
+
+def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
+    """The index's fields with its configuration applied (see the module docs)."""
+    settings = settings_for(index)
+    if settings is None or (not settings.fields and not settings.added):
+        return index._fields
+    version = settings.version
+    cached = _cache.get(index)
+    if cached is not None and cached[0] == version:
+        return cached[1]
+    fields: dict[str, Field[Any]] = {}
+    for name, declared in index._fields.items():
+        overrides = settings.fields.get(name)
+        fields[name] = configured(declared, overrides) if overrides else declared
+    for added in settings.added:
+        if added.name in fields:
+            raise ConfigurationError(
+                f"{index._meta.name}: added field {added.name!r} clashes with a field."
+            )
+        fields[added.name] = build(index, added)
+    _cache[index] = (version, fields)
+    return fields
+
+
+def configured(declared: Field[Any], overrides: FieldSettings) -> Field[Any]:
+    """A copy of ``declared`` with ``overrides`` applied."""
+    result = copy.copy(declared)
+    for flag in ("searchable", "filterable", "facetable", "sortable"):
+        value = getattr(overrides, flag)
+        if value is not None:
+            setattr(result, flag, value)
+    target = result
+    if isinstance(result, ListField):
+        # Boost and language belong to the elements' field.
+        result.inner = target = copy.copy(result.inner)
+    if overrides.boost is not None and isinstance(target, TextField):
+        target.boost = overrides.boost
+    if overrides.language is not None:
+        target.language = overrides.language or None
+    if overrides.label:
+        result.label = overrides.label
+    if overrides.options:
+        result.options = merge_options(declared.options, overrides.options)
+    return result
+
+
+def build(index: type["Index"], added: AddedField) -> Field[Any]:
+    """The field an ``AddedField`` describes."""
+    if not _NAME.match(added.name):
+        raise ConfigurationError(
+            f"{index._meta.name}: {added.name!r} isn't a valid field name "
+            "(lowercase letters, digits and underscores, starting with a letter)."
+        )
+    if added.source not in index._attributes:
+        raise ConfigurationError(
+            f"{index._meta.name} has no attribute source {added.source!r}; "
+            f"sources: {', '.join(index._attributes) or 'none'}."
+        )
+    kind = FIELD_TYPES.get(added.type)
+    if kind is None:
+        raise ConfigurationError(f"Unknown field type {added.type!r}.")
+    inner: Field[Any] = kind(null=True)
+    if isinstance(inner, TextField):
+        inner.boost = added.boost
+    inner.language = added.language
+    result: Field[Any] = (
+        ListField(
+            inner,
+            searchable=added.searchable,
+            filterable=added.filterable,
+            facetable=added.facetable,
+            options=dict(added.options),
+        )
+        if added.many
+        else inner
+    )
+    if not added.many:
+        result.searchable = added.searchable
+        result.filterable = added.filterable
+        result.facetable = added.facetable
+        result.sortable = added.sortable
+        result.options = dict(added.options)
+    result.name = added.name
+    result.label = added.label
+    result.attribute = (added.source, added.key)
+    return result
+
+
+def merge_options(
+    base: Mapping[str, Mapping[str, Any]], extra: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Mapping[str, Any]]:
+    merged: dict[str, Mapping[str, Any]] = {}
+    for family in {*base, *extra}:
+        merged[family] = {**base.get(family, {}), **extra.get(family, {})}
+    return merged
+
+
+def schema_signature(index: type["Index"]) -> dict[str, Any]:
+    """What documents' storage depends on: each field's type and flags,
+    language and options. When it differs from the one a backend was last
+    set up with, documents need a rebuild to match the configuration."""
+    signature: dict[str, Any] = {}
+    for name, declared in index.get_fields().items():
+        inner = declared.inner if isinstance(declared, ListField) else declared
+        signature[name] = {
+            "type": declared.type_name,
+            "many": isinstance(declared, ListField),
+            "searchable": declared.searchable,
+            "filterable": declared.filterable,
+            "facetable": declared.facetable,
+            "sortable": declared.sortable,
+            "language": getattr(inner, "language", None),
+            "options": json.loads(json.dumps(declared.options, default=str)),
+            "attribute": list(declared.attribute) if declared.attribute else None,
+        }
+    return signature
+
+
+def coerce(declared: Field[Any], value: Any) -> Any:
+    """An attribute value as ``declared`` stores it: attribute sources often
+    give text ("40", "true") for numbers and booleans. Values that don't
+    fit are left out (``None``) rather than failing the whole document."""
+    inner = declared.inner if isinstance(declared, ListField) else declared
+    if isinstance(declared, ListField):
+        items = value if isinstance(value, list | tuple) else [value]
+        return [v for v in (coerce(inner, item) for item in items) if v is not None]
+    if isinstance(value, list | tuple):
+        value = value[0] if value else None
+    if value is None or value == "":
+        return None
+    if inner.type_name in ("text", "keyword"):
+        return str(value)
+    if isinstance(value, str):
+        try:
+            return inner.from_json(value.strip())
+        except (TypeError, ValueError, ArithmeticError):
+            return None
+    try:
+        if inner.type_name == "integer":
+            return int(value)
+        if inner.type_name == "float":
+            return float(value)
+        if inner.type_name == "decimal":
+            return inner.from_json(str(value))
+        if inner.type_name == "boolean":
+            return bool(value)
+    except (TypeError, ValueError, ArithmeticError):
+        return None
+    return value

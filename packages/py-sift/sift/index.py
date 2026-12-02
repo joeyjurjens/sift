@@ -3,6 +3,8 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
+from sift import configuration
+from sift.attributes import Attributes
 from sift.exceptions import ConfigurationError, FieldError
 from sift.fields import Field, Record, TextField, VectorField
 from sift.objects import Composite, NestedField, ObjectField, is_leaf
@@ -79,15 +81,19 @@ class Index(Record):
     _meta: ClassVar[IndexOptions]
     _fields: ClassVar[dict[str, Field[Any]]]
     _objects: ClassVar[dict[str, Composite[Any]]]
+    _attributes: ClassVar[dict[str, Attributes]]
 
     def __init_subclass__(cls, *, abstract: bool = False, **kwargs: Any) -> None:
         """``class Base(Index, abstract=True)`` declares a reusable, unregistrable base."""
         super().__init_subclass__(**kwargs)
         fields: dict[str, Field[Any]] = {}
         objects: dict[str, Composite[Any]] = {}
+        attributes: dict[str, Attributes] = {}
         for klass in reversed(cls.__mro__):
             for attr, value in vars(klass).items():
-                if isinstance(value, Field):
+                if isinstance(value, Attributes):
+                    attributes[attr] = value
+                elif isinstance(value, Field):
                     fields[attr] = value
                 elif isinstance(value, Composite):
                     objects[attr] = value
@@ -97,6 +103,7 @@ class Index(Record):
                         fields[leaf.name] = leaf
         cls._fields = fields
         cls._objects = objects
+        cls._attributes = attributes
         parent = next(
             (
                 base.__dict__["_meta"]
@@ -116,29 +123,47 @@ class Index(Record):
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self._id!r}>"
 
+    def __getattr__(self, name: str) -> Any:
+        # Fields configuration adds have no class attribute; their values
+        # are reached by name all the same: hit.doc.color.
+        if not name.startswith("_") and name in type(self).get_fields():
+            return self._data.get(name)
+        raise AttributeError(f"{type(self).__name__} has no field {name!r}.")
+
     @classmethod
     def default_name(cls) -> str:
         return ""
 
     @classmethod
     def get_fields(cls) -> Mapping[str, Field[Any]]:
-        return cls._fields
+        """The effective fields: the code's, with configuration applied (flags,
+        boosts, languages) and the fields configuration adds; see
+        ``sift.configuration``."""
+        return configuration.effective_fields(cls)
 
     @classmethod
     def get_field(cls, name: str) -> Field[Any]:
+        fields = cls.get_fields()
         try:
-            return cls._fields[name]
+            return fields[name]
         except KeyError:
             raise FieldError(
                 f"{cls._meta.name or cls.__qualname__} has no field {name!r}. "
-                f"Fields: {', '.join(cls._fields) or 'none'}."
+                f"Fields: {', '.join(fields) or 'none'}."
             ) from None
+
+    @classmethod
+    def field(cls, name: str) -> Any:
+        """A field by name, for fields configuration adds (``ProductIndex.field(
+        "color").terms()``). Their types come from configuration, not code,
+        so the result is ``Any``; code fields are better used as attributes."""
+        return cls.get_field(name)
 
     @classmethod
     def searchable_fields(cls) -> tuple[FieldBoost, ...]:
         return tuple(
             FieldBoost(name, getattr(field, "boost", 1.0))
-            for name, field in cls._fields.items()
+            for name, field in cls.get_fields().items()
             if field.searchable
         )
 
@@ -147,7 +172,7 @@ class Index(Record):
         """Fields ``Autocomplete`` uses by default: those declared ``autocomplete=True``."""
         marked = tuple(
             FieldBoost(name, field.boost)
-            for name, field in cls._fields.items()
+            for name, field in cls.get_fields().items()
             if isinstance(field, TextField) and field.autocomplete
         )
         return marked or cls.searchable_fields()
@@ -231,7 +256,7 @@ class Index(Record):
         """
         pending_fields = {
             name: field
-            for name, field in cls._fields.items()
+            for name, field in cls.get_fields().items()
             if isinstance(field, VectorField) and name not in skip
         }
         if not pending_fields:
@@ -255,13 +280,21 @@ class Index(Record):
     def _prepare_one(cls, obj: Any) -> Document:
         doc = cls(id=cls.get_document_id(obj))
         label = f"{cls._meta.name} document {doc._id!r}"
+        attribute_values: dict[str, Mapping[str, Any]] = {}
         for name, composite in cls._objects.items():
             hook = getattr(doc, f"prepare_{name}", None)
             composite.fill(
                 doc._data, hook(obj) if hook else composite.extract(obj), label
             )
-        for name, field in cls._fields.items():
+        for name, field in cls.get_fields().items():
             if is_leaf(field) or name in cls._objects:
+                continue
+            if field.attribute is not None:
+                source, key = field.attribute
+                if source not in attribute_values:
+                    attribute_values[source] = cls._attributes[source].values(obj)
+                raw = attribute_values[source].get(key)
+                doc._data[name] = field.normalize(configuration.coerce(field, raw))
                 continue
             hook = getattr(doc, f"prepare_{name}", None)
             embed_from = getattr(field, "embed_from", ())
@@ -274,7 +307,7 @@ class Index(Record):
                     "declare the field with null=True or provide a value."
                 )
             doc._data[name] = value
-        for name, field in cls._fields.items():
+        for name, field in cls.get_fields().items():
             embed_from = getattr(field, "embed_from", ())
             if embed_from and name not in doc._data:
                 text = "\n".join(
@@ -287,7 +320,8 @@ class Index(Record):
     def to_json(cls, data: Mapping[str, Any]) -> dict[str, Any]:
         """Document data in JSON-compatible form, for JSON-storing backends."""
         return {
-            name: field.to_json(data.get(name)) for name, field in cls._fields.items()
+            name: field.to_json(data.get(name))
+            for name, field in cls.get_fields().items()
         }
 
     @classmethod
@@ -303,7 +337,7 @@ class Index(Record):
         """
         encoded = cls.to_json(data)
         published: dict[str, Any] = {}
-        for name, field in cls._fields.items():
+        for name, field in cls.get_fields().items():
             parent = field.parent if is_leaf(field) else None
             if parent is None:
                 if fields is None or name in fields:
@@ -323,7 +357,8 @@ class Index(Record):
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> dict[str, Any]:
         decoded = {
-            name: field.from_json(data.get(name)) for name, field in cls._fields.items()
+            name: field.from_json(data.get(name))
+            for name, field in cls.get_fields().items()
         }
         for composite in cls._objects.values():
             if isinstance(composite, NestedField):

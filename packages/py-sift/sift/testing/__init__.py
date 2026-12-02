@@ -22,10 +22,13 @@ from collections.abc import Iterator
 
 import pytest
 
+from sift import configuration
+from sift.attributes import Attributes
 from sift.backends.base import BaseBackend
 from sift.backends.features import Feature
 from sift.backends.handler import backends
 from sift.backends.highlight import Snippets
+from sift.configuration import AddedField, FieldSettings, IndexSettings
 from sift.exceptions import UnsupportedFeature
 from sift.fields import (
     DateField,
@@ -65,6 +68,7 @@ PLACES: list[dict[str, object]] = [
         "listed": dt.date(2026, 1, 5),
         "location": GeoPoint(52.37, 4.89),
         "embedding": (0.9, 0.1, 0.0),
+        "extras": {"color": "red", "beds": "2", "tags": ["quiet", "family"]},
     },
     {
         "id": 2,
@@ -76,6 +80,7 @@ PLACES: list[dict[str, object]] = [
         "listed": dt.date(2026, 2, 10),
         "location": GeoPoint(51.92, 4.48),
         "embedding": (0.6, 0.0, 0.8),
+        "extras": {"color": "blue", "beds": "1", "tags": ["central"]},
     },
     {
         "id": 3,
@@ -87,6 +92,7 @@ PLACES: list[dict[str, object]] = [
         "listed": dt.date(2026, 2, 20),
         "location": GeoPoint(52.09, 5.12),
         "embedding": (0.0, 1.0, 0.1),
+        "extras": {"color": "red", "beds": "4", "tags": "quiet"},
     },
     {
         "id": 4,
@@ -98,6 +104,7 @@ PLACES: list[dict[str, object]] = [
         "listed": dt.date(2026, 3, 1),
         "location": None,
         "embedding": (0.8, 0.0, 0.3),
+        "extras": {"beds": "not a number"},
     },
 ]
 
@@ -111,6 +118,7 @@ class ConformancePlaceIndex(Index):
     listed = DateField(filterable=True, facetable=True, sortable=True)
     location = GeoPointField(null=True, filterable=True)
     embedding = VectorField(dims=3)
+    extras = Attributes("extras")
 
     class Meta:
         name = "sift_conformance_places"
@@ -854,6 +862,62 @@ class BackendConformance:
         author = named["1"].author
         assert author is not None
         assert (author.name, author.country) == ("Ann Lee", None)
+
+    def test_configured_and_added_fields(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Configuration changes fields and adds some, on every backend."""
+        index = ConformancePlaceIndex
+        settings = IndexSettings(
+            fields={
+                "body": FieldSettings(searchable=False),
+                "kind": FieldSettings(label="Type"),
+            },
+            added=(
+                AddedField(
+                    "color",
+                    "keyword",
+                    "extras",
+                    "color",
+                    facetable=True,
+                    filterable=True,
+                ),
+                AddedField(
+                    "beds", "integer", "extras", "beds", filterable=True, sortable=True
+                ),
+                AddedField(
+                    "moods", "keyword", "extras", "tags", many=True, filterable=True
+                ),
+            ),
+        )
+        configuration.use(lambda configured: settings if configured is index else None)
+        try:
+            backend.setup(index)
+            backend.upsert(index, index.prepare_many(PLACES)).wait()
+            assert index.get_field("kind").label == "Type"
+            # body isn't searched any more: only a title matches.
+            assert ids(search.query("garden")) == []
+            assert ids(search.query("forest")) == ["3"]
+            if backend.features.has(Feature.FACET_TERMS):
+                colors = search.facet(index.field("color").terms()).execute()
+                counts = {b.value: b.count for b in colors.facets["color"].buckets}
+                assert counts == {"red": 2, "blue": 1}
+            assert sorted(ids(search.filter(color="red"))) == ["1", "3"]
+            assert sorted(ids(search.filter(beds__gte=2))) == ["1", "3"]
+            assert sorted(ids(search.filter(moods="quiet"))) == ["1", "3"]
+            roomy = search.filter(beds__gte=1).order_by(index.field("beds").desc())
+            assert ids(roomy) == ["3", "1", "2"]
+            hit = search.filter(DocumentIds(("1",))).execute().hits[0]
+            assert (hit.doc.color, hit.doc.beds, hit.doc.moods) == (
+                "red",
+                2,
+                ["quiet", "family"],
+            )
+            fourth = search.filter(DocumentIds(("4",))).execute().hits[0]
+            assert fourth.doc.beds is None, "a value that doesn't fit is left out"
+        finally:
+            configuration.use(None)
+            backend.setup(index)
 
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
