@@ -400,6 +400,7 @@ Everything that touches a backend has an async counterpart:
 How each backend runs async searches:
 - **Elasticsearch, OpenSearch, Typesense and Solr:** their native async clients, one per event loop (clients can't be shared between loops, e.g. across `asyncio.run()` calls). Typesense searches with range facets, stats or histograms, which take follow-up queries, run in a worker thread.
 - **Django's PostgreSQL and SQLite backends:** through `sync_to_async`, on the thread Django uses for database access.
-- **Everything else** (Meilisearch, whose client is synchronous; SQLAlchemy engines; memory): in a worker thread.
+- **PostgreSQL without Django:** on an async engine when `OPTIONS["async_url"]` or `async_engine` is set (tested with psycopg), otherwise in a worker thread. SQLite without Django runs in a worker thread: its SQL functions are registered on sync connections.
+- **Everything else** (Meilisearch, whose client is synchronous; memory): in a worker thread.
 
 Indexing is synchronous. It runs after commit, in a task, or from a command, so it doesn't block requests. DRF views are synchronous, so `SearchAPIView` is too.

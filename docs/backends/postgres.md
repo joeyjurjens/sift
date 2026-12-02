@@ -24,6 +24,7 @@ SEARCH_BACKENDS = {
 |---|---|---|
 | `database` | `"default"` | Django only: the `DATABASES` alias to use |
 | `url` / `engine` | | Without Django: a SQLAlchemy URL, or an existing `Engine` |
+| `async_url` / `async_engine` | | Without Django: an async SQLAlchemy URL (e.g. `postgresql+psycopg://...` or `postgresql+asyncpg://...`), or an `AsyncEngine`, for `aexecute()` that doesn't block the event loop. sift's search code runs on it through `run_sync`; from `async_url`, sift keeps an engine per event loop. Without it, async searches run in a worker thread |
 | `table` | `"sift_documents"` | The table every index is stored in |
 | `config` | `"english"` | The [text search configuration](https://www.postgresql.org/docs/current/textsearch-configuration.html): stemming and stopwords, e.g. `"dutch"`, `"german"`, `"simple"` (no stemming) |
 | `rank` | `"ts_rank"` | The ranking function: `"ts_rank"` (how often the words occur) or `"ts_rank_cd"` (cover density: also how close together) |

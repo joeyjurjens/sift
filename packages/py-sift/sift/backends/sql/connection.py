@@ -7,6 +7,7 @@ django-sift runs them on Django's connections, so search writes join the
 framework's transactions.
 """
 
+import weakref
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -15,6 +16,7 @@ from typing import Any, Protocol
 
 from sqlalchemy import Connection, Engine, event
 from sqlalchemy.engine.interfaces import Dialect
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.sql.expression import Executable
 
 
@@ -48,9 +50,18 @@ class EngineConnection:
     """Statements on a SQLAlchemy ``Engine``, each in its own transaction unless
     inside ``atomic()``."""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        async_engines: Callable[[], AsyncEngine] | None = None,
+    ) -> None:
+        """``async_engines`` returns the async engine for the running event
+        loop (async pools belong to their loop), for ``run_async``."""
         self.engine = engine
+        self.async_engines = async_engines
         self.dialect = engine.dialect
+        self._setups: list[Callable[[Any], None]] = []
+        self._prepared: weakref.WeakSet[AsyncEngine] = weakref.WeakSet()
         self._current: ContextVar[Connection | None] = ContextVar(
             f"sift-sql-{id(self)}", default=None
         )
@@ -94,4 +105,35 @@ class EngineConnection:
                 self._current.reset(token)
 
     def on_connect(self, setup: Callable[[Any], None]) -> None:
+        self._setups.append(setup)
         event.listen(self.engine, "connect", lambda dbapi, record: setup(dbapi))
+
+    def _async_engine(self) -> AsyncEngine:
+        assert self.async_engines is not None
+        engine = self.async_engines()
+        if engine not in self._prepared:
+            for setup in self._setups:
+                event.listen(
+                    engine.sync_engine,
+                    "connect",
+                    lambda dbapi, record, setup=setup: setup(dbapi),
+                )
+            self._prepared.add(engine)
+        return engine
+
+    async def run_async[T](self, work: Callable[[], T]) -> T:
+        """Run ``work`` (sync code issuing statements) on the async engine.
+
+        SQLAlchemy's ``run_sync`` runs it in a greenlet on an async
+        connection, so its statements don't block the event loop.
+        """
+
+        def bound(connection: Connection) -> T:
+            token = self._current.set(connection)
+            try:
+                return work()
+            finally:
+                self._current.reset(token)
+
+        async with self._async_engine().begin() as connection:
+            return await connection.run_sync(bound)

@@ -134,3 +134,44 @@ def test_postgres_analyze_shows_stemming_and_stopwords(search_backends, postgres
         ConformancePlaceIndex, "title", "The running cottages"
     )
     assert tokens == ["run", "cottag"]
+
+
+class TestPostgresAsyncEngine(BackendConformance):
+    """The shared suite again, with aexecute() on an async engine (psycopg)."""
+
+    @pytest.fixture
+    def alias(
+        self, search_backends: dict[str, Any], postgres_url: str
+    ) -> Iterator[str]:
+        url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
+        search_backends["sql"] = {
+            "BACKEND": "sift.backends.postgres.PostgresBackend",
+            "OPTIONS": {
+                "url": url,
+                "async_url": url,
+                "fuzzy": True,
+                "vectors": True,
+                "table": "sift_engine",
+            },
+        }
+        backends.close_all()
+        yield "sql"
+
+    def test_async_searches_use_the_async_engine(self, backend, search) -> None:
+        import asyncio
+
+        from sift.backends.sql.connection import EngineConnection
+
+        connection = backend.connection
+        assert isinstance(connection, EngineConnection)
+        used = []
+        run_async = connection.run_async
+
+        async def spy(work):
+            used.append(True)
+            return await run_async(work)
+
+        connection.run_async = spy
+        results = asyncio.run(search.query("cabin").aexecute())
+        assert [hit.id for hit in results] == ["3"]
+        assert used == [True]

@@ -410,7 +410,33 @@ class SqlBackend(BaseBackend):
                 f"Search backend {self.alias!r} needs a {self.dialect_name} "
                 f"database, got {engine.dialect.name}."
             )
-        return EngineConnection(engine)
+        return EngineConnection(engine, self._async_engines())
+
+    def _async_engines(self) -> Any:
+        """Async engines for ``aexecute()`` searches that don't block the
+        event loop: ``OPTIONS["async_engine"]`` as given, or one per event
+        loop made from ``async_url``."""
+        if self.dialect_name != "postgresql":
+            return None  # SQLite's SQL functions live on sync connections
+        given = self.options.get("async_engine")
+        if given is not None:
+            return lambda: given
+        url = self.options.get("async_url")
+        if url is None:
+            return None
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        from sift.backends.loops import PerLoop
+
+        return PerLoop(lambda: create_async_engine(url)).get
+
+    async def _aexecute[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> "Results[I]":
+        connection = self.connection
+        if isinstance(connection, EngineConnection) and connection.async_engines:
+            return await connection.run_async(lambda: self._execute(index, spec))
+        return await super()._aexecute(index, spec)
 
     def prepare(self, connection: SqlConnection) -> None:
         """Set up a new connection, e.g. register SQL functions."""
