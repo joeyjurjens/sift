@@ -25,3 +25,10 @@ def has_perm(request: HttpRequest, *permissions: str) -> bool:
     return isinstance(user, PermissionsMixin | AnonymousUser) and all(
         user.has_perm(permission) for permission in permissions
     )
+
+
+CURATE = (
+    "django_sift.add_curation",
+    "django_sift.change_curation",
+    "django_sift.delete_curation",
+)

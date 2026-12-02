@@ -109,7 +109,7 @@ class TestThrottling:
 
 
 class TestSandboxPermission:
-    URL = "/admin/django_sift/searchindex/testapp.article/search/?sandbox=1&f-q=secret"
+    URL = "/admin/django_sift/searchindex/testapp.article/search/?q=secret"
 
     def staff(self, *codenames):
         user = User.objects.create_user("+".join(codenames) or "none", is_staff=True)
@@ -121,7 +121,7 @@ class TestSandboxPermission:
     def test_viewing_indexes_doesnt_show_documents(self):
         body = self.staff("view_indexjob").get(self.URL).content.decode()
         assert "Secret search plans" not in body
-        assert "Can try searches in the admin" in body
+        assert "Can try searches in the admin" in body, "says what's missing"
 
     def test_the_sandbox_needs_its_own_permission(self):
         body = self.staff("view_indexjob", "use_sandbox").get(self.URL).content.decode()

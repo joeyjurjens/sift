@@ -21,6 +21,9 @@ os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
 
 INDEX = "/admin/django_sift/searchindex/testapp.article/"
 PAGES = [
+    "",
+    "search/?q=search",
+    "search/?q=nothing-matches-this",
     "fields/",
     "fields/title/",
     "fields/category/",

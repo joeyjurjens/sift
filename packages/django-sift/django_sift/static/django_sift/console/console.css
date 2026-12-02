@@ -24,11 +24,27 @@
   --sift-warn-bg: var(--message-warning-bg, var(--w-color-warning-50, #ffc));
   --sift-info-bg: var(--message-info-bg, var(--w-color-info-50, #ddf1ff));
   --sift-mono: var(--font-family-monospace, ui-monospace, monospace);
+  --sift-ok-fg: #15803d;
+  --sift-warn-fg: #b45309;
   --sift-radius: 8px;
   --sift-gap: 1rem;
 
   color: var(--sift-text);
   line-height: 1.45;
+}
+
+/* Dark mode: brighter status colours, readable on dark surfaces. Follows the
+   Django admin's theme switch, the system setting, and Wagtail's theme. */
+html[data-theme="dark"] .sift-console,
+.w-theme-dark .sift-console {
+  --sift-ok-fg: #4ade80;
+  --sift-warn-fg: #fbbf24;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .sift-console {
+    --sift-ok-fg: #4ade80;
+    --sift-warn-fg: #fbbf24;
+  }
 }
 
 .sift-console *,
@@ -869,7 +885,7 @@
   .sift-banner { padding: 0.75rem 1rem; margin-bottom: 1rem; border-radius: 4px; background: var(--message-warning-bg); }
   .sift-banner form { display: inline; }
 .sift-badge-pending {
-  color: #b45309;
+  color: var(--sift-warn-fg);
   border-color: currentColor;
   background: none;
 }
@@ -949,10 +965,10 @@
   background: currentColor;
 }
 .sift-status-ok {
-  color: #15803d;
+  color: var(--sift-ok-fg);
 }
 .sift-status-warn {
-  color: #b45309;
+  color: var(--sift-warn-fg);
 }
 .sift-status-bad {
   color: var(--sift-danger-fg);
@@ -1024,4 +1040,205 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
+}
+
+/* Search preview. */
+.sift-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0 0 1.25rem;
+}
+.sift-console .sift-preview-q {
+  flex: 1 1 22rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.9rem;
+  font-size: 1.1rem;
+  border: 1px solid var(--sift-border);
+  border-radius: var(--sift-radius);
+}
+.sift-preview-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--sift-quiet);
+  font-size: 0.9rem;
+}
+.sift-preview-grid {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+@media (max-width: 1000px) {
+  .sift-preview-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.sift-facet {
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+.sift-facet legend {
+  margin-bottom: 0.35rem;
+  padding: 0;
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-facet-option {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.15rem 0;
+  cursor: pointer;
+}
+.sift-facet-range input {
+  width: 6rem;
+  margin-right: 0.3rem;
+}
+.sift-facet input[data-swatch] {
+  appearance: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--sift-swatch);
+  border: 1px solid var(--sift-border);
+  cursor: pointer;
+}
+.sift-facet input[data-swatch]:checked {
+  outline: 2px solid var(--sift-loud);
+  outline-offset: 2px;
+}
+.sift-results-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin: 0 0 0.75rem;
+}
+.sift-results-head p {
+  margin: 0;
+}
+[aria-busy="true"] .sift-results {
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+.sift-rules-note {
+  margin: 0 0 1rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--sift-radius);
+  background: var(--sift-info-bg);
+}
+.sift-rules-note ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+}
+.sift-empty-state {
+  padding: 1.5rem;
+  border: 1px dashed var(--sift-border);
+  border-radius: var(--sift-radius);
+  text-align: center;
+}
+.sift-empty-state p {
+  margin: 0.3rem 0;
+}
+.sift-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sift-result {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--sift-hairline);
+  list-style: none;
+}
+.sift-result-pinned {
+  background: linear-gradient(90deg, var(--sift-info-bg), transparent 40%);
+}
+.sift-result-rank {
+  color: var(--sift-quiet);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding-top: 0.1rem;
+}
+.sift-result-title {
+  margin: 0;
+  padding: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--sift-loud);
+  background: none;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sift-result-snippet {
+  margin: 0.25rem 0 0;
+  color: var(--sift-text);
+  font-size: 0.9rem;
+}
+.sift-result-snippet em,
+.sift-result-snippet mark {
+  font-style: normal;
+  font-weight: 600;
+  background: var(--sift-warn-bg);
+  color: var(--sift-loud);
+}
+.sift-result-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.1rem;
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
+}
+.sift-result-facts div {
+  display: flex;
+  gap: 0.3rem;
+}
+.sift-result-facts dt {
+  color: var(--sift-quiet);
+}
+.sift-result-facts dd {
+  margin: 0;
+}
+.sift-result-more {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+}
+.sift-result-more > summary {
+  cursor: pointer;
+  color: var(--sift-link);
+}
+.sift-result-more ul {
+  margin: 0.4rem 0;
+  padding-left: 1.1rem;
+}
+.sift-result-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.sift-console .sift-btn-quiet {
+  border-color: transparent;
+  color: var(--sift-quiet);
+}
+.sift-hidden-list ul {
+  margin: 0.3rem 0;
+  padding: 0;
+  list-style: none;
+}
+.sift-dev {
+  margin-top: 1.5rem;
+}
+.sift-dev > summary {
+  cursor: pointer;
+  color: var(--sift-link);
+}
+.sift-dev h4 {
+  margin: 0.75rem 0 0.3rem;
 }

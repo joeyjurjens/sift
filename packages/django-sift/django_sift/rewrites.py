@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from sift.backends.features import Feature, Support
 from sift.query import curation, stopwords
-from sift.query.synonyms import InvalidRule, Synonyms, expand, parse
+from sift.query.synonyms import InvalidRule, Synonyms, expand, parse, words
 
 if TYPE_CHECKING:
     from sift.backends.base import BaseBackend
@@ -117,10 +117,10 @@ def load() -> Rules:
             )
         )
     lists: dict[str, set[str]] = defaultdict(set)
-    for index_name, words in StopwordList.objects.filter(enabled=True).values_list(
+    for index_name, listed in StopwordList.objects.filter(enabled=True).values_list(
         "index_name", "words"
     ):
-        lists[index_name] |= stopwords.parse(words)
+        lists[index_name] |= stopwords.parse(listed)
     return Rules(
         synonyms,
         dict(curations),
@@ -256,3 +256,34 @@ def _changed(sender: Any, **kwargs: Any) -> None:
         transaction.on_commit(push_synonyms)
     if sender is StopwordList:
         transaction.on_commit(push_stopwords)
+
+
+def explain(index_name: str, text: str) -> dict[str, Any]:
+    """What the admin's rules do to a search for ``text``: the curations it
+    triggers, the words synonyms add, and the stopwords left out. For people
+    asking why a search finds what it finds."""
+    typed = words(text)
+    rules = loader.rules()
+    now = timezone.now()
+    found_curations = [
+        scheduled.rule
+        for scheduled in rules.curations.get(index_name, [])
+        if scheduled.active(now) and scheduled.rule.matches(typed)
+    ]
+    synonyms = synonyms_for(rules, index_name)
+    expanded = []
+    for phrase, alternatives in synonyms.mapping.items():
+        size = len(phrase)
+        if any(typed[i : i + size] == phrase for i in range(len(typed) - size + 1)):
+            expanded.append(
+                {
+                    "phrase": " ".join(phrase),
+                    "also": [" ".join(alternative) for alternative in alternatives],
+                }
+            )
+    common = stopwords_for(rules, index_name)
+    return {
+        "curations": found_curations,
+        "synonyms": expanded,
+        "stopwords": [word for word in typed if word in common],
+    }

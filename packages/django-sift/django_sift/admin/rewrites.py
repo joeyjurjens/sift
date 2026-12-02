@@ -13,7 +13,6 @@ from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 
-from django_sift.admin.sandbox import FORM_PREFIX
 from django_sift.models import Curation, SearchQuery, StopwordList, SynonymRule
 from sift.query import stopwords
 from sift.query.synonyms import InvalidRule, parse
@@ -36,7 +35,7 @@ def index_field(db_field: ModelField, *, allow_all: bool) -> forms.Field:
 
 def sandbox_url(index_name: str, query: str) -> str:
     url = reverse("admin:django_sift_searchindex_search", args=[index_name])
-    return f"{url}?{urlencode({'sandbox': '1', f'{FORM_PREFIX}-q': query})}"
+    return f"{url}?{urlencode({'q': query})}"
 
 
 @admin.register(SynonymRule)
@@ -117,6 +116,23 @@ class StopwordListAdmin(admin.ModelAdmin):
         )
 
 
+class IdLinesField(forms.Field):
+    """A list of document ids, edited one per line."""
+
+    widget = forms.Textarea(attrs={"rows": 4, "cols": 40})
+
+    def prepare_value(self, value: Any) -> str:
+        if isinstance(value, list | tuple):
+            return "\n".join(str(item) for item in value)
+        return value or ""
+
+    def to_python(self, value: Any) -> list[str]:
+        if isinstance(value, list | tuple):
+            return [str(item) for item in value]
+        lines = (line.strip() for line in str(value or "").splitlines())
+        return list(dict.fromkeys(line for line in lines if line))
+
+
 @admin.register(Curation)
 class CurationAdmin(admin.ModelAdmin):
     list_display = [
@@ -132,16 +148,16 @@ class CurationAdmin(admin.ModelAdmin):
     ]
     list_editable = ["enabled"]
     list_filter = ["enabled", "match_type", "index_name"]
-    search_fields = ["query", "note", "pinned_ids", "hidden_ids"]
+    search_fields = ["query", "note"]
     fieldsets = [
         (None, {"fields": ["index_name", "query", "match_type", "enabled", "note"]}),
         (
             "Results",
             {
                 "fields": [
-                    "pinned_ids",
+                    "pinned",
                     "pinned_preview",
-                    "hidden_ids",
+                    "hidden",
                     "hidden_preview",
                 ]
             },
@@ -155,8 +171,12 @@ class CurationAdmin(admin.ModelAdmin):
     ) -> forms.Field | None:
         if db_field.name == "index_name":
             return index_field(db_field, allow_all=False)
-        if db_field.name in ("pinned_ids", "hidden_ids"):
-            kwargs["widget"] = forms.Textarea(attrs={"rows": 4, "cols": 40})
+        if db_field.name in ("pinned", "hidden"):
+            return IdLinesField(
+                label=db_field.verbose_name.capitalize(),
+                help_text=f"{db_field.help_text} One per line.",
+                required=False,
+            )
         return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     @admin.display(description="Pinned")

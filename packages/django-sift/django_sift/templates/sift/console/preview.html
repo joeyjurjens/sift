@@ -1,0 +1,132 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block heading %}<h1>{% translate "Search preview" %}</h1><p>{% translate "Search as visitors do, on any of your search pages, and see why results come out as they do. Pin or hide a result for a search right here." %}</p>{% endblock %}
+
+{% block page %}
+{% if not_allowed %}
+<div class="sift-empty-state">
+  <p><strong>{% translate "Search preview shows the documents themselves, every stored field." %}</strong></p>
+  <p class="sift-sub">{% translate "It needs the permission “Can try searches in the admin”; ask whoever manages accounts." %}</p>
+</div>
+{% else %}
+<form method="get" class="sift-preview" data-sift-preview>
+  <div class="sift-preview-bar">
+    <label class="sift-visually-hidden" for="sift-preview-q">{% translate "Search" %}</label>
+    <input id="sift-preview-q" class="sift-preview-q" type="search" name="q" value="{{ text }}" placeholder="{% translate 'Search like a visitor…' %}" autocomplete="off" autofocus>
+    <label class="sift-preview-choice">{% translate "Page" %}
+      <select name="sift_form">{% for item in forms %}<option value="{{ item.key }}"{% if item.key == chosen.key %} selected{% endif %}>{{ item.title }}</option>{% endfor %}</select>
+    </label>
+    {% if backends|length > 1 %}
+    <label class="sift-preview-choice">{% translate "Backend" %}
+      <select name="sift_backend">{% for alias in backends %}<option{% if alias == backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select>
+    </label>
+    {% endif %}
+    <button type="submit" class="sift-btn sift-btn-primary">{% translate "Search" %}</button>
+  </div>
+
+  <div class="sift-preview-grid">
+    <aside class="sift-preview-facets" data-sift-region="facets" aria-label="{% translate 'Filters' %}">
+      {% for field in form.facet_fields %}
+      <fieldset class="sift-facet">
+        <legend>{{ field.label }}</legend>
+        {% for choice in field %}<label class="sift-facet-option">{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>{% empty %}<p class="sift-sub">{% translate "No values here." %}</p>{% endfor %}
+      </fieldset>
+      {% endfor %}
+      {% for field in form.other_fields %}
+      <fieldset class="sift-facet">
+        <legend>{{ field.label }}</legend>
+        {% if field.widget_type == "checkbox" %}<label class="sift-facet-option">{{ field }}<span>{% translate "Yes" %}</span></label>{% else %}<div class="sift-facet-range">{{ field }}</div>{% endif %}
+        {{ field.errors }}
+      </fieldset>
+      {% endfor %}
+    </aside>
+
+    <section class="sift-preview-results" data-sift-region="results" aria-live="polite" aria-busy="false">
+      {% if error %}
+        <div class="sift-banner sift-banner-warn" role="alert"><p>{{ error }}</p></div>
+      {% elif results is not None %}
+      <div class="sift-results-head">
+        <p><strong>{{ results.total }}</strong> {% blocktranslate count count=results.total %}result{% plural %}results{% endblocktranslate %}{% if text %} {% blocktranslate %}for “{{ text }}”{% endblocktranslate %}{% endif %}</p>
+        {% if sort_field %}<label class="sift-preview-choice">{% translate "Sort" %} {{ sort_field }}</label>{% endif %}
+      </div>
+
+      {% if rules.curations or rules.synonyms or rules.stopwords %}
+      <div class="sift-rules-note">
+        <strong>{% translate "Your rules changed this search:" %}</strong>
+        <ul>
+          {% for rule in rules.curations %}<li>{% blocktranslate count count=rule.pinned|length %}a curation pins {{ count }} result{% plural %}a curation pins {{ count }} results{% endblocktranslate %}{% if rule.hidden %} {% blocktranslate count count=rule.hidden|length %}and hides {{ count }}{% plural %}and hides {{ count }}{% endblocktranslate %}{% endif %}</li>{% endfor %}
+          {% for synonym in rules.synonyms %}<li>{% blocktranslate with phrase=synonym.phrase also=synonym.also|join:", " %}“{{ phrase }}” also finds {{ also }}{% endblocktranslate %}</li>{% endfor %}
+          {% if rules.stopwords %}<li>{% blocktranslate with words=rules.stopwords|join:", " %}left out as stopwords: {{ words }}{% endblocktranslate %}</li>{% endif %}
+        </ul>
+      </div>
+      {% endif %}
+
+      {% if not results.total %}
+      <div class="sift-empty-state">
+        <p><strong>{% translate "Nothing found." %}</strong></p>
+        {% if suggestion %}<p>{% translate "Did you mean" %} <a href="?q={{ suggestion|urlencode }}&sift_form={{ chosen.key|urlencode }}">{{ suggestion }}</a>?</p>{% endif %}
+        {% if text %}<p class="sift-sub">{% translate "If visitors search this, a synonym can lead them to what you have: e.g. “couch” also finding “sofa”." %}</p>{% endif %}
+      </div>
+      {% endif %}
+
+      <h2 class="sift-visually-hidden">{% translate "Results" %}</h2>
+      <ol class="sift-results">
+        {% for card in cards %}
+        <li class="sift-result{% if card.pinned %} sift-result-pinned{% endif %}">
+          <div class="sift-result-rank" aria-label="{% translate 'Position' %}">{{ card.position }}</div>
+          <div class="sift-result-body">
+            <h3 class="sift-result-title">{% if card.title_html %}{{ card.title_html|safe }}{% else %}{{ card.title }}{% endif %}{% if card.pinned %} <span class="sift-badge sift-badge-accent">{% translate "pinned" %}</span>{% endif %}</h3>
+            {% for name, parts in card.highlights.items %}<p class="sift-result-snippet">{% for part in parts %}{{ part|safe }}{% if not forloop.last %} … {% endif %}{% endfor %}</p>{% endfor %}
+            {% if card.facts %}<dl class="sift-result-facts">{% for label, value in card.facts %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
+            <details class="sift-result-more">
+              <summary>{% translate "Why here?" %}</summary>
+              <ul>
+                {% if card.score is not None %}<li>{% blocktranslate with score=card.score|floatformat:3 %}Relevance score {{ score }}: how well the text matched, after boosts.{% endblocktranslate %}</li>{% else %}<li>{% translate "No relevance score: the order comes from sorting." %}</li>{% endif %}
+                {% for reason in card.why %}<li>{{ reason }}</li>{% endfor %}
+                <li>{% translate "Document id" %} <code>{{ card.id }}</code></li>
+              </ul>
+              <pre class="sift-code">{{ card.document }}</pre>
+            </details>
+          </div>
+          {% if can_curate and text %}
+          <div class="sift-result-actions">
+            {% if card.pinned %}
+              <button type="submit" form="sift-curate" name="target" value="unpin:{{ card.id }}" class="sift-btn">{% translate "Unpin" %}</button>
+            {% else %}
+              <button type="submit" form="sift-curate" name="target" value="pin:{{ card.id }}" class="sift-btn" title="{% translate 'Show it first whenever someone searches exactly this' %}">{% translate "Pin to top" %}</button>
+            {% endif %}
+            <button type="submit" form="sift-curate" name="target" value="hide:{{ card.id }}" class="sift-btn sift-btn-quiet" title="{% translate 'Leave it out whenever someone searches exactly this' %}">{% translate "Hide" %}</button>
+          </div>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+
+      {% if curation.hidden %}
+      <div class="sift-hidden-list">
+        <p class="sift-sub">{% blocktranslate with q=text %}Hidden for “{{ q }}”:{% endblocktranslate %}</p>
+        <ul>{% for doc in curation.hidden %}<li><code>{{ doc }}</code>{% if can_curate %} <button type="submit" form="sift-curate" name="target" value="unhide:{{ doc }}" class="sift-btn sift-btn-quiet">{% translate "Show again" %}</button>{% endif %}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+
+      {% if request_json or response_json %}
+      <details class="sift-dev">
+        <summary>{% translate "For developers: what the engine got and gave" %}</summary>
+        {% if request_json %}<h4>{% translate "Request" %}</h4><pre class="sift-code">{{ request_json }}</pre>{% endif %}
+        {% if response_json %}<h4>{% translate "Response" %}</h4><pre class="sift-code">{{ response_json }}</pre>{% endif %}
+      </details>
+      {% endif %}
+      {% endif %}
+    </section>
+  </div>
+</form>
+
+{% endif %}
+{% if can_curate and not not_allowed %}
+<form method="post" action="{{ curate_url }}" id="sift-curate" data-sift-region="curate">{% csrf_token %}
+  <input type="hidden" name="q" value="{{ text }}">
+  <input type="hidden" name="next" value="{{ here }}">
+</form>
+{% endif %}
+{% endblock %}

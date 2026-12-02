@@ -35,6 +35,7 @@ from typing import Any, Protocol
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.utils.functional import Promise
+from django.utils.translation import gettext as _
 
 from django_sift import managed_forms
 from sift import params
@@ -222,6 +223,9 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
 
 
 class RangeWidget(forms.MultiWidget):
+    """Two inputs, each named for screen readers: one ``<label>`` can't name
+    both, so each says which end it is, with the field's label."""
+
     def __init__(self, input_type: str = "text") -> None:
         super().__init__(
             {
@@ -229,6 +233,19 @@ class RangeWidget(forms.MultiWidget):
                 "max": forms.TextInput(attrs={"type": input_type}),
             }
         )
+
+    def get_context(
+        self, name: str, value: Any, attrs: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        context = super().get_context(name, value, attrs)
+        label = getattr(self, "field_label", "") or name.replace("_", " ")
+        ends = ((_("minimum"), _("min")), (_("maximum"), _("max")))
+        for widget, (end, short) in zip(
+            context["widget"]["subwidgets"], ends, strict=True
+        ):
+            widget["attrs"].setdefault("aria-label", f"{label}, {end}")
+            widget["attrs"].setdefault("placeholder", short)
+        return context
 
     def decompress(self, value: Any) -> list[Any]:
         return list(value) if value else [None, None]
@@ -266,6 +283,14 @@ class RangeField(SearchInput, forms.MultiValueField):
     @property
     def index_field(self) -> Any:
         return self.param.field
+
+    def get_bound_field(
+        self, form: forms.BaseForm, field_name: str
+    ) -> forms.BoundField:
+        # The label as it is when rendered: the admin may have changed it.
+        if isinstance(self.widget, RangeWidget):
+            self.widget.field_label = str(self.label or field_name.replace("_", " "))
+        return super().get_bound_field(form, field_name)
 
     def compress(self, data_list: list[Any]) -> tuple[Any, Any] | None:
         bounds = (list(data_list or []) + ["", ""])[:2]

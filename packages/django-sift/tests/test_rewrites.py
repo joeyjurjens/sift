@@ -41,8 +41,8 @@ class TestAdminManagedRewrites:
         DjangoCuration.objects.create(
             index_name="testapp.article",
             query="guide",
-            pinned_ids=f"{self.radio.pk}\n",
-            hidden_ids=f"{self.tv.pk}",
+            pinned=[str(self.radio.pk)],
+            hidden=[str(self.tv.pk)],
         )
         assert self.ids("guide") == [str(self.radio.pk)]
         assert str(self.tv.pk) in self.ids("television guide")
@@ -55,7 +55,7 @@ class TestAdminManagedRewrites:
         DjangoCuration.objects.create(
             index_name="testapp.article",
             query="guide",
-            hidden_ids=f"{self.tv.pk}",
+            hidden=[str(self.tv.pk)],
             active_from=timezone.now() + timedelta(days=1),
         )
         assert str(self.tv.pk) in self.ids("guide")
@@ -76,9 +76,9 @@ class TestAdminManagedRewrites:
             SynonymRule(rule="=> tv").full_clean()
         with pytest.raises(ValidationError) as caught:
             DjangoCuration(
-                index_name="testapp.article", query="?", pinned_ids="1", hidden_ids="1"
+                index_name="testapp.article", query="?", pinned=["1"], hidden=["1"]
             ).full_clean()
-        assert {"query", "hidden_ids"} <= caught.value.message_dict.keys()
+        assert {"query", "hidden"} <= caught.value.message_dict.keys()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -126,21 +126,21 @@ class TestRewriteAdmin:
         curation = DjangoCuration.objects.create(
             index_name="testapp.article",
             query="news",
-            pinned_ids=f"{article.pk}\n999",
+            pinned=[str(article.pk), "999"],
         )
         content = client.get(
             f"/admin/django_sift/curation/{curation.pk}/change/"
         ).content.decode()
         assert "Pinned piece" in content and "not found" in content
-        assert "sandbox=1&amp;f-q=news" in content
+        assert "search/?q=news" in content, "a link to try it in the preview"
 
     def test_sandbox_shows_rewritten_query(self, client):
         SynonymRule.objects.create(rule="tv, television")
         content = client.get(
-            "/admin/django_sift/searchindex/testapp.article/search/?sandbox=1&f-q=tv"
+            "/admin/django_sift/searchindex/testapp.article/search/?q=tv"
         ).content.decode()
-        assert "Rewritten by synonyms and curations" in content
-        assert "tv television" in content
+        assert "Your rules changed this search" in content
+        assert "“tv” also finds" in content and "television" in content
 
 
 class NativeSynonymsBackend(MemoryBackend):

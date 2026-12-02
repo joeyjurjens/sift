@@ -196,21 +196,24 @@ def test_autocomplete_closes_with_escape_and_selects_with_the_mouse(
     expect(page.locator("[data-sift-results] li").first).to_have_text("Search for food")
 
 
-def test_admin_sandbox_searches_and_facets(page: Page, site: str) -> None:
+def test_admin_preview_searches_as_you_type_and_pins(page: Page, site: str) -> None:
     User.objects.create_superuser("admin", "admin@example.com", "secret")
-    page.goto(
-        f"{site}/admin/login/?next=/admin/django_sift/searchindex/testapp.article/search/"
-    )
+    preview = "/admin/django_sift/searchindex/testapp.article/search/"
+    page.goto(f"{site}/admin/login/?next={preview}")
     page.fill("[name=username]", "admin")
     page.fill("[name=password]", "secret")
     page.press("[name=password]", "Enter")
-    page.fill("[name=f-q]", "search")
-    page.press("[name=f-q]", "Enter")
-    expect(page.get_by_text("3 matches in")).to_be_visible()
-    # The sandbox builds its form from the index, so values aren't relabelled.
+    not_reloaded(page)
+    box = page.get_by_role("searchbox", name="Search")
+    box.press_sequentially("search", delay=40)
+    expect(page.locator(".sift-results-head")).to_contain_text("3 results")
+    expect(box).to_be_focused()
     page.get_by_label("dev (2)").check()
-    page.locator(".sift-sandbox").get_by_role("button", name="Search").click()
-    expect(page.get_by_text("2 matches in")).to_be_visible()
+    expect(page.locator(".sift-results-head")).to_contain_text("2 results")
+    assert "category=dev" in page.url and still_same_page(page)
+    page.locator(".sift-result").nth(1).get_by_role("button", name="Pin to top").click()
+    expect(page.get_by_text("to the top for “search”")).to_be_visible()
+    expect(page.locator(".sift-result").first).to_have_class(re.compile("sift-result-pinned"))
 
 
 def test_admin_adds_a_facet_that_appears_on_the_configured_page(

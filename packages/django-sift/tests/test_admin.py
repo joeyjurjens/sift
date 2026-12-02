@@ -1,5 +1,3 @@
-from dataclasses import replace
-
 from django.contrib.auth.models import Permission, User
 from django.test import Client
 
@@ -7,8 +5,6 @@ import pytest
 
 from django_sift.models import IndexJob
 from sift import indexing
-from sift.backends.features import Feature
-from sift.backends.memory import MemoryBackend
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
@@ -85,30 +81,51 @@ def test_failed_job_records_the_error(admin_client, settings):
     assert job.status == "failed" and "InvalidBackend" in job.error
 
 
-def test_sandbox_runs_searches_with_filters_facets_and_sort(admin_client):
+def test_preview_searches_like_the_page(admin_client):
     indexing.update(ArticleIndex)
     content = admin_client.get(
-        SEARCH,
-        {
-            "sandbox": "1",
-            "f-q": "search",
-            "f-category": ["dev"],
-            "filters": "views__gte=40",
-            "f-sort": "-views",
-        },
+        SEARCH, {"q": "search", "category": "dev", "sort": "-views"}
     ).content.decode()
-    assert "2 matches in" in content
+    assert "2</strong> results" in content
     assert content.index("Django search") < content.index("Search engines")
-    assert "dev (2)" in content
-    assert 'name="f-views_min"' in content
-    assert "Raw response" in content
-
-
-def test_sandbox_shows_bad_filters_instead_of_crashing(admin_client):
-    content = admin_client.get(
-        SEARCH, {"sandbox": "1", "filters": "views__gte=lots"}
+    assert "dev (2)" in content and 'name="views_min"' in content
+    code_form = admin_client.get(
+        SEARCH, {"q": "search", "sift_form": "testapp.articles"}
     ).content.decode()
-    assert "ValueError" in content
+    assert "Development (" in code_form, "the code form's own labels"
+
+
+def test_preview_shows_bad_input_instead_of_crashing(admin_client):
+    response = admin_client.get(SEARCH, {"views_min": "lots"})
+    assert response.status_code == 200
+    assert "errorlist" in response.content.decode()
+
+
+def test_pinning_and_hiding_from_the_preview(admin_client):
+    from django_sift.models import Curation
+
+    indexing.update(ArticleIndex)
+    curate = DETAIL + "preview/curate/"
+    admin_client.post(curate, {"q": "Search!", "target": "pin:2", "next": SEARCH})
+    admin_client.post(curate, {"q": "search", "target": "hide:3", "next": SEARCH})
+    curation = Curation.objects.get()
+    assert (curation.query, curation.pinned, curation.hidden) == (
+        "search",
+        ["2"],
+        ["3"],
+    )
+    content = admin_client.get(SEARCH, {"q": "search"}).content.decode()
+    assert "Unpin" in content and "Hidden for “search”" in content
+    admin_client.post(curate, {"q": "search", "target": "unpin:2", "next": SEARCH})
+    admin_client.post(curate, {"q": "search", "target": "unhide:3", "next": SEARCH})
+    assert not Curation.objects.exists(), "nothing left to curate"
+
+
+def test_curating_needs_its_permissions():
+    viewer = staff_client("viewer", "view_indexjob", "use_sandbox")
+    response = viewer.post(DETAIL + "preview/curate/", {"q": "x", "target": "pin:1"})
+    assert response.status_code == 403
+    assert "Pin to top" not in viewer.get(SEARCH, {"q": "search"}).content.decode()
 
 
 def test_permissions():
@@ -120,31 +137,3 @@ def test_permissions():
     response = viewer.post(DETAIL + "run/", {"action": "rebuild", "backend": "default"})
     assert response.status_code == 403
     assert not IndexJob.objects.exists()
-
-
-def test_sandbox_ignores_a_bad_size(admin_client):
-    response = admin_client.get(SEARCH, {"sandbox": "1", "size": "lots"})
-    assert response.status_code == 200
-
-
-class AnalyzingBackend(MemoryBackend):
-    features = replace(
-        MemoryBackend.features,
-        supported=MemoryBackend.features.supported | {Feature.ANALYZE},
-    )
-
-    def _analyze(self, index, field, text):
-        return [word.lower() for word in text.split()]
-
-
-def test_analyze_text_shows_tokens(admin_client, settings):
-    import sift
-
-    settings.SEARCH_BACKENDS = {"default": {"BACKEND": f"{__name__}.AnalyzingBackend"}}
-    sift.search_backends.close_all()
-    page = admin_client.get(
-        SEARCH, {"analyze_field": "title", "analyze_text": "Big Houses"}
-    )
-    content = page.content.decode()
-    assert "Analyze text" in content
-    assert '<span class="sift-tag">big</span>' in content

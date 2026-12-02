@@ -30,16 +30,14 @@ from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
 from django_sift.admin import value_groups
 from django_sift.admin.form_editor import FormEditor
-from django_sift.admin.sandbox import Sandbox
 from django_sift.admin.status import backend_status
 from django_sift.console.base import index_context
 from django_sift.console.fields import AddFieldPage, FieldList, FieldPage
 from django_sift.console.hosts import Host, admin_host
 from django_sift.console.overview import Overview
+from django_sift.console.preview import Curate, Preview
 from django_sift.jobs import start_job
 from django_sift.models import IndexJob, PendingChange, SearchIndex
-from sift.backends.features import Feature
-from sift.backends.handler import backends
 from sift.exceptions import SiftError
 from sift.index import Index
 from sift.registry import registry
@@ -122,8 +120,13 @@ class SearchIndexAdmin(admin.ModelAdmin):
             ),
             path(
                 "<str:name>/search/",
-                view(self.search_view),
+                view(Preview.as_view(host=self.host)),
                 name="django_sift_searchindex_search",
+            ),
+            path(
+                "<str:name>/preview/curate/",
+                view(Curate.as_view(host=self.host)),
+                name="django_sift_searchindex_curate",
             ),
             path(
                 "<str:name>/run/",
@@ -320,55 +323,6 @@ class SearchIndexAdmin(admin.ModelAdmin):
             return JsonResponse({"error": str(exc)}, status=400)
         except SiftError as exc:
             return JsonResponse({"error": f"{type(exc).__name__}: {exc}"}, status=502)
-
-    def search_view(self, request: HttpRequest, name: str) -> HttpResponse:
-        index = self._index(request, name)
-        aliases = list(index._meta.backends)
-        backend = request.GET.get("backend", aliases[0])
-        if backend not in backends:
-            backend = aliases[0]
-        can_sandbox = has_perm(request, SANDBOX_PERMISSION)
-        ran = can_sandbox and "sandbox" in request.GET
-        sandbox = Sandbox.for_request(index, request.GET if ran else None, backend)
-        if ran:
-            sandbox.run()
-        context = self._index_context(
-            request,
-            index,
-            "search",
-            analysis=self._analysis(index, request, backend) if can_sandbox else None,
-            sandbox=sandbox,
-            sandbox_ran=ran,
-            can_sandbox=can_sandbox,
-            sandbox_backends=list(backends),
-        )
-        return TemplateResponse(
-            request, "admin/django_sift/searchindex/search.html", context
-        )
-
-    @staticmethod
-    def _analysis(
-        index: type[Index], request: HttpRequest, alias: str
-    ) -> dict[str, Any]:
-        """The "Analyze text" form: how a field's text analysis tokenizes some text."""
-        engine = backends[alias]
-        fields = [boost.field for boost in index.searchable_fields()]
-        result: dict[str, Any] = {
-            "available": engine.features.has(Feature.ANALYZE),
-            "fields": fields,
-            "field": request.GET.get("analyze_field", fields[0] if fields else ""),
-            "text": request.GET.get("analyze_text", "")[:500],
-            "tokens": None,
-            "error": "",
-        }
-        if result["available"] and result["text"] and result["field"] in fields:
-            try:
-                result["tokens"] = engine.analyze(
-                    index, result["field"], result["text"]
-                )
-            except Exception as exc:  # noqa: BLE001 - shown in the admin
-                result["error"] = f"{type(exc).__name__}: {exc}"
-        return result
 
     def run_view(self, request: HttpRequest, name: str) -> HttpResponse:
         if request.method != "POST":

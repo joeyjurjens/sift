@@ -329,18 +329,20 @@ class Curation(models.Model):
             "else; “contains” also applies when they typed more around them, in order."
         ),
     )
-    pinned_ids = models.TextField(
-        _("pinned documents"),
+    pinned = models.JSONField(
+        _("pinned"),
+        default=list,
         blank=True,
         help_text=_(
-            "Document ids to show first, one per line, in the order they should appear. "
-            "They are shown only if they also match the search's filters."
+            "Document ids to show first, in this order. They're shown only if they "
+            "also match the search's filters."
         ),
     )
-    hidden_ids = models.TextField(
-        _("hidden documents"),
+    hidden = models.JSONField(
+        _("hidden"),
+        default=list,
         blank=True,
-        help_text=_("Document ids to leave out of the results, one per line."),
+        help_text=_("Document ids to leave out of the results."),
     )
     enabled = models.BooleanField(
         _("enabled"),
@@ -382,10 +384,10 @@ class Curation(models.Model):
         if not words(self.query):
             errors["query"] = _("Enter at least one word.")
         if not self.pinned and not self.hidden:
-            errors["pinned_ids"] = _("Pin or hide at least one document.")
+            errors["pinned"] = _("Pin or hide at least one document.")
         overlap = set(self.pinned) & set(self.hidden)
         if overlap:
-            errors["hidden_ids"] = _("Pinned and hidden at once: %(ids)s") % {
+            errors["hidden"] = _("Pinned and hidden at once: %(ids)s") % {
                 "ids": ", ".join(sorted(overlap))
             }
         if (
@@ -397,19 +399,15 @@ class Curation(models.Model):
         if errors:
             raise ValidationError(errors)
 
-    @staticmethod
-    def split_ids(text: str) -> tuple[str, ...]:
-        return tuple(
-            dict.fromkeys(line.strip() for line in text.splitlines() if line.strip())
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        # Ids as text, each once, in order: whatever wrote them.
+        self.pinned = list(
+            dict.fromkeys(str(i).strip() for i in self.pinned or () if str(i).strip())
         )
-
-    @property
-    def pinned(self) -> tuple[str, ...]:
-        return self.split_ids(self.pinned_ids)
-
-    @property
-    def hidden(self) -> tuple[str, ...]:
-        return self.split_ids(self.hidden_ids)
+        self.hidden = list(
+            dict.fromkeys(str(i).strip() for i in self.hidden or () if str(i).strip())
+        )
+        super().save(*args, **kwargs)
 
 
 class SearchQuery(models.Model):
