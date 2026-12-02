@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.pool import StaticPool
 
 from sift.backends.handler import backends
+from sift.backends.postgres import PostgresBackend
 from sift.backends.sql.base import SqlRequest
 from sift.exceptions import ConfigurationError
 from sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
@@ -81,6 +82,7 @@ class TestPostgresEngine(BackendConformance):
         }
         backends.close_all()
         backend = backends["tuned"]
+        assert isinstance(backend, PostgresBackend)
         index = ConformancePlaceIndex
         backend.setup(index)
         backend.upsert(index, [index.prepare(place) for place in PLACES]).wait()

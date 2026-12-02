@@ -46,6 +46,7 @@ from sift.query.nodes import (
     DocumentIds,
     Fuzzy,
     Match,
+    Operator,
     Phrase,
     Pinned,
     UserQuery,
@@ -800,6 +801,28 @@ class BackendConformance:
         )
         assert mixed.execute().hits[0].id == "market"
         backend.clear(index).wait()
+
+    def test_synonyms_and_stopwords(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Native engines get the rules on setup; the others, rewritten queries."""
+        from sift.query import rewrite, stopwords, synonyms
+
+        index = ConformancePlaceIndex
+        registered = list(rewrite.rewriters)
+        rules = synonyms.parse(["flat, apartment"])
+        synonyms.use(lambda _: rules)
+        stopwords.use(lambda _: frozenset({"quiet"}))
+        try:
+            backend.setup(index)  # pushes the rules to native engines
+            assert ids(search.query("flat")) == ["4"], "flat finds apartments"
+            both = Match("quiet cabin", operator=Operator.AND)
+            assert ids(search.query(both)) == ["3"], "quiet is left out"
+        finally:
+            synonyms.set_source(None)
+            stopwords.set_source(None)
+            rewrite.rewriters[:] = registered
+            backend.setup(index)
 
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

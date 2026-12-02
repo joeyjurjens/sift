@@ -93,7 +93,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Text-to-vector update processors (LLM module) | **not yet**: use [Python embedders](../vectors.md#embedders) |
 | More like this (`mlt` parser) | emulated by sift (`similar_to()`); the `mlt` parser itself: **native()** |
 | Query elevation | not used: pinning is emulated with constant scores; the component itself: **native()** with a configset that has it |
-| Managed synonyms and stopwords | **not yet**: sift applies its rules to the query; managed resources need schema types sift doesn't create |
+| Managed synonyms and stopwords | **API** (admin rules, `synonyms.use()`, `stopwords.use()`), pushed to the collection's managed lists |
 | Block join (nested child documents) | **API** (`NestedField`, `match()`): elements are child documents |
 | `cursorMark` | **API** (cursors, `scan()`): Solr's cursor mark travels in sift's signed cursors |
 | Collections API, configsets, backups | **native()**: `backend.client` |

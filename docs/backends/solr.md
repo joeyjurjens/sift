@@ -17,7 +17,7 @@ Install with `pip install py-sift[solr]` (or `django-sift[solr]`). It talks to S
 |---|---|---|
 | `url` | `"http://localhost:8983/solr"` | Solr's base URL |
 | `index_prefix` | `""` | Prefix for alias and collection names |
-| `configset` | `"_default"` | The configset new collections use |
+| `configset` | `"_default"` | The configset new collections start from. With `_default`, SolrCloud gives every collection its own copy (`<collection>.AUTOCREATED`, deleted with it), so sift's schema changes touch nothing else. A configset you name is used as is: give each index its own |
 | `num_shards`, `replication_factor` | `1`, `1` | For new collections |
 | `commit_within` | `1000` | Milliseconds within which writes become searchable; `WriteResult.wait()` commits at once |
 | `client` | `{"timeout": 30}` | Extra `httpx.Client` options: `auth=`, `headers=`, `verify=`, ... |
@@ -37,7 +37,7 @@ Each sift index is an **alias** (`<prefix><name>`) pointing at a collection (`<a
 
 | sift field | Solr field type |
 |---|---|
-| `TextField` | `text_general` (stored, for highlighting) |
+| `TextField` | `sift_text`: standard tokenizer and lowercasing, plus managed stopwords and synonyms at query time (stored, for highlighting) |
 | `KeywordField` | `string` |
 | `IntegerField` | `plong` |
 | `FloatField`, `DecimalField` | `pdouble` (decimals keep their exact value in `sift_source`) |
@@ -54,7 +54,7 @@ title = sift.TextField(options={"solr": {"type": "text_en"}})
 body = sift.TextField(options={"solr": {"type": "text_nl"}})
 ```
 
-The `_default` configset has a `text_<language>` type for many languages; a custom configset can define your own.
+The `_default` configset has a `text_<language>` type for many languages (with stemming); a custom configset can define your own. Fields with another type don't use sift's managed synonyms and stopwords.
 
 ## Text matching and ranking
 
@@ -71,7 +71,7 @@ Solr ranks with BM25. Text queries use `edismax` over the searched fields, combi
 | `Pinned` | emulated: each pinned id with a constant score above any relevance score |
 | `boost()` | native: the `boost` query parser with a function query, `1 + weight × ln(1 + value)` for numbers and `1 + weight × 0.5^(age / half_life)` for dates |
 
-Synonyms and stopwords are applied by sift to the query (Solr's managed synonym resources need schema changes sift doesn't make).
+**Synonyms and stopwords are native**: text fields use sift's `sift_text` type, whose query analyzer reads Solr's managed lists (`ManagedStopFilter`, `ManagedSynonymGraphFilter`, named `sift`). sift fills them on setup and rebuild, `set_synonyms()` and `set_stopwords()` (Django's admin rules call these) update them, and the collection is reloaded so they apply. A field given another `type` through its options doesn't use them.
 
 ## Facets, filters, sorting
 
@@ -96,5 +96,5 @@ Synonyms and stopwords are applied by sift to the query (Solr's managed synonym 
 | | |
 |---|---|
 | **Native** | text queries and their combinations, user syntax, filters, geo (radius, box, polygon, distance sort), facets (terms, multi-select, ranges, stats), boosts, highlighting, collapse, vectors, cursors (`cursorMark`, any sort), `match()` on nested fields (block join), atomic rebuilds, "did you mean", `analyze()` |
-| **Emulated** | pinned results, histograms (two requests), facet value search, synonyms and stopwords, hybrid search, more like this |
+| **Emulated** | pinned results, histograms (two requests), facet value search, hybrid search, more like this |
 | **Unsupported** | snapshots |

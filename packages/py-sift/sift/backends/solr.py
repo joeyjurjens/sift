@@ -36,7 +36,7 @@ from sift.exceptions import ConfigurationError, SiftError, UnsupportedFeature
 from sift.fields import Field, GeoPointField, ListField, TextField, VectorField
 from sift.index import Document
 from sift.objects import ElementsField, NestedField
-from sift.query import syntax
+from sift.query import stopwords, synonyms, syntax
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
     Bucket,
@@ -96,8 +96,12 @@ _INVALID_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 # Characters with a meaning in Solr's standard query syntax.
 _SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 
+TEXT_TYPE = "sift_text"
+MANAGED = "sift"
+"""The managed stopword and synonym lists, one each per collection."""
+
 _TYPES = {
-    "text": "text_general",
+    "text": TEXT_TYPE,
     "keyword": "string",
     "integer": "plong",
     "float": "pdouble",
@@ -118,6 +122,12 @@ _CALENDAR_GAPS = {
     CalendarInterval.MONTH: "+1MONTH",
     CalendarInterval.YEAR: "+1YEAR",
 }
+
+
+def quote_path(value: str) -> str:
+    from urllib.parse import quote
+
+    return quote(value, safe="")
 
 
 def solr_name(name: str) -> str:
@@ -246,6 +256,28 @@ def vector_type(declared: VectorField) -> str:
 def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
     """Field types and fields an index needs, as Schema API definitions."""
     types: dict[str, Json] = {
+        TEXT_TYPE: {
+            "name": TEXT_TYPE,
+            "class": "solr.TextField",
+            "positionIncrementGap": "100",
+            "indexAnalyzer": {
+                "tokenizer": {"class": "solr.StandardTokenizerFactory"},
+                "filters": [{"class": "solr.LowerCaseFilterFactory"}],
+            },
+            # Stopwords and synonyms apply to queries, from managed lists
+            # sift keeps up to date (set_stopwords, set_synonyms).
+            "queryAnalyzer": {
+                "tokenizer": {"class": "solr.StandardTokenizerFactory"},
+                "filters": [
+                    {"class": "solr.LowerCaseFilterFactory"},
+                    {"class": "solr.ManagedStopFilterFactory", "managed": MANAGED},
+                    {
+                        "class": "solr.ManagedSynonymGraphFilterFactory",
+                        "managed": MANAGED,
+                    },
+                ],
+            },
+        },
         "sift_geo3d": {
             "name": "sift_geo3d",
             "class": "solr.SpatialRecursivePrefixTreeFieldType",
@@ -254,7 +286,7 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
             "planetModel": "WGS84",
             "distanceUnits": "kilometers",
             "prefixTree": "s2",
-        }
+        },
     }
     fields: list[Json] = [
         {
@@ -608,6 +640,8 @@ class SolrBackend(BaseBackend):
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.USER_SYNTAX,
+                Feature.SYNONYMS,
+                Feature.STOPWORDS,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_NESTED,
@@ -711,19 +745,37 @@ class SolrBackend(BaseBackend):
         if alias in self.aliases():
             self._collections(action="DELETEALIAS", name=alias)
 
+    def _configsets(self, **params: Any) -> Json:
+        return self._call("GET", "/admin/configs", params={"wt": "json", **params})
+
     def delete_collection(self, name: str) -> None:
         listed = self._collections(action="LIST").get("collections", [])
         if name in listed:
             self._collections(action="DELETE", name=name)
+        copy = f"{name}.AUTOCREATED"
+        if copy in self._configsets(action="LIST").get("configSets", []):
+            self._configsets(action="DELETE", name=copy)
 
     def create_collection(self, index: type["Index"]) -> str:
+        """A new collection for ``index``.
+
+        With the ``_default`` configset, SolrCloud gives the collection its
+        own copy (``<name>.AUTOCREATED``), so its schema and managed lists
+        touch no other collection. A named ``configset`` is used as is, so
+        give each index its own.
+        """
         name = f"{self.alias_name(index)}__{uuid.uuid4().hex[:8]}"
+        configset = (
+            {}
+            if self.configset == "_default"
+            else {"collection.configName": self.configset}
+        )
         self._collections(
             action="CREATE",
             name=name,
             numShards=self.num_shards,
             replicationFactor=self.replication_factor,
-            **{"collection.configName": self.configset},
+            **configset,
         )
         # Only sift's fields: no guessed fields for anything else.
         self._call(
@@ -732,6 +784,7 @@ class SolrBackend(BaseBackend):
             json={"set-user-property": {"update.autoCreateFields": "false"}},
         )
         self.apply_schema(name, index)
+        self._push_rules(name, index)
         return name
 
     def apply_schema(self, collection: str, index: type["Index"]) -> None:
@@ -757,6 +810,52 @@ class SolrBackend(BaseBackend):
         if commands:
             self._call("POST", f"/{collection}/schema", json=commands)
 
+    def _push_rules(self, collection: str, index: type["Index"]) -> None:
+        self._set_stopwords(collection, stopwords.words_for(index))
+        self._set_synonyms(collection, synonyms.rules_for(index))
+        self._collections(action="RELOAD", name=collection)
+
+    def _set_stopwords(self, collection: str, words: frozenset[str]) -> None:
+        path = f"/{collection}/schema/analysis/stopwords/{MANAGED}"
+        current = set(self._call("GET", path)["wordSet"]["managedList"])
+        for word in current - words:
+            self._call("DELETE", f"{path}/{quote_path(word)}")
+        if words - current:
+            self._call("PUT", path, json=sorted(words - current))
+
+    def _set_synonyms(self, collection: str, rules: Any) -> None:
+        path = f"/{collection}/schema/analysis/synonyms/{MANAGED}"
+        wanted = synonyms.pairs(rules)
+        current = self._call("GET", path)["synonymMappings"]["managedMap"]
+        for term in set(current) - set(wanted):
+            self._call("DELETE", f"{path}/{quote_path(term)}")
+        changed = {
+            term: targets
+            for term, targets in wanted.items()
+            if sorted(current.get(term, [])) != sorted(targets)
+        }
+        for term in changed.keys() & current.keys():
+            # A PUT adds to a term's mapping; replace it instead.
+            self._call("DELETE", f"{path}/{quote_path(term)}")
+        if changed:
+            self._call("PUT", path, json=changed)
+
+    def set_stopwords(self, index: type["Index"], words: frozenset[str]) -> None:
+        for collection in self._collections_of(index):
+            self._set_stopwords(collection, words)
+            self._collections(action="RELOAD", name=collection)
+
+    def set_synonyms(self, index: type["Index"], rules: Any) -> None:
+        for collection in self._collections_of(index):
+            self._set_synonyms(collection, rules)
+            self._collections(action="RELOAD", name=collection)
+
+    def _collections_of(self, index: type["Index"]) -> list[str]:
+        """The live collection, and a rebuild's, if one is running."""
+        alias = self.alias_name(index)
+        names = [self.alias_target(alias), self.alias_target(rebuild_marker(alias))]
+        return [name for name in names if name]
+
     def setup(self, index: type["Index"]) -> None:
         alias = self.alias_name(index)
         target = self.alias_target(alias)
@@ -764,6 +863,7 @@ class SolrBackend(BaseBackend):
             self.create_alias(alias, self.create_collection(index))
         else:
             self.apply_schema(target, index)
+            self._push_rules(target, index)
 
     def add_documents(
         self, collection: str, index: type["Index"], docs: list[Document]

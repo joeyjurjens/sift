@@ -91,8 +91,8 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Analyze text (`analyze()`) | | ✓ | | ✓ | | | ✓ |
 | Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ | | | ✓ |
 | Pinned results | ✓ | ✓ | ✓ | ✓ (OpenSearch: E) | E | ✓ | E |
-| Synonyms | E (query expansion) | E | E | E | ✓ | ✓ | E |
-| Stopwords | E (removed from queries) | E, plus `config`'s own | E | E | ✓ | ✓ | E |
+| Synonyms | E (query expansion) | E | E | E | ✓ | ✓ | ✓ managed |
+| Stopwords | E (removed from queries) | E, plus `config`'s own | E | E | ✓ | ✓ | ✓ managed |
 | Collapse (`collapse()`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | More like this (`similar_to()`) | E | E | E | ✓ | E | E | E |
 | "Did you mean" (`suggest()`) | ✓ | with `fuzzy: True` | ✓ | ✓ | E | E | ✓ |
