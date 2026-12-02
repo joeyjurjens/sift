@@ -370,6 +370,9 @@ class SqlBackend(BaseBackend):
     def null_score(self) -> Expr:
         return sa.null()
 
+    def before_search(self, spec: "SearchSpec") -> None:
+        """Runs in the search's transaction, before its queries (e.g. ``SET LOCAL``)."""
+
     def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
         """Upsert ``docs`` under storage name ``name`` (an index or its staging)."""
         raise NotImplementedError
@@ -477,6 +480,7 @@ class SqlBackend(BaseBackend):
             sa.select(sa.func.count()).select_from(request.source).where(*request.where)
         )
         with self.connection.atomic():
+            self.before_search(spec)
             total = self.run(count)[0][0]
             rows = self.run(statement)
             facets = {

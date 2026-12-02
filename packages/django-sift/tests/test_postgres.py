@@ -92,3 +92,14 @@ class TestPostgresBackend(BackendConformance):
             plan = " ".join(row[0] for row in cursor.fetchall())
             cursor.execute("RESET enable_seqscan")
         assert "Index" in plan
+
+    def test_filtered_vector_searches_scan_iteratively(self, backend, search) -> None:
+        from django.test.utils import CaptureQueriesContext
+
+        index = ConformancePlaceIndex
+        nearest = search.query(index.embedding.nearest((1, 0, 0), k=2))
+        with CaptureQueriesContext(connections[backend.database]) as queries:
+            assert [
+                hit.id for hit in nearest.filter(index.kind == "apartment").execute()
+            ] == ["4", "2"]
+        assert any("hnsw.iterative_scan" in query["sql"] for query in queries)

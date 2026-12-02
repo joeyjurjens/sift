@@ -51,6 +51,7 @@ from sift.backends.sql.base import (
     TextPart,
     element,
 )
+from sift.backends.vectors import find_nearest
 from sift.fields import Field, ListField, VectorField
 from sift.index import Document
 from sift.query.facets import CalendarInterval, HistogramFacet
@@ -73,6 +74,7 @@ from sift.query.nodes import (
 
 if TYPE_CHECKING:
     from sift.index import Index
+    from sift.query.search import SearchSpec
 
 _WORD = re.compile(r"\w+")
 _RANGED = NUMERIC | {"date", "datetime"}
@@ -319,6 +321,7 @@ class PostgresBackend(SqlBackend):
         self.config: str = self.options.get("config", "english")
         self.fuzzy: bool = self.options.get("fuzzy", False)
         self.vectors: bool = self.options.get("vectors", False)
+        self._iterative: bool | None = None
         extra = {Feature.TEXT_FUZZY} if self.fuzzy else set()
         if self.vectors:
             extra.add(Feature.VECTOR_SEARCH)
@@ -426,6 +429,24 @@ class PostgresBackend(SqlBackend):
         self, index: type["Index"], node: Node, candidates: Condition
     ) -> tuple[TextPart, sa.FromClause]:
         return TextCompiler(self, index, candidates).compile(node), self.table
+
+    def before_search(self, spec: "SearchSpec") -> None:
+        # HNSW scans stop after ef_search candidates, so a filtered search
+        # could return fewer than k hits. Iterative scans (pgvector 0.8+)
+        # keep scanning until enough rows pass the filters.
+        if find_nearest(spec.query) is not None and self.iterative_scans():
+            self.run(sa.text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+
+    def iterative_scans(self) -> bool:
+        if self._iterative is None:
+            rows = self.run(
+                sa.text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+            )
+            version = (
+                tuple(int(part) for part in rows[0][0].split(".")[:2]) if rows else ()
+            )
+            self._iterative = version >= (0, 8)
+        return self._iterative
 
     def null_score(self) -> Expr:
         return sa.cast(sa.null(), sa.Float())

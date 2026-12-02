@@ -426,7 +426,7 @@ You bring the embeddings, from any model or API, in a `prepare_<field>()` hook a
 | Backend | How |
 |---|---|
 | Memory, SQLite | exact, by scanning (fine for small indexes) |
-| PostgreSQL | `pgvector`, with an HNSW index per index and vector field; set `OPTIONS["vectors"] = True` |
+| PostgreSQL | `pgvector`, with an HNSW index per index and vector field; set `OPTIONS["vectors"] = True`. With pgvector 0.8+, filtered searches use iterative index scans, so they still find `k` hits. |
 | Elasticsearch | `dense_vector` + `knn` query (vectors are kept in `_source`) |
 | OpenSearch | `knn_vector` (Lucene HNSW) + `knn` query |
 | Meilisearch | a `userProvided` embedder per vector field; cosine only |
