@@ -9,6 +9,7 @@ from sift.query.facets import FacetResult
 if TYPE_CHECKING:
     from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.query.spelling import Suggestion
 
 type Highlights = Mapping[str, tuple[str, ...]]
 """Marked-up fragments per field name."""
@@ -72,6 +73,10 @@ class Results[I: "Index"]:
     facets: FacetResults = field(default_factory=lambda: FacetResults({}))
     raw: Any = None
     from_cache: bool = False
+    alias: str = ""
+    """The backend that ran the search."""
+    query_text: str | None = None
+    """The text as typed (before synonyms and other rewrites), if any."""
 
     def __iter__(self) -> Iterator[Hit[I]]:
         return iter(self.hits)
@@ -119,6 +124,64 @@ class Results[I: "Index"]:
 
     async def aobjects(self) -> list[Any]:
         return await self.index.aload_objects([hit.id for hit in self.hits])
+
+    def suggest(self) -> "Suggestion | None":
+        """ "Did you mean": the typed text with misspellings fixed, or None.
+
+        None also when the backend has no suggestions (``Feature.SUGGEST``)
+        or there was no text. It's an extra request, so call it when the
+        search found little, e.g. ``if not results.total``.
+        """
+        backend = self._suggesting_backend()
+        if backend is None or self.query_text is None:
+            return None
+        fields = [boost.field for boost in self.index.searchable_fields()]
+        return backend.suggest(self.index, self.query_text, fields)
+
+    async def asuggest(self) -> "Suggestion | None":
+        backend = self._suggesting_backend()
+        if backend is None or self.query_text is None:
+            return None
+        fields = [boost.field for boost in self.index.searchable_fields()]
+        return await backend.asuggest(self.index, self.query_text, fields)
+
+    def _suggesting_backend(self) -> Any:
+        from sift.backends.features import Feature
+        from sift.backends.handler import backends
+
+        if not self.alias or not self.query_text:
+            return None
+        backend = backends[self.alias]
+        return backend if backend.features.has(Feature.SUGGEST) else None
+
+    def suggest(self) -> "Suggestion | None":
+        """ "Did you mean": the typed text with misspellings fixed, or None.
+
+        None also when the backend has no suggestions (``Feature.SUGGEST``)
+        or there was no text. It's an extra request, so call it when the
+        search found little, e.g. ``if not results.total``.
+        """
+        backend = self._suggesting_backend()
+        if backend is None or self.query_text is None:
+            return None
+        fields = [boost.field for boost in self.index.searchable_fields()]
+        return backend.suggest(self.index, self.query_text, fields)
+
+    async def asuggest(self) -> "Suggestion | None":
+        backend = self._suggesting_backend()
+        if backend is None or self.query_text is None:
+            return None
+        fields = [boost.field for boost in self.index.searchable_fields()]
+        return await backend.asuggest(self.index, self.query_text, fields)
+
+    def _suggesting_backend(self) -> Any:
+        from sift.backends.features import Feature
+        from sift.backends.handler import backends
+
+        if not self.alias or not self.query_text:
+            return None
+        backend = backends[self.alias]
+        return backend if backend.features.has(Feature.SUGGEST) else None
 
     def to_json(self, fields: Collection[str] | None = None) -> dict[str, Any]:
         """Hits, totals, paging and facets as JSON-compatible data; see ``Hit.to_json``."""

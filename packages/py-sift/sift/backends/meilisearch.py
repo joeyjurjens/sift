@@ -77,7 +77,7 @@ from sift.backends.vectors import find_nearest
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, VectorField
 from sift.index import Document
-from sift.query import synonyms
+from sift.query import spelling, synonyms
 from sift.query.facets import (
     Bucket,
     FacetResult,
@@ -666,6 +666,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
+                Feature.SUGGEST,
             }
         ),
         write_visibility=WriteVisibility.TASK,
@@ -1030,6 +1031,52 @@ class MeilisearchBackend(BaseBackend):
                 for value, count in counts.items()
             ),
         )
+
+    def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        """Words that typo-tolerant searches for each typed word actually matched.
+
+        Meilisearch has no suggestion API, but it reports where each hit
+        matched (``_matchesPosition``); those words, counted over the top
+        hits, are the candidates.
+        """
+        uid = self.index_uid(index)
+        queries = [
+            {
+                "indexUid": uid,
+                # A trailing space: no prefix matching, only whole words and typos.
+                "q": f"{word} ",
+                "attributesToSearchOn": fields,
+                "attributesToRetrieve": fields,
+                "showMatchesPosition": True,
+                "limit": 25,
+            }
+            for word in words
+        ]
+        responses = self.client.multi_search(queries)["results"]
+        found: dict[str, dict[str, int]] = {}
+        for word, response in zip(words, responses, strict=True):
+            counts: dict[str, int] = {}
+            for hit in response["hits"]:
+                matched = set()
+                for name, positions in (hit.get("_matchesPosition") or {}).items():
+                    value = hit.get(name.split(".")[0])
+                    texts = value if isinstance(value, list) else [value]
+                    for text in texts:
+                        if not isinstance(text, str):
+                            continue
+                        encoded = text.encode()
+                        for position in positions:
+                            start, length = position["start"], position["length"]
+                            token = encoded[start : start + length].decode(
+                                errors="ignore"
+                            )
+                            matched.update(spelling.words(token))
+                for token in matched:
+                    counts[token] = counts.get(token, 0) + 1
+            found[word] = counts
+        return found
 
     def check(self) -> list[Issue]:
         try:

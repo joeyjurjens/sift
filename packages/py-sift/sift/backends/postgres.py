@@ -327,7 +327,8 @@ class PostgresBackend(SqlBackend):
         self.fuzzy: bool = self.options.get("fuzzy", False)
         self.vectors: bool = self.options.get("vectors", False)
         self._iterative: bool | None = None
-        extra = {Feature.TEXT_FUZZY} if self.fuzzy else set()
+        # Fuzzy matching and spelling suggestions both need pg_trgm.
+        extra = {Feature.TEXT_FUZZY, Feature.SUGGEST} if self.fuzzy else set()
         if self.vectors:
             extra.add(Feature.VECTOR_SEARCH)
         if extra:
@@ -608,6 +609,38 @@ class PostgresBackend(SqlBackend):
                 .where(table.c.index_name == staging)
                 .values(index_name=name)
             )
+
+    def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        """Indexed words similar to each typed one, by trigram similarity (pg_trgm).
+
+        Reads the index's documents for each word, so keep it for searches
+        that found little, as "did you mean" is used.
+        """
+        table = self.table
+        text = sa.func.lower(
+            sa.func.concat_ws(" ", *(self.scalar(name) for name in fields))
+        )
+        tokens = (
+            sa.func.regexp_split_to_table(text, "[^[:alnum:]_]+")
+            .table_valued("w")
+            .render_derived()
+        )
+        found = {}
+        for word in words:
+            rows = self.run(
+                sa.select(tokens.c.w, sa.func.count(sa.distinct(table.c.doc_id)))
+                .select_from(table)
+                .join(tokens, sa.true())
+                .where(
+                    table.c.index_name == index._meta.name,
+                    tokens.c.w.op("%", is_comparison=True)(word),
+                )
+                .group_by(tokens.c.w)
+            )
+            found[word] = dict(rows)
+        return found
 
     def facet_key(self, declared: Field[Any], value: Any) -> Any:
         return str(declared.to_json(value))  # ->> returns text

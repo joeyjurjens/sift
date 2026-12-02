@@ -764,6 +764,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
+                Feature.SUGGEST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -851,6 +852,56 @@ class ESFamilyBackend(BaseBackend):
 
     def _start_rebuild(self, index: type["Index"]) -> Rebuild:
         return ESFamilyRebuild(self, index)
+
+    def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        """Near words from the term suggester, plus how many documents match
+        each typed word as is (so indexed words are kept), in one request."""
+        text_fields = [
+            name for name in fields if isinstance(index.get_field(name), TextField)
+        ]
+        body: Json = {
+            "size": 0,
+            "suggest": {
+                "text": " ".join(words),
+                **{
+                    f"f{n}": {
+                        "term": {
+                            "field": name,
+                            "suggest_mode": "always",
+                            "max_edits": 2,
+                            "size": 10,
+                        }
+                    }
+                    for n, name in enumerate(text_fields)
+                },
+            },
+            "aggs": {
+                "exact": {
+                    "filters": {
+                        "filters": {
+                            word: {"multi_match": {"query": word, "fields": fields}}
+                            for word in words
+                        }
+                    }
+                }
+            },
+        }
+        response = self.search(self.alias_name(index), body)
+        found: dict[str, dict[str, int]] = {word: {} for word in words}
+        for entries in (response.get("suggest") or {}).values():
+            for entry in entries:
+                options = found.setdefault(entry["text"], {})
+                for option in entry["options"]:
+                    options[option["text"]] = max(
+                        options.get(option["text"], 0), option["freq"]
+                    )
+        exact = response["aggregations"]["exact"]["buckets"]
+        for word in words:
+            if exact.get(word, {}).get("doc_count"):
+                found[word][word] = exact[word]["doc_count"]
+        return found
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
         """The final request body: ``build_body`` passed through ``native()`` hooks."""

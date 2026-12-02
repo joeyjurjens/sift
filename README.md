@@ -403,6 +403,35 @@ Highlighted fields come back whole by default. For result pages showing long tex
 
 `hit.highlights["body"]` is then a tuple of safe HTML fragments. sift cuts the snippets itself, so they look the same on every backend.
 
+### "Did you mean"
+
+```python
+results = ArticleIndex.search("cotage by the sea").execute()
+if not results.total:
+    suggestion = (
+        results.suggest()
+    )  # Suggestion("cottage by the sea", {"cotage": "cottage"})
+
+ArticleIndex.search().suggest("cotage")  # or directly, without searching first
+```
+
+Each word that isn't in the index becomes the closest indexed word:
+- at most 1 edit for words up to 4 letters, 2 for longer ones;
+- ties go to the word in the most documents;
+- words that are indexed stay as typed.
+
+`None` means there's nothing to correct, or nothing close enough.
+
+`SearchParams.to_json()` and the Django search and JSON views add the suggestion by themselves when a search finds nothing: `suggestion` in the template context and in the JSON. A suggestion costs an extra request, so it isn't computed otherwise.
+
+| Backend | Candidates come from |
+|---|---|
+| Elasticsearch / OpenSearch | the term suggester |
+| Meilisearch / Typesense | a typo-tolerant search for each word, reading which words matched |
+| SQLite | FTS5's vocabulary table (words starting with the same letter) |
+| PostgreSQL | trigram similarity (needs `fuzzy: True`); reads the index's documents, so use it for searches that found little |
+| Memory | the documents |
+
 ### Deep pagination with cursors
 
 Page numbers get slower the deeper you go: the engine has to find and skip every earlier hit, which is why `max_results` caps them. For "load more", infinite scroll or exports, use cursors (keyset pagination) instead. They cost the same at any depth:
@@ -953,6 +982,7 @@ sift.search_backends["default"].features.as_dict()
 | Filters, `startswith`, geo distance and bounding box | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
 | Range facets, stats (min/max) | ✓ | ✓ | ✓ | ✓ (`range`/`stats` aggregations) | ✓ (`facetStats` + count queries) | ✓ (range facets, stats) |
+| Spelling suggestions (`suggest()`) | ✓ | with `fuzzy: True` | ✓ | ✓ (term suggester) | ✓ (from typo-tolerant matches) | ✓ (from typo-tolerant matches) |
 | Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ (`function_score`) | | |
 | Sort by distance | ✓ | ✓ | ✓ | ✓ (`_geo_distance`) | ✓ (`_geoPoint`; no cursors) | ✓ |
 | Histogram facets | ✓ | ✓ | ✓ | ✓ | ✓ (stats + a count per bucket, up to 100 buckets) | ✓ (stats + range facets, up to 100 buckets) |

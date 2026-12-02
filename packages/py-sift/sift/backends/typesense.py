@@ -71,7 +71,7 @@ from sift.backends.hosted import (
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, ListField, VectorField
 from sift.index import Document
-from sift.query import synonyms
+from sift.query import spelling, synonyms
 from sift.query.facets import (
     Bucket,
     FacetResult,
@@ -580,6 +580,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
+                Feature.SUGGEST,
             }
         ),
         limits=Limits(max_page_size=MAX_PAGE_SIZE),
@@ -934,6 +935,48 @@ class TypesenseBackend(BaseBackend):
                 for value, count in values.items()
             ),
         )
+
+    def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        """Words that typo-tolerant searches for each typed word actually matched
+        (Typesense reports them as ``matched_tokens``), counted over the top hits."""
+        searchable = {boost.field for boost in index.searchable_fields()}
+        query_by = ",".join(name for name in fields if name in searchable)
+        searches = [
+            {
+                "collection": self.alias_name(index),
+                "q": word,
+                "query_by": query_by,
+                "num_typos": 2,
+                "typo_tokens_threshold": 100,
+                "prefix": "false",
+                "highlight_fields": query_by,
+                "per_page": 25,
+            }
+            for word in words
+        ]
+        found: dict[str, dict[str, int]] = {}
+        for word, response in zip(words, self._multi(searches), strict=True):
+            counts: dict[str, int] = {}
+            for hit in response.get("hits", []):
+                matched = set()
+                for entry in (hit.get("highlight") or {}).values():
+                    entries = entry if isinstance(entry, list) else [entry]
+                    for item in entries:
+                        tokens = (
+                            item.get("matched_tokens", [])
+                            if isinstance(item, dict)
+                            else []
+                        )
+                        for token in tokens:
+                            parts = token if isinstance(token, list) else [token]
+                            for part in parts:
+                                matched.update(spelling.words(str(part)))
+                for token in matched:
+                    counts[token] = counts.get(token, 0) + 1
+            found[word] = counts
+        return found
 
     def check(self) -> list[Issue]:
         try:

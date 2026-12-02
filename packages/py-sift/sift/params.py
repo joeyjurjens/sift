@@ -706,6 +706,9 @@ class ParsedParams:
         """
         data = results.to_json(fields)
         data["facets"] = self.facets(results)
+        # "Did you mean" when nothing was found and the backend can suggest.
+        suggestion = results.suggest() if not results.total else None
+        data["suggestion"] = suggestion.text if suggestion is not None else None
         data["errors"] = {
             name: [{"code": e.code, "message": str(e)} for e in errors]
             for name, errors in self.errors.items()

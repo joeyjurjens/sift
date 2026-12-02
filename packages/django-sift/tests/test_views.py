@@ -268,3 +268,9 @@ class TestSharedParams:
     def test_a_form_describes_itself_as_params(self):
         names = [spec["name"] for spec in ArticleSearchForm.params().openapi()]
         assert names == ["q", "category", "tags", "views_min", "views_max", "sort"]
+
+
+def test_json_view_suggests_a_correction_when_nothing_is_found():
+    data = Client().get("/search.json", {"q": "serch"}).json()
+    assert data["total"] == 0
+    assert data["suggestion"] == "search"

@@ -53,6 +53,7 @@ from sift.backends.sql.connection import SqlConnection
 from sift.exceptions import ConfigurationError
 from sift.fields import Field, VectorField
 from sift.index import Document
+from sift.query import spelling
 from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.query.nodes import (
     And,
@@ -293,6 +294,7 @@ class SQLiteBackend(SqlBackend):
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
+                Feature.SUGGEST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -419,6 +421,13 @@ class SQLiteBackend(SqlBackend):
                         f"content, tokenize = '{self.tokenize}')"
                     )
                 )
+                # Every indexed word, for spelling suggestions.
+                self.run(
+                    sa.text(
+                        f'CREATE VIRTUAL TABLE IF NOT EXISTS "{self.fts_name}_vocab" '
+                        f"USING fts5vocab(\"{self.fts_name}\", 'instance')"
+                    )
+                )
             except Exception as exc:
                 if "fts5" in str(exc).lower():
                     raise ConfigurationError(
@@ -519,6 +528,38 @@ class SQLiteBackend(SqlBackend):
                     .where(table.c.index_name == staging)
                     .values(index_name=name)
                 )
+
+    def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        """Indexed words near each typed one, from FTS5's vocabulary.
+
+        Only words starting with the same letter are considered, so the
+        vocabulary is read by range rather than scanned.
+        """
+        vocab = sa.table(
+            f"{self.fts_name}_vocab", sa.column("term", sa.Text()), sa.column("doc")
+        )
+        fts = self.fts
+        found = {}
+        for word in words:
+            reach = spelling.max_distance(word)
+            rows = self.run(
+                sa.select(vocab.c.term, sa.func.count(sa.distinct(fts.c.doc_id)))
+                .select_from(vocab.join(fts, fts.c.rowid == vocab.c.doc))
+                .where(
+                    vocab.c.term >= word[0],
+                    vocab.c.term < chr(ord(word[0]) + 1),
+                    sa.func.length(vocab.c.term).between(
+                        len(word) - reach, len(word) + reach
+                    ),
+                    fts.c.index_name == index._meta.name,
+                    fts.c.field.in_(fields),
+                )
+                .group_by(vocab.c.term)
+            )
+            found[word] = dict(rows)
+        return found
 
     def histogram_bucket(
         self, declared: Field[Any], facet: HistogramFacet, v: Expr

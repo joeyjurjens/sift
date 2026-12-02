@@ -7,13 +7,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from sift.backends.cache import ResultCache
 from sift.backends.features import Feature, Features, WriteVisibility
 from sift.exceptions import UnsupportedFeature
-from sift.query import cursor, hybrid
+from sift.query import cursor, hybrid, spelling
 from sift.query.facets import TermsFacet
 from sift.query.sorting import SCORE
 
 if TYPE_CHECKING:
     from sift.index import Document, Index
     from sift.query.search import SearchSpec
+    from sift.query.spelling import Suggestion
     from sift.results import Results
 
 
@@ -267,6 +268,37 @@ class BaseBackend:
 
     def clear(self, index: type["Index"]) -> WriteResult:
         return self._written(index, self._clear(index))
+
+    def suggest(
+        self, index: type["Index"], text: str, fields: Sequence[str]
+    ) -> "Suggestion | None":
+        """A corrected ``text``, or None; see ``sift.query.spelling``."""
+        self.require(Feature.SUGGEST)
+        typed = spelling.words(text)
+        if not typed:
+            return None
+        candidates = self._spelling_candidates(index, typed, list(fields))
+        replacements = {}
+        for word in typed:
+            better = spelling.closest(word, candidates.get(word, {}))
+            if better is not None:
+                replacements[word] = better
+        return spelling.correct(text, replacements)
+
+    async def asuggest(
+        self, index: type["Index"], text: str, fields: Sequence[str]
+    ) -> "Suggestion | None":
+        return await asyncio.to_thread(self.suggest, index, text, fields)
+
+    def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        """Per typed word: indexed words that could be meant, with document counts.
+
+        Include the word itself (with its count) when it is indexed, so it's
+        kept as typed.
+        """
+        raise NotImplementedError
 
     def set_synonyms(self, index: type["Index"], rules: Any) -> None:
         """Store ``index``'s synonym rules in the engine (``Feature.SYNONYMS``)."""

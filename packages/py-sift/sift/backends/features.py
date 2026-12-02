@@ -22,6 +22,8 @@ class Feature(StrEnum):
     FILTER_GEO = "filters.geo"
     SORT_GEO = "sorting.geo_distance"
     RANKING_BOOST = "ranking.boost"
+    SUGGEST = "text.suggest"
+    """Spelling suggestions: ``Search.suggest()``."""
     FACET_TERMS = "facets.terms"
     FACET_DISJUNCTIVE = "facets.disjunctive"
     FACET_HISTOGRAM = "facets.histogram"

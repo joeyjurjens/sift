@@ -134,6 +134,8 @@ class SearchMixin(FormMixin):
             "page_obj": page,
             "paginator": paginator,
             "is_paginated": paginator.num_pages > 1,
+            # "Did you mean": only when nothing was found (it's an extra query).
+            "suggestion": results.suggest() if not results.total else None,
         }
         if objects is not None:
             context["object_list"] = objects
@@ -199,6 +201,8 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
     def get_json(self, form: SearchForm, results: Results[Any]) -> dict[str, Any]:
         data = results.to_json(self.get_document_fields())
         data["next_cursor"] = results.next_cursor
+        suggestion = results.suggest() if not results.total else None
+        data["suggestion"] = suggestion.text if suggestion is not None else None
         for name, field in form.fields.items():
             if name in data["facets"] and isinstance(field, FacetField):
                 buckets = results.facets[name].buckets

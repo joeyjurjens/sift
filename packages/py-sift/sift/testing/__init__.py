@@ -251,6 +251,18 @@ class BackendConformance:
         filtered = search.hybrid("sea", near_forest).filter(index.kind == "apartment")
         assert sorted(ids(filtered)) == ["2", "4"]
 
+    def test_spelling_suggestions(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.SUGGEST)
+        suggestion = search.suggest("cotage by the sea")
+        assert suggestion is not None
+        assert suggestion.text == "cottage by the sea"
+        assert suggestion.corrections == {"cotage": "cottage"}
+        assert str(search.suggest("Forrest cabin")) == "forest cabin"
+        assert search.suggest("forest cabin") is None
+        assert search.suggest("xyzzy") is None, "nothing close: no suggestion"
+
     def test_fuzzy_matches_misspellings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

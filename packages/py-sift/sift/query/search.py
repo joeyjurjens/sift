@@ -31,6 +31,7 @@ from sift.query.sorting import SCORE, Sort
 if TYPE_CHECKING:
     from sift.backends.base import BaseBackend
     from sift.index import Index
+    from sift.query.spelling import Suggestion
     from sift.results import Results
 
 
@@ -236,6 +237,34 @@ class Search[I: "Index"]:
 
         return backends[self.backend_alias]
 
+    def suggest(
+        self, text: str, *, fields: Sequence[Field[Any]] | None = None
+    ) -> "Suggestion | None":
+        """ "Did you mean": ``text`` with misspelled words replaced, or None.
+
+        Each word not in the index becomes its closest indexed word (see
+        ``sift.query.spelling``), looked up in ``fields`` (default: all
+        searchable fields). Use it when a search finds little or nothing.
+        """
+        return self.get_backend().suggest(
+            self.index, text, self._suggest_fields(fields)
+        )
+
+    async def asuggest(
+        self, text: str, *, fields: Sequence[Field[Any]] | None = None
+    ) -> "Suggestion | None":
+        return await self.get_backend().asuggest(
+            self.index, text, self._suggest_fields(fields)
+        )
+
+    def _suggest_fields(self, fields: Sequence[Field[Any]] | None) -> list[str]:
+        if fields is None:
+            return [boost.field for boost in self.index.searchable_fields()]
+        names = [declared.name for declared in fields]
+        for name in names:
+            self._require_flag(name, "searchable")
+        return names
+
     def without_rewrites(self) -> Self:
         """Skip registered rewriters (synonyms, curations) for this search."""
         return self._with(rewrite=False)
@@ -245,12 +274,23 @@ class Search[I: "Index"]:
         return rewrite(self.index, self.spec, self.get_backend())
 
     def execute(self) -> "Results[I]":
-        return self.get_backend().execute(self.index, self.rewritten())
+        backend = self.get_backend()
+        results = backend.execute(self.index, self.rewritten())
+        return self._annotate(results, backend.alias)
 
     async def aexecute(self) -> "Results[I]":
         # Rewriters may read rules from a database; keep that off the event loop.
         spec = await asyncio.to_thread(self.rewritten) if rewriters else self.spec
-        return await self.get_backend().aexecute(self.index, spec)
+        backend = self.get_backend()
+        return self._annotate(await backend.aexecute(self.index, spec), backend.alias)
+
+    def _annotate(self, results: "Results[I]", alias: str) -> "Results[I]":
+        """Remember the backend and the typed text, for ``results.suggest()``."""
+        query = self.spec.query
+        while isinstance(query, Pinned):
+            query = query.query
+        typed = query.text if isinstance(query, TextNode) else None
+        return replace(results, alias=alias, query_text=typed)
 
     def _resolve_autocomplete(self, node: Node) -> Node:
         """Give ``Autocomplete`` nodes without fields the index's autocomplete fields."""

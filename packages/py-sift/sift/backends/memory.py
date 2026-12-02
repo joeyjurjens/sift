@@ -19,7 +19,7 @@ from sift.backends.compiler import Compiler, handles
 from sift.backends.features import Feature, Features
 from sift.fields import VectorField
 from sift.index import Document
-from sift.query import ranking
+from sift.query import ranking, spelling
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
     Bucket,
@@ -369,6 +369,7 @@ class MemoryBackend(BaseBackend):
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
+                Feature.SUGGEST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -405,6 +406,28 @@ class MemoryBackend(BaseBackend):
         removed = len(self.documents(index))
         self._store.pop(index._meta.name, None)
         return WriteResult(self.alias, removed)
+
+    def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        documents: Counter[str] = Counter()
+        for data in self.documents(index).values():
+            documents.update(
+                {
+                    token.lower()
+                    for name in fields
+                    for value in _values(data.get(name))
+                    for token in _WORD.findall(str(value))
+                }
+            )
+        return {
+            word: {
+                term: count
+                for term, count in documents.items()
+                if abs(len(term) - len(word)) <= spelling.max_distance(word)
+            }
+            for word in words
+        }
 
     def _start_rebuild(self, index: type["Index"]) -> Rebuild:
         return MemoryRebuild(self, index)

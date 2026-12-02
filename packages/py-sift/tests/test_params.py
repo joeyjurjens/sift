@@ -256,3 +256,13 @@ def test_unsigned_cursors_with_wrong_types_are_refused():
 def test_highlight_markers_are_stripped_from_indexed_text():
     doc = PlaceIndex.prepare({**PLACES[0], "title": "sea\ue000side\ue001"})
     assert doc.data["title"] == "seaside"
+
+
+def test_no_hits_come_with_a_suggestion():
+    empty = PlaceSearch.parse({"q": "cotage"})
+    data = empty.to_json(empty.search().execute(), fields=["title"])
+    assert data["total"] == 0 and data["suggestion"] == "cottage"
+    found = PlaceSearch.parse({"q": "cottage"})
+    assert (
+        found.to_json(found.search().execute(), fields=["title"])["suggestion"] is None
+    )
