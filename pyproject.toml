@@ -41,6 +41,9 @@ opensearch = [
 meilisearch = [
     "meilisearch>=0.43,<1",
 ]
+typesense = [
+    "typesense>=2.2,<3",
+]
 drf = [
     "djangorestframework>=3.16",
 ]
@@ -66,6 +69,8 @@ markers = [
     "containers: needs a service from tests/services.py (Docker/Podman, or SIFT_TEST_<NAME>_URL)",
     "browser: drives a real browser with Playwright (run `playwright install chromium` once)",
 ]
+# The typesense client builds its deprecated v29 helpers on every client.
+filterwarnings = ["ignore:.*is deprecated on v30:DeprecationWarning:typesense"]
 
 [dependency-groups]
 dev = [
@@ -84,6 +89,7 @@ dev = [
     "pyyaml>=6.0.4",
     "ruff>=0.17.6",
     "testcontainers[postgres]>=4.15.0",
+    "typesense>=2.2,<3",
     "tox>=4.67.17",
     "tox-uv>=1.37.10",
     "ty>=1.0.0",

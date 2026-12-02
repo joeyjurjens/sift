@@ -176,6 +176,26 @@ def _meilisearch() -> Generator[str]:
         container.stop()
 
 
+@contextmanager
+def _typesense() -> Generator[str]:
+    from testcontainers.core.wait_strategies import HttpWaitStrategy
+
+    def make() -> DockerContainer:
+        return (
+            DockerContainer("typesense/typesense:30.2")
+            .with_command("--data-dir /tmp --api-key=sift-test")
+            .with_exposed_ports(8108)
+            .waiting_for(HttpWaitStrategy(8108, "/health"))
+        )
+
+    container = _start(make)
+    try:
+        host = container.get_container_host_ip()
+        yield f"http://{host}:{container.get_exposed_port(8108)}"
+    finally:
+        container.stop()
+
+
 @dataclass(frozen=True)
 class Service:
     name: str
@@ -193,6 +213,7 @@ SERVICES = {
         Service("elasticsearch", _elasticsearch),
         Service("opensearch", _opensearch),
         Service("meilisearch", _meilisearch),
+        Service("typesense", _typesense),
     ]
 }
 

@@ -76,3 +76,8 @@ def opensearch_url(services: Services) -> str:
 @pytest.fixture(scope="session")
 def meilisearch_url(services: Services) -> str:
     return services.url("meilisearch")
+
+
+@pytest.fixture(scope="session")
+def typesense_url(services: Services) -> str:
+    return services.url("typesense")

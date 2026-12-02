@@ -38,18 +38,23 @@ How sift maps onto Meilisearch:
 return a modified copy. ``backend.client`` is the native client.
 """
 
-import datetime as dt
-import json
 import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import meilisearch
 from meilisearch.errors import MeilisearchApiError
 
+from django_sift.backends.hosted import (
+    NUMBER_PREFIX,
+    NUMERIC_SHADOW,
+    element,
+    facet_value,
+    number,
+    numbers,
+)
 from django_sift.core.backends import highlight
 from django_sift.core.backends.base import (
     BaseBackend,
@@ -66,7 +71,7 @@ from django_sift.core.backends.features import (
     WriteVisibility,
 )
 from django_sift.core.exceptions import SiftError, UnsupportedFeature
-from django_sift.core.fields import Field, GeoPointField, ListField
+from django_sift.core.fields import GeoPointField
 from django_sift.core.index import Document
 from django_sift.core.query.facets import Bucket, FacetResult, TermsFacet
 from django_sift.core.query.nodes import (
@@ -102,8 +107,6 @@ type Json = dict[str, Any]
 
 ID_FIELD = "sift_id"
 GEO_FIELD = "_geo"
-NUMBER_PREFIX = "sift_n_"
-_NUMERIC_SHADOW = {"date", "datetime", "decimal"}
 _VALID_ID = re.compile(r"^[A-Za-z0-9_-]{1,511}$")
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_-]")
 _COMPARISONS = {
@@ -116,20 +119,6 @@ _COMPARISONS = {
 
 class TaskFailed(SiftError):
     pass
-
-
-def _element(field: Field[Any]) -> Field[Any]:
-    return field.inner if isinstance(field, ListField) else field
-
-
-def _number(element: Field[Any], value: Any) -> float | int:
-    """Dates, datetimes and decimals as the numbers Meilisearch filters on."""
-    if element.type_name == "date":
-        return (value - dt.date(1970, 1, 1)).days * 86400
-    if element.type_name == "datetime":
-        aware = value if value.tzinfo else value.replace(tzinfo=dt.UTC)
-        return aware.timestamp()
-    return float(Decimal(value))
 
 
 def geo_field(index: type["Index"]) -> str | None:
@@ -146,7 +135,7 @@ def geo_field(index: type["Index"]) -> str | None:
 
 def attribute(index: type["Index"], name: str) -> str:
     """The attribute filters and sorting use for a field."""
-    if _element(index.get_field(name)).type_name in _NUMERIC_SHADOW:
+    if element(index.get_field(name)).type_name in NUMERIC_SHADOW:
         return NUMBER_PREFIX + name
     return name
 
@@ -159,16 +148,8 @@ def to_meili(index: type["Index"], doc: Document) -> Json:
         )
     body = {**index.to_json(doc.data), ID_FIELD: doc.id}
     for name, declared in index.get_fields().items():
-        element = _element(declared)
-        if element.type_name in _NUMERIC_SHADOW:
-            value = doc.data.get(name)
-            body[NUMBER_PREFIX + name] = (
-                None
-                if value is None
-                else [_number(element, v) for v in value]
-                if isinstance(declared, ListField)
-                else _number(element, value)
-            )
+        if element(declared).type_name in NUMERIC_SHADOW:
+            body[NUMBER_PREFIX + name] = numbers(declared, doc.data.get(name))
     geo = geo_field(index)
     if geo is not None:
         point = doc.data.get(geo)
@@ -226,10 +207,10 @@ class FilterCompiler(Compiler[str]):
         self.alias = alias
 
     def _value(self, name: str, value: Any) -> str:
-        element = _element(self.index.get_field(name))
-        if element.type_name in _NUMERIC_SHADOW:
-            return quote(_number(element, value))
-        return quote(element.to_json(value))
+        inner = element(self.index.get_field(name))
+        if inner.type_name in NUMERIC_SHADOW:
+            return quote(number(inner, value))
+        return quote(inner.to_json(value))
 
     @handles(And)
     def and_(self, node: And) -> str:
@@ -723,13 +704,11 @@ class MeilisearchBackend(BaseBackend):
     def _facet(
         self, index: type["Index"], facet: TermsFacet, distribution: Mapping[str, int]
     ) -> FacetResult:
-        element = _element(index.get_field(facet.field))
+        inner = element(index.get_field(facet.field))
         ranked = sorted(distribution.items(), key=lambda item: (-item[1], item[0]))
-        counts = {
-            _facet_value(element, key): count for key, count in ranked[: facet.size]
-        }
+        counts = {facet_value(inner, key): count for key, count in ranked[: facet.size]}
         for value in facet.selected:
-            counts.setdefault(value, distribution.get(str(element.to_json(value)), 0))
+            counts.setdefault(value, distribution.get(str(inner.to_json(value)), 0))
         selected = set(facet.selected)
         return FacetResult(
             facet.field,
@@ -759,16 +738,3 @@ class MeilisearchBackend(BaseBackend):
 def index_pins(spec: "SearchSpec") -> tuple[str, ...]:
     query = spec.query
     return query.ids if isinstance(query, Pinned) else ()
-
-
-def _facet_value(element: Field[Any], key: str) -> Any:
-    """Facet keys come back as strings; turn them into the field's values."""
-    if element.type_name == "integer":
-        return int(float(key))
-    if element.type_name == "float":
-        return float(key)
-    if element.type_name in ("boolean", "date", "datetime", "decimal"):
-        return element.from_json(key)
-    if element.type_name == "geo_point":
-        return element.from_json(json.loads(key))
-    return key

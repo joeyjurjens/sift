@@ -53,6 +53,8 @@ FRAMEWORK_AGNOSTIC = [
     "django_sift.backends.elasticsearch",
     "django_sift.backends.opensearch",
     "django_sift.backends.meilisearch",
+    "django_sift.backends.typesense",
+    "django_sift.backends.hosted",
 ]
 
 
