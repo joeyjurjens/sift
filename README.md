@@ -6,8 +6,8 @@ This repository is a uv workspace with two packages, released together with the 
 
 | Package | Import | What |
 |---|---|---|
-| [`py-sift`](packages/py-sift) | `sift` | The framework-agnostic core: fields, indexes, the query API, rewrites, vectors, result caching, and the engine backends (memory, Elasticsearch, OpenSearch, Meilisearch, Typesense). No Django needed. |
-| [`django-sift`](packages/django-sift) | `django_sift` | Django integration: `ModelIndex`, change tracking, admin, forms, views, DRF, django-filter, and the PostgreSQL/SQLite backends. `import django_sift as sift` gives you everything from `sift` as well. |
+| [`py-sift`](packages/py-sift) | `sift` | The framework-agnostic core: fields, indexes, the query API, rewrites, vectors, result caching, and every backend (memory, PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense). No Django needed. |
+| [`django-sift`](packages/django-sift) | `django_sift` | Django integration: `ModelIndex`, change tracking, admin, forms, views, DRF, django-filter, and the PostgreSQL/SQLite backends on Django's connections. `import django_sift as sift` gives you everything from `sift` as well. |
 
 Integrations for Wagtail, FastAPI and Flask are planned as further packages.
 
@@ -88,7 +88,10 @@ SEARCH_BACKENDS = {
 | Typesense | `sift.backends.typesense.TypesenseBackend` | `nodes` (default `["http://localhost:8108"]`); `api_key`; `index_prefix`; `collection_settings`: extra collection schema options, e.g. `{"token_separators": ["-"]}`; `client`: extra client configuration, e.g. `{"connection_timeout_seconds": 5}`. Install with `django-sift[typesense]`. |
 | In-memory | `sift.backends.memory.MemoryBackend` | none. For tests and as the reference implementation. |
 
-The database backends store every index in one shared table that they create themselves, so your indexes never need migrations. The search engines get one index per sift index, behind an alias. Run `manage.py sift setup` once, or let `rebuild`/`update` do it.
+The database backends store every index in one shared table that they create themselves, so your indexes never need migrations. They build their SQL with SQLAlchemy Core:
+
+- **With Django,** `django_sift.backends.postgres` and `.sqlite` run that SQL on Django's own connection for `OPTIONS["database"]`. No SQLAlchemy engine or second connection is involved, and your `DATABASES` settings are all they use. Search writes join Django transactions, and the queries show up in `connection.queries` and the debug toolbar.
+- **Without Django,** use `sift.backends.postgres.PostgresBackend` and `sift.backends.sqlite.SQLiteBackend` with `OPTIONS={"url": "postgresql+psycopg://..."}` or `{"engine": engine}`, with the same other options. Install with `pip install py-sift[sql]`. The search engines get one index per sift index, behind an alias. Run `manage.py sift setup` once, or let `rebuild`/`update` do it.
 
 Engine mappings are generated from your fields; per-field engine settings go in `options`, e.g. `sift.TextField(options={"elasticsearch": {"analyzer": "dutch"}})`. Adding fields applies in place; changing a field's type needs `manage.py sift rebuild`, and `setup` says so.
 
@@ -852,14 +855,15 @@ Errors you may see:
 
 ## Escape hatches
 
-**`.native(hook)`** edits the backend's own request after everything common has been applied. The hook receives the backend's request object; the database backends pass a mutable request with `where`, `order_by`, `limit` and `offset`:
+**`.native(hook)`** edits the backend's own request after everything common has been applied. The hook receives the backend's request object. The database backends pass a mutable `SqlRequest` with `where`, `order_by`, `score`, `limit` and `offset`, holding SQLAlchemy expressions over `request.table` (the documents table). You can add anything SQLAlchemy can express, and values stay bound parameters:
 
 ```python
-from django_sift.backends.sql import Sql
+import sqlalchemy as sa
 
 
 def in_stock(request):
-    request.where.append(Sql("(data ->> 'stock')::int > %s", (0,)))
+    stock = request.table.c.data["stock"].astext.cast(sa.Integer)  # PostgreSQL
+    request.where.append(stock > 0)
 
 
 ArticleIndex.search("boots").native(in_stock).execute()
@@ -954,12 +958,14 @@ packages/
 │   │   ├── base.py, compiler.py, features.py, handler.py   the backend contract
 │   │   ├── cache.py, highlight.py, vectors.py              shared machinery
 │   │   ├── memory.py, elasticsearch.py, opensearch.py, meilisearch.py, typesense.py
+│   │   ├── postgres.py, sqlite.py   SQL backends, built on SQLAlchemy Core
+│   │   ├── sql/           what they share: connection.py (SqlConnection, EngineConnection), base.py
 │   │   ├── esfamily/      shared by Elasticsearch and OpenSearch
 │   │   └── hosted.py      value helpers shared by Meilisearch and Typesense
 │   └── testing/           the shared backend test suite, container services, pytest fixtures
 └── django-sift/django_sift/
     ├── indexes.py         ModelIndex
-    ├── backends/          postgres.py, sqlite.py, sql.py: database backends on Django's connections
+    ├── backends/          connection.py (Django's connections for the SQL backends), postgres.py, sqlite.py
     ├── tracking.py, throttle.py, outbox.py, tasks.py, jobs.py   keeping indexes in sync
     ├── cache.py           result caching on Django's cache framework
     ├── rewrites.py        admin-managed synonyms and curations

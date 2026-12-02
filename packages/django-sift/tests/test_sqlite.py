@@ -1,10 +1,10 @@
 from collections.abc import Iterator
 
 import pytest
+import sqlalchemy as sa
 
-from django_sift.backends.sql import Sql
-from django_sift.backends.sqlite import SQLiteRequest
 from sift.backends.handler import backends
+from sift.backends.sql.base import SqlRequest
 from sift.testing import BackendConformance, ConformancePlaceIndex
 
 
@@ -29,12 +29,13 @@ class TestSQLiteBackend(BackendConformance):
         assert backend.check() == []
 
     def test_native_hook_edits_the_sql_request(self, search) -> None:
-        def only_cabins(request: SQLiteRequest) -> None:
-            request.where.append(Sql("json_extract(d.data, '$.kind') = %s", ("cabin",)))
+        def only_cabins(request: SqlRequest) -> None:
+            kind = sa.func.json_extract(request.table.c.data, "$.kind")
+            request.where.append(kind == "cabin")
 
         results = search.native(only_cabins).execute()
         assert [hit.id for hit in results] == ["3"]
-        assert isinstance(results.raw, SQLiteRequest)
+        assert isinstance(results.raw, SqlRequest)
 
     def test_values_never_reach_the_sql_text(self, search) -> None:
         index = ConformancePlaceIndex

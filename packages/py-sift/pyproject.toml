@@ -30,6 +30,8 @@ elasticsearch = ["elasticsearch[async]>=9.0,<10"]
 opensearch = ["opensearch-py[async]>=3.0,<4"]
 meilisearch = ["meilisearch>=0.43,<1"]
 typesense = ["typesense>=2.2,<3"]
+# The PostgreSQL and SQLite backends build their SQL with SQLAlchemy Core.
+sql = ["sqlalchemy>=2.0.36"]
 # The conformance suite and service fixtures for testing backends.
 testing = ["pytest>=9", "testcontainers>=4.15"]
 

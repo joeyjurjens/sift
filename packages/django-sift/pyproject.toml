@@ -11,7 +11,7 @@ license = "MIT"
 dependencies = [
     "django>=5.2",
     # Released together; always the same version.
-    "py-sift==0.1.0",
+    "py-sift[sql]==0.1.0",
 ]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",

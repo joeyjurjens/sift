@@ -14,6 +14,10 @@ FRAMEWORK_AGNOSTIC = [
     "sift.backends.meilisearch",
     "sift.backends.typesense",
     "sift.backends.hosted",
+    "sift.backends.sql.base",
+    "sift.backends.sql.connection",
+    "sift.backends.postgres",
+    "sift.backends.sqlite",
 ]
 
 

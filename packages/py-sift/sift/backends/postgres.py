@@ -1,0 +1,596 @@
+"""PostgreSQL full-text search on one table shared by every index
+(``pip install py-sift[sql]`` plus a driver such as ``psycopg``).
+
+Each row holds a prepared document as JSONB plus a ``tsvector`` over its
+searchable fields. Text matching uses a GIN index on the vector; equality
+filters compile to JSONB containment so a GIN index on the data serves them;
+other filters, facets and sorting cast the JSONB values per field type, with
+partial expression indexes per index so ranges and sorting stay fast.
+
+The backend creates its table and indexes in ``setup()``, like a search
+engine creates its index, so they never need migrations.
+
+    SEARCH_BACKENDS = {
+        "default": {
+            "BACKEND": "sift.backends.postgres.PostgresBackend",
+            "OPTIONS": {
+                "url": "postgresql+psycopg://localhost/app",  # or "engine": engine
+                "config": "english",   # text search configuration
+                "fuzzy": False,        # True: typo tolerance via pg_trgm
+                "vectors": False,      # True: vector search via pgvector
+            },
+        },
+    }
+
+With Django, use ``django_sift.backends.postgres.PostgresBackend``, which
+runs on a Django database instead.
+"""
+
+import hashlib
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql as pg
+from sqlalchemy.schema import CreateIndex, CreateTable
+from sqlalchemy.types import UserDefinedType
+
+from sift.backends import highlight
+from sift.backends.base import WriteResult
+from sift.backends.compiler import Compiler, handles
+from sift.backends.features import Feature, Features
+from sift.backends.sql.base import (
+    NUMERIC,
+    PINNED_SCORE,
+    Condition,
+    Expr,
+    SqlBackend,
+    TextPart,
+    element,
+)
+from sift.fields import Field, ListField, VectorField
+from sift.index import Document
+from sift.query.facets import CalendarInterval, HistogramFacet
+from sift.query.nodes import (
+    And,
+    Autocomplete,
+    FieldBoost,
+    Fuzzy,
+    GeoDistance,
+    Match,
+    Nearest,
+    Node,
+    Not,
+    Operator,
+    Or,
+    Phrase,
+    Pinned,
+    Similarity,
+)
+
+if TYPE_CHECKING:
+    from sift.index import Index
+
+_WORD = re.compile(r"\w+")
+_RANGED = NUMERIC | {"date", "datetime"}
+_HEADLINE_OPTIONS = (
+    f"StartSel={highlight.START}, StopSel={highlight.END}, HighlightAll=true"
+)
+# pgvector operator and the score (higher is closer) it becomes.
+_VECTOR_OPERATORS = {
+    Similarity.COSINE: ("<=>", lambda d: 1 - d / 2),
+    Similarity.DOT_PRODUCT: ("<#>", lambda d: (1 - d) / 2),
+    Similarity.L2: ("<->", lambda d: 1 / (1 + sa.func.power(d, 2))),
+}
+_VECTOR_OPCLASSES = {
+    Similarity.COSINE: "vector_cosine_ops",
+    Similarity.DOT_PRODUCT: "vector_ip_ops",
+    Similarity.L2: "vector_l2_ops",
+}
+
+
+class Vector(UserDefinedType[Any]):
+    """pgvector's ``vector`` type, without depending on the pgvector package."""
+
+    cache_ok = True
+
+    def __init__(self, dims: int | None = None) -> None:
+        self.dims = dims
+
+    def get_col_spec(self, **kw: Any) -> str:
+        return "vector" if self.dims is None else f"vector({self.dims})"
+
+
+def _key(name: str) -> Any:
+    # Field names are inlined, not bound, so query expressions match the
+    # expression indexes from setup(). They're Python identifiers, checked
+    # here because they enter the SQL text.
+    if not name.isidentifier():
+        raise ValueError(f"Invalid field name {name!r}.")
+    return sa.literal_column(f"'{name}'")
+
+
+class TextCompiler(Compiler[TextPart]):
+    """Text nodes as a ``tsvector`` match, a rank and a headline query."""
+
+    def __init__(
+        self, backend: "PostgresBackend", index: type["Index"], candidates: Condition
+    ) -> None:
+        self.backend = backend
+        self.index = index
+        self.candidates = candidates
+        self.config = sa.cast(sa.literal(backend.config, sa.Text()), pg.REGCONFIG)
+        self.default_fields = index.searchable_fields()
+
+    def _vector(self, name: str) -> Expr:
+        return sa.func.to_tsvector(
+            self.config, sa.func.coalesce(self.backend.scalar(name), "")
+        )
+
+    def _text(
+        self, node: Node, fields: tuple[FieldBoost, ...], query: Expr
+    ) -> TextPart:
+        table = self.backend.table
+        if not fields:
+            return TextPart(sa.false(), sa.literal(0.0))
+        if getattr(node, "fields", ()):
+            condition = sa.or_(
+                *(
+                    self._vector(boost.field).op("@@", is_comparison=True)(query)
+                    for boost in fields
+                )
+            )
+        else:
+            condition = table.c.search.op("@@", is_comparison=True)(query)
+        rank = sum(
+            (
+                boost.boost * sa.func.ts_rank(self._vector(boost.field), query)
+                for boost in fields
+            ),
+            start=sa.literal(0.0),
+        )
+        return TextPart(condition, rank, lambda name: self._headline(name, query))
+
+    def _headline(self, name: str, query: Expr) -> Expr:
+        return sa.func.ts_headline(
+            self.config,
+            sa.func.coalesce(self.backend.scalar(name), ""),
+            query,
+            _HEADLINE_OPTIONS,
+        )
+
+    def _fields(self, node: Match | Phrase | Autocomplete) -> tuple[FieldBoost, ...]:
+        return node.fields or self.default_fields
+
+    @handles(Match)
+    def match(self, node: Match) -> TextPart:
+        words = _WORD.findall(node.text)
+        if not words:
+            return TextPart(sa.false(), sa.literal(0.0))
+        if node.operator is Operator.AND:
+            query: Expr = sa.func.plainto_tsquery(self.config, node.text)
+        else:
+            parts = [sa.func.plainto_tsquery(self.config, word) for word in words]
+            query = parts[0]
+            for part in parts[1:]:
+                query = query.op("||")(part)
+            query = sa.cast(query.self_group(), pg.TSQUERY)
+        return self._text(node, self._fields(node), query)
+
+    @handles(Phrase)
+    def phrase(self, node: Phrase) -> TextPart:
+        query = sa.func.phraseto_tsquery(self.config, node.text)
+        return self._text(node, self._fields(node), query)
+
+    @handles(Autocomplete)
+    def autocomplete(self, node: Autocomplete) -> TextPart:
+        """All words as lexemes, the last as a prefix (``'vi':*``).
+
+        Words come from ``\\w+``, so quoting them can't inject tsquery syntax.
+        """
+        words = _WORD.findall(node.text)
+        if not words:
+            return TextPart(sa.false(), sa.literal(0.0))
+        terms = [f"'{word}'" for word in words[:-1]] + [f"'{words[-1]}':*"]
+        query = sa.func.to_tsquery(self.config, " & ".join(terms))
+        return self._text(node, self._fields(node), query)
+
+    @handles(Fuzzy)
+    def fuzzy(self, node: Fuzzy) -> TextPart:
+        """Trigram word similarity (pg_trgm), so misspellings still match.
+
+        Uses pg_trgm's ``word_similarity_threshold`` (0.6 by default);
+        ``distance`` has no trigram equivalent and is ignored.
+        """
+        fields = node.fields or self.default_fields
+        if not fields:
+            return TextPart(sa.false(), sa.literal(0.0))
+        text = sa.literal(node.text, sa.Text())
+        values = [sa.func.coalesce(self.backend.scalar(b.field), "") for b in fields]
+        condition = sa.or_(
+            *(text.op("<%", is_comparison=True)(value) for value in values)
+        )
+        rank = sum(
+            (
+                boost.boost * sa.func.word_similarity(text, value)
+                for boost, value in zip(fields, values, strict=True)
+            ),
+            start=sa.literal(0.0),
+        )
+        return TextPart(condition, rank)
+
+    @handles(Pinned)
+    def pinned(self, node: Pinned) -> TextPart:
+        """Pinned documents match regardless, and outrank everything in their order."""
+        organic = self.compile(node.query)
+        if not node.ids:
+            return organic
+        doc_id = self.backend.table.c.doc_id
+        rank = sa.case(
+            {doc: PINNED_SCORE - position for position, doc in enumerate(node.ids)},
+            value=doc_id,
+            else_=organic.rank,
+        )
+        return TextPart(
+            sa.or_(organic.condition, doc_id.in_(node.ids)), rank, organic.highlight
+        )
+
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> TextPart:
+        """The k closest among the filtered documents, via pgvector.
+
+        The vector is read from ``data`` with the same expression as the
+        per-index HNSW index, so the planner can use it.
+        """
+        declared = self.index.get_field(node.field)
+        assert isinstance(declared, VectorField)
+        table = self.backend.table
+        operator, score = _VECTOR_OPERATORS[declared.similarity]
+        query = "[" + ",".join(repr(x) for x in node.vector) + "]"
+        distance = self.backend.vector(node.field, declared).op(
+            operator, return_type=sa.Float()
+        )(sa.cast(sa.literal(query, sa.Text()), Vector()))
+        closest = (
+            sa.select(table.c.doc_id)
+            .where(self.candidates, table.c.data.has_key(node.field))
+            .order_by(distance)
+            .limit(node.k)
+        )
+        return TextPart(table.c.doc_id.in_(closest), score(distance))
+
+    @handles(And)
+    def and_(self, node: And) -> TextPart:
+        return self._combine(node.children, sa.and_, "&&")
+
+    @handles(Or)
+    def or_(self, node: Or) -> TextPart:
+        return self._combine(node.children, sa.or_, "||")
+
+    @handles(Not)
+    def not_(self, node: Not) -> TextPart:
+        inner = self.compile(node.child)
+        return TextPart(sa.not_(inner.condition), sa.literal(0.0))
+
+    def _combine(
+        self, children: tuple[Node, ...], logic: Any, operator: str
+    ) -> TextPart:
+        parts = [self.compile(child) for child in children]
+        highlighters = [part.highlight for part in parts if part.highlight is not None]
+
+        def headline(name: str) -> Expr:
+            # The first highlightable part marks its terms; good enough for
+            # combined queries, which rarely highlight.
+            return highlighters[0](name)
+
+        return TextPart(
+            logic(*(part.condition for part in parts)),
+            sum((part.rank for part in parts), start=sa.literal(0.0)),
+            headline if highlighters else None,
+        )
+
+
+class PostgresBackend(SqlBackend):
+    family = "postgres"
+    dialect_name = "postgresql"
+    features = Features(
+        supported=frozenset(
+            {
+                Feature.TEXT_MATCH,
+                Feature.TEXT_PHRASE,
+                Feature.TEXT_AUTOCOMPLETE,
+                Feature.PINNED,
+                Feature.FILTER_STARTSWITH,
+                Feature.FILTER_GEO,
+                Feature.FACET_TERMS,
+                Feature.FACET_DISJUNCTIVE,
+                Feature.FACET_HISTOGRAM,
+                Feature.HIGHLIGHT,
+                Feature.ATOMIC_REBUILD,
+                Feature.CURSOR_PAGINATION,
+            }
+        )
+    )
+
+    def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
+        super().__init__(alias, params)
+        self.config: str = self.options.get("config", "english")
+        self.fuzzy: bool = self.options.get("fuzzy", False)
+        self.vectors: bool = self.options.get("vectors", False)
+        extra = {Feature.TEXT_FUZZY} if self.fuzzy else set()
+        if self.vectors:
+            extra.add(Feature.VECTOR_SEARCH)
+        if extra:
+            self.features = replace(
+                type(self).features, supported=type(self).features.supported | extra
+            )
+
+    def build_table(self, metadata: sa.MetaData) -> sa.Table:
+        name = self.table_name
+        table = sa.Table(
+            name,
+            metadata,
+            sa.Column("index_name", sa.Text(), primary_key=True),
+            sa.Column("doc_id", sa.Text(), primary_key=True),
+            sa.Column("data", pg.JSONB(), nullable=False),
+            sa.Column("search", pg.TSVECTOR(), nullable=False),
+        )
+        sa.Index(f"{name}_search", table.c.search, postgresql_using="gin")
+        sa.Index(
+            f"{name}_data",
+            table.c.data,
+            postgresql_using="gin",
+            postgresql_ops={"data": "jsonb_path_ops"},
+        )
+        return table
+
+    def scalar(self, name: str) -> Expr:
+        return self.table.c.data.op("->>", return_type=sa.Text())(_key(name))
+
+    def list_values(self, name: str) -> Any:
+        return sa.func.jsonb_array_elements_text(
+            self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
+        ).table_valued("value")
+
+    def vector(self, name: str, declared: VectorField) -> Expr:
+        json_value = self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
+        return sa.cast(sa.cast(json_value, sa.Text()), Vector(declared.dims))
+
+    def cast(self, expr: Expr, declared: Field[Any]) -> Expr:
+        if declared.type_name in NUMERIC:
+            return sa.cast(expr, sa.Numeric())
+        if declared.type_name == "boolean":
+            return sa.cast(expr, sa.Boolean())
+        return expr
+
+    def value(self, declared: Field[Any], value: Any) -> Expr:
+        encoded = declared.to_json(value)
+        if declared.type_name in NUMERIC:
+            return sa.cast(sa.literal(str(encoded), sa.Text()), sa.Numeric())
+        if declared.type_name == "boolean":
+            return sa.literal(bool(encoded), sa.Boolean())
+        return sa.literal(
+            encoded if isinstance(encoded, str) else str(encoded), sa.Text()
+        )
+
+    def bind(self, declared: Field[Any], value: Any) -> Expr:
+        if declared.type_name in NUMERIC:
+            return sa.cast(sa.literal(str(value), sa.Text()), sa.Numeric())
+        if declared.type_name == "boolean":
+            return sa.literal(value, sa.Boolean())
+        return sa.literal(value, sa.Text())
+
+    def equals(self, index: type["Index"], name: str, value: Any) -> Condition | None:
+        declared = index.get_field(name)
+        inner = element(declared)
+        if inner.type_name == "decimal":
+            return None  # "1.50" and "1.5" are equal numbers but not equal JSON
+        encoded = inner.to_json(value)
+        document = [encoded] if isinstance(declared, ListField) else encoded
+        # Containment, so the GIN index on data serves equality filters.
+        return self.table.c.data.op("@>", is_comparison=True)(
+            sa.cast(sa.literal(json.dumps({name: document}), sa.Text()), pg.JSONB())
+        )
+
+    def has_value(self, name: str, is_list: bool) -> Condition:
+        value = self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
+        if is_list:
+            return sa.func.jsonb_array_length(value) > 0
+        return sa.func.jsonb_typeof(value) != "null"
+
+    def starts_with(self, expr: Expr, prefix: str) -> Condition:
+        return expr.startswith(prefix, autoescape=True)
+
+    def within(self, node: GeoDistance) -> Condition:
+        point = self.table.c.data.op("->", return_type=pg.JSONB())(_key(node.field))
+        lat = sa.cast(point.op("->>", return_type=sa.Text())("lat"), sa.Float())
+        lon = sa.cast(point.op("->>", return_type=sa.Text())("lon"), sa.Float())
+        f = sa.func
+        distance = (
+            6371.0
+            * 2
+            * f.asin(
+                f.sqrt(
+                    f.power(f.sin(f.radians(lat - node.lat) / 2), 2)
+                    + f.cos(f.radians(node.lat))
+                    * f.cos(f.radians(lat))
+                    * f.power(f.sin(f.radians(lon - node.lon) / 2), 2)
+                )
+            )
+        )
+        return sa.and_(f.jsonb_typeof(point) == "object", distance <= node.km)
+
+    def compile_text(
+        self, index: type["Index"], node: Node, candidates: Condition
+    ) -> tuple[TextPart, sa.FromClause]:
+        return TextCompiler(self, index, candidates).compile(node), self.table
+
+    def null_score(self) -> Expr:
+        return sa.cast(sa.null(), sa.Float())
+
+    def setup(self, index: type["Index"]) -> None:
+        with self.connection.atomic():
+            if self.fuzzy:
+                self.run(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+            if self.vectors:
+                self.run(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+            self.run(CreateTable(self.table, if_not_exists=True))
+            for table_index in self.table.indexes:
+                self.run(CreateIndex(table_index, if_not_exists=True))
+            for statement in self.field_indexes(index):
+                self.run(statement)
+
+    def _index_name(self, index: type["Index"], field_name: str) -> str:
+        digest = hashlib.sha1(f"{index._meta.name}.{field_name}".encode()).hexdigest()
+        return f"{self.table_name}_{digest[:12]}"
+
+    def field_indexes(self, index: type["Index"]) -> list[sa.Executable]:
+        """Partial expression indexes for one index's range filters, sorting and vectors.
+
+        Equality is already served by the GIN index on ``data``; these cover
+        ``<``/``>``/ranges and ORDER BY on sortable and numeric/date fields.
+        They're built from the same expressions queries use, so they match.
+        """
+        statements: list[sa.Executable] = []
+        only_this = self.table.c.index_name == sa.literal_column(
+            "'" + index._meta.name.replace("'", "''") + "'"
+        )
+        for name, declared in index.get_fields().items():
+            if isinstance(declared, VectorField):
+                if self.vectors:
+                    statements.append(
+                        self._vector_index(index, name, declared, only_this)
+                    )
+                continue
+            ranged = declared.filterable and declared.type_name in _RANGED
+            if isinstance(declared, ListField) or not (declared.sortable or ranged):
+                continue
+            expression = sa.Index(
+                self._index_name(index, name),
+                self.cast(self.scalar(name), declared),
+                postgresql_where=only_this,
+            )
+            statements.append(CreateIndex(expression, if_not_exists=True))
+            # Per-index, so not part of the shared table's own indexes.
+            self.table.indexes.discard(expression)
+        return statements
+
+    def _vector_index(
+        self,
+        index: type["Index"],
+        name: str,
+        declared: VectorField,
+        only_this: Condition,
+    ) -> sa.Executable:
+        """A partial HNSW index over one index's vectors in the shared table."""
+        dialect = pg.dialect()
+
+        def literal(expr: Any) -> str:
+            return str(
+                expr.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+            )
+
+        has_field = self.table.c.data.has_key(sa.literal_column(f"'{name}'"))
+        vector = literal(self.vector(name, declared)).replace(f"{self.table_name}.", "")
+        where = literal(sa.and_(only_this, has_field)).replace(
+            f"{self.table_name}.", ""
+        )
+        return sa.text(
+            f'CREATE INDEX IF NOT EXISTS "{self._index_name(index, name)}" '
+            f'ON "{self.table_name}" USING hnsw (({vector}) '
+            f"{_VECTOR_OPCLASSES[declared.similarity]}) WHERE {where}"
+        )
+
+    @staticmethod
+    def search_text(index: type["Index"], data: Mapping[str, Any]) -> str:
+        values: list[str] = []
+        for boost in index.searchable_fields():
+            value = data.get(boost.field)
+            if isinstance(value, list | tuple):
+                values.extend(str(item) for item in value if item is not None)
+            elif value is not None:
+                values.append(str(value))
+        return "\n".join(values)
+
+    def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
+        table = self.table
+        statement = pg.insert(table).values(
+            index_name=sa.bindparam("index_name", type_=sa.Text()),
+            doc_id=sa.bindparam("doc_id", type_=sa.Text()),
+            data=sa.cast(sa.bindparam("data", type_=sa.Text()), pg.JSONB()),
+            search=sa.func.to_tsvector(
+                sa.cast(sa.bindparam("config", type_=sa.Text()), pg.REGCONFIG),
+                sa.bindparam("text", type_=sa.Text()),
+            ),
+        )
+        statement = statement.on_conflict_do_update(
+            index_elements=[table.c.index_name, table.c.doc_id],
+            set_={"data": statement.excluded.data, "search": statement.excluded.search},
+        )
+        rows = [
+            {
+                "index_name": name,
+                "doc_id": doc.id,
+                "data": json.dumps(index.to_json(doc.data)),
+                "config": self.config,
+                "text": self.search_text(index, doc.data),
+            }
+            for doc in docs
+        ]
+        with self.connection.atomic():
+            return self.connection.executemany(statement, rows)
+
+    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        table = self.table
+        executed = self.connection.execute(
+            sa.delete(table).where(
+                table.c.index_name == index._meta.name,
+                table.c.doc_id == sa.any_(sa.literal(ids, pg.ARRAY(sa.Text()))),
+            )
+        )
+        return WriteResult(self.alias, executed.rowcount)
+
+    def remove_all(self, name: str) -> int:
+        table = self.table
+        return self.connection.execute(
+            sa.delete(table).where(table.c.index_name == name)
+        ).rowcount
+
+    def replace(self, name: str, staging: str) -> None:
+        table = self.table
+        with self.connection.atomic():
+            self.run(sa.delete(table).where(table.c.index_name == name))
+            self.run(
+                sa.update(table)
+                .where(table.c.index_name == staging)
+                .values(index_name=name)
+            )
+
+    def facet_key(self, declared: Field[Any], value: Any) -> Any:
+        return str(declared.to_json(value))  # ->> returns text
+
+    def histogram_bucket(
+        self, declared: Field[Any], facet: HistogramFacet, v: Expr
+    ) -> Expr:
+        if isinstance(facet.interval, CalendarInterval):
+            moment = (
+                sa.func.timezone("UTC", sa.cast(v, sa.DateTime(timezone=True)))
+                if declared.type_name == "datetime"
+                else sa.cast(v, sa.Date())
+            )
+            return sa.cast(sa.func.date_trunc(facet.interval.value, moment), sa.Date())
+        interval = sa.literal(facet.interval, sa.Numeric())
+        return sa.func.floor(sa.cast(v, sa.Numeric()) / interval) * interval
+
+    def bucket_value(
+        self, declared: Field[Any], facet: HistogramFacet, value: Any
+    ) -> Any:
+        if isinstance(facet.interval, CalendarInterval):
+            return value
+        if declared.type_name == "integer" and float(facet.interval).is_integer():
+            return int(value)
+        return (
+            declared.decode(value) if declared.type_name == "decimal" else float(value)
+        )

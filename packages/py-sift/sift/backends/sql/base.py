@@ -1,0 +1,627 @@
+"""What the SQL backends share: filters, sorting, keyset pagination, facets,
+staged rebuilds and turning rows into results.
+
+Every index lives in one documents table (``index_name``, ``doc_id``,
+``data`` as JSON); a dialect subclass adds its text search columns or
+tables and says how to read a field, cast it and compare it.
+"""
+
+import json
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, ClassVar
+
+import sqlalchemy as sa
+from sqlalchemy.sql.elements import ColumnElement
+
+from sift.backends import highlight
+from sift.backends.base import BaseBackend, Rebuild, WriteResult
+from sift.backends.compiler import Compiler, handles
+from sift.backends.sql.connection import EngineConnection, SqlConnection
+from sift.exceptions import ConfigurationError
+from sift.fields import Field, ListField
+from sift.index import Document
+from sift.query.cursor import InvalidCursor
+from sift.query.facets import (
+    Bucket,
+    Facet,
+    FacetResult,
+    HistogramFacet,
+    TermsFacet,
+)
+from sift.query.nodes import (
+    And,
+    AnyOf,
+    Compare,
+    Comparison,
+    DocumentIds,
+    Exists,
+    GeoDistance,
+    Node,
+    Not,
+    Or,
+    Range,
+    StartsWith,
+    TextNode,
+)
+from sift.query.sorting import SCORE
+from sift.results import FacetResults, Hit, Results
+
+if TYPE_CHECKING:
+    from sift.index import Index
+    from sift.query.search import SearchSpec
+
+type Expr = ColumnElement[Any]
+type Condition = ColumnElement[bool]
+
+PINNED_SCORE = 1e9
+NUMERIC = frozenset({"integer", "float", "decimal"})
+_OPERATORS: dict[Comparison, Callable[[Expr, Expr], Condition]] = {
+    Comparison.EQ: lambda a, b: a == b,
+    Comparison.NE: lambda a, b: a != b,
+    Comparison.GT: lambda a, b: a > b,
+    Comparison.GTE: lambda a, b: a >= b,
+    Comparison.LT: lambda a, b: a < b,
+    Comparison.LTE: lambda a, b: a <= b,
+}
+
+
+def element(declared: Field[Any]) -> Field[Any]:
+    return declared.inner if isinstance(declared, ListField) else declared
+
+
+@dataclass
+class TextPart:
+    """A compiled text query: which rows match, their rank, how to highlight."""
+
+    condition: Condition
+    rank: Expr
+    highlight: Callable[[str], Expr] | None = None
+    """A field name's highlighted fragment, or None under a negation."""
+
+
+@dataclass
+class SqlRequest:
+    """The query before it runs; ``Search.native()`` hooks receive and may edit it.
+
+    ``where`` holds SQLAlchemy conditions over ``table`` (the documents table),
+    so hooks add anything SQLAlchemy can express: ``request.where.append(
+    request.table.c.data["kind"].astext == "cabin")`` on PostgreSQL.
+    """
+
+    table: sa.Table
+    source: sa.FromClause
+    where: list[Condition]
+    order_by: list[Any]
+    score: Expr
+    limit: int
+    offset: int
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SortKey:
+    """One ORDER BY key, and how to bind a cursor value to compare against it."""
+
+    expr: Expr
+    descending: bool
+    bind: Callable[[Any], Expr]
+
+
+def order_clause(keys: Sequence[SortKey]) -> list[Any]:
+    return [
+        (key.expr.desc() if key.descending else key.expr.asc()).nulls_last()
+        for key in keys
+    ]
+
+
+def after_clause(keys: Sequence[SortKey], values: Sequence[Any]) -> Condition:
+    """Rows strictly after ``values`` in the ``keys`` order (keyset pagination).
+
+    For keys (a, b, id) that's ``a > x OR (a = x AND b > y) OR (a = x AND
+    b = y AND id > z)``, with each comparison following its key's direction
+    and nulls sorting last.
+    """
+    if len(values) != len(keys):
+        raise InvalidCursor("This cursor doesn't match the search's sort.")
+    clauses = []
+    for position, key in enumerate(keys):
+        later = _later(key, values[position])
+        if later is not None:
+            equal = [_equal(keys[i], values[i]) for i in range(position)]
+            clauses.append(sa.and_(*equal, later))
+    return sa.or_(*clauses) if clauses else sa.false()
+
+
+def _equal(key: SortKey, value: Any) -> Condition:
+    return key.expr.is_(None) if value is None else key.expr == key.bind(value)
+
+
+def _later(key: SortKey, value: Any) -> Condition | None:
+    if value is None:
+        return None  # nulls sort last: nothing comes after a null but more nulls
+    bound = key.bind(value)
+    later = key.expr < bound if key.descending else key.expr > bound
+    return sa.or_(later, key.expr.is_(None))
+
+
+def cursor_values(values: Sequence[Any]) -> tuple[Any, ...]:
+    """Sort values as JSON-compatible cursor data; decimals keep their precision."""
+    return tuple(
+        str(value) if isinstance(value, Decimal) else value for value in values
+    )
+
+
+class FilterCompiler(Compiler[Condition]):
+    """Filter nodes as conditions; the backend says how fields read and compare."""
+
+    def __init__(self, backend: "SqlBackend", index: type["Index"]) -> None:
+        self.backend = backend
+        self.index = index
+
+    def on_values(
+        self, name: str, condition: Callable[[Expr, Field[Any]], Condition]
+    ) -> Condition:
+        """Apply ``condition`` to a field's value, or to any element of a list."""
+        declared = self.index.get_field(name)
+        if isinstance(declared, ListField):
+            values = self.backend.list_values(name)
+            inner = condition(values.c.value, declared.inner)
+            return sa.exists(sa.select(sa.literal(1)).select_from(values).where(inner))
+        return condition(self.backend.scalar(name), declared)
+
+    @handles(And)
+    def and_(self, node: And) -> Condition:
+        return sa.and_(*(self.compile(child) for child in node.children))
+
+    @handles(Or)
+    def or_(self, node: Or) -> Condition:
+        return sa.or_(*(self.compile(child) for child in node.children))
+
+    @handles(Not)
+    def not_(self, node: Not) -> Condition:
+        return sa.not_(self.compile(node.child))
+
+    @handles(Compare)
+    def compare(self, node: Compare) -> Condition:
+        if node.op is Comparison.NE:
+            # Missing values count as "not equal", as in the search engines.
+            equal = self.compare(Compare(node.field, Comparison.EQ, node.value))
+            return sa.not_(sa.func.coalesce(equal, sa.false()))
+        if node.op is Comparison.EQ:
+            fast = self.backend.equals(self.index, node.field, node.value)
+            if fast is not None:
+                return fast
+        compare = _OPERATORS[node.op]
+        backend = self.backend
+        return self.on_values(
+            node.field,
+            lambda expr, declared: compare(
+                backend.cast(expr, declared), backend.value(declared, node.value)
+            ),
+        )
+
+    @handles(AnyOf)
+    def any_of(self, node: AnyOf) -> Condition:
+        if not node.values:
+            return sa.false()
+        return sa.or_(
+            *(
+                self.compare(Compare(node.field, Comparison.EQ, value))
+                for value in node.values
+            )
+        )
+
+    @handles(Range)
+    def range(self, node: Range) -> Condition:
+        bounds = [
+            self.compare(Compare(node.field, op, value))
+            for op, value in ((Comparison.GTE, node.gte), (Comparison.LTE, node.lte))
+            if value is not None
+        ]
+        return sa.and_(*bounds) if bounds else sa.true()
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> Condition:
+        declared = self.index.get_field(node.field)
+        return self.backend.has_value(node.field, isinstance(declared, ListField))
+
+    @handles(StartsWith)
+    def startswith(self, node: StartsWith) -> Condition:
+        return self.on_values(
+            node.field, lambda expr, _: self.backend.starts_with(expr, node.value)
+        )
+
+    @handles(GeoDistance)
+    def geo_distance(self, node: GeoDistance) -> Condition:
+        return self.backend.within(node)
+
+    @handles(DocumentIds)
+    def document_ids(self, node: DocumentIds) -> Condition:
+        if not node.ids:
+            return sa.false()
+        return self.backend.table.c.doc_id.in_(node.ids)
+
+    @handles(TextNode)
+    def text(self, node: TextNode) -> Condition:
+        raise TypeError("Text queries belong in search(), not filter().")
+
+
+class StagedRebuild(Rebuild):
+    """Rebuild into rows under a staging name, then swap them in one transaction."""
+
+    def __init__(self, backend: "SqlBackend", index: type["Index"]) -> None:
+        self.backend = backend
+        self.index = index
+        self.staging = f"{index._meta.name}#rebuild"
+        backend.setup(index)
+        backend.remove_all(self.staging)  # leftovers of an interrupted rebuild
+
+    def upsert(self, docs: Iterable[Document]) -> WriteResult:
+        count = self.backend.write(self.staging, self.index, list(docs))
+        return WriteResult(self.backend.alias, count)
+
+    def promote(self) -> None:
+        self.backend.replace(self.index._meta.name, self.staging)
+
+    def abort(self) -> None:
+        self.backend.remove_all(self.staging)
+
+
+class SqlBackend(BaseBackend):
+    """A search backend on a SQL database, through SQLAlchemy Core.
+
+    ``OPTIONS``: ``url`` (a SQLAlchemy URL) or ``engine`` (an ``Engine``), and
+    ``table`` (default ``"sift_documents"``). Integrations override
+    ``make_connection()`` to use their own connections instead.
+    """
+
+    dialect_name: ClassVar[str] = ""
+
+    def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
+        super().__init__(alias, params)
+        self.table_name: str = self.options.get("table", "sift_documents")
+        if not self.table_name.replace("_", "").isalnum():
+            raise ConfigurationError(f"Invalid table name {self.table_name!r}.")
+        self.metadata = sa.MetaData()
+        self.table = self.build_table(self.metadata)
+        self._connection: SqlConnection | None = None
+
+    @property
+    def connection(self) -> SqlConnection:
+        if self._connection is None:
+            connection = self.make_connection()
+            self.prepare(connection)
+            self._connection = connection
+        return self._connection
+
+    def make_connection(self) -> SqlConnection:
+        engine = self.options.get("engine")
+        if engine is None:
+            url = self.options.get("url")
+            if url is None:
+                raise ConfigurationError(
+                    f"Search backend {self.alias!r} needs OPTIONS['url'] or "
+                    "OPTIONS['engine']."
+                )
+            engine = sa.create_engine(url)
+        if engine.dialect.name != self.dialect_name:
+            raise ConfigurationError(
+                f"Search backend {self.alias!r} needs a {self.dialect_name} "
+                f"database, got {engine.dialect.name}."
+            )
+        return EngineConnection(engine)
+
+    def prepare(self, connection: SqlConnection) -> None:
+        """Set up a new connection, e.g. register SQL functions."""
+
+    def close(self) -> None:
+        connection = self._connection
+        if isinstance(connection, EngineConnection) and "engine" not in self.options:
+            connection.engine.dispose()
+        self._connection = None
+
+    def run(self, statement: sa.Executable) -> list[tuple[Any, ...]]:
+        return self.connection.execute(statement).rows
+
+    def build_table(self, metadata: sa.MetaData) -> sa.Table:
+        raise NotImplementedError
+
+    def scalar(self, name: str) -> Expr:
+        """A field's stored value (one value; lists use ``list_values``)."""
+        raise NotImplementedError
+
+    def list_values(self, name: str) -> Any:
+        """A list field's elements, as a table-valued function with column ``value``."""
+        raise NotImplementedError
+
+    def cast(self, expr: Expr, declared: Field[Any]) -> Expr:
+        """A stored value as something that compares and sorts by its type."""
+        return expr
+
+    def value(self, declared: Field[Any], value: Any) -> Expr:
+        """A filter value, comparable with ``cast(scalar(name))``."""
+        raise NotImplementedError
+
+    def bind(self, declared: Field[Any], value: Any) -> Expr:
+        """A cursor's sort value, comparable with the field's sort expression."""
+        raise NotImplementedError
+
+    def equals(self, index: type["Index"], name: str, value: Any) -> Condition | None:
+        """A faster equality condition, if the dialect has one."""
+        return None
+
+    def has_value(self, name: str, is_list: bool) -> Condition:
+        raise NotImplementedError
+
+    def starts_with(self, expr: Expr, prefix: str) -> Condition:
+        raise NotImplementedError
+
+    def within(self, node: GeoDistance) -> Condition:
+        raise NotImplementedError
+
+    def compile_text(
+        self, index: type["Index"], node: Node, candidates: Condition
+    ) -> tuple[TextPart, sa.FromClause]:
+        """The text query, and the FROM clause it needs (``table`` plus joins)."""
+        raise NotImplementedError
+
+    def null_score(self) -> Expr:
+        return sa.null()
+
+    def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
+        """Upsert ``docs`` under storage name ``name`` (an index or its staging)."""
+        raise NotImplementedError
+
+    def remove_all(self, name: str) -> int:
+        raise NotImplementedError
+
+    def replace(self, name: str, staging: str) -> None:
+        """Drop ``name``'s rows and rename ``staging``'s to it, in one transaction."""
+        raise NotImplementedError
+
+    def histogram_bucket(
+        self, declared: Field[Any], facet: HistogramFacet, v: Expr
+    ) -> Expr:
+        raise NotImplementedError
+
+    def bucket_value(
+        self, declared: Field[Any], facet: HistogramFacet, value: Any
+    ) -> Any:
+        raise NotImplementedError
+
+    def decode_data(self, data: Any) -> dict[str, Any]:
+        return json.loads(data) if isinstance(data, str | bytes) else dict(data)
+
+    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
+        return WriteResult(self.alias, self.write(index._meta.name, index, docs))
+
+    def _clear(self, index: type["Index"]) -> WriteResult:
+        return WriteResult(self.alias, self.remove_all(index._meta.name))
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+        return StagedRebuild(self, index)
+
+    def request(self, index: type["Index"], spec: "SearchSpec") -> dict[str, Any]:
+        """The SQL a spec becomes, for the admin sandbox."""
+        statement, _, _, _ = self._statements(index, spec)
+        compiled = statement.compile(
+            dialect=self.connection.dialect,
+            compile_kwargs={"render_postcompile": True},
+        )
+        return {"sql": str(compiled), "params": compiled.params}
+
+    def _statements(
+        self, index: type["Index"], spec: "SearchSpec"
+    ) -> tuple[sa.Select[Any], SqlRequest, list[Condition], dict[str, Condition]]:
+        table = self.table
+        filters = FilterCompiler(self, index)
+        scope = [
+            table.c.index_name == index._meta.name,
+            *(filters.compile(node) for node in spec.filters),
+        ]
+        text: TextPart | None = None
+        source: sa.FromClause = table
+        if spec.query is not None:
+            text, source = self.compile_text(index, spec.query, sa.and_(*scope))
+        base = [scope[0], *([text.condition] if text is not None else []), *scope[1:]]
+        selections = {
+            facet.field: filters.compile(AnyOf(facet.field, facet.selected))
+            for facet in spec.facets
+            if isinstance(facet, TermsFacet) and facet.selected
+        }
+        keys = self.sort_keys(index, spec, text)
+        if spec.after is not None:
+            base.append(after_clause(keys, spec.after))
+        request = SqlRequest(
+            table=table,
+            source=source,
+            where=[*base, *selections.values()],
+            order_by=order_clause(keys),
+            score=text.rank if text is not None else self.null_score(),
+            limit=spec.page_size,
+            offset=0 if spec.after is not None else (spec.page - 1) * spec.page_size,
+        )
+        for hook in spec.native:
+            request = hook(request) or request
+        highlighter = text.highlight if text is not None else None
+        headlines = (
+            [
+                highlighter(name).label(f"highlight_{n}")
+                for n, name in enumerate(spec.highlight)
+            ]
+            if highlighter is not None
+            else []
+        )
+        statement = (
+            sa.select(
+                table.c.doc_id,
+                table.c.data,
+                request.score.label("score"),
+                *headlines,
+                *(key.expr.label(f"key_{n}") for n, key in enumerate(keys)),
+            )
+            .select_from(request.source)
+            .where(*request.where)
+            .order_by(*request.order_by)
+            .limit(request.limit)
+            .offset(request.offset)
+        )
+        request.extra["headlines"] = len(headlines)
+        return statement, request, base, selections
+
+    def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        statement, request, base, selections = self._statements(index, spec)
+        count = (
+            sa.select(sa.func.count()).select_from(request.source).where(*request.where)
+        )
+        with self.connection.atomic():
+            total = self.run(count)[0][0]
+            rows = self.run(statement)
+            facets = {
+                facet.field: self._facet(index, facet, request.source, base, selections)
+                for facet in spec.facets
+            }
+        headlines = request.extra["headlines"]
+        hits = []
+        for doc_id, data, score, *rest in rows:
+            marked, key_values = rest[:headlines], rest[headlines:]
+            highlights = {
+                name: (highlight.render(fragment),)
+                for name, fragment in zip(spec.highlight, marked, strict=False)
+                if highlight.has_match(fragment)
+            }
+            hits.append(
+                Hit(
+                    id=doc_id,
+                    doc=index.from_document(
+                        Document(doc_id, index.from_json(self.decode_data(data)))
+                    ),
+                    score=float(score) if score is not None else None,
+                    highlights=highlights,
+                    sort_key=cursor_values(key_values),
+                )
+            )
+        return Results(
+            index=index,
+            spec=spec,
+            hits=tuple(hits),
+            total=total,
+            facets=FacetResults(facets),
+            raw=request,
+        )
+
+    def sort_keys(
+        self, index: type["Index"], spec: "SearchSpec", text: TextPart | None
+    ) -> list[SortKey]:
+        """The ORDER BY keys, always ending in the document id so the order is total."""
+        keys: list[SortKey] = []
+        sorts = [(sort.field, sort.descending) for sort in spec.sort] or (
+            [(SCORE, True)] if text is not None else []
+        )
+        for name, descending in sorts:
+            if name == SCORE:
+                score = text.rank if text is not None else self.null_score()
+                keys.append(
+                    SortKey(score, descending, lambda v: sa.literal(v, sa.Float()))
+                )
+                continue
+            declared = index.get_field(name)
+            keys.append(
+                SortKey(
+                    self.cast(self.scalar(name), declared),
+                    descending,
+                    lambda v, declared=declared: self.bind(declared, v),
+                )
+            )
+        keys.append(
+            SortKey(
+                self.table.c.doc_id,
+                False,
+                lambda v: sa.literal(str(v), sa.Text()),
+            )
+        )
+        return keys
+
+    def _facet(
+        self,
+        index: type["Index"],
+        facet: Facet,
+        source: sa.FromClause,
+        base: list[Condition],
+        selections: dict[str, Condition],
+    ) -> FacetResult:
+        declared = index.get_field(facet.field)
+        inner = element(declared)
+        own_excluded = isinstance(facet, TermsFacet) and facet.multi
+        where = [
+            *base,
+            *(
+                selection
+                for name, selection in selections.items()
+                if not (own_excluded and name == facet.field)
+            ),
+        ]
+        table = self.table
+        if isinstance(declared, ListField):
+            elements = self.list_values(facet.field)
+            values = (
+                sa.select(table.c.doc_id, elements.c.value.label("v"))
+                .select_from(source)
+                .join(elements, sa.true())
+                .where(*where)
+                .subquery("facet_values")
+            )
+        else:
+            values = (
+                sa.select(table.c.doc_id, self.scalar(facet.field).label("v"))
+                .select_from(source)
+                .where(*where)
+                .subquery("facet_values")
+            )
+
+        if isinstance(facet, HistogramFacet):
+            bucket = self.histogram_bucket(inner, facet, values.c.v).label("b")
+            rows = self.run(
+                sa.select(bucket, sa.func.count(sa.distinct(values.c.doc_id)))
+                .where(values.c.v.is_not(None))
+                .group_by(bucket)
+                .order_by(bucket)
+            )
+            return FacetResult(
+                facet.field,
+                tuple(
+                    Bucket(self.bucket_value(inner, facet, value), count)
+                    for value, count in rows
+                ),
+            )
+
+        assert isinstance(facet, TermsFacet)
+        count = sa.func.count(sa.distinct(values.c.doc_id)).label("n")
+        terms = (
+            sa.select(values.c.v, count)
+            .where(values.c.v.is_not(None))
+            .group_by(values.c.v)
+            .order_by(count.desc(), values.c.v)
+        )
+        counts = {
+            inner.from_json(value): n for value, n in self.run(terms.limit(facet.size))
+        }
+        missing = [value for value in facet.selected if value not in counts]
+        if missing:
+            encoded = [self.facet_key(inner, value) for value in missing]
+            found = {
+                inner.from_json(value): n
+                for value, n in self.run(terms.where(values.c.v.in_(encoded)))
+            }
+            counts.update({value: found.get(value, 0) for value in missing})
+        selected = set(facet.selected)
+        return FacetResult(
+            facet.field,
+            tuple(Bucket(value, n, value in selected) for value, n in counts.items()),
+        )
+
+    def facet_key(self, declared: Field[Any], value: Any) -> Any:
+        """A value as the facet query returns it, to look up selected values."""
+        return declared.to_json(value)

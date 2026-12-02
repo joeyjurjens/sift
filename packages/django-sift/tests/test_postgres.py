@@ -5,8 +5,8 @@ from django.db import connections
 
 import pytest
 
-from django_sift.backends.postgres import PostgresRequest, Sql
 from sift.backends.handler import backends
+from sift.backends.sql.base import SqlRequest
 from sift.testing import BackendConformance, ConformancePlaceIndex
 
 pytestmark = pytest.mark.containers
@@ -59,12 +59,12 @@ class TestPostgresBackend(BackendConformance):
         assert backend.check() == []
 
     def test_native_hook_edits_the_sql_request(self, search) -> None:
-        def only_cabins(request: PostgresRequest) -> None:
-            request.where.append(Sql("data ->> 'kind' = %s", ("cabin",)))
+        def only_cabins(request: SqlRequest) -> None:
+            request.where.append(request.table.c.data["kind"].astext == "cabin")
 
         results = search.native(only_cabins).execute()
         assert [hit.id for hit in results] == ["3"]
-        assert isinstance(results.raw, PostgresRequest)
+        assert isinstance(results.raw, SqlRequest)
 
     def test_values_never_reach_the_sql_text(self, search) -> None:
         index = ConformancePlaceIndex
@@ -73,10 +73,10 @@ class TestPostgresBackend(BackendConformance):
         assert search.query("sea'); DROP TABLE x; --").execute().total == 3
 
     def test_setup_creates_expression_indexes(self, backend) -> None:
-        with backend.connection.cursor() as cursor:
+        with connections[backend.database].cursor() as cursor:
             cursor.execute(
                 "SELECT indexdef FROM pg_indexes WHERE tablename = %s",
-                (backend.table,),
+                (backend.table_name,),
             )
             definitions = " ".join(row[0] for row in cursor.fetchall())
         assert "(data ->> 'price'::text))::numeric" in definitions
@@ -86,7 +86,7 @@ class TestPostgresBackend(BackendConformance):
     def test_range_filters_can_use_the_expression_index(self, backend, search) -> None:
         index = ConformancePlaceIndex
         sql = "EXPLAIN SELECT doc_id FROM sift_documents WHERE index_name = %s AND ((data ->> 'price'))::numeric >= 100"
-        with backend.connection.cursor() as cursor:
+        with connections[backend.database].cursor() as cursor:
             cursor.execute("SET enable_seqscan = off")
             cursor.execute(sql, (index._meta.name,))
             plan = " ".join(row[0] for row in cursor.fetchall())

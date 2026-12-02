@@ -1,7 +1,7 @@
 # py-sift
 
 Backend-agnostic, type-safe search for Python. Write one query and run it on
-Elasticsearch, OpenSearch, Meilisearch, Typesense or in memory, without
+Elasticsearch, OpenSearch, Meilisearch, Typesense, PostgreSQL, SQLite or in memory, without
 losing access to what each engine does best.
 
 ```python
@@ -39,7 +39,7 @@ results = (
 - **Engine escape hatches.** You can always reach the native client and request.
 
 Install a backend with an extra: `pip install py-sift[elasticsearch]`
-(also `opensearch`, `meilisearch`, `typesense`). For Django, install
+(also `opensearch`, `meilisearch`, `typesense`, and `sql` for PostgreSQL and SQLite). For Django, install
 [django-sift](https://pypi.org/project/django-sift/).
 
 See the [full guide](https://github.com/joeyjurjens/django-sift#readme).
