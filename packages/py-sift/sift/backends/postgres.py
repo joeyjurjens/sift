@@ -307,6 +307,7 @@ class PostgresBackend(SqlBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_GEO_POLYGON,
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,

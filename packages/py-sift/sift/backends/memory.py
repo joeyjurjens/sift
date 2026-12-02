@@ -43,6 +43,7 @@ from sift.query.nodes import (
     FieldBoost,
     GeoBox,
     GeoDistance,
+    GeoPolygon,
     Match,
     Nearest,
     Node,
@@ -233,6 +234,14 @@ class FilterCompiler(Compiler[Predicate]):
 
         return matches
 
+    @handles(GeoPolygon)
+    def geo_polygon(self, node: GeoPolygon) -> Predicate:
+        def matches(data: Data) -> bool:
+            point = data.get(node.field)
+            return point is not None and node.contains(point.lat, point.lon)
+
+        return matches
+
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> Predicate:
         wanted = set(node.ids)
@@ -389,6 +398,7 @@ class MemoryBackend(BaseBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_GEO_POLYGON,
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,

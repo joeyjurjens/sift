@@ -61,6 +61,7 @@ from sift.query.nodes import (
     Fuzzy,
     GeoBox,
     GeoDistance,
+    GeoPolygon,
     Match,
     Nearest,
     Not,
@@ -338,6 +339,13 @@ class FilterCompiler(Compiler[Json]):
                 }
             }
         }
+
+    @handles(GeoPolygon)
+    def geo_polygon(self, node: GeoPolygon) -> Json:
+        ring = [[lon, lat] for lat, lon in node.points]
+        ring.append(ring[0])  # GeoJSON rings are closed
+        shape = {"type": "polygon", "coordinates": [ring]}
+        return {"geo_shape": {node.field: {"shape": shape, "relation": "intersects"}}}
 
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> Json:
@@ -921,6 +929,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.TEXT_FUZZY,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_GEO_POLYGON,
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,

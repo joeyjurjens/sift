@@ -44,6 +44,7 @@ from sift.query.nodes import (
     FieldBoost,
     GeoBox,
     GeoDistance,
+    GeoPolygon,
     Nearest,
     Range,
     Similarity,
@@ -66,6 +67,10 @@ else:
 
 if TYPE_CHECKING:
     pass
+
+
+MAX_POLYGON_POINTS = 100
+"""Corners a ``within_polygon()`` filter may have."""
 
 
 class GeoPoint(NamedTuple):
@@ -571,6 +576,25 @@ class GeoPointField(Field[_Geo], Present):
             bottom=bottom_right.lat,
             right=bottom_right.lon,
         )
+
+    def within_polygon(self, points: Sequence[GeoPoint]) -> GeoPolygon:
+        """Points inside a polygon, e.g. a drawn area or a neighbourhood.
+
+        Give the corners in order (either direction), 3 to
+        ``MAX_POLYGON_POINTS``; the last joins the first. Polygons can't
+        cross the 180th meridian or contain a pole.
+        """
+        corners = [(float(point.lat), float(point.lon)) for point in points]
+        if len(corners) > 1 and corners[0] == corners[-1]:
+            corners.pop()  # a closed ring, as GeoJSON writes them
+        if not 3 <= len(corners) <= MAX_POLYGON_POINTS:
+            raise ValueError(f"A polygon needs 3 to {MAX_POLYGON_POINTS} corners.")
+        for lat, lon in corners:
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError(
+                    f"({lat}, {lon}) isn't a valid latitude and longitude."
+                )
+        return GeoPolygon(self.name, tuple(corners))
 
     def by_distance(self, point: GeoPoint, *, descending: bool = False) -> Sort:
         """Sort by distance from ``point``, nearest first; for ``order_by()``."""

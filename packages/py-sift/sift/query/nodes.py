@@ -158,6 +158,30 @@ class GeoBox(FieldNode):
 
 
 @dataclass(frozen=True)
+class GeoPolygon(FieldNode):
+    """Points inside a polygon: ``points`` are ``(lat, lon)`` corners in
+    order, the ring not closed (the last corner joins the first)."""
+
+    requires = Feature.FILTER_GEO_POLYGON
+    points: tuple[tuple[float, float], ...]
+
+    def edges(self) -> Iterator[tuple[tuple[float, float], tuple[float, float]]]:
+        for position, start in enumerate(self.points):
+            yield start, self.points[(position + 1) % len(self.points)]
+
+    def contains(self, lat: float, lon: float) -> bool:
+        """Ray casting: a point is inside if a ray from it crosses an odd
+        number of edges. Used by backends that compute geo themselves."""
+        inside = False
+        for (lat1, lon1), (lat2, lon2) in self.edges():
+            if (lat1 > lat) != (lat2 > lat):
+                crossing = (lon2 - lon1) * (lat - lat1) / (lat2 - lat1) + lon1
+                if lon < crossing:
+                    inside = not inside
+        return inside
+
+
+@dataclass(frozen=True)
 class TextNode(Node):
     """Free-text matching. Empty ``fields`` means the index's searchable fields."""
 

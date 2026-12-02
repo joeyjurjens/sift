@@ -42,6 +42,7 @@ from sift.query.nodes import (
     Exists,
     GeoBox,
     GeoDistance,
+    GeoPolygon,
     Node,
     Not,
     Or,
@@ -264,6 +265,27 @@ class FilterCompiler(Compiler[Condition]):
             else sa.or_(lon >= node.left, lon <= node.right)
         )
         return sa.and_(lat >= node.bottom, lat <= node.top, across)
+
+    @handles(GeoPolygon)
+    def geo_polygon(self, node: GeoPolygon) -> Condition:
+        # Ray casting in plain SQL, one term per edge, so no geo extension
+        # is needed. Horizontal edges never cross the ray and are skipped,
+        # which also keeps divisions by zero out of the expression.
+        lat, lon = self.backend.coordinates(node.field)
+        crossings = []
+        for (lat1, lon1), (lat2, lon2) in node.edges():
+            if lat1 == lat2:
+                continue
+            slope = (lon2 - lon1) / (lat2 - lat1)
+            crossing = sa.literal(slope) * (lat - sa.literal(lat1)) + sa.literal(lon1)
+            crossings.append(
+                sa.case(
+                    (sa.and_((lat > lat1) != (lat > lat2), lon < crossing), 1),
+                    else_=0,
+                )
+            )
+        total = sum(crossings[1:], crossings[0])
+        return sa.and_(lat.is_not(None), total % 2 == 1)
 
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> Condition:

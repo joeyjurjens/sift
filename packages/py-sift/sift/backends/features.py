@@ -25,6 +25,8 @@ class Feature(StrEnum):
     FILTER_NESTED = "filters.nested"
     """Conditions matched within one element of a nested field (``match()``)."""
     FILTER_GEO = "filters.geo"
+    FILTER_GEO_POLYGON = "filters.geo_polygon"
+    """Points inside a polygon (``within_polygon()``)."""
     SORT_GEO = "sorting.geo_distance"
     RANKING_BOOST = "ranking.boost"
     COLLAPSE = "results.collapse"

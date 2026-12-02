@@ -47,7 +47,7 @@ class PlaceIndex(sift.Index):
 | `IntegerField`, `FloatField`, `DecimalField` | `int`, `float`, `Decimal` | the above plus `<`, `<=`, `>`, `>=`, `.range(lo, hi)`, `.histogram(interval=)`, `.ranges([...])`, `.stats()` |
 | `DateField`, `DateTimeField` | `date`, `datetime` | comparisons, `.range()`, `.histogram(interval=CalendarInterval.MONTH)`, `.ranges()`, `.stats()` |
 | `BooleanField` | `bool` | `==`, `!=`, `.terms()` |
-| `GeoPointField` | `GeoPoint(lat, lon)` | `.within(point, km=)`, `.within_box(top_left, bottom_right)`, `.by_distance(point)` sort |
+| `GeoPointField` | `GeoPoint(lat, lon)` | `.within(point, km=)`, `.within_box(top_left, bottom_right)`, `.within_polygon([...])`, `.by_distance(point)` sort |
 | `VectorField(dims=, similarity=)` | `tuple[float, ...]` | `.nearest(vector, k=)`; see [vectors](vectors.md) |
 | `ListField(inner)` | `list[...]` | the inner field's filters, matching when *any* element matches. Never null: a missing value becomes `[]`. |
 

@@ -33,7 +33,8 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Object and nested fields | **API** (`ObjectField`, `NestedField`, `match()` as a `nested` query); [how they're mapped](../indexes.md#how-backends-store-them) |
 | Nested aggregations, `inner_hits` | **native()** |
 | Parent/child joins (`join` field, `has_child`) | **not yet**: index each child's data on its parent with a `NestedField` |
-| Geo shapes and polygons | **not yet**: geo points with radius and bounding box only |
+| Geo polygons (`geo_shape` queries on points) | **API** (`within_polygon()`) |
+| Geo shape fields (indexing areas, not points) | **not yet**: sift indexes points. Meanwhile, keep areas in an index of their own, outside sift. |
 | Percolator, search templates, index lifecycle (ILM/ISM) | **native()**: `backend.client` |
 
 ## Meilisearch
@@ -44,7 +45,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Typo tolerance, separator tokens, dictionary, proximity precision, localized attributes, search cutoff | **option**: `index_settings` |
 | Synonyms, stopwords | **API** (admin rules, `synonyms.use()`, `stopwords.use()`), pushed to the engine |
 | Distinct attribute | **API** (`collapse()`) |
-| Filters, geo radius and bounding box, `_geoPoint` sorting | **API** |
+| Filters, geo radius, bounding box and polygon (`_geoPolygon`), `_geoPoint` sorting | **API** |
 | Facet distribution and stats | **API** (`terms()`, `stats()`, `ranges()`, `histogram()`) |
 | Matching strategy `frequency`, ranking score threshold, ranking score details, matches position | **native()**: add the parameter in a hook |
 | User-provided vectors | **API** (`VectorField`, `nearest()`) |
@@ -70,7 +71,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Vector search (`float[]`, `vec_dist`) | **API** |
 | Auto-embedding (built-in or remote models) | **not yet**: use [sift's embedders](../vectors.md#embedders) |
 | Nested objects (`enable_nested_fields`, `object[]`, filters within one element) | **API** (`ObjectField`, `NestedField`, `match()`) |
-| Geo radius and polygons | radius and bounding box: **API**; arbitrary polygons: **native()** (`filter_by`) |
+| Geo radius, bounding box and polygons | **API** |
 | Conversational search, natural-language search, analytics rules, presets, scoped API keys | **native()**: `backend.client` |
 
 ## PostgreSQL
@@ -83,7 +84,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | `websearch_to_tsquery` (quotes, `-exclude`, `or` typed by users) | **API**: `sift.UserQuery`, parsed by sift into `tsquery` matches, on every backend |
 | Trigram similarity (`pg_trgm`) and its threshold | **option**: `fuzzy`; threshold as a PostgreSQL setting |
 | pgvector HNSW with iterative scans | **API** (`vectors: True`); index parameters (`m`, `ef_construction`) and IVFFlat: **not yet** |
-| PostGIS | **not yet**: geo is computed from the JSON points |
+| PostGIS | **not yet**: geo (radius, box, polygon, distance sort) is computed in SQL from the JSON points, without PostGIS |
 | Anything SQL | **native()**: SQLAlchemy conditions on `request.table` |
 
 ## SQLite

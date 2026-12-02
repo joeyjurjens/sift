@@ -96,11 +96,13 @@ Filters are expressions on the index's fields. They never affect relevance.
 .filter(ArticleIndex.category.startswith("tech-"))  # case-sensitive
 .filter(ArticleIndex.location.within(sift.GeoPoint(52.37, 4.90), km=5))
 .filter(ArticleIndex.location.within_box(sift.GeoPoint(52.5, 4.7), sift.GeoPoint(52.2, 5.1)))
+.filter(ArticleIndex.location.within_polygon([sift.GeoPoint(52.6, 4.7), sift.GeoPoint(52.6, 5.3), sift.GeoPoint(52.0, 5.3)]))
 .filter(sift.DocumentIds(("12", "13")))
 .exclude(ArticleIndex.category == "draft")
 ```
 
 - **List fields** match when any element matches.
+- **Polygons** take 3 to 100 corners in order, in either direction; a closing corner equal to the first is fine. They can't cross the 180th meridian or contain a pole. Native on Elasticsearch and OpenSearch (`geo_shape`), Meilisearch (`_geoPolygon`) and Typesense; computed in SQL (ray casting, no PostGIS needed) on PostgreSQL and SQLite.
 - **Object and nested fields** are filtered by their sub-fields: `ProductIndex.author.country == "nl"`. For several conditions on one element of a nested field, use [`match()`](indexes.md#object-and-nested-fields).
 - **`!=` and `exclude()`** also match documents where the field is missing, as search engines do.
 

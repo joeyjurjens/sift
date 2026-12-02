@@ -404,6 +404,32 @@ class BackendConformance:
         assert sorted(ids(search.filter(box))) == ["1", "3"]
         assert ids(search.filter(box, index.kind == "cabin")) == ["3"]
 
+    def test_geo_polygon(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_GEO_POLYGON)
+        index = ConformancePlaceIndex
+        # An L shape around Amsterdam (1) and Rotterdam (2), not Utrecht (3).
+        corners = [
+            (52.6, 4.3),
+            (52.6, 5.0),
+            (52.2, 5.0),
+            (52.2, 4.7),
+            (51.8, 4.7),
+            (51.8, 4.3),
+        ]
+        shape = index.location.within_polygon([GeoPoint(*c) for c in corners])
+        assert sorted(ids(search.filter(shape))) == ["1", "2"]
+        around = [
+            GeoPoint(52.6, 4.7),
+            GeoPoint(52.6, 5.3),
+            GeoPoint(52.0, 5.3),
+            GeoPoint(52.2, 4.8),
+        ]
+        closed = index.location.within_polygon([*around, around[0]])
+        assert sorted(ids(search.filter(closed))) == ["1", "3"]
+        assert ids(search.filter(closed, index.kind == "cabin")) == ["3"]
+
     def test_sort_by_distance(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

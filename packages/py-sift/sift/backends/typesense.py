@@ -101,6 +101,7 @@ from sift.query.nodes import (
     Fuzzy,
     GeoBox,
     GeoDistance,
+    GeoPolygon,
     Match,
     Nearest,
     Node,
@@ -449,6 +450,11 @@ class FilterCompiler(Compiler[str]):
         points = ", ".join(f"{lat!r}, {lon!r}" for lat, lon in corners)
         return f"{GEO_PREFIX}{node.field}:({points})"
 
+    @handles(GeoPolygon)
+    def geo_polygon(self, node: GeoPolygon) -> str:
+        points = ", ".join(f"{lat!r}, {lon!r}" for lat, lon in node.points)
+        return f"{GEO_PREFIX}{node.field}:({points})"
+
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> str:
         if not node.ids:
@@ -732,6 +738,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_GEO_POLYGON,
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.FACET_TERMS,

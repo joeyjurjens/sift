@@ -101,6 +101,7 @@ from sift.query.nodes import (
     Fuzzy,
     GeoBox,
     GeoDistance,
+    GeoPolygon,
     Match,
     Nearest,
     Node,
@@ -126,6 +127,7 @@ type Json = dict[str, Any]
 
 ID_FIELD = "sift_id"
 GEO_FIELD = "_geo"
+GEOJSON_FIELD = "_geojson"
 _VALID_ID = re.compile(r"^[A-Za-z0-9_-]{1,511}$")
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_-]")
 _COMPARISONS = {
@@ -175,6 +177,13 @@ def to_meili(index: type["Index"], doc: Document) -> Json:
         body[GEO_FIELD] = (
             None if point is None else {"lat": point.lat, "lng": point.lon}
         )
+        if point is not None:
+            # Polygon filters (_geoPolygon) read GeoJSON, not _geo; unlike
+            # _geo it can't be null, so documents without a point omit it.
+            body[GEOJSON_FIELD] = {
+                "type": "Point",
+                "coordinates": [point.lon, point.lat],
+            }
     vector_fields = vectors_of(index)
     if vector_fields:
         body["_vectors"] = {
@@ -214,6 +223,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     geo = geo_field(index)
     if geo is not None and fields[geo].filterable:
         filterable.add(GEO_FIELD)
+        filterable.add(GEOJSON_FIELD)
         sortable.add(GEO_FIELD)  # sorting by distance
     settings: Json = {
         "searchableAttributes": [boost.field for boost in searchable] or ["*"],
@@ -330,6 +340,17 @@ class FilterCompiler(Compiler[str]):
             f"_geoBoundingBox([{node.top!r}, {node.right!r}], "
             f"[{node.bottom!r}, {node.left!r}])"
         )
+
+    @handles(GeoPolygon)
+    def geo_polygon(self, node: GeoPolygon) -> str:
+        if node.field != geo_field(self.index):
+            raise UnsupportedFeature(
+                f"geo filters on {node.field!r}",
+                backend=self.alias,
+                hint="Meilisearch has one geo point per document: the first geo field.",
+            )
+        corners = ", ".join(f"[{lat!r}, {lon!r}]" for lat, lon in node.points)
+        return f"_geoPolygon({corners})"
 
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> str:
@@ -687,6 +708,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_GEO_POLYGON,
                 Feature.SORT_GEO,
                 Feature.FACET_TERMS,
                 Feature.FACET_SEARCH,

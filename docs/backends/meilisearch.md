@@ -28,7 +28,7 @@ Fast, typo-tolerant search with very little tuning.
 | Setting | From |
 |---|---|
 | `searchableAttributes` | searchable fields, **ordered by boost**, highest first |
-| `filterableAttributes` | filterable and facetable fields (plus `sift_id` and `_geo`) |
+| `filterableAttributes` | filterable and facetable fields (plus `sift_id`, `_geo` and `_geojson`) |
 | `sortableAttributes` | sortable fields (plus `sift_id` and `_geo`) |
 | `rankingRules` | the server's default rules, with `sort` moved first |
 | `synonyms`, `stopWords` | the admin-managed synonym rules and stopword lists (django-sift), or `sift.query.synonyms` / `sift.query.stopwords` sources |
@@ -36,7 +36,7 @@ Fast, typo-tolerant search with very little tuning.
 
 Some values are also stored in hidden attributes:
 - **Dates, datetimes and decimals** get numeric `sift_n_<field>` attributes, so they filter and sort as numbers.
-- **The first geo field** is stored as `_geo`. Meilisearch has one geo point per document, so geo filters and sorting on other geo fields raise `UnsupportedFeature`.
+- **The first geo field** is stored as `_geo`, and as a GeoJSON point in `_geojson` for polygon filters. Meilisearch has one geo point per document, so geo filters and sorting on other geo fields raise `UnsupportedFeature`. Documents indexed before polygon support lack `_geojson`; rebuild the index to filter them by polygon.
 
 Document ids may only contain `a-z A-Z 0-9 - _`.
 
