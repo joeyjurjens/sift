@@ -35,8 +35,9 @@ from sift.backends.features import Feature, Features, WriteVisibility
 from sift.exceptions import ConfigurationError, SiftError, UnsupportedFeature
 from sift.fields import Field, GeoPointField, ListField, TextField, VectorField
 from sift.index import Document
-from sift.objects import ElementsField
+from sift.objects import ElementsField, NestedField
 from sift.query import syntax
+from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
     Bucket,
     CalendarInterval,
@@ -72,6 +73,7 @@ from sift.query.nodes import (
     StartsWith,
     TextNode,
     UserQuery,
+    Within,
 )
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
@@ -179,6 +181,23 @@ def from_solr(declared: Field[Any], value: Any) -> Any:
 
 def to_solr(index: type["Index"], doc: Document) -> Json:
     body: Json = {"id": doc.id, SOURCE_FIELD: json.dumps(index.to_json(doc.data))}
+    for name, nested in nested_fields(index).items():
+        elements = doc.data.get(name) or []
+        if elements:
+            # One child document per element, for match() (block join).
+            body[name] = [
+                {
+                    "id": f"{doc.id}!{name}!{position}",
+                    **{
+                        element_field(name, attr): solr_value(sub, item[attr])
+                        if not isinstance(item[attr], list)
+                        else [solr_value(sub, value) for value in item[attr]]
+                        for attr, sub in nested.schema._fields.items()
+                        if item.get(attr) is not None
+                    },
+                }
+                for position, item in enumerate(elements)
+            ]
     for name, declared in index.get_fields().items():
         if isinstance(declared, ElementsField):
             continue  # kept in sift_source; its sub-fields are indexed
@@ -200,6 +219,24 @@ def to_solr(index: type["Index"], doc: Document) -> Json:
         if isinstance(declared, GeoPointField):
             body[POLYGON_PREFIX + name] = f"{value.lat},{value.lon}"
     return body
+
+
+NEST_PATH = "_nest_path_"
+ROOTS = f"*:* -{NEST_PATH}:*"
+"""Top-level documents: nested elements are indexed as child documents."""
+
+
+def element_field(path: str, attr: str) -> str:
+    """The child document field for sub-field ``attr`` of nested field ``path``."""
+    return f"sift_el_{solr_name(path)}__{attr}"
+
+
+def nested_fields(index: type["Index"]) -> dict[str, NestedField[Any]]:
+    return {
+        name: composite
+        for name, composite in index._objects.items()
+        if isinstance(composite, NestedField)
+    }
 
 
 def vector_type(declared: VectorField) -> str:
@@ -228,6 +265,17 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
             "docValues": False,
         }
     ]
+    for name, nested in nested_fields(index).items():
+        for attr, sub in nested.schema._fields.items():
+            fields.append(
+                {
+                    "name": element_field(name, attr),
+                    "type": _TYPES[element(sub).type_name],
+                    "stored": False,
+                    "multiValued": isinstance(sub, ListField),
+                    "docValues": element(sub).type_name != "text",
+                }
+            )
     for name, declared in index.get_fields().items():
         if isinstance(declared, ElementsField):
             continue
@@ -270,6 +318,21 @@ class FilterCompiler(Compiler[Json]):
     def __init__(self, index: type["Index"]) -> None:
         self.index = index
 
+    def name(self, field: str) -> str:
+        return solr_name(field)
+
+    @handles(Within)
+    def within(self, node: Within) -> Json:
+        # Block join: parents with a child element matching the condition.
+        child = ElementFilterCompiler(self.index, node.path).compile(node.child)
+        path = {"field": {"f": NEST_PATH, "query": f"/{node.path}"}}
+        return {
+            "parent": {
+                "which": ROOTS,
+                "query": {"bool": {"must": [path, child]}},
+            }
+        }
+
     def _value(self, name: str, value: Any) -> Any:
         return solr_value(self.index.get_field(name), value)
 
@@ -291,7 +354,7 @@ class FilterCompiler(Compiler[Json]):
 
     @handles(Compare)
     def compare(self, node: Compare) -> Json:
-        field = solr_name(node.field)
+        field = self.name(node.field)
         if node.op is Comparison.EQ:
             return {
                 "term": {"f": field, "query": str(self._value(node.field, node.value))}
@@ -325,21 +388,21 @@ class FilterCompiler(Compiler[Json]):
     def range(self, node: Range) -> Json:
         lower = "*" if node.gte is None else self._bound(node.field, node.gte)
         upper = "*" if node.lte is None else self._bound(node.field, node.lte)
-        return {"lucene": {"query": f"{solr_name(node.field)}:[{lower} TO {upper}]"}}
+        return {"lucene": {"query": f"{self.name(node.field)}:[{lower} TO {upper}]"}}
 
     @handles(Exists)
     def exists(self, node: Exists) -> Json:
-        return {"lucene": {"query": f"{solr_name(node.field)}:[* TO *]"}}
+        return {"lucene": {"query": f"{self.name(node.field)}:[* TO *]"}}
 
     @handles(StartsWith)
     def startswith(self, node: StartsWith) -> Json:
-        return {"prefix": {"f": solr_name(node.field), "query": node.value}}
+        return {"prefix": {"f": self.name(node.field), "query": node.value}}
 
     @handles(GeoDistance)
     def geo_distance(self, node: GeoDistance) -> Json:
         return {
             "geofilt": {
-                "sfield": solr_name(node.field),
+                "sfield": self.name(node.field),
                 "pt": f"{node.lat},{node.lon}",
                 "d": node.km,
             }
@@ -347,7 +410,7 @@ class FilterCompiler(Compiler[Json]):
 
     @handles(GeoBox)
     def geo_box(self, node: GeoBox) -> Json:
-        field = solr_name(node.field)
+        field = self.name(node.field)
 
         def box(left: float, right: float) -> Json:
             query = f"{field}:[{node.bottom},{left} TO {node.top},{right}]"
@@ -384,6 +447,17 @@ class FilterCompiler(Compiler[Json]):
     @handles(TextNode)
     def text(self, node: TextNode) -> Json:
         return TextCompiler(self.index).compile(node)
+
+
+class ElementFilterCompiler(FilterCompiler):
+    """Filters on one nested element: its child document's fields."""
+
+    def __init__(self, index: type["Index"], path: str) -> None:
+        super().__init__(index)
+        self.path = path
+
+    def name(self, field: str) -> str:
+        return element_field(self.path, field.removeprefix(f"{self.path}."))
 
 
 MATCH_ALL: Json = {"lucene": {"query": "*:*"}}
@@ -536,6 +610,7 @@ class SolrBackend(BaseBackend):
                 Feature.USER_SYNTAX,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_NESTED,
                 Feature.FILTER_GEO_POLYGON,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
@@ -546,6 +621,7 @@ class SolrBackend(BaseBackend):
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,
+                Feature.CURSOR_BY_RELEVANCE,
                 Feature.VECTOR_SEARCH,
                 Feature.COLLAPSE,
                 Feature.SUGGEST,
@@ -758,6 +834,9 @@ class SolrBackend(BaseBackend):
     def plan(self, index: type["Index"], spec: "SearchSpec") -> Plan:
         filters = FilterCompiler(index)
         filter_list: list[Any] = [filters.compile(node) for node in spec.filters]
+        if nested_fields(index):
+            # Nested elements are child documents; searches find their parents.
+            filter_list.append(ROOTS)
         for facet in spec.facets:
             if isinstance(facet, TermsFacet) and facet.selected:
                 selection = filters.compile(AnyOf(facet.field, facet.selected))
@@ -766,8 +845,6 @@ class SolrBackend(BaseBackend):
             filter_list.append(
                 {f"#{COLLAPSE_TAG}": f"{{!collapse field={solr_name(spec.collapse)}}}"}
             )
-        if spec.after is not None:
-            filter_list.append(keyset(index, spec))
         query: Any = (
             TextCompiler(index).compile(spec.query) if spec.query is not None else "*:*"
         )
@@ -796,6 +873,13 @@ class SolrBackend(BaseBackend):
         if facets:
             body["facet"] = facets
         params: Json = {}
+        if spec.after is not None:
+            # Solr's own cursor: it continues after the last hit's sort
+            # values, relevance and distance included.
+            params["cursorMark"] = spec.after[-1]
+        elif spec.page == 1 and spec.collapse is None:
+            # Ask for a cursor on first pages, for next_cursor.
+            params["cursorMark"] = "*"
         if spec.highlight:
             params.update(
                 {
@@ -822,7 +906,12 @@ class SolrBackend(BaseBackend):
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         plan = self.plan(index, spec)
         body = self.request(index, spec)
-        response = self._call("POST", f"/{self.alias_name(index)}/query", json=body)
+        try:
+            response = self._call("POST", f"/{self.alias_name(index)}/query", json=body)
+        except SolrError as error:
+            if spec.after is not None and "cursorMark" in str(error):
+                raise InvalidCursor("Solr refused this cursor.") from error
+            raise
         results = parse_response(index, spec, response)
         if plan.histograms:
             results = self._with_histograms(index, spec, results, plan.histograms)
@@ -989,55 +1078,6 @@ def sort_fields(index: type["Index"], spec: "SearchSpec") -> list[str]:
     ]
 
 
-def keyset(index: type["Index"], spec: "SearchSpec") -> Json:
-    """Documents after the cursor's sort values, as a filter.
-
-    For keys ``(a, b, id)``: ``a`` after the cursor's, or equal with ``b``
-    after, ..., or all equal with a later id. Missing values sort last.
-    """
-    after = spec.after
-    assert after is not None
-    if any(item.field == SCORE or item.origin is not None for item in spec.sort) or (
-        not spec.sort and spec.query is not None
-    ):
-        raise UnsupportedFeature("cursors over relevance or distance", backend="solr")
-    keys = [(item.field, item.descending) for item in spec.sort]
-    compiler = FilterCompiler(index)
-    options = []
-    # Cursors carry sort values JSON-encoded; filters compare sift values.
-    after = tuple(
-        value
-        if position >= len(keys) or value is None
-        else element(index.get_field(keys[position][0])).from_json(value)
-        for position, value in enumerate(after)
-    )
-    for position in range(len(keys) + 1):
-        equal: list[Json] = []
-        for (name, _), value in zip(keys[:position], after, strict=False):
-            if value is None:
-                equal.append(compiler.not_(Not(Exists(name))))
-            else:
-                equal.append(compiler.compare(Compare(name, Comparison.EQ, value)))
-        if position == len(keys):
-            later = {"lucene": {"query": f"id:{{{quoted(str(after[-1]))} TO *]"}}
-        else:
-            name, descending = keys[position]
-            value = after[position]
-            if value is None:
-                continue  # nothing comes after a missing value but more missing ones
-            op = Comparison.LT if descending else Comparison.GT
-            later = {
-                "bool": {
-                    "should": [
-                        compiler.compare(Compare(name, op, value)),
-                        compiler.not_(Not(Exists(name))),
-                    ]
-                }
-            }
-        options.append({"bool": {"must": [*equal, later]}})
-    return {"bool": {"should": options}}
-
-
 def facet_request(index: type["Index"], facet: Any, spec: "SearchSpec") -> Json:
     field = solr_name(facet.field)
     excluded = [COLLAPSE_TAG]
@@ -1176,23 +1216,27 @@ def parse_response[I: "Index"](
     index: type[I], spec: "SearchSpec", body: Json
 ) -> "Results[I]":
     highlighting = body.get("highlighting", {})
-    keys = sort_names(index, spec)
+    docs = body["response"]["docs"]
+    next_mark = body.get("nextCursorMark")
     hits = []
-    for doc in body["response"]["docs"]:
+    for position, doc in enumerate(docs):
         doc_id = str(doc["id"])
         source = json.loads(doc[SOURCE_FIELD])
-        sort_key = None
-        if spec.sort and all(
-            item.field != SCORE and item.origin is None for item in spec.sort
-        ):
-            values = []
-            for item in spec.sort:
-                value = doc.get(solr_name(item.field))
-                declared = index.get_field(item.field)
-                values.append(_cursor_value(declared, value))
-            sort_key = (*values, doc_id)
-        elif not keys:
-            sort_key = (doc_id,)
+        values = []
+        for name in sort_names(index, spec):
+            item = next((s for s in spec.sort if s.field == name), None)
+            if name == SCORE:
+                values.append(doc.get("score"))
+            elif item is not None and item.origin is not None:
+                values.append(None)  # the distance; Solr's cursor holds it
+            else:
+                values.append(
+                    _cursor_value(index.get_field(name), doc.get(solr_name(name)))
+                )
+        # The last hit's key ends in Solr's cursor mark, which continues
+        # after it; the others end in their id.
+        last = position == len(docs) - 1 and next_mark is not None
+        sort_key = (*values, next_mark if last else doc_id)
         fragments = highlighting.get(doc_id, {})
         hits.append(
             Hit(

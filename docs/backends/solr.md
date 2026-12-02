@@ -33,6 +33,7 @@ Each sift index is an **alias** (`<prefix><name>`) pointing at a collection (`<a
 - **Fields come from the index.** `setup` adds the index's fields through the Schema API, and replaces fields whose definition changed. Guessing fields for unknown values (`update.autoCreateFields`) is switched off.
 - **Documents are kept whole** as JSON in a stored-only `sift_source` field, so values come back exactly as indexed (decimals keep their precision). The typed fields next to it are for searching, filtering, faceting and sorting.
 - **Names.** Sub-fields of [object and nested fields](../indexes.md#object-and-nested-fields) are named with `__`: `author.name` is the Solr field `author__name`.
+- **Nested fields** are indexed twice: flat on the document (`variants__color` holds every element's color), and as one child document per element (`sift_el_variants__color`, ...), for `match()`. Searches keep to top-level documents (`-_nest_path_:*`), and `match()` is a `parent` block-join query. Deleting a document deletes its elements.
 
 | sift field | Solr field type |
 |---|---|
@@ -78,7 +79,7 @@ Synonyms and stopwords are applied by sift to the query (Solr's managed synonym 
 - **Histograms** take two requests: the field's min and max, then a `range` facet (Solr's range facets need both ends).
 - **Filters** are JSON Query DSL objects (`term`, ranges, `prefix`, `geofilt`, bounding boxes). Polygons use a Geo3D field, oriented counter-clockwise by sift.
 - **Sorting** by fields and by distance (`geodist()`), with missing values last.
-- **Cursors** filter on the sort values (keyset), for field sorts. Cursors over relevance or distance aren't supported.
+- **Cursors** are Solr's own `cursorMark`, carried (signed) in sift's cursors, so they work for every sort: fields, relevance and distance. First pages ask Solr for a cursor mark, which `next_cursor` then holds.
 - **Collapsing** uses the `collapse` post-filter; facets exclude it, so they count documents.
 
 ## Vectors
@@ -94,6 +95,6 @@ Synonyms and stopwords are applied by sift to the query (Solr's managed synonym 
 
 | | |
 |---|---|
-| **Native** | text queries and their combinations, user syntax, filters, geo (radius, box, polygon, distance sort), facets (terms, multi-select, ranges, stats), boosts, highlighting, collapse, vectors, cursors over field sorts, atomic rebuilds, "did you mean", `analyze()` |
+| **Native** | text queries and their combinations, user syntax, filters, geo (radius, box, polygon, distance sort), facets (terms, multi-select, ranges, stats), boosts, highlighting, collapse, vectors, cursors (`cursorMark`, any sort), `match()` on nested fields (block join), atomic rebuilds, "did you mean", `analyze()` |
 | **Emulated** | pinned results, histograms (two requests), facet value search, synonyms and stopwords, hybrid search, more like this |
-| **Unsupported** | cursors over relevance or distance; snapshots; `match()` on nested fields (Solr's block join needs child documents, which sift doesn't index yet) |
+| **Unsupported** | snapshots |

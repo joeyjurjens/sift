@@ -79,7 +79,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ always on | ✓ | ✓ |
 | Filters, `startswith` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (no excluding by `startswith`) | ✓ |
 | Object and nested fields | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| One nested element matching several conditions (`match()`) | ✓ | ✓ | ✓ | ✓ | | ✓ (no negation inside) | |
+| One nested element matching several conditions (`match()`) | ✓ | ✓ | ✓ | ✓ | | ✓ (no negation inside) | ✓ block join |
 | Geo: radius, bounding box, polygon | ✓ | ✓ | ✓ | ✓ | ✓ one geo field | ✓ (no excluding) | ✓ |
 | Sort by distance | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Terms facets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -97,8 +97,8 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | More like this (`similar_to()`) | E | E | E | ✓ | E | E | E |
 | "Did you mean" (`suggest()`) | ✓ | with `fuzzy: True` | ✓ | ✓ | E | E | ✓ |
 | Snapshots (`snapshot()`, consistent paging) | | | | ✓ point in time | | | |
-| `scan()` (every hit) | ✓ | ✓ | ✓ | ✓ over a snapshot | ✓ (text searches need `order_by()`) | | ✓ (text searches need `order_by()`) |
-| Cursors | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | | ✓ (not by relevance) |
+| `scan()` (every hit) | ✓ | ✓ | ✓ | ✓ over a snapshot | ✓ (text searches need `order_by()`) | | ✓ |
+| Cursors | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | | ✓ `cursorMark` |
 | Embedding in the engine | | | | OpenSearch | ✓ | ✓ | |
 | Vector search | ✓ exact | with `vectors: True` | ✓ exact | ✓ | ✓ cosine only | ✓ cosine, inner product | ✓ |
 | Hybrid search | E (rank fusion) | E | E | E | ✓ native | ✓ for engine-embedded fields, else E | E |

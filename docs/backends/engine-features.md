@@ -93,8 +93,8 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | More like this (`mlt` parser) | emulated by sift (`similar_to()`); the `mlt` parser itself: **native()** |
 | Query elevation | not used: pinning is emulated with constant scores; the component itself: **native()** with a configset that has it |
 | Managed synonyms and stopwords | **not yet**: sift applies its rules to the query; managed resources need schema types sift doesn't create |
-| Block join (nested child documents) | **not yet**: nested sub-fields are indexed flat, so `match()` is unsupported |
-| `cursorMark` | not used: cursors filter on sort values like everywhere else, so cursors over relevance aren't supported |
+| Block join (nested child documents) | **API** (`NestedField`, `match()`): elements are child documents |
+| `cursorMark` | **API** (cursors, `scan()`): Solr's cursor mark travels in sift's signed cursors |
 | Collections API, configsets, backups | **native()**: `backend.client` |
 
 ## PostgreSQL
