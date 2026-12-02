@@ -1,4 +1,5 @@
 import asyncio
+import datetime as dt
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
@@ -23,6 +24,7 @@ from sift.query.nodes import (
     Pinned,
     TextNode,
 )
+from sift.query.ranking import Boost
 from sift.query.rewrite import rewrite, rewriters
 from sift.query.sorting import SCORE, Sort
 
@@ -46,6 +48,7 @@ class SearchSpec:
     facets: tuple[Facet, ...] = ()
     sort: tuple[Sort, ...] = ()
     highlight: tuple[str, ...] = ()
+    boosts: tuple[Boost, ...] = ()
     snippets: Snippets | None = None
     page: int = 1
     page_size: int = 20
@@ -137,6 +140,35 @@ class Search[I: "Index"]:
             elif sort.field != SCORE:
                 self._require_flag(sort.field, "sortable")
         return self._with(sort=sorts)
+
+    def boost(
+        self,
+        field: Field[Any],
+        *,
+        weight: float = 1.0,
+        half_life: dt.timedelta | None = None,
+    ) -> Self:
+        """Let a number (popularity, sales) or a date (recency) lift the score.
+
+        The score is multiplied by ``1 + weight * ln(1 + value)`` for numbers,
+        or ``1 + weight * 0.5 ** (age / half_life)`` for dates; see
+        ``sift.query.ranking``. Without text, boosts alone order the results.
+        """
+        kind = field.type_name
+        if kind not in ("integer", "float", "decimal", "date", "datetime"):
+            raise FieldError(f"Boost by a number or a date, not {field.name!r}.")
+        self._require_flag_any(field.name, ("filterable", "sortable"))
+        dated = kind in ("date", "datetime")
+        if dated != (half_life is not None):
+            raise ValueError(
+                "Date boosts need half_life=; number boosts don't take one."
+            )
+        boost = Boost(
+            field.name,
+            weight,
+            half_life.total_seconds() if half_life is not None else None,
+        )
+        return self._with(boosts=(*self.spec.boosts, boost))
 
     def highlight(
         self,
@@ -284,6 +316,14 @@ class Search[I: "Index"]:
                 elif isinstance(node, TextNode):
                     for boost in node.fields:
                         self._require_flag(boost.field, "searchable")
+
+    def _require_flag_any(self, name: str, flags: tuple[str, ...]) -> None:
+        declared = self.index.get_field(name)
+        if not any(getattr(declared, flag) for flag in flags):
+            raise FieldError(
+                f"{name!r} on {self.index._meta.name} must be declared "
+                f"{' or '.join(f'{flag}=True' for flag in flags)}."
+            )
 
     def _require_flag(self, name: str, flag: str) -> None:
         if not getattr(self.index.get_field(name), flag):

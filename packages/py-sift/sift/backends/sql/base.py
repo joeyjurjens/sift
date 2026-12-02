@@ -49,6 +49,7 @@ from sift.query.nodes import (
     StartsWith,
     TextNode,
 )
+from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
 
@@ -456,7 +457,8 @@ class SqlBackend(BaseBackend):
             for facet in spec.facets
             if isinstance(facet, TermsFacet) and facet.selected
         }
-        keys = self.sort_keys(index, spec, text)
+        score = self.score(index, spec, text)
+        keys = self.sort_keys(index, spec, score)
         if spec.after is not None:
             base.append(after_clause(keys, spec.after))
         request = SqlRequest(
@@ -464,7 +466,7 @@ class SqlBackend(BaseBackend):
             source=source,
             where=[*base, *selections.values()],
             order_by=order_clause(keys),
-            score=text.rank if text is not None else self.null_score(),
+            score=score if score is not None else self.null_score(),
             limit=spec.page_size,
             offset=0 if spec.after is not None else (spec.page - 1) * spec.page_size,
         )
@@ -538,13 +540,32 @@ class SqlBackend(BaseBackend):
             raw=request,
         )
 
-    def sort_keys(
+    def score(
         self, index: type["Index"], spec: "SearchSpec", text: TextPart | None
+    ) -> Expr | None:
+        """The relevance score, times any boosts; None without text or boosts."""
+        if not spec.boosts:
+            return text.rank if text is not None else None
+        factor = sa.literal(1.0) + sum(
+            (
+                sa.func.coalesce(self.boost_factor(index, boost), 0.0)
+                for boost in spec.boosts
+            ),
+            start=sa.literal(0.0),
+        )
+        return (text.rank if text is not None else sa.literal(1.0)) * factor
+
+    def boost_factor(self, index: type["Index"], boost: Boost) -> Expr:
+        """``weight * f(value)`` for one boost (see ``sift.query.ranking``)."""
+        raise NotImplementedError
+
+    def sort_keys(
+        self, index: type["Index"], spec: "SearchSpec", score: Expr | None
     ) -> list[SortKey]:
         """The ORDER BY keys, always ending in the document id so the order is total."""
         keys: list[SortKey] = []
         sorts = [(sort.field, sort.descending, sort.origin) for sort in spec.sort] or (
-            [(SCORE, True, None)] if text is not None else []
+            [(SCORE, True, None)] if score is not None else []
         )
         for name, descending, origin in sorts:
             if origin is not None:
@@ -557,9 +578,9 @@ class SqlBackend(BaseBackend):
                 )
                 continue
             if name == SCORE:
-                score = text.rank if text is not None else self.null_score()
+                score_key = score if score is not None else self.null_score()
                 keys.append(
-                    SortKey(score, descending, lambda v: sa.literal(v, sa.Float()))
+                    SortKey(score_key, descending, lambda v: sa.literal(v, sa.Float()))
                 )
                 continue
             declared = index.get_field(name)

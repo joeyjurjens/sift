@@ -68,6 +68,7 @@ from sift.query.nodes import (
     Pinned,
     Similarity,
 )
+from sift.query.ranking import Boost
 
 if TYPE_CHECKING:
     from sift.index import Index
@@ -102,7 +103,18 @@ def _vector_score(similarity: str, stored: str | None, query: str) -> float | No
     return vectors.score(Similarity(similarity), json.loads(stored), json.loads(query))
 
 
+def _boost(value: Any, weight: float, half_life: float | None, kind: str) -> float:
+    if value is None:
+        return 0.0
+    if kind == "date":
+        value = dt.date.fromisoformat(value)
+    elif kind == "datetime":
+        value = dt.datetime.fromisoformat(value)
+    return Boost("", weight, half_life).factor(value)
+
+
 def register_functions(dbapi_connection: Any) -> None:
+    dbapi_connection.create_function("sift_boost", 4, _boost)
     dbapi_connection.create_function(
         "sift_distance_km", 4, _distance_km, deterministic=True
     )
@@ -280,6 +292,7 @@ class SQLiteBackend(SqlBackend):
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
+                Feature.RANKING_BOOST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -375,6 +388,12 @@ class SQLiteBackend(SqlBackend):
 
     def distance_km(self, name: str, lat: float, lon: float) -> Expr:
         return sa.func.sift_distance_km(*self.coordinates(name), lat, lon)
+
+    def boost_factor(self, index: type["Index"], boost: Boost) -> Expr:
+        kind = index.get_field(boost.field).type_name
+        return sa.func.sift_boost(
+            self.scalar(boost.field), boost.weight, boost.half_life, kind
+        )
 
     def compile_text(
         self, index: type["Index"], node: Node, candidates: Condition

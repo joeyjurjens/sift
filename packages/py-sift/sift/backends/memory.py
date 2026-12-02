@@ -19,6 +19,7 @@ from sift.backends.compiler import Compiler, handles
 from sift.backends.features import Feature, Features
 from sift.fields import VectorField
 from sift.index import Document
+from sift.query import ranking
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
     Bucket,
@@ -367,6 +368,7 @@ class MemoryBackend(BaseBackend):
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
+                Feature.RANKING_BOOST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -429,6 +431,17 @@ class MemoryBackend(BaseBackend):
                 continue
             if all(predicate(view) for predicate in predicates):
                 matched.append((doc_id, data, score))
+        if spec.boosts:
+            now = dt.datetime.now(dt.UTC)
+            matched = [
+                (
+                    doc_id,
+                    data,
+                    (1.0 if score is None else score)
+                    * ranking.multiplier(spec.boosts, data, now),
+                )
+                for doc_id, data, score in matched
+            ]
         nearest = vectors.find_nearest(spec.query)
         if nearest is not None:
             # Filters first, then the k closest (pinned documents come on top).
@@ -452,7 +465,7 @@ class MemoryBackend(BaseBackend):
         }
 
         keys = [(_sort_name(sort), sort.descending) for sort in spec.sort] or (
-            [(SCORE, True)] if scorer is not None else []
+            [(SCORE, True)] if scorer is not None or spec.boosts else []
         )
         fields = {
             name: index.get_field(name)

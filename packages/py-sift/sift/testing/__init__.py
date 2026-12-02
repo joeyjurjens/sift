@@ -331,6 +331,22 @@ class BackendConformance:
         assert ids(farthest) == ["2", "1", "3"]
         assert ids(nearest.query("sea")) == ["1", "2", "4"]
 
+    def test_boosts_by_number_and_date(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.RANKING_BOOST)
+        index = ConformancePlaceIndex
+        assert ids(search.boost(index.price)) == ["2", "4", "1", "3"]
+        newest = search.boost(index.listed, half_life=dt.timedelta(days=30))
+        assert ids(newest) == ["4", "3", "2", "1"]
+        assert sorted(ids(search.query("sea").boost(index.price, weight=2))) == [
+            "1",
+            "2",
+            "4",
+        ]
+        hits = search.boost(index.price).execute().hits
+        assert hits[0].score is not None and hits[0].score > (hits[-1].score or 0)
+
     def test_sort_and_pagination(self, search: Search[ConformancePlaceIndex]) -> None:
         ordered = search.order_by(ConformancePlaceIndex.price.desc())
         assert ids(ordered.page(1, size=2)) == ["2", "4"]

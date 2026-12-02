@@ -378,6 +378,22 @@ Range bounds are `(lower, upper)` pairs: lower is inclusive, upper exclusive, an
 
 With text and no `order_by()`, results are sorted by relevance.
 
+**Boosts** let a number (popularity, sales, rating) or a date (recency) lift the relevance score:
+
+```python
+.query("tent").boost(ProductIndex.sales)  # score x (1 + ln(1 + sales))
+.query("news").boost(ArticleIndex.published_at, half_life=timedelta(days=30))
+.boost(ProductIndex.sales, weight=0.5)  # no text: boosts alone order the results
+```
+
+- **Numbers:** the score is multiplied by `1 + weight × ln(1 + value)`.
+- **Dates:** by `1 + weight × 0.5^(age / half_life)`, so the lift halves every `half_life`.
+- Several boosts add up. Documents without a value aren't lifted.
+
+Boost fields must be declared `filterable` or `sortable`. Elasticsearch and OpenSearch use `function_score`; the SQL and memory backends compute the same formula.
+
+Meilisearch and Typesense have no per-query numeric scoring, so boosts raise `UnsupportedFeature` there. Use their own ranking settings instead: Meilisearch custom ranking rules (`index_settings={"rankingRules": [...]}`), or Typesense `sort_by` with `_text_match(buckets: ...)` through `native()`.
+
 Highlighted fields come back whole by default. For result pages showing long text, ask for snippets: fragments of about `size` characters around the matches, at most `count` per field. They're cut at word boundaries, with `…` where text was left out:
 
 ```python
@@ -937,6 +953,7 @@ sift.search_backends["default"].features.as_dict()
 | Filters, `startswith`, geo distance and bounding box | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
 | Range facets, stats (min/max) | ✓ | ✓ | ✓ | ✓ (`range`/`stats` aggregations) | ✓ (`facetStats` + count queries) | ✓ (range facets, stats) |
+| Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ (`function_score`) | | |
 | Sort by distance | ✓ | ✓ | ✓ | ✓ (`_geo_distance`) | ✓ (`_geoPoint`; no cursors) | ✓ |
 | Histogram facets | ✓ | ✓ | ✓ | ✓ | ✓ (stats + a count per bucket, up to 100 buckets) | ✓ (stats + range facets, up to 100 buckets) |
 | Highlighting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |

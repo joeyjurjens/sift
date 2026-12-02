@@ -66,6 +66,7 @@ from sift.query.nodes import (
     StartsWith,
     TextNode,
 )
+from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
 
@@ -424,6 +425,17 @@ def build_body(
         "track_total_hits": True,
         "track_scores": text is not None,
     }
+    if spec.boosts:
+        # score x (1 + sum of boosts); without text, just 1 + sum of boosts.
+        body["query"] = {
+            "function_score": {
+                "query": body["query"],
+                "functions": [{"weight": 1}, *(_boost(boost) for boost in spec.boosts)],
+                "score_mode": "sum",
+                "boost_mode": "multiply" if text is not None else "replace",
+            }
+        }
+        body["track_scores"] = True
     selections = {
         facet.field: filters.compile(AnyOf(facet.field, facet.selected))
         for facet in spec.facets
@@ -457,7 +469,7 @@ def build_body(
         }
         for item in spec.sort
     ]
-    if not sort and text is not None:
+    if not sort and (text is not None or spec.boosts):
         sort = [{"_score": {"order": "desc"}}]
     body["sort"] = [*sort, {ID_FIELD: {"order": "asc"}}]
     if spec.after is not None:
@@ -473,6 +485,28 @@ def build_body(
             },
         }
     return body
+
+
+def _boost(boost: Boost) -> Json:
+    if boost.half_life is None:
+        return {
+            "field_value_factor": {
+                "field": boost.field,
+                "modifier": "ln1p",
+                "missing": 0,
+            },
+            "weight": boost.weight,
+        }
+    return {
+        "exp": {
+            boost.field: {
+                "origin": "now",
+                "scale": f"{max(1, round(boost.half_life))}s",
+                "decay": 0.5,
+            }
+        },
+        "weight": boost.weight,
+    }
 
 
 def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Json:
@@ -567,7 +601,7 @@ def parse_response[I: "Index"](
             doc=index.from_document(
                 Document(hit["_id"], index.from_json(hit["_source"]))
             ),
-            score=hit.get("_score") if spec.query is not None else None,
+            score=hit.get("_score") if spec.query is not None or spec.boosts else None,
             sort_key=tuple(hit["sort"]) if "sort" in hit else None,
             highlights={
                 name: tuple(
@@ -729,6 +763,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
+                Feature.RANKING_BOOST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,

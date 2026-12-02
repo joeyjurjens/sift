@@ -21,6 +21,7 @@ class Feature(StrEnum):
     FILTER_STARTSWITH = "filters.startswith"
     FILTER_GEO = "filters.geo"
     SORT_GEO = "sorting.geo_distance"
+    RANKING_BOOST = "ranking.boost"
     FACET_TERMS = "facets.terms"
     FACET_DISJUNCTIVE = "facets.disjunctive"
     FACET_HISTOGRAM = "facets.histogram"

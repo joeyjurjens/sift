@@ -70,6 +70,7 @@ from sift.query.nodes import (
     Pinned,
     Similarity,
 )
+from sift.query.ranking import Boost
 
 if TYPE_CHECKING:
     from sift.index import Index
@@ -306,6 +307,7 @@ class PostgresBackend(SqlBackend):
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
+                Feature.RANKING_BOOST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -454,6 +456,17 @@ class PostgresBackend(SqlBackend):
             )
             self._iterative = version >= (0, 8)
         return self._iterative
+
+    def boost_factor(self, index: type["Index"], boost: Boost) -> Expr:
+        value = self.scalar(boost.field)
+        if boost.half_life is None:
+            number = sa.func.greatest(sa.cast(value, sa.Float()), 0.0)
+            return boost.weight * sa.func.ln(1 + number)
+        moment = sa.cast(value, sa.DateTime(timezone=True))
+        age = sa.func.extract("epoch", sa.func.now()) - sa.func.extract("epoch", moment)
+        return boost.weight * sa.func.power(
+            0.5, sa.func.greatest(age, 0.0) / boost.half_life
+        )
 
     def null_score(self) -> Expr:
         return sa.cast(sa.null(), sa.Float())
