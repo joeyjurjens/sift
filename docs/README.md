@@ -32,7 +32,7 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
 - **[Forms, views, autocomplete and sift.js](django/forms-and-views.md)**
 - **[Django REST Framework and django-filter](django/api.md)**
 - **[Admin](django/admin.md)**: index management, the search sandbox, synonyms, curations, stopwords, analytics.
-- **[Setting up with an assistant (MCP)](django/mcp.md)**: `manage.py sift_mcp`, for Claude Code and other MCP clients.
+- **[Setting up with an assistant (MCP)](django/mcp.md)**: an MCP endpoint with OAuth, for Claude's connectors, Claude Code and other clients.
 - **[Security](django/security.md)**: per-user restrictions, rate limiting, permissions.
 
 ## Backends

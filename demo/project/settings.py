@@ -24,8 +24,22 @@ INSTALLED_APPS = [
     "rest_framework",
     "django_filters",
     "django_sift",
+    "oauth2_provider",
+    "django_mcp_tools",
     "shop",
 ]
+
+# MCP: an endpoint at /mcp for assistants, logging in through the admin.
+OAUTH2_PROVIDER = {
+    "DCR_ENABLED": True,
+    "DCR_REGISTRATION_PERMISSION_CLASSES": (
+        "oauth2_provider.dcr.AllowAllDCRPermission",
+    ),
+    "CIMD_ENABLED": True,
+    "PKCE_REQUIRED": True,
+}
+MCP_TOOLS = {"NAME": "sift demo shop"}
+LOGIN_URL = "/admin/login/"
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

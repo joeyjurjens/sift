@@ -15,6 +15,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "django-mcp-tools",
     "django-sift",
     "py-sift",
 ]
@@ -22,6 +23,7 @@ members = [
 [manifest.dependency-groups]
 dev = [
     { name = "django-filter", specifier = ">=25" },
+    { name = "django-mcp-tools", editable = "packages/django-mcp-tools" },
     { name = "django-sift", editable = "packages/django-sift" },
     { name = "django-stubs", specifier = ">=6.1.2" },
     { name = "djangorestframework", specifier = ">=3.16" },
@@ -29,7 +31,6 @@ dev = [
     { name = "elasticsearch", extras = ["async"], specifier = ">=9.0,<10" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "inflection", specifier = ">=0.5.1" },
-    { name = "mcp", specifier = ">=2" },
     { name = "meilisearch", specifier = ">=0.43,<1" },
     { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
@@ -52,7 +53,6 @@ test = [
     { name = "elasticsearch", extras = ["async"], specifier = ">=9.0,<10" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "inflection", specifier = ">=0.5.1" },
-    { name = "mcp", specifier = ">=2" },
     { name = "meilisearch", specifier = ">=0.43,<1" },
     { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
@@ -737,6 +737,39 @@ wheels = [
 ]
 
 [[package]]
+name = "django-mcp-tools"
+version = "0.1.0"
+source = { editable = "packages/django-mcp-tools" }
+dependencies = [
+    { name = "django" },
+    { name = "django-oauth-toolkit" },
+    { name = "mcp" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "django", specifier = ">=5.2" },
+    { name = "django-oauth-toolkit", specifier = ">=3.4" },
+    { name = "mcp", specifier = ">=2" },
+]
+
+[[package]]
+name = "django-oauth-toolkit"
+version = "3.4.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "django" },
+    { name = "jwcrypto" },
+    { name = "oauthlib" },
+    { name = "requests" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/66/42/b3c6a5d7e204011a702cc02ababb756d10538645dfd188ea441e4c65a082/django_oauth_toolkit-3.4.1.tar.gz", hash = "sha256:c4de73c0765eed55a99ea0fa8433b20664dcc1f43930149cff569abed166c5c2", size = 256139 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c4/16/11cf2eacd7ac1c32908288b6d56fadef5676071a4ac0af7e626fd1abd3ef/django_oauth_toolkit-3.4.1-py3-none-any.whl", hash = "sha256:c47f2a70e83bade0a47a5e9b20e86030d8ed9c0a8f10ec4ed30446cad7291f2d", size = 163957 },
+]
+
+[[package]]
 name = "django-sift"
 version = "0.1.0"
 source = { editable = "packages/django-sift" }
@@ -756,7 +789,7 @@ filters = [
     { name = "django-filter" },
 ]
 mcp = [
-    { name = "mcp" },
+    { name = "django-mcp-tools" },
 ]
 meilisearch = [
     { name = "py-sift", extra = ["meilisearch"] },
@@ -775,8 +808,8 @@ typesense = [
 requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-filter", marker = "extra == 'filters'", specifier = ">=25" },
+    { name = "django-mcp-tools", marker = "extra == 'mcp'", editable = "packages/django-mcp-tools" },
     { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.16" },
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2" },
     { name = "py-sift", extras = ["elasticsearch"], marker = "extra == 'elasticsearch'", editable = "packages/py-sift" },
     { name = "py-sift", extras = ["meilisearch"], marker = "extra == 'meilisearch'", editable = "packages/py-sift" },
     { name = "py-sift", extras = ["opensearch"], marker = "extra == 'opensearch'", editable = "packages/py-sift" },
@@ -1418,6 +1451,19 @@ wheels = [
 ]
 
 [[package]]
+name = "jwcrypto"
+version = "1.6.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fd/fa/92e27bc1b178bd367c304ea0eb3be4228e1c2f2651ded39ae5d7a2d07957/jwcrypto-1.6.3.tar.gz", hash = "sha256:a1e7c6bfffc40c57e2994271834eed1ba87184b1c211a1c817a28ecc88b0f569", size = 121372 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/da/45/01e38f13323111fd99b52a21b995ea55bfbf14740111ec2ea22ea44cb915/jwcrypto-1.6.3-py3-none-any.whl", hash = "sha256:36c4e1a187a034b7f14172c88970d8c6e0cdbc411eef1adcd6bf289ec2ae7598", size = 126122 },
+]
+
+[[package]]
 name = "kernels"
 version = "0.19.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2055,6 +2101,15 @@ source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/ee/16bde09927e7ffacd50b117cd7d1dc764d145f03249fc41fdf6dfba3301f/nvidia_nvtx-13.2.86-py3-none-manylinux1_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:968ce72baee2a01791c7d3254000eac81f24677b0b91c62d21b449a1f309c245", size = 153463 },
     { url = "https://files.pythonhosted.org/packages/52/5f/74e2d29240de30a971d59ca20f4a3c4f2720cd49752809eeb4177d385c2c/nvidia_nvtx-13.2.86-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:1c6ae1be92fba569dd271f7b9b3056f99f5642726dc6c53d1b93ae4110c398fb", size = 154292 },
+]
+
+[[package]]
+name = "oauthlib"
+version = "4.0.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/17/2bb072de0b990303c985f26869fd47bb179024a051f47e7f9d208eb92f8e/oauthlib-4.0.1.tar.gz", hash = "sha256:3d73febdb6faa00f277c81fb04be7b7586fb96fc3b7f0b9c772dada69a25ede7", size = 191219 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/df/ef/3b8adde1b32a6f540758bff734d3442c621734c83708e5f02b0ba2f43b84/oauthlib-4.0.1-py3-none-any.whl", hash = "sha256:498a298876e996301950a5b053d12c31628bb7b895db03666430c69ce182eb61", size = 161934 },
 ]
 
 [[package]]

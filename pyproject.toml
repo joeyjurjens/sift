@@ -7,6 +7,7 @@ members = ["packages/*"]
 [tool.uv.sources]
 py-sift = { workspace = true }
 django-sift = { workspace = true }
+django-mcp-tools = { workspace = true }
 
 [dependency-groups]
 # Everything the test suites need; tox installs this next to the packages.
@@ -17,7 +18,6 @@ test = [
     "httpx>=0.27",
     "inflection>=0.5.1",
     "meilisearch>=0.43,<1",
-    "mcp>=2",
     "opensearch-py[async]>=3.0,<4",
     "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
@@ -31,6 +31,7 @@ test = [
 dev = [
     { include-group = "test" },
     "django-sift",
+    "django-mcp-tools",
     "django-stubs>=6.1.2",
     "djangorestframework-stubs>=3.16",
     "py-sift[sql,testing]",
@@ -41,7 +42,7 @@ dev = [
 ]
 
 [tool.tox]
-env_list = ["core", "django52", "django60", "django61"]
+env_list = ["core", "django52", "django60", "django61", "mcptools"]
 
 [tool.tox.env_run_base]
 runner = "uv-venv-runner"
@@ -63,15 +64,21 @@ commands = [["pytest", { replace = "posargs", extend = true }]]
 
 [tool.tox.env.django52]
 description = "django-sift on Django 5.2 LTS"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=5.2,<5.3"]
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=5.2,<5.3"]
 
 [tool.tox.env.django60]
 description = "django-sift on Django 6.0"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=6.0,<6.1"]
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=6.0,<6.1"]
 
 [tool.tox.env.django61]
 description = "django-sift on Django 6.1 (current)"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=6.1,<6.2"]
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=6.1,<6.2"]
+
+[tool.tox.env.mcptools]
+description = "django-mcp-tools"
+change_dir = "packages/django-mcp-tools"
+deps = ["-e packages/django-mcp-tools"]
+commands = [["pytest", { replace = "posargs", extend = true }]]
 
 [tool.ty.src]
 exclude = ["**/migrations"]
@@ -86,7 +93,7 @@ select = ["E", "F", "I", "T20", "BLE", "C4", "B006", "B904"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["sift", "django_sift"]
+known-first-party = ["sift", "django_sift", "django_mcp_tools"]
 section-order = [
     "future",
     "standard-library",

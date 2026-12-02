@@ -10,6 +10,8 @@ INSTALLED_APPS = [
     "rest_framework",
     "django_filters",
     "django_sift",
+    "oauth2_provider",
+    "django_mcp_tools",
     "tests.testapp",
 ]
 

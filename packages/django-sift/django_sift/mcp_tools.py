@@ -1,23 +1,20 @@
-"""An MCP server, so an assistant can help set up search: look at the
-indexes and their documents, try analyzers and searches, and (when allowed)
+"""django-sift's MCP tools, served by django-mcp-tools: an assistant can
+look at the indexes and their documents, try analyzers and searches, and
 change the configuration the admin edits.
 
-Run it with ``manage.py sift_mcp``. It only reads unless started with
-``--write``; rebuilding indexes also needs ``--allow-rebuild``. Changes are
-written to the same rows as the admin's, so everything an assistant does
-shows up there, and can be undone there.
+Each tool needs the permission its admin page does, so a user's MCP access
+matches their admin access. Changes are written to the same rows as the
+admin's, through the same code, so they show up there and can be undone
+there.
 """
 
 import functools
 from collections.abc import Callable
 from typing import Any, Literal
 
-from django.db import close_old_connections
-
-from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
 
+from django_mcp_tools import add_instructions, current_user, tool
 from django_sift import changes, configuration
 from django_sift.admin.sandbox import Sandbox
 from django_sift.models import AddedField, Analyzer, FieldSetting
@@ -31,7 +28,7 @@ from sift.index import Index
 from sift.registry import registry
 
 INSTRUCTIONS = """\
-This server configures search in a Django project that uses django-sift.
+The sift_ tools configure search in a Django project that uses django-sift.
 
 Indexes are defined in code; the project's admin can override their fields
 (labels, which are searchable, filterable, facetable or sortable, boosts,
@@ -39,21 +36,28 @@ languages, analyzers) and add fields read from attribute sources. These tools
 read and write that same configuration.
 
 A good way to work:
-1. list_indexes, then describe_index to see fields and what is pending.
-2. sample_attributes to see what the documents hold beyond the code's fields.
-3. Before changing how text matches, use try_analyzer with real text from the
+1. sift_list_indexes, then sift_describe_index to see fields and what is pending.
+2. sift_sample_attributes to see what the documents hold beyond the code's fields.
+3. Before changing how text matches, use sift_try_analyzer with real text from the
    documents and the searches people would type, comparing analyzers. Built-in
-   analyzers (list_analyzers) can be used as they are; save_analyzer only for
+   analyzers (sift_list_analyzers) can be used as they are; sift_save_analyzer only for
    different steps.
-4. search to check results before and after.
+4. sift_search to check results before and after.
 Changes to analyzers, languages and added fields need a rebuild before the
-engine uses them; describe_index lists them as pending. Labels, facets and
+engine uses them; sift_describe_index lists them as pending. Labels, facets and
 form order apply at once.
 """
 
-READ = ToolAnnotations(read_only_hint=True)
-WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)
-REBUILD = ToolAnnotations(read_only_hint=False, destructive_hint=True)
+VIEW = "django_sift.view_indexjob"
+SANDBOX = "django_sift.use_sandbox"
+EDIT_FIELDS = (
+    "django_sift.change_fieldsetting",
+    "django_sift.add_addedfield",
+    "django_sift.change_addedfield",
+    "django_sift.delete_addedfield",
+)
+EDIT_ANALYZERS = ("django_sift.add_analyzer", "django_sift.change_analyzer")
+RUN = "django_sift.add_indexjob"
 
 Tri = Literal["yes", "no", "default"]
 
@@ -70,8 +74,6 @@ def _reported[F: Callable[..., Any]](fn: F) -> F:
             raise
         except Exception as exc:  # noqa: BLE001 - the message is the point
             raise ToolError(f"{type(exc).__name__}: {exc}") from exc
-        finally:
-            close_old_connections()  # tools run in worker threads
 
     return wrapper  # ty: ignore[invalid-explicit-return]
 
@@ -211,7 +213,7 @@ def describe_index(index: str) -> dict[str, Any]:
 def sample_attributes(index: str, limit: int = 100) -> dict[str, Any]:
     """The keys the index's attribute sources find on its first ``limit``
     documents, most common first, with examples, a guessed type, and the
-    field already reading each, if any. Use add_field to index one."""
+    field already reading each, if any. Use sift_add_field to index one."""
     found = _index(index)
     used = {
         (row.source, row.key): row.name
@@ -290,7 +292,7 @@ def try_analyzer(
         if spec is None:
             mine = Analyzer.objects.filter(name=analyzer).first()
             if mine is None:
-                raise ToolError(f"No analyzer {analyzer!r}; see list_analyzers.")
+                raise ToolError(f"No analyzer {analyzer!r}; see sift_list_analyzers.")
             spec = mine.to_spec()
     else:
         spec = changes.analyzer_spec(tokenizer, steps or [])
@@ -409,7 +411,7 @@ def add_field(
     many: bool = False,
     label: str = "",
 ) -> dict[str, Any]:
-    """Index an attribute (see sample_attributes) as a field of its own:
+    """Index an attribute (see sift_sample_attributes) as a field of its own:
     facetable and filterable, or searchable for text. Needs a rebuild."""
     found = _index(index)
     changes.add_field(
@@ -435,7 +437,7 @@ def save_analyzer(
     description: str = "",
 ) -> dict[str, Any]:
     """Create or replace an analyzer of your own. Try it first with
-    try_analyzer. Steps are dicts like {"kind": "stemmer", "language":
+    sift_try_analyzer. Steps are dicts like {"kind": "stemmer", "language":
     "en"}; built-in names are reserved. Fields using it need a rebuild when
     its steps change."""
     saved = changes.save_analyzer(
@@ -456,7 +458,7 @@ def run_index_job(
 
     found = _index(index)
     alias = _backend(found, backend)
-    job = start_job(found, alias, action)
+    job = start_job(found, alias, action, user=current_user())
     return {
         "job": job.pk,
         "status": job.status,
@@ -488,25 +490,24 @@ def _changed(index: type[Index], field: str) -> dict[str, Any]:
     }
 
 
-def build_server(*, write: bool = False, rebuild: bool = False) -> MCPServer:
-    server = MCPServer("django-sift", instructions=INSTRUCTIONS)
-    tools: list[tuple[Callable[..., Any], ToolAnnotations]] = [
-        (list_indexes, READ),
-        (describe_index, READ),
-        (sample_attributes, READ),
-        (list_analyzers, READ),
-        (try_analyzer, READ),
-        (search, READ),
-    ]
-    if write:
-        tools += [
-            (configure_field, WRITE),
-            (add_field, WRITE),
-            (remove_added_field, WRITE),
-            (save_analyzer, WRITE),
-        ]
-    if rebuild:
-        tools.append((run_index_job, REBUILD))
-    for fn, annotations in tools:
-        server.add_tool(_reported(fn), annotations=annotations)
-    return server
+add_instructions(INSTRUCTIONS)
+
+for fn, permissions, read_only, destructive in [
+    (list_indexes, (VIEW,), True, None),
+    (describe_index, (VIEW,), True, None),
+    (sample_attributes, (VIEW, SANDBOX), True, None),
+    (list_analyzers, (VIEW,), True, None),
+    (try_analyzer, (VIEW,), True, None),
+    (search, (VIEW, SANDBOX), True, None),
+    (configure_field, (VIEW, *EDIT_FIELDS), False, False),
+    (add_field, (VIEW, *EDIT_FIELDS), False, False),
+    (remove_added_field, (VIEW, *EDIT_FIELDS), False, True),
+    (save_analyzer, (VIEW, *EDIT_ANALYZERS), False, False),
+    (run_index_job, (VIEW, RUN), False, True),
+]:
+    tool(
+        name=f"sift_{fn.__name__}",
+        permissions=permissions,
+        read_only=read_only,
+        destructive=destructive,
+    )(_reported(fn))

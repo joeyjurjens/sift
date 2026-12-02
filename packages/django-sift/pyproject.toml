@@ -42,9 +42,7 @@ typesense = ["py-sift[typesense]==0.1.0"]
 solr = ["py-sift[solr]==0.1.0"]
 drf = ["djangorestframework>=3.16"]
 filters = ["django-filter>=25"]
-mcp = [
-    "mcp>=2",
-]
+mcp = ["django-mcp-tools==0.1.0"]
 
 [build-system]
 requires = ["hatchling"]

@@ -19,5 +19,7 @@ urlpatterns = [
     path("autocomplete/", views.ProductAutocomplete.as_view(), name="autocomplete"),
     path("api/search/", api.ProductSearchAPI.as_view(), name="api-search"),
     path("admin/", admin.site.urls),
+    path("mcp", include("django_mcp_tools.urls")),
     path("", include(router.urls)),
+    path("", include("oauth2_provider.urls")),
 ]
