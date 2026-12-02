@@ -276,7 +276,11 @@ def test_views_with_only_an_index_use_the_default_form(client: Client):
     page = client.get("/configured/", {"size": "long"}).content.decode()
     assert "Length" in page and "1 results" in page
     data = client.get("/configured.json", {"q": "search"}).json()
-    assert data["form"]["size"] == {"label": "Length", "kind": "facet"}
+    assert data["form"]["size"] == {
+        "label": "Length",
+        "kind": "facet",
+        "widget": "checkboxes",
+    }
     assert {b["value"] for b in data["facets"]["size"]} == {"long", "short"}
 
 

@@ -38,6 +38,7 @@ from django.utils.functional import Promise
 from django.utils.translation import gettext as _
 
 from django_sift import managed_forms
+from django_sift import widgets as sift_widgets
 from sift import params
 from sift.fields import Field, ListField
 from sift.index import Index
@@ -126,35 +127,18 @@ class QueryField(SearchInput, forms.CharField):
         return self.param.apply(search, value)
 
 
-class SwatchCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
-    """Checkboxes whose values can carry a colour: ``data-swatch`` and a
-    ``--sift-swatch`` custom property on the input, for CSS to show."""
-
-    swatches: dict[str, str]
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.swatches = {}
-
-    def create_option(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        option = super().create_option(*args, **kwargs)
-        swatch = self.swatches.get(str(option["value"]))
-        if swatch:
-            option["attrs"] = {
-                **option["attrs"],
-                "data-swatch": swatch,
-                "style": f"--sift-swatch: {swatch}",
-            }
-        return option
-
-
 class FacetField(SearchInput, forms.MultipleChoiceField):
     """Checkboxes for a facet; choices and counts come from the results.
 
     ``multi=True`` (the default) makes the facet disjunctive, so users can
-    tick several values, at most ``max_selected`` (default 20). ``labels`` maps values to display text (a mapping
-    or a callable); counts are appended unless ``show_counts=False``. After
-    the search, ``buckets`` holds the raw ``Bucket``s for custom rendering.
+    tick several values, at most ``max_selected`` (default 20). ``labels``
+    maps values to display text (a mapping or a callable); counts are
+    appended unless ``show_counts=False``. ``widget`` is how the values
+    show, by name (``"checkboxes"``, ``"toggle"``, ``"swatches"``,
+    ``"dropdown"``; see ``django_sift.widgets``) or as a widget; yes/no
+    fields default to one checkbox. Render the whole facet with
+    ``{{ field.as_field_group }}``. After the search, ``buckets`` holds the
+    raw ``Bucket``s for custom rendering.
     """
 
     def __init__(
@@ -177,8 +161,20 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
             )
         self.param = param
         kwargs.setdefault("required", False)
-        kwargs.setdefault("widget", SwatchCheckboxSelectMultiple)
+        self.chosen_widget = kwargs.get("widget") is not None
+        """Whether the code chose the widget, rather than taking the default."""
+        kwargs["widget"] = (
+            sift_widgets.WIDGETS[
+                kwargs.get("widget")
+                or sift_widgets.default_for(
+                    param.field, bucketed=isinstance(param, params.Buckets)
+                )
+            ]
+            if isinstance(kwargs.get("widget"), str | None)
+            else kwargs["widget"]
+        )
         super().__init__(**kwargs)
+        self.template_name = getattr(self.widget, "field_template", None)
         self.show_counts = show_counts
         self.buckets: tuple[Bucket, ...] = ()
 
@@ -207,15 +203,26 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
 
     def update_from(self, results: Results[Any], value: Any) -> None:
         self.buckets = self.param.buckets(results)
-        self.choices = [
-            (self.param.key(bucket.value), self.label_for(bucket))
-            for bucket in self.buckets
-        ]
-        if isinstance(self.widget, SwatchCheckboxSelectMultiple):
+        options = getattr(self.widget, "facet_choices", None)
+        self.choices = (
+            options(self, self.buckets)
+            if options is not None
+            else [
+                (self.param.key(bucket.value), self.label_for(bucket))
+                for bucket in self.buckets
+            ]
+        )
+        if hasattr(self.widget, "swatches"):
             self.widget.swatches = {
                 self.param.key(value): colour
                 for value, colour in self.param.swatches.items()
             }
+
+    def use_widget(self, name: str) -> None:
+        """Show the facet with the widget registered as ``name``."""
+        self.widget = sift_widgets.WIDGETS[name]()
+        self.template_name = self.widget.field_template
+        self.chosen_widget = True
 
     def label_for(self, bucket: Bucket) -> str:
         label = self.param.label(bucket.value)
@@ -410,7 +417,7 @@ class SearchForm(forms.Form):
             if isinstance(field, QueryField):
                 entry.update(kind="query", value=bound.value() or "")
             elif isinstance(field, FacetField):
-                entry["kind"] = "facet"
+                entry.update(kind="facet", widget=getattr(field.widget, "name", ""))
             elif isinstance(field, RangeField):
                 raw = bound.value() or ["", ""]
                 entry.update(

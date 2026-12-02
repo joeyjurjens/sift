@@ -66,6 +66,8 @@ class FormEntry:
     """Named ranges as stored: ``(label, from, to)`` in JSON form."""
     values: str = ""
     """``raw`` or ``grouped``, for fields with value groups."""
+    widget: str = ""
+    """A facet's widget by name; see ``django_sift.widgets``."""
 
 
 @dataclass
@@ -205,6 +207,7 @@ def load() -> Loaded:
             facet_size=row.facet_size,
             buckets=stored_buckets(row.buckets),
             values=row.values,
+            widget=row.widget,
         )
     for name in {*fields, *added}:
         loaded.settings[name] = IndexSettings(

@@ -190,10 +190,27 @@ def adjust(form: "SearchForm") -> None:
                 10_000,
                 added,
             )
+    for name, (_, _, field) in placed.items():
+        entry = entries.get(name) if name not in locked else None
+        if entry is not None and entry.widget:
+            _use_widget(field, entry.widget)
     form.fields = {
         name: _displayed(field, form.index._meta.name)
         for name, (_, _, field) in sorted(placed.items(), key=lambda item: item[1][:2])
     }
+
+
+def _use_widget(field: Any, name: str) -> None:
+    """The admin's widget for a facet, when it still fits the facet (the
+    field may have changed since); otherwise the form's own stays."""
+    from django_sift import widgets
+    from django_sift.forms import FacetField
+
+    chosen = widgets.WIDGETS.get(name)
+    if not isinstance(field, FacetField) or chosen is None:
+        return
+    if chosen.fits(field.param.field, bucketed=isinstance(field.param, params.Buckets)):
+        field.use_widget(name)
 
 
 def _displayed(field: Any, index_name: str) -> Any:
@@ -222,6 +239,8 @@ def _displayed(field: Any, index_name: str) -> Any:
     param.labels = label
     param.swatches = {**param.swatches, **colours}
     field.param = param  # the form's own copy of the field; params are shared
+    if colours and not field.chosen_widget:
+        field.use_widget("swatches")  # values with colours, and no other choice made
     return field
 
 

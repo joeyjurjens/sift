@@ -1,0 +1,2 @@
+{# One box, named by the field: “In stock (241)”. Nothing when no document says yes. #}
+{% for choice in field %}<div class="sift-facet sift-facet-toggle"><label class="sift-facet-option">{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>{{ field.errors }}</div>{% endfor %}

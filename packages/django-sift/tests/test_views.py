@@ -108,7 +108,11 @@ class TestViews:
         data = Client().get("/search.json", {"q": "search", "sort": "popular"}).json()
         form = data["form"]
         assert form["q"] == {"label": "Q", "kind": "query", "value": "search"}
-        assert form["category"] == {"label": "Category", "kind": "facet"}
+        assert form["category"] == {
+            "label": "Category",
+            "kind": "facet",
+            "widget": "checkboxes",
+        }
         assert form["views"]["kind"] == "range"
         assert form["views"]["names"] == ["views_min", "views_max"]
         assert form["sort"]["value"] == "popular"

@@ -27,12 +27,7 @@
 
   <div class="sift-preview-grid">
     <aside class="sift-preview-facets" data-sift-region="facets" aria-label="{% translate 'Filters' %}">
-      {% for field in form.facet_fields %}
-      <fieldset class="sift-facet">
-        <legend>{{ field.label }}</legend>
-        {% for choice in field %}<label class="sift-facet-option">{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>{% empty %}<p class="sift-sub">{% translate "No values here." %}</p>{% endfor %}
-      </fieldset>
-      {% endfor %}
+      {% for field in form.facet_fields %}{{ field.as_field_group }}{% endfor %}
       {% for field in form.other_fields %}
       <fieldset class="sift-facet">
         <legend>{{ field.label }}</legend>

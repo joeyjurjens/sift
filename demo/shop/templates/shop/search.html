@@ -24,13 +24,7 @@
 <main>
   <aside>
     <div data-sift-facets>
-    {% for field in form.facet_fields %}
-      <fieldset>
-        <legend>{{ field.label }}</legend>
-        {{ field.errors }}
-        <ul>{% for choice in field %}<li>{{ choice.tag }} <label for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label></li>{% empty %}<li class="meta">No values</li>{% endfor %}</ul>
-      </fieldset>
-    {% endfor %}
+    {% for field in form.facet_fields %}{{ field.as_field_group }}{% endfor %}
     </div>
     {% for field in form.other_fields %}
       <fieldset>

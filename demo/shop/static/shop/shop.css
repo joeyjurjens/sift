@@ -35,3 +35,11 @@ button { background: var(--accent); color: white; border: 0; border-radius: 6px;
 input[data-swatch] { appearance: none; width: 1.05em; height: 1.05em; margin: 0 0.15em 0 0; border-radius: 50%; background: var(--sift-swatch); border: 1px solid #0003; vertical-align: -0.15em; cursor: pointer; }
 input[data-swatch]:checked { outline: 2px solid currentColor; outline-offset: 2px; }
 input[data-swatch]:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+
+/* Facets as django-sift renders them ({{ field.as_field_group }}). */
+aside .sift-facet { border: 0; border-top: 1px solid var(--line); padding: 0.75rem 0; margin: 0; }
+aside .sift-facet legend, aside .sift-facet-dropdown > label { font-weight: 600; font-size: 0.85rem; text-transform: uppercase; color: var(--muted); }
+aside .sift-facet-option { display: flex; gap: 0.4rem; align-items: center; font-size: 0.9rem; padding: 0.1rem 0; }
+aside .sift-facet-toggle .sift-facet-option { font-weight: 600; }
+aside .sift-facet-dropdown select { display: block; width: 100%; margin-top: 0.35rem; }
+aside .sift-facet-empty { color: var(--muted); font-size: 0.85rem; margin: 0.25rem 0 0; }

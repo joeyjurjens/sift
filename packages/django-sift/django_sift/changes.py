@@ -464,10 +464,33 @@ class EntryValues:
     buckets: list[dict[str, Any]] = field(default_factory=list)
     values: str = ""
     """``raw`` or ``grouped``, for facets of fields with value groups."""
+    widget: str = ""
+    """How a facet shows its values, by name; see ``django_sift.widgets``."""
 
     @classmethod
     def of(cls, row: FormSetting) -> "EntryValues":
         return cls(**{item.name: getattr(row, item.name) for item in fields(cls)})
+
+
+def check_widget(
+    name: str, source: Field[Any] | None, widget: str, *, bucketed: bool
+) -> None:
+    from django_sift import widgets
+
+    if widget not in widgets.WIDGETS:
+        raise ChangeError(
+            f"There's no widget {widget!r}; widgets: {', '.join(widgets.WIDGETS)}."
+        )
+    if source is None or not widgets.WIDGETS[widget].fits(source, bucketed=bucketed):
+        fitting = (
+            [w.name for w in widgets.choices_for(source, bucketed=bucketed)]
+            if source
+            else []
+        )
+        raise ChangeError(
+            f"{name} can't show as {widget}"
+            + (f"; it can as {', '.join(fitting)}." if fitting else ".")
+        )
 
 
 def entry_values(form: ManagedForm, name: str) -> EntryValues:
@@ -510,6 +533,8 @@ def save_entry(form: ManagedForm, name: str, values: EntryValues) -> None:
         )
     if values.values not in ("", "raw", "grouped"):
         raise ChangeError("values is “raw”, “grouped” or empty.")
+    if values.widget:
+        check_widget(name, source, values.widget, bucketed=bool(values.buckets))
     data = {item.name: getattr(values, item.name) for item in fields(EntryValues)}
     if own and values == EntryValues():
         FormSetting.objects.filter(form=form.key, name=name).delete()

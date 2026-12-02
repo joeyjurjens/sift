@@ -1,0 +1,5 @@
+{% load i18n %}<fieldset class="sift-facet sift-facet-{{ field.field.widget.name }}">
+  <legend>{{ field.label }}</legend>
+  {% for choice in field %}<label class="sift-facet-option">{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>{% empty %}<p class="sift-facet-empty">{% translate "No values here." %}</p>{% endfor %}
+  {{ field.errors }}
+</fieldset>

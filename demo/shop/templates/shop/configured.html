@@ -20,15 +20,14 @@
   <aside>
     <div data-sift-facets>
     {% for field in form %}{% if field.name != "q" and field.name != "sort" %}
+      {% if field in form.facet_fields %}
+        {{ field.as_field_group }}
+      {% else %}
       <fieldset>
-        {% if field in form.facet_fields %}
-          <legend>{{ field.label }}</legend>
-          <ul>{% for choice in field %}<li>{{ choice.tag }} <label for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label></li>{% empty %}<li class="meta">No values</li>{% endfor %}</ul>
-        {% else %}
           <label class="group">{{ field.label }}</label>{{ field.errors }}
           <div class="range">{{ field }}</div>
-        {% endif %}
       </fieldset>
+      {% endif %}
     {% endif %}{% endfor %}
     </div>
     <fieldset><button type="submit">Apply</button> <a href="{% url 'configured-search' %}">Reset</a></fieldset>

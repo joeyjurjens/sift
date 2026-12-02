@@ -1117,6 +1117,16 @@ class FormSetting(models.Model):
             "groups or each raw value. Empty keeps the form's."
         ),
     )
+    widget = models.CharField(
+        _("widget"),
+        max_length=40,
+        blank=True,
+        help_text=_(
+            "How a facet shows its values: “checkboxes”, “toggle” (one box for "
+            "a yes/no field), “swatches” (a dot in each value's colour), "
+            "“dropdown”, or one the project registers. Empty keeps the form's."
+        ),
+    )
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
