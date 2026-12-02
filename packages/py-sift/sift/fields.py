@@ -89,6 +89,7 @@ class FieldOptions(TypedDict, total=False):
     description: str
     label: str
     options: Mapping[str, Mapping[str, Any]]
+    variant_of: str
 
 
 class Record:
@@ -110,10 +111,13 @@ class Field[V]:
     analyzer: Any = None
     """A ``sift.analysis.Analyzer`` for the text, on engines with custom
     analysis; ``None`` uses the language's (or the backend's) analysis."""
-    grouped_from: str | None = None
-    """For a grouped field configuration adds: the field whose values it
-    groups, with ``grouping`` (a ``sift.grouping.Grouping``)."""
+    variant_of: str | None = None
+    """The field this one is a variant of: no value of its own, the other
+    field's value stored another way (exact, as you type, another language),
+    so one value can serve several kinds of search."""
     grouping: Any = None
+    """For a variant holding its field's values grouped: the
+    ``sift.grouping.Grouping`` applied (configuration adds these)."""
 
     def __init__(
         self,
@@ -127,10 +131,13 @@ class Field[V]:
         description: str = "",
         label: str = "",
         options: Mapping[str, Mapping[str, Any]] | None = None,
+        variant_of: str | None = None,
     ) -> None:
         """
         ``source`` is a dotted attribute path on the source object (defaults
-        to the field name). ``label`` names the field for people (forms,
+        to the field name). ``variant_of`` names another field whose value
+        this one stores its own way, e.g. ``title_typed = TextField(
+        variant_of="title", autocomplete=True)`` next to a plain ``title``. ``label`` names the field for people (forms,
         facets); the name is used when empty. ``options`` holds per-backend
         settings keyed by backend family, e.g. ``{"elasticsearch":
         {"analyzer": "dutch"}}``; they never leak into the common API.
@@ -144,6 +151,17 @@ class Field[V]:
         self.description = description
         self.label = label
         self.options = dict(options or {})
+        if variant_of is not None:
+            if source is not None:
+                raise ConfigurationError(
+                    "A variant takes its value from its field; it has no source."
+                )
+            self.variant_of = variant_of
+
+    @property
+    def grouped_from(self) -> str | None:
+        """For a variant holding grouped values: the field whose values it groups."""
+        return self.variant_of if self.grouping is not None else None
 
     def __set_name__(self, owner: type, name: str) -> None:
         # Only the index declaring the field names it. Field references are

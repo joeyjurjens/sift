@@ -221,6 +221,8 @@ def describe_index(index: str) -> dict[str, Any]:
         origin = (
             "grouped"
             if declared.grouped_from
+            else f"variant of {declared.variant_of}"
+            if declared.variant_of
             else "added"
             if field_name in added
             else "configured"

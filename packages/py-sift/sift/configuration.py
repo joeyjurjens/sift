@@ -120,10 +120,7 @@ class IndexSettings:
             "fields": {name: asdict(s) for name, s in sorted(self.fields.items())},
             "added": [asdict(a) for a in self.added],
             "analyzers": {n: a.fingerprint for n, a in sorted(self.analyzers.items())},
-            "groupings": {
-                n: g.fingerprint
-                for n, g in sorted(self.groupings.items())
-            },
+            "groupings": {n: g.fingerprint for n, g in sorted(self.groupings.items())},
         }
         raw = json.dumps(data, sort_keys=True, default=str).encode()
         return hashlib.sha256(raw).hexdigest()[:16]
@@ -194,7 +191,7 @@ def grouped(source: Field[Any], grouping: Grouping) -> Field[Any]:
     result: Field[Any] = ListField(KeywordField(), filterable=True, facetable=True)
     result.name = grouped_name(source.name)
     result.label = source.label
-    result.grouped_from = source.name
+    result.variant_of = source.name
     result.grouping = grouping
     return result
 

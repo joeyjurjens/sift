@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from sift import configuration
 from sift.attributes import Attributes
 from sift.exceptions import ConfigurationError, FieldError
-from sift.fields import Field, Record, TextField, VectorField
+from sift.fields import Field, ListField, Record, TextField, VectorField
 from sift.objects import Composite, NestedField, ObjectField, is_leaf
 from sift.query.nodes import FieldBoost
 
@@ -101,6 +101,7 @@ class Index(Record):
                         fields[attr] = value.stored
                     for leaf in value.leaves.values():
                         fields[leaf.name] = leaf
+        check_variants(cls.__qualname__, fields)
         cls._fields = fields
         cls._objects = objects
         cls._attributes = attributes
@@ -287,7 +288,7 @@ class Index(Record):
                 doc._data, hook(obj) if hook else composite.extract(obj), label
             )
         for name, field in cls.get_fields().items():
-            if is_leaf(field) or name in cls._objects or field.grouped_from:
+            if is_leaf(field) or name in cls._objects or field.variant_of:
                 continue
             if field.attribute is not None:
                 source, key = field.attribute
@@ -308,9 +309,12 @@ class Index(Record):
                 )
             doc._data[name] = value
         for name, field in cls.get_fields().items():
-            if field.grouped_from:
-                doc._data[name] = field.grouping.apply(
-                    doc._data.get(field.grouped_from)
+            if field.variant_of:
+                value = doc._data.get(field.variant_of)
+                doc._data[name] = (
+                    field.grouping.apply(value)
+                    if field.grouping is not None
+                    else field.normalize(configuration.coerce(field, value))
                 )
                 continue
             embed_from = getattr(field, "embed_from", ())
@@ -387,3 +391,33 @@ class Index(Record):
         raise NotImplementedError(
             f"{cls.__qualname__} has no source objects to load; use hit.doc instead."
         )
+
+
+def check_variants(owner: str, fields: Mapping[str, Field[Any]]) -> None:
+    """Each variant names a field holding a value of its own, of a shape
+    the variant can store: one value can't fill a list's many, and a list
+    can't be squeezed into one value."""
+    for name, field in fields.items():
+        target = field.variant_of
+        if target is None:
+            continue
+        source = fields.get(target)
+        if source is None:
+            raise ConfigurationError(
+                f"{owner}.{name} is a variant of {target!r}, which isn't a field."
+            )
+        if source.variant_of is not None:
+            raise ConfigurationError(
+                f"{owner}.{name} is a variant of {target}, itself a variant of "
+                f"{source.variant_of}; make it a variant of {source.variant_of}."
+            )
+        if source.parent is not None:
+            raise ConfigurationError(
+                f"{owner}.{name}: variants of an object's fields aren't supported; "
+                f"{target} is part of one."
+            )
+        if isinstance(source, ListField) and not isinstance(field, ListField):
+            raise ConfigurationError(
+                f"{owner}.{name} holds one value but {target} holds several: "
+                f"declare it as a ListField."
+            )

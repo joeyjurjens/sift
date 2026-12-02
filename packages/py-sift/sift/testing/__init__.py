@@ -229,6 +229,26 @@ TYPED = [
 ]
 
 
+class ConformanceTitledIndex(Index):
+    """One value stored several ways, each for its own kind of search."""
+
+    title = TextField()
+    title_exact = KeywordField(variant_of="title", filterable=True, sortable=True)
+    title_typed = TextField(variant_of="title", autocomplete=True)
+    tags = ListField(KeywordField(), filterable=True)
+    tag_words = ListField(TextField(), variant_of="tags", searchable=True)
+
+    class Meta:
+        name = "sift_conformance_titled"
+
+
+TITLED = [
+    {"id": "kettle", "title": "Copper kettle", "tags": ["stainless steel"]},
+    {"id": "pan", "title": "Copper pan", "tags": ["cast iron"]},
+    {"id": "stand", "title": "Kettle stand", "tags": []},
+]
+
+
 def ids(search: Search[ConformancePlaceIndex]) -> list[str]:
     return [hit.id for hit in search.execute()]
 
@@ -977,6 +997,33 @@ class BackendConformance:
         finally:
             configuration.use(None)
             backend.setup(index)
+
+    def test_variants(self, backend: BaseBackend, alias: str) -> None:
+        """A variant stores its field's value its own way: the title as one
+        exact value to filter and sort by, and as words to complete as
+        someone types, next to the plain title."""
+        _requires(backend, Feature.TEXT_MATCH)
+        index = ConformanceTitledIndex
+        backend.setup(index)
+        backend.clear(index).wait()
+        backend.upsert(index, index.prepare_many(TITLED)).wait()
+        try:
+            search = index.search().using(alias)
+            exact = search.filter(index.title_exact == "Copper kettle")
+            assert [hit.id for hit in exact.execute()] == ["kettle"]
+            ordered = search.order_by(index.title_exact.asc()).execute()
+            assert [hit.id for hit in ordered] == ["kettle", "pan", "stand"]
+            hit = exact.execute().hits[0]
+            assert hit.doc.title_exact == "Copper kettle"
+            assert hit.doc.tag_words == ["stainless steel"]
+            words = search.query(Match("steel", fields=(index.tag_words.boosted(1),)))
+            assert [hit.id for hit in words.execute()] == ["kettle"]
+            if backend.features.has(Feature.TEXT_AUTOCOMPLETE):
+                typed = Autocomplete("cop", fields=(index.title_typed.boosted(1),))
+                found = search.query(typed).execute()
+                assert sorted(hit.id for hit in found) == ["kettle", "pan"]
+        finally:
+            backend.clear(index).wait()
 
     def test_text_in_its_language(self, backend: BaseBackend, alias: str) -> None:
         """Dutch stemming: "fietsen" (cycling) finds "fiets" (bike)."""
