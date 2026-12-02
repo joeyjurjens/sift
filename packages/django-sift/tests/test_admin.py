@@ -15,6 +15,7 @@ from tests.testapp.sift import ArticleIndex
 pytestmark = pytest.mark.django_db
 
 DETAIL = "/admin/django_sift/searchindex/testapp.article/"
+SEARCH = DETAIL + "search/"
 
 
 @pytest.fixture(autouse=True)
@@ -86,7 +87,7 @@ def test_failed_job_records_the_error(admin_client, settings):
 def test_sandbox_runs_searches_with_filters_facets_and_sort(admin_client):
     indexing.update(ArticleIndex)
     content = admin_client.get(
-        DETAIL,
+        SEARCH,
         {
             "sandbox": "1",
             "f-q": "search",
@@ -104,7 +105,7 @@ def test_sandbox_runs_searches_with_filters_facets_and_sort(admin_client):
 
 def test_sandbox_shows_bad_filters_instead_of_crashing(admin_client):
     content = admin_client.get(
-        DETAIL, {"sandbox": "1", "filters": "views__gte=lots"}
+        SEARCH, {"sandbox": "1", "filters": "views__gte=lots"}
     ).content.decode()
     assert "ValueError" in content
 
@@ -121,7 +122,7 @@ def test_permissions():
 
 
 def test_sandbox_ignores_a_bad_size(admin_client):
-    response = admin_client.get(DETAIL, {"sandbox": "1", "size": "lots"})
+    response = admin_client.get(SEARCH, {"sandbox": "1", "size": "lots"})
     assert response.status_code == 200
 
 
@@ -141,7 +142,7 @@ def test_analyze_text_shows_tokens(admin_client, settings):
     settings.SEARCH_BACKENDS = {"default": {"BACKEND": f"{__name__}.AnalyzingBackend"}}
     sift.search_backends.close_all()
     page = admin_client.get(
-        DETAIL, {"analyze_field": "title", "analyze_text": "Big Houses"}
+        SEARCH, {"analyze_field": "title", "analyze_text": "Big Houses"}
     )
     content = page.content.decode()
     assert "Analyze text" in content

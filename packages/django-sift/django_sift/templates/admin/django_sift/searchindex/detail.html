@@ -1,40 +1,9 @@
-{% extends "admin/base_site.html" %}
+{% extends "admin/django_sift/searchindex/index_base.html" %}
 {% load i18n %}
 
-{% block extrastyle %}{{ block.super }}
-<style>
-  .sift-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
-  .sift-tag { display: inline-block; padding: 0 6px; margin: 1px 2px; border-radius: 4px; background: var(--darkened-bg); font-size: 0.85em; }
-  .sift-sandbox label { display: block; font-weight: bold; margin-top: 0.5rem; }
-  .sift-sandbox textarea { width: 100%; font-family: monospace; }
-  .sift-code { max-height: 24rem; overflow: auto; white-space: pre-wrap; font-size: 0.85em; background: var(--darkened-bg); padding: 0.5rem; }
-  .sift-actions form { display: inline; }
-  .sift-origin-configured, .sift-origin-added { font-weight: bold; }
-  .sift-pending { margin: 0; padding-left: 1rem; }
-</style>
-{% endblock %}
+{% block tab %}
 
-{% block breadcrumbs %}
-<div class="breadcrumbs">
-  <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
-  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
-  &rsaquo; <a href="{% url 'admin:django_sift_searchindex_changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
-  &rsaquo; {{ index_name }}
-</div>
-{% endblock %}
 
-{% block content %}
-<div id="content-main">
-  {% if description %}<p>{{ description }}</p>{% endif %}
-
-  {% if notices %}
-  <ul class="messagelist">
-    {% for notice in notices %}
-    <li class="warning"><strong>{{ notice.subject }}</strong>: {{ notice.message }}
-      {% if notice.kind == "changed" %}{% translate "Edit the setting to keep your value or clear it to follow the code; saving records the code's current value." %}{% elif notice.kind == "removed" %}{% translate "Delete the setting, or restore the field in the code." %}{% endif %}</li>
-    {% endfor %}
-  </ul>
-  {% endif %}
 
   <div class="module">
     <h2>{% translate "Backends" %}</h2>
@@ -45,7 +14,7 @@
         <tr>
           <th scope="row">{{ backend.alias }}</th>
           <td>{% if backend.error %}<span class="errornote" style="display: inline; padding: 2px 6px">{{ backend.error }}</span>{% else %}{{ backend.documents }}{% endif %}</td>
-          <td>{% if backend.pending %}<strong>{% translate "Rebuild to apply:" %}</strong><ul class="sift-pending">{% for change in backend.pending %}<li>{{ change }}</li>{% endfor %}</ul>{% else %}<span class="help">{% translate "Up to date" %}</span>{% endif %}</td>
+          <td>{% if backend.pending %}<a href="{{ tabs.fields }}">{% translate "Rebuild to apply" %}</a>{% else %}<span class="help">{% translate "Up to date" %}</span>{% endif %}</td>
           <td>
             {% for group, values in backend.features.items %}{% if values.items %}{% for name, support in values.items %}{% if support %}<span class="sift-tag" title="{{ support }}">{{ group }}.{{ name }}</span>{% endif %}{% endfor %}{% endif %}{% endfor %}
           </td>
@@ -71,47 +40,19 @@
     <div class="module">
       <h2>{% translate "Fields" %}</h2>
       <table style="width: 100%">
-        <thead><tr><th>{% translate "Name" %}</th><th>{% translate "Type" %}</th><th>{% translate "Used for" %}</th><th>{% translate "From" %}</th></tr></thead>
+        <thead><tr><th>{% translate "Name" %}</th><th>{% translate "Type" %}</th><th>{% translate "Used for" %}</th></tr></thead>
         <tbody>
         {% for field in fields %}
           <tr>
-            <th scope="row">{{ field.name }}{% if field.label %} <span class="help">“{{ field.label }}”</span>{% endif %}{% if field.description %}<div class="help">{{ field.description }}</div>{% endif %}</th>
-            <td>{{ field.type }}{% if field.null %}, {% translate "nullable" %}{% endif %}{% if field.boost and field.boost != 1 %}, boost {{ field.boost }}{% endif %}{% if field.language %}, {{ field.language }}{% endif %}</td>
+            <th scope="row">{{ field.name }}{% if field.label %} <span class="help">“{{ field.label }}”</span>{% endif %}{% if field.origin != "code" %} <span class="sift-tag">{% if field.origin == "added" %}{% translate "added" %}{% else %}{% translate "customized" %}{% endif %}</span>{% endif %}</th>
+            <td>{{ field.type }}</td>
             <td>{% for role in field.roles %}<span class="sift-tag">{{ role }}</span>{% empty %}<span class="help">{% translate "stored only" %}</span>{% endfor %}</td>
-            <td class="sift-origin-{{ field.origin }}">{% if field.origin == "code" %}{% translate "code" %}{% elif field.origin == "configured" %}{% translate "code + settings" %}{% else %}{% translate "added" %}{% endif %}
-              {% if field.configurable %}<div><a href="{{ field.edit_url }}">{% if field.origin == "code" %}{% translate "Customize" %}{% else %}{% translate "Edit" %}{% endif %}</a></div>{% endif %}</td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
-      <p class="help">{% blocktranslate %}Fields come from the index's code; settings made here override how they're used, and added fields read the index's attributes. Boosts, labels and which fields are searched apply at once; other changes apply to documents after a rebuild.{% endblocktranslate %} <a href="{{ add_field_url }}">{% translate "Add a field" %}</a></p>
+      <p class="help"><a href="{{ tabs.fields }}">{% translate "Configure fields" %}</a></p>
     </div>
-
-    {% if attributes %}
-    <div class="module">
-      <h2>{% translate "Attributes" %}</h2>
-      {% for source in attributes %}
-        <h3 style="padding: 0.5rem 0.75rem 0">{{ source.name }}{% if source.description %} <span class="help">{{ source.description }}</span>{% endif %}</h3>
-        {% if source.error %}<p class="errornote">{{ source.error }}</p>{% endif %}
-        <table style="width: 100%">
-          <thead><tr><th>{% translate "Attribute" %}</th><th>{% translate "In documents" %}</th><th>{% translate "Examples" %}</th><th></th></tr></thead>
-          <tbody>
-          {% for found in source.keys %}
-            <tr>
-              <th scope="row">{{ found.sample.key }}<div class="help">{{ found.sample.type }}{% if found.sample.many %}, {% translate "several values" %}{% endif %}</div></th>
-              <td>{{ found.sample.count }}</td>
-              <td>{{ found.sample.examples|join:", "|truncatechars:80 }}</td>
-              <td style="white-space: nowrap">{% if found.used %}<span class="help">{% translate "a field" %}</span>{% else %}<a href="{{ found.add_url }}">{% translate "Add as field" %}</a>{% endif %}</td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="4">{% translate "No attributes found in the first documents." %}</td></tr>
-          {% endfor %}
-          </tbody>
-        </table>
-      {% endfor %}
-      <p class="help">{% translate "Attributes found in the first 100 documents. Adding one makes it a field: filterable, a facet, sortable, as you choose." %}</p>
-    </div>
-    {% endif %}
 
     <div class="module">
       <h2>{% translate "Recent jobs" %}</h2>
@@ -132,100 +73,4 @@
       </table>
     </div>
   </div>
-
-  <div class="module sift-sandbox">
-    <h2>{% translate "Try a search" %}</h2>
-    {% if not can_sandbox %}
-    <p style="padding: 0 0.75rem 0.75rem" class="help">{% translate "Trying searches here shows every stored field of every document, so it needs the “Can try searches in the admin” permission." %}</p>
-    {% else %}
-    <form method="get" style="padding: 0 0.75rem 0.75rem">
-      <input type="hidden" name="sandbox" value="1">
-      <p class="help">{% translate "This form is generated from the index's fields with searchform_factory(), like a search page would use. Facet values and counts appear after a search." %}</p>
-      {% with form=sandbox.form %}
-        <label for="{{ form.q.id_for_label }}">{% translate "Text" %}</label>
-        {{ form.q }} {{ form.q.errors }}
-        <div class="sift-grid">
-          {% for field in sandbox.facet_fields %}
-            <div>
-              <label>{{ field.label }}</label>{{ field.errors }}
-              {% for choice in field %}<div>{{ choice.tag }} <label for="{{ choice.id_for_label }}" style="display: inline; font-weight: normal">{{ choice.choice_label }}</label></div>{% empty %}<div class="help">{% if sandbox_ran %}{% translate "No values" %}{% else %}{% translate "Search to see values" %}{% endif %}</div>{% endfor %}
-            </div>
-          {% endfor %}
-          <div>
-            {% for field in sandbox.other_fields %}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }} {{ field.errors }}{% endfor %}
-            <label for="{{ form.sort.id_for_label }}">{% translate "Sort" %}</label>{{ form.sort }}
-          </div>
-        </div>
-      {% endwith %}
-      <details{% if sandbox.filters %} open{% endif %}>
-        <summary>{% translate "Advanced" %}</summary>
-        <label for="sift-filters">{% translate "Extra filters" %}</label>
-        <textarea id="sift-filters" name="filters" rows="3" placeholder="category=news&#10;price__gte=10&#10;tags__in=a,b">{{ sandbox.filters }}</textarea>
-        <div class="help">{% translate "One field__lookup=value per line. Lookups: exact (default), in, gt, gte, lt, lte, range (two values), isnull, startswith." %}</div>
-        <label for="sift-backend">{% translate "Backend" %}</label>
-        <select id="sift-backend" name="backend">
-          {% for alias in sandbox_backends %}<option value="{{ alias }}"{% if sandbox.backend == alias %} selected{% endif %}>{{ alias }}</option>{% endfor %}
-        </select>
-        <label for="sift-size">{% translate "Hits" %}</label>
-        <input id="sift-size" type="number" name="size" min="1" max="100" value="{{ sandbox.size }}">
-      </details>
-      <p><button type="submit" class="button default">{% translate "Search" %}</button></p>
-    </form>
-
-    {% if sandbox_ran %}
-      {% if sandbox.error %}
-        <p class="errornote">{{ sandbox.error }}</p>
-      {% else %}
-        <p style="padding: 0 0.75rem">{% blocktranslate with total=sandbox.results.total ms=sandbox.milliseconds|floatformat:1 %}{{ total }} matches in {{ ms }} ms{% endblocktranslate %}{% if sandbox.results.from_cache %} — {% translate "served from the result cache" %}{% endif %}</p>
-        <table style="width: 100%">
-          <thead><tr><th>{% translate "Id" %}</th><th>{% translate "Score" %}</th><th>{% translate "Document" %}</th></tr></thead>
-          <tbody>
-          {% for hit in sandbox.results.hits %}
-            <tr>
-              <td>{{ hit.id }}</td>
-              <td>{{ hit.score|default_if_none:"—" }}</td>
-              <td><code>{{ hit.to_json.document }}</code></td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="3">{% translate "No hits." %}</td></tr>
-          {% endfor %}
-          </tbody>
-        </table>
-        {% for name, facet in sandbox.results.facets.items %}
-          <h3 style="padding: 0 0.75rem">{{ name }}</h3>
-          <p style="padding: 0 0.75rem">{% for bucket in facet.buckets %}<span class="sift-tag">{{ bucket.value }} ({{ bucket.count }})</span>{% empty %}{% translate "No values." %}{% endfor %}</p>
-        {% endfor %}
-        {% if sandbox.rewritten %}
-          <details style="padding: 0 0.75rem" open><summary>{% translate "Rewritten by synonyms and curations" %}</summary><pre class="sift-code">{{ sandbox.rewritten }}</pre></details>
-        {% endif %}
-        {% if sandbox.request %}
-          <details style="padding: 0 0.75rem"><summary>{% translate "Engine request" %}</summary><pre class="sift-code">{{ sandbox.request }}</pre></details>
-        {% endif %}
-        <details style="padding: 0 0.75rem 0.75rem"><summary>{% translate "Raw response" %}</summary><pre class="sift-code">{{ sandbox.response }}</pre></details>
-      {% endif %}
-    {% endif %}
-    {% endif %}
-  </div>
-
-  {% if analysis and analysis.available %}
-  <div class="module sift-sandbox">
-    <h2>{% translate "Analyze text" %}</h2>
-    <form method="get" style="padding: 0 0.75rem 0.75rem">
-      <input type="hidden" name="backend" value="{{ sandbox.backend }}">
-      <p class="help">{% translate "The tokens this backend's text analysis makes of some text, e.g. to see stemming, stopwords and accents at work. Text matches a document when their tokens meet." %}</p>
-      <label for="sift-analyze-field">{% translate "Field" %}</label>
-      <select id="sift-analyze-field" name="analyze_field">
-        {% for name in analysis.fields %}<option value="{{ name }}"{% if name == analysis.field %} selected{% endif %}>{{ name }}</option>{% endfor %}
-      </select>
-      <label for="sift-analyze-text">{% translate "Text" %}</label>
-      <input id="sift-analyze-text" type="text" name="analyze_text" value="{{ analysis.text }}" style="width: 100%">
-      <p><button type="submit" class="button">{% translate "Analyze" %}</button></p>
-      {% if analysis.error %}<p class="errornote">{{ analysis.error }}</p>{% endif %}
-      {% if analysis.tokens is not None %}
-        <p>{% for token in analysis.tokens %}<span class="sift-tag">{{ token }}</span>{% empty %}{% translate "No tokens: every word was dropped." %}{% endfor %}</p>
-      {% endif %}
-    </form>
-  </div>
-  {% endif %}
-</div>
 {% endblock %}

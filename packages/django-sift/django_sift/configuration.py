@@ -26,7 +26,8 @@ from django.db import DatabaseError, close_old_connections, transaction
 
 from sift import configuration
 from sift.configuration import FIELD_TYPES, AddedField, FieldSettings, IndexSettings
-from sift.fields import Field, ListField, TextField
+from sift.fields import Field, ListField, TextField, VectorField
+from sift.objects import ElementsField
 
 if TYPE_CHECKING:
     from sift.index import Index
@@ -185,6 +186,17 @@ def provider(index: type["Index"]) -> IndexSettings | None:
 
 def form_entries(index: type["Index"]) -> dict[str, FormEntry]:
     return loader.get().form.get(index._meta.name, {})
+
+
+def editable(declared: Field[Any]) -> bool:
+    """Whether a field has settings: not vectors, nor nested fields' stored elements."""
+    return not isinstance(declared, ElementsField | VectorField)
+
+
+def default_positions(index: type["Index"]) -> dict[str, int]:
+    """Where code fields go in forms without a setting: in code order, 10 apart."""
+    names = [name for name, declared in index._fields.items() if editable(declared)]
+    return {name: (position + 1) * 10 for position, name in enumerate(names)}
 
 
 def added_problem(index: type["Index"], added: AddedField) -> str:

@@ -35,7 +35,7 @@ def index_field(db_field: ModelField, *, allow_all: bool) -> forms.Field:
 
 
 def sandbox_url(index_name: str, query: str) -> str:
-    url = reverse("admin:django_sift_searchindex_detail", args=[index_name])
+    url = reverse("admin:django_sift_searchindex_search", args=[index_name])
     return f"{url}?{urlencode({'sandbox': '1', f'{FORM_PREFIX}-q': query})}"
 
 

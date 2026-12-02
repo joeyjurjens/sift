@@ -1,3 +1,4 @@
+from django import forms as django_forms
 from django.test import Client
 
 import pytest
@@ -130,17 +131,21 @@ def test_pending_changes_until_a_rebuild():
     )
 
 
-def test_admin_page_shows_fields_attributes_and_pending(admin_client: Client):
+def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
     indexing.update(ArticleIndex)
     configuration.record_applied(ArticleIndex, "default")
     AddedField.objects.create(
         index_name="testapp.article", name="size", source="meta", key="size"
     )
     reload()
-    content = admin_client.get(DETAIL).content.decode()
-    assert "Customize" in content
-    assert "first_tag" in content and "Add as field" in content
-    assert "Rebuild to apply" in content and "size: added" in content
+    overview = admin_client.get(DETAIL).content.decode()
+    assert (
+        "Rebuild to apply the field changes" in overview and "size: added" in overview
+    )
+    fields = admin_client.get(DETAIL + "fields/").content.decode()
+    assert "Default (yes)" in fields, "code values shown"
+    assert "first_tag" in fields, "unused attributes offered"
+    assert "from meta.size" in fields, "added fields in the same table"
 
 
 def test_rebuilding_from_the_admin_applies_the_configuration(admin_client: Client):
@@ -299,3 +304,96 @@ def test_views_with_only_an_index_use_the_configured_form(client: Client):
     data = client.get("/configured.json", {"q": "search"}).json()
     assert data["form"]["size"] == {"label": "Length", "kind": "facet"}
     assert {b["value"] for b in data["facets"]["size"]} == {"long", "short"}
+
+
+FIELDS = DETAIL + "fields/"
+
+
+def page_data(**changes):
+    """The Fields tab's form as the page submits it, with ``changes`` applied
+    (prefixed names: ``f-category-facetable``, ``n-meta-size-add``)."""
+    from django_sift.admin.editor import FieldsEditor
+
+    editor = FieldsEditor(ArticleIndex)
+    data = {}
+    forms = [row.form for row in editor.rows] + [new.form for new in editor.new_rows]
+    for form in forms:
+        for bound in form:
+            value = bound.value()
+            if isinstance(bound.field, django_forms.BooleanField):
+                if value:
+                    data[bound.html_name] = "on"
+            elif value is not None:
+                data[bound.html_name] = value
+    for key, value in changes.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    return data
+
+
+def test_editing_fields_saves_only_what_changed(admin_client: Client):
+    response = admin_client.post(
+        FIELDS,
+        page_data(**{"f-category-facetable": "no", "f-category-label": "Section"}),
+    )
+    assert response.status_code == 302
+    setting = FieldSetting.objects.get()
+    assert (setting.field_name, setting.facetable, setting.label) == (
+        "category",
+        False,
+        "Section",
+    )
+    assert setting.code_defaults["facetable"] is True
+    assert ArticleIndex.get_field("category").facetable is False
+
+
+def test_back_to_defaults_removes_the_setting(admin_client: Client):
+    admin_client.post(FIELDS, page_data(**{"f-category-facetable": "no"}))
+    admin_client.post(FIELDS, page_data(**{"f-category-facetable": ""}))
+    assert not FieldSetting.objects.exists()
+
+
+def test_adding_and_removing_attribute_fields(admin_client: Client):
+    admin_client.post(
+        FIELDS, page_data(**{"n-meta-size-add": "on", "n-meta-size-label": "Length"})
+    )
+    added = AddedField.objects.get()
+    assert (added.name, added.label, added.facetable) == ("size", "Length", True)
+    assert ArticleIndex.field("size").facetable
+    admin_client.post(FIELDS, page_data(**{"a-size-remove": "on"}))
+    assert not AddedField.objects.exists()
+
+
+def test_order_is_saved_and_followed_by_forms(admin_client: Client):
+    admin_client.post(FIELDS, page_data(**{"f-tags-position": "1"}))
+    assert FieldSetting.objects.get().position == 1
+    assert list(configured_form(ArticleIndex)().fields)[:2] == ["q", "tags"]
+
+
+def test_invalid_input_saves_nothing(admin_client: Client):
+    response = admin_client.post(
+        FIELDS,
+        page_data(
+            **{
+                "f-category-facetable": "no",
+                "n-meta-size-add": "on",
+                "n-meta-size-name": "title",
+            }
+        ),
+    )
+    assert response.status_code == 200
+    assert "A field with this name exists" in response.content.decode()
+    assert not FieldSetting.objects.exists() and not AddedField.objects.exists()
+
+
+def test_viewers_cant_change_fields():
+    from django.contrib.auth.models import Permission, User
+
+    viewer = User.objects.create_user("viewer", is_staff=True)
+    viewer.user_permissions.set(Permission.objects.filter(codename="view_indexjob"))
+    client = Client()
+    client.force_login(viewer)
+    assert "changing them needs permission" in client.get(FIELDS).content.decode()
+    assert client.post(FIELDS, page_data()).status_code == 403

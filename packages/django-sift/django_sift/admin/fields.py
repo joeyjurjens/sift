@@ -102,6 +102,10 @@ class FieldSettingForm(forms.ModelForm):
 
 @admin.register(FieldSetting)
 class FieldSettingAdmin(admin.ModelAdmin):
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        # Edited on each index's Fields tab; reachable from there for engine options.
+        return False
+
     form = FieldSettingForm
     list_display = [
         "index_name",
@@ -202,6 +206,10 @@ class AddedFieldForm(forms.ModelForm):
 
 @admin.register(AddedField)
 class AddedFieldAdmin(admin.ModelAdmin):
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        # Edited on each index's Fields tab; reachable from there for engine options.
+        return False
+
     form = AddedFieldForm
     list_display = [
         "index_name",

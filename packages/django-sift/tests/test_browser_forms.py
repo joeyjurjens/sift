@@ -199,7 +199,7 @@ def test_autocomplete_closes_with_escape_and_selects_with_the_mouse(
 def test_admin_sandbox_searches_and_facets(page: Page, site: str) -> None:
     User.objects.create_superuser("admin", "admin@example.com", "secret")
     page.goto(
-        f"{site}/admin/login/?next=/admin/django_sift/searchindex/testapp.article/"
+        f"{site}/admin/login/?next=/admin/django_sift/searchindex/testapp.article/search/"
     )
     page.fill("[name=username]", "admin")
     page.fill("[name=password]", "secret")
@@ -220,23 +220,29 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
 
     configuration.record_applied(ArticleIndex, "default")
     User.objects.create_superuser("admin", "admin@example.com", "secret")
-    detail = "/admin/django_sift/searchindex/testapp.article/"
-    page.goto(f"{site}/admin/login/?next={detail}")
+    fields = "/admin/django_sift/searchindex/testapp.article/fields/"
+    page.goto(f"{site}/admin/login/?next={fields}")
     page.fill("[name=username]", "admin")
     page.fill("[name=password]", "secret")
     page.press("[name=password]", "Enter")
-    # The attribute "size" is offered; adding it opens a filled-in form.
-    page.locator("tr", has_text="size").get_by_role("link", name="Add as field").click()
-    expect(page.locator("[name=name]")).to_have_value("size")
-    page.fill("[name=label]", "Length")
-    page.get_by_role("button", name="Save", exact=True).click()
+    # One page: tick an attribute to add it, relabel it, hide a facet, reorder.
+    page.get_by_label("size").check()
+    page.fill("[name=n-meta-size-label]", "Length")
+    page.select_option("[name=f-category-facetable]", "no")
+    tags = page.locator("#sift-rows tr", has_text="tags")
+    tags.drag_to(page.locator("#sift-rows tr").first)
+    page.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved the fields. Added: size.")).to_be_visible()
     configuration.loader.invalidate()  # this process's cache; others poll
-    page.goto(f"{site}{detail}")
+    page.reload()
     expect(page.get_by_text("size: added").first).to_be_visible()
-    page.locator("tr", has_text="default").get_by_role("button", name="Rebuild").click()
-    expect(page.get_by_text("Up to date").first).to_be_visible()
+    page.get_by_role("button", name="Rebuild default").click()
+    expect(page.get_by_text("Rebuild to apply the field changes")).to_have_count(0)
     page.goto(f"{site}/configured/")
+    legends = page.locator("legend")
+    expect(legends.first).to_have_text(re.compile(r"^Tags"))
     expect(page.get_by_text("Length")).to_be_visible()
+    expect(page.locator("legend", has_text="Category")).to_have_count(0)
     page.get_by_label("long (2)").check()
     page.locator("form").evaluate("form => form.submit()")
     expect(page.get_by_text("2 results")).to_be_visible()

@@ -109,7 +109,7 @@ class TestThrottling:
 
 
 class TestSandboxPermission:
-    URL = "/admin/django_sift/searchindex/testapp.article/?sandbox=1&f-q=secret"
+    URL = "/admin/django_sift/searchindex/testapp.article/search/?sandbox=1&f-q=secret"
 
     def staff(self, *codenames):
         user = User.objects.create_user("+".join(codenames) or "none", is_staff=True)

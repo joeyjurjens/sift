@@ -1,0 +1,117 @@
+{% extends "admin/django_sift/searchindex/index_base.html" %}
+{% load i18n %}
+
+{% block tab %}
+<form method="post" id="sift-fields-form">{% csrf_token %}
+<div class="module">
+  <h2>{% translate "Fields" %}</h2>
+  <table class="sift-fields" style="width: 100%">
+    <thead>
+      <tr>
+        <th></th>
+        <th>{% translate "Field" %}</th>
+        <th>{% translate "Label" %}</th>
+        <th>{% translate "Searched" %}</th>
+        <th>{% translate "Filter" %}</th>
+        <th>{% translate "Facet" %}</th>
+        <th>{% translate "Sort" %}</th>
+        <th>{% translate "Boost" %}</th>
+        <th>{% translate "Language" %}</th>
+        <th title="{% translate 'Shown in search forms built from this configuration' %}">{% translate "In forms" %}</th>
+        <th>{% translate "Facet size" %}</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody id="sift-rows">
+    {% for row in editor.rows %}
+      {% with form=row.form %}
+      <tr draggable="{{ can_edit|yesno:'true,false' }}">
+        <td class="sift-handle" title="{% translate 'Drag to change the order in search forms' %}">{% if can_edit %}⠿{% endif %}{{ form.position }}</td>
+        <th scope="row">{{ row.name }}
+          <div class="help">{{ row.type }}{% if row.origin == "added" %} · {% translate "from" %} {{ row.source }}{% endif %}</div>
+          {% if form.errors %}<div class="errornote">{{ form.errors }}</div>{% endif %}
+        </th>
+        <td>{{ form.label }}</td>
+        <td>{{ form.searchable }}</td>
+        <td>{{ form.filterable }}</td>
+        <td>{{ form.facetable }}</td>
+        <td>{{ form.sortable }}</td>
+        <td>{% if row.text %}{{ form.boost }}{% else %}<span class="sift-default">—</span>{% endif %}</td>
+        <td>{% if row.text %}{{ form.language }}{% else %}<span class="sift-default">—</span>{% endif %}</td>
+        <td>{{ form.in_form }}</td>
+        <td>{{ form.facet_size }}</td>
+        <td>
+          {% if row.origin == "added" %}<label title="{% translate 'Remove this field' %}">{{ form.remove }} {% translate "Remove" %}</label>{% endif %}
+          {% if row.advanced_url %}<div><a href="{{ row.advanced_url }}">{% translate "Advanced" %}</a></div>{% endif %}
+        </td>
+      </tr>
+      {% endwith %}
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="help" style="padding: 0 0.75rem">{% blocktranslate %}“Default” keeps what the code says, shown in brackets. Drag rows to order search forms. Boosts, labels and which fields are searched apply at once; other changes need a rebuild, which is offered after saving.{% endblocktranslate %}</p>
+</div>
+
+{% if editor.new_rows or editor.sample_errors %}
+<div class="module">
+  <h2>{% translate "Add fields from attributes" %}</h2>
+  {% for error in editor.sample_errors %}<p class="errornote">{{ error }}</p>{% endfor %}
+  <table class="sift-fields" style="width: 100%">
+    <thead><tr><th>{% translate "Add" %}</th><th>{% translate "Attribute" %}</th><th>{% translate "In documents" %}</th><th>{% translate "Examples" %}</th><th>{% translate "Name" %}</th><th>{% translate "Label" %}</th><th>{% translate "Type" %}</th><th>{% translate "Several values" %}</th></tr></thead>
+    <tbody>
+    {% for new in editor.new_rows %}
+      {% with form=new.form %}
+      <tr>
+        <td>{{ form.add }}</td>
+        <th scope="row"><label for="{{ form.add.id_for_label }}">{{ new.found.key }}</label><div class="help">{{ new.source }}</div>{% if form.errors %}<div class="errornote">{{ form.errors }}</div>{% endif %}</th>
+        <td>{{ new.found.count }}</td>
+        <td>{{ new.found.examples|join:", "|truncatechars:60 }}</td>
+        <td>{{ form.name }}</td>
+        <td>{{ form.label }}</td>
+        <td>{{ form.type }}</td>
+        <td>{{ form.many }}</td>
+      </tr>
+      {% endwith %}
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="help" style="padding: 0 0.75rem">{% translate "Attributes found in the first 100 documents that no field uses yet. Ticked ones become fields when you save: filterable and a facet (text: searched); adjust them in the table above afterwards." %}</p>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="submit-row">
+  <input type="submit" class="default" value="{% translate 'Save' %}">
+</div>
+{% else %}
+<p class="help">{% translate "You can view the fields; changing them needs permission to change field settings and added fields." %}</p>
+{% endif %}
+</form>
+
+{% if can_edit %}
+<script>
+  // Drag rows to reorder; positions follow the table's order when saving.
+  (() => {
+    const body = document.getElementById("sift-rows");
+    let dragged = null;
+    body.addEventListener("dragstart", (event) => {
+      dragged = event.target.closest("tr");
+      dragged.classList.add("sift-dragging");
+    });
+    body.addEventListener("dragend", () => dragged?.classList.remove("sift-dragging"));
+    body.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      const over = event.target.closest("tr");
+      if (!dragged || !over || over === dragged) return;
+      const after = event.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+      over.parentNode.insertBefore(dragged, after ? over.nextSibling : over);
+    });
+    document.getElementById("sift-fields-form").addEventListener("submit", () => {
+      body.querySelectorAll("tr").forEach((row, index) => {
+        row.querySelector("input[name$=position]").value = (index + 1) * 10;
+      });
+    });
+  })();
+</script>
+{% endif %}
+{% endblock %}

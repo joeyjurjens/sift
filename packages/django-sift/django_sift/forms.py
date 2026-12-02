@@ -444,6 +444,7 @@ def configured_form(index: type[Index]) -> type[SearchForm]:
     from sift import configuration
 
     entries = admin_configuration.form_entries(index)
+    positions = admin_configuration.default_positions(index)
     settings = configuration.settings_for(index)
     key = (settings.version if settings else "", tuple(sorted(entries.items())))
     cached = _configured.get(index)
@@ -456,9 +457,13 @@ def configured_form(index: type[Index]) -> type[SearchForm]:
     def entry(name: str) -> Any:
         return entries.get(name, default)
 
+    def position(name: str) -> int:
+        configured = entries.get(name)
+        return configured.position if configured else positions.get(name, 0)
+
     ordered = sorted(
         (name for name in fields if entry(name).in_form),
-        key=lambda name: (entry(name).position, declared_order.index(name)),
+        key=lambda name: (position(name), declared_order.index(name)),
     )
     ranged = {
         name

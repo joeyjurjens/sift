@@ -91,54 +91,6 @@ def field_rows(index: type[Index]) -> list[dict[str, Any]]:
     return rows
 
 
-def attribute_samples(index: type[Index], limit: int = 100) -> list[dict[str, Any]]:
-    """Per attribute source: the keys found in the first ``limit`` documents,
-    with links that start adding each one as a field."""
-    from sift.attributes import sample
-
-    if not index._attributes:
-        return []
-    found = []
-    for name, source in index._attributes.items():
-        entry: dict[str, Any] = {
-            "name": name,
-            "description": source.description,
-            "keys": [],
-        }
-        try:
-            samples = sample(source, index.get_documents(), limit=limit)
-        except Exception as exc:  # noqa: BLE001 - shown to the admin
-            entry["error"] = f"{type(exc).__name__}: {exc}"
-            samples = []
-        used = {
-            field.attribute[1]
-            for field in index.get_fields().values()
-            if field.attribute and field.attribute[0] == name
-        }
-        for found_key in samples:
-            entry["keys"].append(
-                {
-                    "sample": found_key,
-                    "used": found_key.key in used,
-                    "add_url": reverse("admin:django_sift_addedfield_add")
-                    + "?"
-                    + urlencode(
-                        {
-                            "index_name": index._meta.name,
-                            "source": name,
-                            "key": found_key.key,
-                            "name": suggested_name(found_key.key),
-                            "label": found_key.key.replace("_", " ").capitalize(),
-                            "type": found_key.type,
-                            "many": "on" if found_key.many else "",
-                        }
-                    ),
-                }
-            )
-        found.append(entry)
-    return found
-
-
 def suggested_name(key: str) -> str:
     """A field name for an attribute key: lowercase, underscores."""
     import re

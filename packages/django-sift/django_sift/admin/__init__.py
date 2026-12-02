@@ -24,8 +24,9 @@ from django.urls import URLPattern, path, reverse
 from django_sift import configuration
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
+from django_sift.admin.editor import FieldsEditor
 from django_sift.admin.sandbox import Sandbox
-from django_sift.admin.status import attribute_samples, backend_status, field_rows
+from django_sift.admin.status import backend_status, field_rows
 from django_sift.jobs import start_job
 from django_sift.models import IndexJob, PendingChange, SearchIndex
 from sift.backends.features import Feature
@@ -73,6 +74,16 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/",
                 view(self.detail_view),
                 name="django_sift_searchindex_detail",
+            ),
+            path(
+                "<str:name>/fields/",
+                view(self.fields_view),
+                name="django_sift_searchindex_fields",
+            ),
+            path(
+                "<str:name>/search/",
+                view(self.search_view),
+                name="django_sift_searchindex_search",
             ),
             path(
                 "<str:name>/run/",
@@ -132,7 +143,77 @@ class SearchIndexAdmin(admin.ModelAdmin):
             self._context(request, "Search indexes", rows=rows),
         )
 
+    def _index_context(
+        self, request: HttpRequest, index: type[Index], tab: str, **extra: Any
+    ) -> dict[str, Any]:
+        """What every tab of an index's page shows: the tabs, and pending
+        rebuilds and configuration notices, so they're never missed."""
+        name = index._meta.name
+        statuses = [backend_status(index, alias) for alias in index._meta.backends]
+        return self._context(
+            request,
+            f"Search index {name}",
+            tab=tab,
+            tabs={
+                key: reverse(f"admin:django_sift_searchindex_{view}", args=[name])
+                for key, view in (
+                    ("overview", "detail"),
+                    ("fields", "fields"),
+                    ("search", "search"),
+                )
+            },
+            index_name=name,
+            description=index._meta.description,
+            backends=statuses,
+            pending_any=any(status.pending for status in statuses),
+            notices=configuration.notices(index),
+            run_url=reverse("admin:django_sift_searchindex_run", args=[name]),
+            **extra,
+        )
+
     def detail_view(self, request: HttpRequest, name: str) -> HttpResponse:
+        index = self._index(request, name)
+        context = self._index_context(
+            request,
+            index,
+            "overview",
+            fields=field_rows(index),
+            jobs=IndexJob.objects.filter(index_name=name)[:10],
+            actions=IndexJob.Action.choices,
+        )
+        return TemplateResponse(
+            request, "admin/django_sift/searchindex/detail.html", context
+        )
+
+    def fields_view(self, request: HttpRequest, name: str) -> HttpResponse:
+        index = self._index(request, name)
+        can_edit = has_perm(request, "django_sift.change_fieldsetting") and has_perm(
+            request, "django_sift.change_addedfield"
+        )
+        if request.method == "POST":
+            if not can_edit:
+                raise PermissionDenied
+            editor = FieldsEditor(index, request.POST)
+            if editor.is_valid():
+                added = editor.save()
+                configuration.loader.invalidate()
+                messages.success(
+                    request,
+                    "Saved the fields."
+                    + (f" Added: {', '.join(added)}." if added else ""),
+                )
+                return HttpResponseRedirect(request.path)
+            messages.error(request, "Some fields need a look; nothing was saved.")
+        else:
+            editor = FieldsEditor(index)
+        context = self._index_context(
+            request, index, "fields", editor=editor, can_edit=can_edit
+        )
+        return TemplateResponse(
+            request, "admin/django_sift/searchindex/fields.html", context
+        )
+
+    def search_view(self, request: HttpRequest, name: str) -> HttpResponse:
         index = self._index(request, name)
         aliases = list(index._meta.backends)
         backend = request.GET.get("backend", aliases[0])
@@ -143,28 +224,18 @@ class SearchIndexAdmin(admin.ModelAdmin):
         sandbox = Sandbox.for_request(index, request.GET if ran else None, backend)
         if ran:
             sandbox.run()
-        context = self._context(
+        context = self._index_context(
             request,
-            f"Search index {name}",
+            index,
+            "search",
             analysis=self._analysis(index, request, backend) if can_sandbox else None,
-            index_name=name,
-            description=index._meta.description,
-            fields=field_rows(index),
-            backends=[backend_status(index, alias) for alias in aliases],
-            notices=configuration.notices(index),
-            attributes=attribute_samples(index),
-            add_field_url=reverse("admin:django_sift_addedfield_add")
-            + f"?index_name={name}",
-            jobs=IndexJob.objects.filter(index_name=name)[:10],
-            actions=IndexJob.Action.choices,
             sandbox=sandbox,
             sandbox_ran=ran,
             can_sandbox=can_sandbox,
             sandbox_backends=list(backends),
-            run_url=reverse("admin:django_sift_searchindex_run", args=[name]),
         )
         return TemplateResponse(
-            request, "admin/django_sift/searchindex/detail.html", context
+            request, "admin/django_sift/searchindex/search.html", context
         )
 
     @staticmethod
@@ -215,9 +286,12 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 + (f", {job.documents} documents." if job.documents else ".")
                 + (f" {job.error}" if job.error else ""),
             )
-        return HttpResponseRedirect(
+        back = request.POST.get("next", "")
+        if not back.startswith(
             reverse("admin:django_sift_searchindex_detail", args=[name])
-        )
+        ):
+            back = reverse("admin:django_sift_searchindex_detail", args=[name])
+        return HttpResponseRedirect(back)
 
 
 @admin.register(IndexJob)

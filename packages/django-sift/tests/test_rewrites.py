@@ -137,7 +137,7 @@ class TestRewriteAdmin:
     def test_sandbox_shows_rewritten_query(self, client):
         SynonymRule.objects.create(rule="tv, television")
         content = client.get(
-            "/admin/django_sift/searchindex/testapp.article/?sandbox=1&f-q=tv"
+            "/admin/django_sift/searchindex/testapp.article/search/?sandbox=1&f-q=tv"
         ).content.decode()
         assert "Rewritten by synonyms and curations" in content
         assert "tv television" in content

@@ -1,0 +1,66 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+  .sift-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+  .sift-tag { display: inline-block; padding: 0 6px; margin: 1px 2px; border-radius: 4px; background: var(--darkened-bg); font-size: 0.85em; }
+  .sift-sandbox label { display: block; font-weight: bold; margin-top: 0.5rem; }
+  .sift-sandbox textarea { width: 100%; font-family: monospace; }
+  .sift-code { max-height: 24rem; overflow: auto; white-space: pre-wrap; font-size: 0.85em; background: var(--darkened-bg); padding: 0.5rem; }
+  .sift-actions form { display: inline; }
+  .sift-origin-configured, .sift-origin-added { font-weight: bold; }
+  .sift-pending { margin: 0; padding-left: 1rem; }
+  .sift-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--hairline-color); margin: 0 0 1rem; padding: 0; list-style: none; }
+  .sift-tabs li { margin: 0; list-style: none; }
+  .sift-tabs a { display: block; padding: 0.5rem 1rem; border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; text-decoration: none; }
+  .sift-tabs a.active { border-color: var(--hairline-color); background: var(--body-bg); color: var(--body-fg); font-weight: bold; margin-bottom: -1px; }
+  .sift-fields td, .sift-fields th { vertical-align: middle; }
+  .sift-fields select, .sift-fields input[type=number] { max-width: 9rem; }
+  .sift-fields input[type=text] { width: 8rem; }
+  .sift-fields input[name$=boost], .sift-fields input[name$=facet_size] { width: 4rem; }
+  .sift-fields .sift-handle { cursor: grab; color: var(--body-quiet-color); user-select: none; }
+  .sift-fields tr.sift-dragging { opacity: 0.4; }
+  .sift-fields .sift-default { color: var(--body-quiet-color); }
+  .sift-banner { padding: 0.75rem 1rem; margin-bottom: 1rem; border-radius: 4px; background: var(--message-warning-bg); }
+  .sift-banner form { display: inline; }
+</style>
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+  &rsaquo; <a href="{% url 'admin:django_sift_searchindex_changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+  &rsaquo; {{ index_name }}
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  {% if description %}<p>{{ description }}</p>{% endif %}
+  <ul class="sift-tabs">
+    <li><a href="{{ tabs.overview }}"{% if tab == "overview" %} class="active"{% endif %}>{% translate "Overview" %}</a></li>
+    <li><a href="{{ tabs.fields }}"{% if tab == "fields" %} class="active"{% endif %}>{% translate "Fields" %}</a></li>
+    <li><a href="{{ tabs.search }}"{% if tab == "search" %} class="active"{% endif %}>{% translate "Try a search" %}</a></li>
+  </ul>
+  {% if pending_any %}
+  <div class="sift-banner">
+    <strong>{% translate "Rebuild to apply the field changes:" %}</strong>
+    {% for backend in backends %}{% if backend.pending %}
+      {{ backend.alias }} ({{ backend.pending|join:", " }})
+      {% if can_run %}<form method="post" action="{{ run_url }}">{% csrf_token %}<input type="hidden" name="backend" value="{{ backend.alias }}"><input type="hidden" name="action" value="rebuild"><input type="hidden" name="next" value="{{ request.get_full_path }}"><button type="submit" class="button">{% translate "Rebuild" %} {{ backend.alias }}</button></form>{% endif %}
+    {% endif %}{% endfor %}
+  </div>
+  {% endif %}
+  {% if notices %}
+  <ul class="messagelist">
+    {% for notice in notices %}
+    <li class="warning"><strong>{{ notice.subject }}</strong>: {{ notice.message }}
+      {% if notice.kind == "changed" %}{% translate "On the Fields tab, keep your value or set it back to Default; saving records the code's current value." %}{% elif notice.kind == "removed" %}{% translate "Its settings are kept in case the field comes back; they do nothing meanwhile." %}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% block tab %}{% endblock %}
+</div>
+{% endblock %}
