@@ -13,8 +13,8 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
 
 ## Using sift
 
-1. **[Defining indexes](indexes.md)**: what to index. Fields, their types and flags, model indexes, indexes without a model.
-2. **[Keeping indexes up to date](indexing.md)**: automatic syncing for Django models, and indexing by hand.
+1. **[Defining indexes](indexes.md)**: what to index. Fields, their types, flags and options.
+2. **[Keeping indexes up to date](indexing.md)**: writing, rebuilding and deleting documents.
 3. **[Searching](searching.md)**: text, filters, sorting, paging, highlighting, boosts, collapsing, "did you mean", results, async.
 4. **[Facets](searching.md#facets)**: value counts, multi-select, histograms, ranges, stats.
 5. **[Vector and hybrid search](vectors.md)**
@@ -25,9 +25,13 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
 
 ## Django
 
+- **[Overview and setup](django/README.md)**: what django-sift adds, and its settings.
+- **[Model indexes](django/models.md)**: indexes fed by models, related models, loading instances.
+- **[Keeping model indexes in sync](django/syncing.md)**: automatic syncing, the outbox, management commands.
 - **[Forms, views, autocomplete and sift.js](django/forms-and-views.md)**
 - **[Django REST Framework and django-filter](django/api.md)**
 - **[Admin](django/admin.md)**: index management, the search sandbox, synonyms, curations, stopwords, analytics.
+- **[Security](django/security.md)**: per-user restrictions, rate limiting, permissions.
 
 ## Backends
 

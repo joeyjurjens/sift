@@ -2,20 +2,24 @@
 
 Identical searches can be served from a cache, so bots hammering facet combinations hit the cache instead of the engine. Caching is off unless a backend has a `CACHE` setting.
 
-## With Django
+## Turning it on
 
-Results are cached in one of Django's caches:
+Give a backend a `CACHE` setting:
 
 ```python
-SEARCH_BACKENDS = {
-    "default": {
-        "BACKEND": "django_sift.backends.postgres.PostgresBackend",
-        "CACHE": {"ALIAS": "default", "TIMEOUT": 60, "KEY_PREFIX": "sift"},
-    },
+"default": {
+    "BACKEND": "...",
+    "CACHE": {"TIMEOUT": 60, "MAX_STALENESS": 0, "STORE_RAW": False},
 }
 ```
 
-- `ALIAS` is any entry in `CACHES` (Redis, Memcached, database, local memory).
+Where results are stored depends on the framework:
+
+- **Django** stores them in one of its `CACHES`, chosen with `"ALIAS"` (default `"default"`): Redis, Memcached, database, local memory.
+- **Without Django,** you provide the store; see [below](#without-django).
+
+## What's cached
+
 - The key covers the backend, the index and the whole search: text, filters, facets and selections, sorting, page and page size. Results are cached whole (hits, totals, facets) and `results.from_cache` says where they came from.
 - **Invalidation is automatic.** Every write to an index (tracked saves, `update`, `delete`, `clear`, a rebuild's swap) replaces that index's generation token, which makes all its cached results unreachable at once, across every process sharing the cache. Engines that show writes after a refresh are invalidated again once the write is visible.
 - Per search: `.cache(False)` skips the cache, `.cache(timeout=300)` changes how long this one is kept. Searches with `.native()` hooks are never cached, as code can't be part of a key.

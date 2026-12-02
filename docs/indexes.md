@@ -36,43 +36,7 @@ class PlaceIndex(sift.Index):
         return fetch_places()
 ```
 
-**`sift.ModelIndex`** (django-sift) gets them from a Django model. It reads `Meta.model`, rebuilds from `get_queryset()`, loads model instances for results (`results.objects()`), and keeps itself in sync when objects are saved or deleted (see [Keeping indexes up to date](indexing.md)).
-
-```python
-# blog/search.py
-import django_sift as sift
-
-from .models import Article, Author, Topic
-
-
-@sift.register
-class ArticleIndex(sift.ModelIndex):
-    title = sift.TextField(boost=3, autocomplete=True)
-    body = sift.TextField()
-    category = sift.KeywordField(filterable=True, facetable=True)
-    topics = sift.ListField(sift.KeywordField(), filterable=True, facetable=True)
-    author_name = sift.KeywordField(null=True, source="author.name", filterable=True)
-    published_at = sift.DateTimeField(filterable=True, sortable=True)
-    views = sift.IntegerField(filterable=True, facetable=True, sortable=True)
-    location = sift.GeoPointField(null=True, filterable=True)
-
-    class Meta:
-        model = Article
-        related = {Author: "author", Topic: "topics"}  # re-index when these change
-
-    @classmethod
-    def get_queryset(cls):
-        return (
-            Article.objects.filter(status="published")
-            .select_related("author")
-            .prefetch_related("topics")
-        )
-
-    def prepare_topics(self, obj: Article) -> list[str]:
-        return [topic.name for topic in obj.topics.all()]
-```
-
-`get_queryset()` decides which objects belong in the index. An object that stops matching it, e.g. an article that's unpublished, is removed from the index on its next save.
+**`sift.ModelIndex`** (django-sift) gets them from a Django model: it reads `Meta.model` and `get_queryset()`, loads model instances for results, and stays in sync on save and delete. See [Model indexes](django/models.md). Everything else on this page applies to both.
 
 ## Fields
 
@@ -110,7 +74,7 @@ Using a field for something it isn't declared for fails at once, with a hint:
 FieldError: 'category' is not sortable on blog.article; declare it with sortable=True.
 ```
 
-Declare only what you use: each flag costs index space, and on Meilisearch and Typesense, write time too. Changing flags later is fine. Run `manage.py sift setup` (or `backend.setup(index)`) to apply them; where an engine can't change a field in place, `setup` tells you to rebuild.
+Declare only what you use: each flag costs index space, and on Meilisearch and Typesense, write time too. Changing flags later is fine. Run `backend.setup(index)` (with Django, `manage.py sift setup`) to apply them; where an engine can't change a field in place, `setup` tells you to rebuild.
 
 ## Field options
 
@@ -136,12 +100,12 @@ PostgreSQL, SQLite and Meilisearch have no per-field engine settings. Their text
 A `prepare_<field>(self, obj)` method computes a field's value instead of reading an attribute:
 
 ```python
-class ArticleIndex(sift.ModelIndex):
+class ArticleIndex(sift.Index):
     title = sift.TextField()
     reading_minutes = sift.IntegerField(filterable=True)
 
     def prepare_reading_minutes(self, obj):
-        return max(1, len(obj.body.split()) // 200)
+        return max(1, len(obj["body"].split()) // 200)
 ```
 
 Prepare methods run in field order, on the document being built, so a method can use fields prepared before it (`self.title`).
@@ -151,7 +115,7 @@ Prepare methods run in field order, on the document being built, so a method can
 Every document has a string id:
 
 - `sift.Index` reads `obj["id"]` or `obj.id`.
-- `ModelIndex` uses the model's primary key.
+- `ModelIndex` uses the model's primary key (see [Model indexes](django/models.md)).
 
 Override `get_document_id(cls, obj)` for anything else. Meilisearch only accepts ids made of `a-z A-Z 0-9 - _`.
 
@@ -159,20 +123,17 @@ Override `get_document_id(cls, obj)` for anything else. Meilisearch only accepts
 
 | Option | Meaning | Default |
 |---|---|---|
-| `name` | The index's name; backends name their storage after it | the model label, e.g. `"blog.article"` (`ModelIndex`); required otherwise |
-| `model` | The model (`ModelIndex` only) | |
+| `name` | The index's name; backends name their storage after it | required (model indexes default to the model label) |
 | `description` | Shown in the admin and `manage.py sift status` | `""` |
 | `backends` | Aliases this index lives on. Writes go to all of them; searches use the first unless you call `.using(alias)`. | `("default",)` |
-| `related` | `{Model: "lookup__path"}`: other models whose data your documents include. Changing them re-indexes the affected documents. For relations a lookup can't express, override `get_related_objects()`. | `{}` |
 
-`class BaseIndex(sift.Index, abstract=True)` declares a base class with shared fields that can't be registered itself.
+`class BaseIndex(sift.Index, abstract=True)` declares a base class with shared fields that can't be registered itself. Model indexes add `model` and `related`; see [Model indexes](django/models.md#meta-options-for-model-indexes).
 
 ## Registering indexes
 
 Registering puts an index in `sift.registry`. That's what the admin, `manage.py sift`, automatic syncing and admin-managed synonyms use to find indexes.
 
-- **Django:** decorate with `@sift.register` in your app's `search.py`, which django-sift imports at startup.
-- **Without Django:** registering is optional. Searching and `sift.indexing` work on any index class, but tools that iterate `sift.registry` only see registered ones.
+Registering is optional for searching and for `sift.indexing`, which work on any index class. Tools that iterate `sift.registry` only see registered ones. With Django, register in your app's `search.py` ([Model indexes](django/models.md#registering)).
 
 ## Reusable apps and overriding indexes
 

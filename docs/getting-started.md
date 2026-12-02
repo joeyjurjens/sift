@@ -60,7 +60,7 @@ class ArticleIndex(sift.ModelIndex):
         return Article.objects.filter(status="published")
 ```
 
-Field values are read from the model attribute with the same name. See [Defining indexes](indexes.md) for every field type and option.
+Field values are read from the model attribute with the same name. See [Defining indexes](indexes.md) for every field type and option, and [Model indexes](django/models.md) for what's specific to models.
 
 ### 4. Index your data
 
@@ -68,7 +68,7 @@ Field values are read from the model attribute with the same name. See [Defining
 python manage.py sift rebuild
 ```
 
-From now on, saving or deleting an `Article` updates the index automatically. [Keeping indexes up to date](indexing.md) covers how and when that happens.
+From now on, saving or deleting an `Article` updates the index automatically. [Keeping model indexes in sync](django/syncing.md) covers how and when that happens.
 
 ### 5. Search
 
@@ -161,7 +161,7 @@ indexing.update(PlaceIndex, [changed_place])  # add or replace some documents
 indexing.delete(PlaceIndex, ["17", "23"])  # by id
 ```
 
-Storage (tables, mappings, settings) is created on the first write. Keeping the index in sync with your data is up to you here; see [Keeping indexes up to date](indexing.md#by-hand).
+Storage (tables, mappings, settings) is created on the first write. Keeping the index in sync with your data is up to you here; see [Keeping indexes up to date](indexing.md).
 
 ### 5. Search
 

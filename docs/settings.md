@@ -39,7 +39,7 @@ SEARCH_BACKENDS = {
 
 ### `SEARCH_INDEXING`
 
-See [Keeping indexes up to date](indexing.md).
+See [Keeping model indexes in sync](django/syncing.md).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -50,7 +50,7 @@ See [Keeping indexes up to date](indexing.md).
 
 ### `SEARCH_THROTTLE`
 
-Rate limits for the search views. Off until set; see [Security](security.md).
+Rate limits for the search views. Off until set; see [Security in Django](django/security.md).
 
 | Key | Default | Meaning |
 |---|---|---|
