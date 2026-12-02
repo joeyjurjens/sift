@@ -364,6 +364,23 @@ def _convert_bound(declared: Field[Any], raw: str) -> Any:
 RANGED_TYPES = frozenset({"integer", "float", "decimal", "date", "datetime"})
 
 
+def label_of(declared: Field[Any]) -> str:
+    """What people call a field: its label, or its name made readable."""
+    return (
+        declared.label or declared.name.replace("_", " ").replace(".", " ").capitalize()
+    )
+
+
+def sort_labels(declared: Field[Any]) -> tuple[str, str]:
+    """Names for sorting by a field, ascending and descending."""
+    label = label_of(declared)
+    if declared.type_name in ("date", "datetime"):
+        return f"{label}, oldest first", f"{label}, newest first"
+    if declared.type_name in ("integer", "float", "decimal"):
+        return f"{label}, low to high", f"{label}, high to low"
+    return f"{label}, A–Z", f"{label}, Z–A"
+
+
 class Range(Param[tuple[Any, Any]]):
     """Lower and upper bounds (``<name>_min``, ``<name>_max``), both optional."""
 
@@ -657,7 +674,7 @@ class SearchParams:
 
         attrs: dict[str, Any] = {"q": Text()}
         for name in chosen(facets, lambda f: f.facetable and hasattr(f, "terms")):
-            attrs[name] = Facet(fields[name])
+            attrs[name] = Facet(fields[name], help=label_of(fields[name]))
         for name in chosen(
             ranges,
             lambda f: (
@@ -667,14 +684,15 @@ class SearchParams:
             ),
         ):
             key = f"{name}_range" if name in attrs else name
-            attrs[key] = Range(fields[name], name=key)
+            attrs[key] = Range(fields[name], name=key, help=label_of(fields[name]))
         options: dict[str, tuple[str, Any]] = {
             "": ("Default", ()),
             "relevance": ("Relevance", score.desc()),
         }
         for name in chosen(sorts, lambda f: f.sortable):
-            options[name] = (f"{name} ↑", SortOrder(name))
-            options[f"-{name}"] = (f"{name} ↓", SortOrder(name, descending=True))
+            up, down = sort_labels(fields[name])
+            options[name] = (up, SortOrder(name))
+            options[f"-{name}"] = (down, SortOrder(name, descending=True))
         attrs["sort"] = Sort(options)
         if page is not None:
             attrs["page"] = page

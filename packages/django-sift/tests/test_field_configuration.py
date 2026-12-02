@@ -3,6 +3,7 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
+from django_sift.forms import FacetField, SortField, configured_form
 from django_sift.models import AddedField, AppliedSchema, FieldSetting
 from sift import indexing
 from sift.backends.handler import backends
@@ -229,3 +230,72 @@ def test_the_backends_see_added_fields(settings):
     indexing.update(ArticleIndex, using=["sqlite"])
     search = ArticleIndex.search().using("sqlite").filter(size="long")
     assert titles(search) == ["Django search"]
+
+
+def test_configured_form_defaults():
+    form = configured_form(ArticleIndex)()
+    assert list(form.fields)[:2] == ["q", "category"]
+    assert form.fields["views"].label == "Views", "numbers are ranges"
+    assert "views_min" not in form.fields and form["views"].field
+    sort = form.fields["sort"]
+    assert isinstance(sort, SortField)
+    sort_labels = sort.param.labels
+    assert sort_labels["views"] == "Views, low to high"
+    assert sort_labels["-views"] == "Views, high to low"
+
+
+def test_configured_form_follows_the_admin():
+    FieldSetting.objects.create(
+        index_name="testapp.article", field_name="category", in_form=False
+    )
+    FieldSetting.objects.create(
+        index_name="testapp.article", field_name="topics", position=-1, label="Subjects"
+    )
+    FieldSetting.objects.create(
+        index_name="testapp.article", field_name="tags", facet_size=3
+    )
+    AddedField.objects.create(
+        index_name="testapp.article",
+        name="size",
+        source="meta",
+        key="size",
+        label="Length",
+    )
+    reload()
+    form = configured_form(ArticleIndex)()
+    names = list(form.fields)
+    assert "category" not in names
+    assert names[:2] == ["q", "topics"], "topics moved first"
+    assert form.fields["topics"].label == "Subjects"
+    assert form.fields["size"].label == "Length", "added fields show up"
+    tags = form.fields["tags"]
+    assert isinstance(tags, FacetField)
+    assert tags.param.size == 3
+
+
+def test_configured_form_is_rebuilt_when_the_configuration_changes():
+    first = configured_form(ArticleIndex)
+    assert configured_form(ArticleIndex) is first
+    FieldSetting.objects.create(
+        index_name="testapp.article", field_name="tags", in_form=False
+    )
+    reload()
+    assert configured_form(ArticleIndex) is not first
+
+
+def test_views_with_only_an_index_use_the_configured_form(client: Client):
+    indexing.update(ArticleIndex)
+    AddedField.objects.create(
+        index_name="testapp.article",
+        name="size",
+        source="meta",
+        key="size",
+        label="Length",
+    )
+    reload()
+    indexing.update(ArticleIndex)
+    page = client.get("/configured/", {"size": "long"}).content.decode()
+    assert "Length" in page and "1 results" in page
+    data = client.get("/configured.json", {"q": "search"}).json()
+    assert data["form"]["size"] == {"label": "Length", "kind": "facet"}
+    assert {b["value"] for b in data["facets"]["size"]} == {"long", "short"}

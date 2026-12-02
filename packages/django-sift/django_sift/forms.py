@@ -425,3 +425,63 @@ def searchform_factory(
     generated = form_for(definition, form=form)
     generated.__name__ = f"{index.__name__}SearchForm"
     return generated
+
+
+_configured: dict[type[Index], tuple[Any, type[SearchForm]]] = {}
+
+
+def configured_form(index: type[Index]) -> type[SearchForm]:
+    """A ``SearchForm`` for ``index`` as its configuration (the admin) says.
+
+    Like ``searchform_factory``, with the fields shown in forms (``in_form``),
+    in their configured order, labelled as configured and with their facet
+    sizes. Keyword, boolean and text fields become checkbox facets; number
+    and date fields become ranges. The form is rebuilt when the
+    configuration changes, so a facet turned on in the admin appears on
+    pages using it without a deploy.
+    """
+    from django_sift import configuration as admin_configuration
+    from sift import configuration
+
+    entries = admin_configuration.form_entries(index)
+    settings = configuration.settings_for(index)
+    key = (settings.version if settings else "", tuple(sorted(entries.items())))
+    cached = _configured.get(index)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    fields = index.get_fields()
+    declared_order = list(fields)
+    default = admin_configuration.FormEntry()
+
+    def entry(name: str) -> Any:
+        return entries.get(name, default)
+
+    ordered = sorted(
+        (name for name in fields if entry(name).in_form),
+        key=lambda name: (entry(name).position, declared_order.index(name)),
+    )
+    ranged = {
+        name
+        for name in ordered
+        if fields[name].type_name in params.RANGED_TYPES
+        and not isinstance(fields[name], ListField)
+    }
+    definition = SearchParams.for_index(
+        index,
+        facets=[name for name in ordered if name not in ranged],
+        ranges=[name for name in ordered if name in ranged],
+        sorts=ordered,
+    )
+    for name, param in definition.params.items():
+        size = entry(name).facet_size
+        if isinstance(param, params.Facet) and size:
+            param.size = size
+    form = form_for(definition)
+    # Search box first, then facets and ranges as configured, then sorting.
+    names = ["q", *ordered, "sort"]
+    form.base_fields = {
+        name: form.base_fields[name] for name in names if name in form.base_fields
+    }
+    form.__name__ = f"{index.__name__}ConfiguredSearchForm"
+    _configured[index] = (key, form)
+    return form

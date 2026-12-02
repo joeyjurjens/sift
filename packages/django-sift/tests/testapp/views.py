@@ -76,3 +76,15 @@ class PagedJsonView(SearchJsonView):
     form_class = ArticleSearchForm
     document_fields = ["title", "category"]
     paginate_by = 2
+
+
+class ConfiguredSearchView(SearchView):
+    """No form class: the index's configured form."""
+
+    index = ArticleIndex
+    template_name = "testapp/search.html"
+
+
+class ConfiguredJsonView(SearchJsonView):
+    index = ArticleIndex
+    document_fields = ["title", "category"]

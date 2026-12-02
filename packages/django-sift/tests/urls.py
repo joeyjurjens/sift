@@ -17,6 +17,8 @@ urlpatterns = [
         TemplateView.as_view(template_name="testapp/live_form_json.html"),
     ),
     path("paged.json", views.PagedJsonView.as_view()),
+    path("configured/", views.ConfiguredSearchView.as_view()),
+    path("configured.json", views.ConfiguredJsonView.as_view()),
     path("admin/", admin.site.urls),
     path("search/", views.ArticleSearchView.as_view()),
     path("async/search/", views.AsyncArticleSearchView.as_view()),
