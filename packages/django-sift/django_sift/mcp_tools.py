@@ -15,7 +15,7 @@ from typing import Any, Literal, TypedDict
 from mcp.server.mcpserver.exceptions import ToolError
 
 from django_mcp_tools import add_instructions, current_user, tool
-from django_sift import changes, configuration
+from django_sift import changes, configuration, managed_forms
 from django_sift.admin import value_groups
 from django_sift.admin.sandbox import Sandbox
 from django_sift.models import AddedField, Analyzer, FieldSetting
@@ -39,6 +39,7 @@ read and write that same configuration.
 A good way to work:
 1. sift_list_indexes, then sift_describe_index to see fields and what is pending.
    sift_list_values shows a keyword field's raw values, to group them.
+   sift_list_forms shows the search forms visitors use, and their entries.
 2. sift_sample_attributes to see what the documents hold beyond the code's fields.
 3. Before changing how text matches, use sift_try_analyzer with real text from the
    documents and the searches people would type, comparing analyzers. Built-in
@@ -59,6 +60,11 @@ EDIT_FIELDS = (
     "django_sift.delete_addedfield",
 )
 EDIT_ANALYZERS = ("django_sift.add_analyzer", "django_sift.change_analyzer")
+EDIT_FORMS = (
+    "django_sift.add_formsetting",
+    "django_sift.change_formsetting",
+    "django_sift.delete_formsetting",
+)
 RUN = "django_sift.add_indexjob"
 
 Tri = Literal["yes", "no", "default"]
@@ -147,12 +153,6 @@ def _field_info(
     grouped = index.get_fields().get(f"{name}_grouped")
     if grouped is not None and grouped.grouped_from == name:
         info["groups"] = grouped.grouping.to_json()
-    if configuration.can_have_buckets(declared):
-        entry = configuration.form_entries(index).get(name)
-        info["buckets"] = [
-            {"label": label, "from": lower, "to": upper}
-            for label, lower, upper in (entry.buckets if entry else ())
-        ]
     return info
 
 
@@ -412,21 +412,14 @@ def configure_field(
     boost: float | None = None,
     language: str | None = None,
     analyzer: str | None = None,
-    facet_size: int | None = None,
-    in_form: bool | None = None,
-    position: int | None = None,
-    buckets: list[BucketSpec] | None = None,
     groups: list[GroupSpec] | None = None,
 ) -> dict[str, Any]:
-    """Change some of a field's settings; what isn't given stays. Flags take
+    """Change some of a field's settings, what the index stores and how;
+    what isn't given stays. How search forms show the field (order, facet
+    size, buckets) is set per form with sift_configure_form. Flags take
     "yes", "no" or "default" (the code's). ``label``, ``language`` and
     ``analyzer`` take "" to go back to the code's; ``analyzer`` is a
-    built-in or your own analyzer's name. ``buckets`` gives a number or
-    date field named ranges, shown on configured search pages as
-    checkboxes with counts instead of min/max inputs: e.g. [{"label": "4★ &
-    up", "from": 4}, {"label": "Under 50", "to": 50}] ("from" included,
-    "to" not; dates as "2026-01-01"); [] removes them. Buckets apply at
-    once, without a rebuild. ``groups`` shows a keyword field's raw values
+    built-in or your own analyzer's name. ``groups`` shows a keyword field's raw values
     as fewer facet values, e.g. [{"label": "Blue", "values": ["navy"],
     "contains": ["blue"], "swatch": "#2563eb"}]: exact values first, then
     whole words a value contains; values in no group stay as they are; []
@@ -446,21 +439,135 @@ def configure_field(
         ("label", label),
         ("boost", boost),
         ("language", language),
-        ("facet_size", facet_size),
-        ("in_form", in_form),
-        ("position", position),
     ):
         if given is not None:
             setattr(values, name, given)
     if analyzer is not None:
         values.analyzer, values.analyzer_preset = changes.resolve_analyzer(analyzer)
-    if buckets is not None:
-        values.buckets = [dict(bucket) for bucket in buckets]
     if groups is not None:
         values.groups = [dict(group) for group in groups]
     changes.save_field(found, field, values)
     configuration.loader.invalidate()
     return _changed(found, field)
+
+
+def _form(index: type[Index], form: str | None) -> managed_forms.ManagedForm:
+    managed = managed_forms.forms_for(index)
+    found = managed[0] if form is None else managed_forms.get(index, form)
+    if found is None:
+        keys = ", ".join(item.key for item in managed)
+        raise ToolError(
+            f"No managed form {form!r} for {index._meta.name}. Forms: {keys}."
+        )
+    return found
+
+
+def _entries(managed: managed_forms.ManagedForm) -> list[dict[str, Any]]:
+    from django_sift.admin.form_editor import FormEditor
+
+    editor = FormEditor(managed)
+    found = []
+    for row in editor.rows:
+        values = changes.entry_values(managed, row.name)
+        found.append(
+            {
+                "name": row.name,
+                "kind": row.kind,
+                "origin": row.origin,
+                "field": row.source.name if row.source is not None else None,
+                "label": values.label or row.code_label,
+                "shown": not values.hidden,
+                "locked": row.locked,
+                "facet_size": values.facet_size,
+                "buckets": values.buckets,
+                "values": values.values or None,
+                "can_have_buckets": row.bucketable,
+                "has_value_groups": row.groupable,
+            }
+        )
+    return found
+
+
+def list_forms(index: str) -> list[dict[str, Any]]:
+    """The search forms the admin can adjust for an index, each with its
+    entries in order: its default form (generated from the fields; key is
+    the index's name), then forms defined in code that are manageable."""
+    found = _index(index)
+    return [
+        {
+            "key": managed.key,
+            "title": managed.title,
+            "default": managed.default,
+            "code": f"{managed.form_class.__module__}.{managed.form_class.__qualname__}",
+            "entries": _entries(managed),
+        }
+        for managed in managed_forms.forms_for(found)
+    ]
+
+
+def configure_form(
+    index: str,
+    entry: str,
+    form: str | None = None,
+    label: str | None = None,
+    shown: bool | None = None,
+    position: int | None = None,
+    facet_size: int | None = None,
+    buckets: list[BucketSpec] | None = None,
+    values: Literal["raw", "grouped", "default"] | None = None,
+) -> dict[str, Any]:
+    """Adjust one entry of a search form (default: the index's default
+    form); what isn't given stays. ``label`` "" goes back to the form's.
+    ``position`` orders entries, lowest first (the form's own are 10, 20,
+    …). ``buckets`` shows a number or date field as named ranges with
+    counts instead of min/max inputs, e.g. [{"label": "4★ & up", "from":
+    4}, {"label": "Under 50", "to": 50}] ("from" included, "to" not; dates
+    as "2026-01-01"); [] removes them. ``values`` picks a keyword facet's
+    value groups or each raw value. Applies at once, without a rebuild."""
+    found = _index(index)
+    managed = _form(found, form)
+    current = changes.entry_values(managed, entry)
+    if label is not None:
+        current.label = label
+    if shown is not None:
+        current.hidden = not shown
+    if position is not None:
+        current.position = position
+    if facet_size is not None:
+        current.facet_size = facet_size or None
+    if buckets is not None:
+        current.buckets = [dict(bucket) for bucket in buckets]
+    if values is not None:
+        current.values = "" if values == "default" else values
+    changes.save_entry(managed, entry, current)
+    configuration.loader.invalidate()
+    return {"form": managed.key, "entries": _entries(managed)}
+
+
+def add_to_form(
+    index: str,
+    field: str,
+    form: str | None = None,
+    kind: Literal["facet", "range"] = "facet",
+    label: str = "",
+) -> dict[str, Any]:
+    """Add a facet (or a min/max range) on another index field to a search
+    form; the field has to be a facet (or a filterable number or date)."""
+    found = _index(index)
+    managed = _form(found, form)
+    changes.add_entry(managed, field=field, kind=kind, label=label)
+    configuration.loader.invalidate()
+    return {"form": managed.key, "entries": _entries(managed)}
+
+
+def remove_from_form(index: str, entry: str, form: str | None = None) -> dict[str, Any]:
+    """Remove an entry added to a search form, or reset one of the form's
+    own to what its code says."""
+    found = _index(index)
+    managed = _form(found, form)
+    changes.remove_entry(managed, entry)
+    configuration.loader.invalidate()
+    return {"form": managed.key, "entries": _entries(managed)}
 
 
 def add_field(
@@ -559,12 +666,16 @@ for fn, permissions, read_only, destructive in [
     (sample_attributes, (VIEW, SANDBOX), True, None),
     (list_analyzers, (VIEW,), True, None),
     (list_values, (VIEW, SANDBOX), True, None),
+    (list_forms, (VIEW,), True, None),
     (try_analyzer, (VIEW,), True, None),
     (search, (VIEW, SANDBOX), True, None),
     (configure_field, (VIEW, *EDIT_FIELDS), False, False),
     (add_field, (VIEW, *EDIT_FIELDS), False, False),
     (remove_added_field, (VIEW, *EDIT_FIELDS), False, True),
     (save_analyzer, (VIEW, *EDIT_ANALYZERS), False, False),
+    (configure_form, (VIEW, *EDIT_FORMS), False, False),
+    (add_to_form, (VIEW, *EDIT_FORMS), False, False),
+    (remove_from_form, (VIEW, *EDIT_FORMS), False, True),
     (run_index_job, (VIEW, RUN), False, True),
 ]:
     tool(

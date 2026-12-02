@@ -49,7 +49,8 @@
       this.field = toggle.dataset.field;
       this.type = toggle.dataset.type.replace("[]", "");
       this.input = toggle.previousElementSibling;
-      this.row = document.getElementById(`sift-buckets-${this.field}`);
+      // The editor row: per form entry, which may differ from the index field's name.
+      this.row = document.getElementById(toggle.getAttribute("aria-controls"));
       this.buckets = this.read();
       this.built = false;
       this.timer = null;

@@ -22,6 +22,7 @@ from tests.testapp.sift import ArticleIndex
 pytestmark = pytest.mark.django_db
 
 LOOKING = {
+    "sift_list_forms",
     "sift_list_indexes",
     "sift_describe_index",
     "sift_list_analyzers",
@@ -107,7 +108,16 @@ def test_tools_follow_the_admin_permissions():
     assert sift_tools(editor) == LOOKING | EDITING
     everything = User.objects.create_superuser("root")
     assert sift_tools(everything) == (
-        LOOKING | SANDBOX | EDITING | {"sift_save_analyzer", "sift_run_index_job"}
+        LOOKING
+        | SANDBOX
+        | EDITING
+        | {
+            "sift_save_analyzer",
+            "sift_run_index_job",
+            "sift_configure_form",
+            "sift_add_to_form",
+            "sift_remove_from_form",
+        }
     )
 
 

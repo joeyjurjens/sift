@@ -1,0 +1,299 @@
+"""Search forms the admin can adjust, on top of their code.
+
+A form opts in::
+
+    class ProductSearchForm(SearchForm):
+        brand = FacetField(ProductIndex.brand)
+        price = RangeField(ProductIndex.price)
+
+        class Meta:
+            index = ProductIndex
+            manageable = True
+            key = "shop.products"      # stable: settings are stored under it
+            locked = ["q"]             # entries the admin can't change
+
+The admin then adjusts its entries (``models.FormSetting``): hides,
+relabels, reorders, resizes facets, shows a number field as buckets or a
+keyword field's value groups, and adds facets for other index fields. The
+code stays the default: what the admin leaves alone follows the code, so
+the form's author can keep improving it, and a project subclassing it (in
+code, under the same key) keeps the admin's settings.
+
+Every index also has a default form, generated from its fields, under the
+index's name: views with an ``index`` and no ``form_class`` use it.
+"""
+
+import copy
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from django.core.exceptions import ImproperlyConfigured
+
+from django_sift import configuration
+from sift import configuration as sift_configuration
+from sift import params
+from sift.configuration import grouped_name
+from sift.fields import Field, ListField
+from sift.index import Index
+from sift.params import SearchParams
+
+if TYPE_CHECKING:
+    from django_sift.forms import SearchForm
+
+_registry: dict[str, type["SearchForm"]] = {}
+
+
+@dataclass(frozen=True)
+class ManagedForm:
+    key: str
+    title: str
+    form_class: type["SearchForm"]
+    default: bool = False
+    """The index's generated form, rather than one written in code."""
+
+    @property
+    def meta(self) -> Any:
+        return meta_of(self.form_class)
+
+    @property
+    def index(self) -> type[Index]:
+        return self.meta.index
+
+
+def meta_of(form_class: Any) -> Any:
+    """A form's ``Meta``: ``index``, and for managed forms ``manageable``,
+    ``key``, ``title`` and ``locked``."""
+    return getattr(form_class, "Meta", None)
+
+
+def register(form_class: type["SearchForm"]) -> None:
+    """Called for each form class declaring ``Meta.manageable``. A subclass
+    inheriting a key replaces its base: it's that form, extended."""
+    meta = meta_of(form_class)
+    key = getattr(meta, "key", "")
+    if not key:
+        raise ImproperlyConfigured(
+            f"{form_class.__qualname__} is manageable, so it needs Meta.key: a "
+            "stable name its admin settings are stored under."
+        )
+    existing = _registry.get(key)
+    if existing is None or issubclass(form_class, existing):
+        _registry[key] = form_class
+    elif not issubclass(existing, form_class):
+        raise ImproperlyConfigured(
+            f"Two search forms use the key {key!r}: {existing.__qualname__} and "
+            f"{form_class.__qualname__}."
+        )
+
+
+def forms_for(index: type[Index]) -> list[ManagedForm]:
+    """The forms the admin can adjust for ``index``: its default form,
+    then the manageable forms written for it."""
+    found = [ManagedForm(index._meta.name, "Default form", default_form(index), True)]
+    for key, form_class in sorted(_registry.items()):
+        if getattr(meta_of(form_class), "index", None) is index:
+            title = getattr(meta_of(form_class), "title", "") or form_class.__name__
+            found.append(ManagedForm(key, title, form_class))
+    return found
+
+
+def get(index: type[Index], key: str) -> ManagedForm | None:
+    return next((form for form in forms_for(index) if form.key == key), None)
+
+
+_defaults: dict[type[Index], tuple[str, type["SearchForm"]]] = {}
+
+
+def default_form(index: type[Index]) -> type["SearchForm"]:
+    """The index's generated form: a facet per facetable keyword, boolean or
+    text field (its value groups, when it has some), a range per filterable
+    number or date field and a sort over the sortable fields, in the
+    index's order. Rebuilt when the index's fields change."""
+    from django_sift.forms import form_for
+
+    settings = sift_configuration.settings_for(index)
+    version = settings.version if settings else ""
+    cached = _defaults.get(index)
+    if cached is not None and cached[0] == version:
+        return cached[1]
+    fields = index.get_fields()
+    shown = [name for name, declared in fields.items() if not declared.grouped_from]
+    ranged = [name for name in shown if _ranged(fields[name])]
+    definition = SearchParams.for_index(
+        index,
+        facets=[name for name in shown if name not in ranged],
+        ranges=ranged,
+        sorts=shown,
+    )
+    meta = type(
+        "Meta",
+        (),
+        {
+            "index": index,
+            "key": index._meta.name,
+            "manageable": True,
+            "generated": True,  # not registered: every index has one
+            "grouped_values": True,  # groups are what an admin made them for
+        },
+    )
+    generated = form_for(definition)
+    setattr(generated, "Meta", meta)  # noqa: B010 - built at runtime, on purpose
+    # Search box first, then the fields in the index's order, then sorting.
+    order = ["q", *shown, "sort"]
+    generated.base_fields = {
+        name: generated.base_fields[name]
+        for name in order
+        if name in generated.base_fields
+    }
+    generated.__name__ = f"{index.__name__}DefaultForm"
+    _defaults[index] = (version, generated)
+    return generated
+
+
+def _ranged(declared: Field[Any]) -> bool:
+    return declared.type_name in params.RANGED_TYPES and not isinstance(
+        declared, ListField
+    )
+
+
+def index_field_of(field: Any) -> Field[Any] | None:
+    """The index field a form field searches, if it has one."""
+    return getattr(getattr(field, "param", None), "field", None)
+
+
+def adjust(form: "SearchForm") -> None:
+    """Apply the admin's settings for ``form``'s key to its fields."""
+    meta = meta_of(form)
+    key = getattr(meta, "key", "")
+    entries = configuration.form_settings(key)
+    grouped_default = bool(getattr(meta, "grouped_values", False))
+    if not entries and not grouped_default:
+        return
+    locked = set(getattr(meta, "locked", ()))
+    fields = form.index.get_fields()
+    placed: dict[str, tuple[int, int, Any]] = {}
+    for order, (name, field) in enumerate(form.fields.items()):
+        entry = entries.get(name) if name not in locked else None
+        if entry is not None and entry.hidden:
+            continue
+        adjusted = _adjusted(field, name, entry, fields, grouped_default)
+        position = (order + 1) * 10
+        if entry is not None and entry.position is not None:
+            position = entry.position
+        placed[name] = (position, order, adjusted)
+    for name, entry in entries.items():
+        if name in form.fields or entry.hidden or not entry.field:
+            continue
+        added = _added(name, entry, fields)
+        if added is not None:
+            placed[name] = (
+                entry.position if entry.position is not None else 10_000,
+                10_000,
+                added,
+            )
+    form.fields = {
+        name: field
+        for name, (_, _, field) in sorted(placed.items(), key=lambda item: item[1][:2])
+    }
+
+
+def _adjusted(
+    field: Any,
+    name: str,
+    entry: configuration.FormEntry | None,
+    fields: Mapping[str, Field[Any]],
+    grouped_default: bool,
+) -> Any:
+    from django_sift.forms import FacetField, RangeField
+
+    if entry is not None and entry.label:
+        field.label = entry.label
+    source = index_field_of(field)
+    if source is None or not isinstance(field, FacetField | RangeField):
+        return field
+    effective = fields.get(source.name, source)
+    if (
+        entry is not None
+        and entry.buckets
+        and configuration.can_have_buckets(effective)
+    ):
+        try:
+            bands = configuration.bands(effective, entry.buckets)
+            param = params.Buckets(
+                effective, bands, name=name, help=params.label_of(effective)
+            )
+        except (TypeError, ValueError):
+            return field  # a setting that no longer fits; the admin reports it
+        return FacetField(param=param, label=field.label, help_text=field.help_text)
+    if not isinstance(field, FacetField) or isinstance(field.param, params.Buckets):
+        return field
+    param = field.param
+    wanted = entry.values if entry is not None and entry.values else ""
+    raw_name = effective.grouped_from or effective.name
+    grouped = fields.get(grouped_name(raw_name))
+    if (
+        wanted == "grouped" or (not wanted and grouped_default)
+    ) and grouped is not None:
+        param = _facet(param, grouped, name, swatches=grouped.grouping.swatches())
+    elif wanted == "raw" and effective.grouped_from and raw_name in fields:
+        param = _facet(param, fields[raw_name], name, swatches={})
+    if entry is not None and entry.facet_size:
+        param = copy.copy(param)
+        param.size = entry.facet_size
+    if param is field.param:
+        return field
+    field.param = param  # the field is the form's own copy; the param is shared
+    return field
+
+
+def _facet(
+    original: params.Facet, source: Field[Any], name: str, *, swatches: dict[str, str]
+) -> params.Facet:
+    return params.Facet(
+        source,
+        multi=original.multi,
+        size=original.size,
+        max_selected=original.max_selected,
+        labels=original.labels,
+        name=name,
+        help=original.help,
+        swatches=swatches,
+    )
+
+
+def _added(
+    name: str, entry: configuration.FormEntry, fields: Mapping[str, Field[Any]]
+) -> Any:
+    """A form field for an entry the admin added, or ``None`` when its index
+    field no longer fits (the admin page says so)."""
+    from django_sift.forms import FacetField, RangeField
+
+    source = fields.get(entry.field)
+    if source is None:
+        return None
+    label = entry.label or params.label_of(source)
+    if entry.kind == "range" and _ranged(source) and not entry.buckets:
+        return RangeField(
+            param=params.Range(source, name=name, help=label), label=label
+        )
+    if entry.buckets and configuration.can_have_buckets(source) and source.facetable:
+        try:
+            bands = configuration.bands(source, entry.buckets)
+        except (TypeError, ValueError):
+            return None
+        return FacetField(
+            param=params.Buckets(source, bands, name=name, help=label), label=label
+        )
+    if not source.facetable or not hasattr(source, "terms"):
+        return None
+    grouped = fields.get(grouped_name(source.name))
+    if entry.values != "raw" and grouped is not None:
+        param = params.Facet(
+            grouped, name=name, help=label, swatches=grouped.grouping.swatches()
+        )
+    else:
+        param = params.Facet(source, name=name, help=label)
+    if entry.facet_size:
+        param.size = entry.facet_size
+    return FacetField(param=param, label=label)

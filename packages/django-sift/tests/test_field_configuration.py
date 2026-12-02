@@ -4,7 +4,8 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
-from django_sift.forms import FacetField, SortField, configured_form
+from django_sift.forms import SortField
+from django_sift.managed_forms import default_form
 from django_sift.models import AddedField, AppliedSchema, FieldSetting
 from sift import indexing
 from sift.backends.handler import backends
@@ -168,7 +169,6 @@ def test_field_setting_form_validates_against_the_code(admin_client: Client):
         {
             "index_name": "testapp.article",
             "field_name": "nope",
-            "position": 0,
             "options": "{}",
         },
     )
@@ -189,9 +189,7 @@ def test_saving_a_setting_records_the_code_defaults(admin_client: Client):
             "searchable": "unknown",
             "filterable": "unknown",
             "sortable": "unknown",
-            "position": 0,
             "options": "{}",
-            "in_form": "on",
         },
     )
     setting = FieldSetting.objects.get(field_name="category")
@@ -209,7 +207,6 @@ def test_added_field_form_refuses_clashes_and_unknown_sources(admin_client: Clie
             "key": "size",
             "type": "keyword",
             "boost": 1,
-            "position": 0,
             "options": "{}",
         },
     )
@@ -237,8 +234,8 @@ def test_the_backends_see_added_fields(settings):
     assert titles(search) == ["Django search"]
 
 
-def test_configured_form_defaults():
-    form = configured_form(ArticleIndex)()
+def test_default_form_defaults():
+    form = default_form(ArticleIndex)()
     assert list(form.fields)[:2] == ["q", "category"]
     assert form.fields["views"].label == "Views", "numbers are ranges"
     assert "views_min" not in form.fields and form["views"].field
@@ -249,46 +246,22 @@ def test_configured_form_defaults():
     assert sort_labels["-views"] == "Views, high to low"
 
 
-def test_configured_form_follows_the_admin():
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="category", in_form=False
-    )
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="topics", position=-1, label="Subjects"
-    )
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="tags", facet_size=3
-    )
+def test_default_form_is_rebuilt_when_the_fields_change():
+    first = default_form(ArticleIndex)
+    assert default_form(ArticleIndex) is first
     AddedField.objects.create(
         index_name="testapp.article",
         name="size",
         source="meta",
         key="size",
-        label="Length",
+        facetable=True,
     )
     reload()
-    form = configured_form(ArticleIndex)()
-    names = list(form.fields)
-    assert "category" not in names
-    assert names[:2] == ["q", "topics"], "topics moved first"
-    assert form.fields["topics"].label == "Subjects"
-    assert form.fields["size"].label == "Length", "added fields show up"
-    tags = form.fields["tags"]
-    assert isinstance(tags, FacetField)
-    assert tags.param.size == 3
+    rebuilt = default_form(ArticleIndex)
+    assert rebuilt is not first and "size" in rebuilt.base_fields
 
 
-def test_configured_form_is_rebuilt_when_the_configuration_changes():
-    first = configured_form(ArticleIndex)
-    assert configured_form(ArticleIndex) is first
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="tags", in_form=False
-    )
-    reload()
-    assert configured_form(ArticleIndex) is not first
-
-
-def test_views_with_only_an_index_use_the_configured_form(client: Client):
+def test_views_with_only_an_index_use_the_default_form(client: Client):
     indexing.update(ArticleIndex)
     AddedField.objects.create(
         index_name="testapp.article",
@@ -364,12 +337,6 @@ def test_adding_and_removing_attribute_fields(admin_client: Client):
     assert ArticleIndex.field("size").facetable
     admin_client.post(FIELDS, page_data(**{"a-size-remove": "on"}))
     assert not AddedField.objects.exists()
-
-
-def test_order_is_saved_and_followed_by_forms(admin_client: Client):
-    admin_client.post(FIELDS, page_data(**{"f-tags-position": "1"}))
-    assert FieldSetting.objects.get().position == 1
-    assert list(configured_form(ArticleIndex)().fields)[:2] == ["q", "tags"]
 
 
 def test_invalid_input_saves_nothing(admin_client: Client):

@@ -27,8 +27,8 @@ from django.views.generic.edit import FormMixin
 
 from asgiref.sync import sync_to_async
 
-from django_sift import analytics
-from django_sift.forms import FacetField, SearchForm, configured_form
+from django_sift import analytics, managed_forms
+from django_sift.forms import FacetField, SearchForm
 from django_sift.throttling import ThrottleMixin
 from sift.fields import Field
 from sift.index import Index
@@ -55,17 +55,17 @@ class SearchMixin(FormMixin):
     max_results: int = 10_000
     using: str | None = None
     index: type[Index] | None = None
-    """Without a ``form_class``: search this index with its configured form."""
+    """Without a ``form_class``: search this index with its default form."""
     load_objects: bool = False
     filterset_class: type[Any] | None = None
     filterset: Any = None
     request: HttpRequest
 
     def get_form_class(self) -> type[SearchForm]:
-        """``form_class``, or a form built from ``index``'s configuration
-        (``configured_form``), which follows changes made in the admin."""
+        """``form_class``, or the index's default form, generated from its
+        fields and adjustable in the admin (``managed_forms.default_form``)."""
         if self.form_class is None and self.index is not None:
-            return configured_form(self.index)
+            return managed_forms.default_form(self.index)
         return super().get_form_class()
 
     def get_form_kwargs(self) -> dict[str, Any]:

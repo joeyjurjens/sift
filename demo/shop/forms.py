@@ -48,3 +48,8 @@ class ProductSearchForm(SearchForm):
 
     class Meta:
         index = ProductIndex
+        # The admin can adjust this form on top of the code: Search forms tab.
+        manageable = True
+        key = "shop.products"
+        title = "Shop search"
+        locked = ["q", "sort"]

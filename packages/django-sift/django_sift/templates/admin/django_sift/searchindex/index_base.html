@@ -27,6 +27,13 @@
   .sift-values-toggle[aria-expanded=true] { border-color: var(--link-fg); }
   .sift-row-editor > td { background: var(--darkened-bg); padding: 0.75rem 1rem 1rem; border-left: 3px solid var(--link-fg); }
   .sift-be-head { margin-bottom: 0.5rem; max-width: 62rem; }
+  .sift-form-switch { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0 0 1rem; }
+  .sift-form-switch a, .sift-form-switch a * { text-decoration: none !important; }
+  .sift-form-switch a { display: flex; flex-direction: column; padding: 0.4rem 0.8rem; border: 1px solid var(--hairline-color); border-radius: 6px; color: var(--body-fg); }
+  .sift-form-switch a[aria-current=page] { border-color: var(--link-fg); background: var(--darkened-bg); }
+  .sift-form-switch .help { margin: 0; padding: 0; }
+  .sift-entries tr.sift-locked th, .sift-entries tr.sift-locked td { color: var(--body-quiet-color); }
+  .sift-add-entry { display: flex; gap: 1rem; flex-wrap: wrap; padding: 0.75rem; align-items: center; }
   .sift-be-head .help { display: inline; padding: 0; margin: 0; }
   .sift-be-stats { display: block; margin-top: 0.2rem; font-size: 0.85em; color: var(--body-quiet-color); }
   .sift-be-grid { width: auto; min-width: 40rem; background: var(--body-bg); border: 1px solid var(--hairline-color); }
@@ -106,6 +113,7 @@
   <ul class="sift-tabs">
     <li><a href="{{ tabs.overview }}"{% if tab == "overview" %} class="active"{% endif %}>{% translate "Overview" %}</a></li>
     <li><a href="{{ tabs.fields }}"{% if tab == "fields" %} class="active"{% endif %}>{% translate "Fields" %}</a></li>
+    <li><a href="{{ tabs.forms }}"{% if tab == "forms" %} class="active"{% endif %}>{% translate "Search forms" %}</a></li>
     <li><a href="{{ tabs.search }}"{% if tab == "search" %} class="active"{% endif %}>{% translate "Try a search" %}</a></li>
   </ul>
   {% if pending_any %}

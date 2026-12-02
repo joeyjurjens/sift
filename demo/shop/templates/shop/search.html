@@ -32,11 +32,16 @@
       </fieldset>
     {% endfor %}
     </div>
-    <fieldset>
-      <label class="group">Price</label>{{ form.price.errors }}
-      <div class="range">{{ form.price }}</div>
-    </fieldset>
-    <fieldset><label>{{ form.top_rated }} {{ form.top_rated.label }}</label></fieldset>
+    {% for field in form.other_fields %}
+      <fieldset>
+        {% if field.widget_type == "checkbox" %}
+          <label>{{ field }} {{ field.label }}</label>
+        {% else %}
+          <label class="group">{{ field.label }}</label>{{ field.errors }}
+          <div class="range">{{ field }}</div>
+        {% endif %}
+      </fieldset>
+    {% endfor %}
     <fieldset><button type="submit">Apply</button> <a href="{% url 'search' %}">Reset</a></fieldset>
   </aside>
   <section>

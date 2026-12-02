@@ -111,16 +111,13 @@ class FieldSettingAdmin(admin.ModelAdmin):
         "index_name",
         "field_name",
         "overrides",
-        "position",
-        "in_form",
         "updated_at",
     ]
-    list_filter = ["index_name", "in_form"]
+    list_filter = ["index_name"]
     search_fields = ["index_name", "field_name", "label"]
     fieldsets = [
         (None, {"fields": ["index_name", "field_name", "label"]}),
         (_("How the field is used"), {"fields": [*FLAGS, "boost", "language"]}),
-        (_("Search forms"), {"fields": ["in_form", "position", "facet_size"]}),
         (_("For experts"), {"fields": ["options"], "classes": ["collapse"]}),
     ]
 
@@ -239,6 +236,5 @@ class AddedFieldAdmin(admin.ModelAdmin):
                 ]
             },
         ),
-        (_("Search forms"), {"fields": ["in_form", "position", "facet_size"]}),
         (_("For experts"), {"fields": ["options"], "classes": ["collapse"]}),
     ]

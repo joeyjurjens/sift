@@ -14,12 +14,14 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from django_sift import configuration
+from django_sift import configuration, managed_forms
+from django_sift.managed_forms import ManagedForm
 from django_sift.models import (
     AddedField,
     Analyzer,
     AnalyzerStep,
     FieldSetting,
+    FormSetting,
     validate_buckets,
     validate_groups,
 )
@@ -56,11 +58,6 @@ class FieldValues:
     language: str = ""
     analyzer: Analyzer | None = None
     analyzer_preset: str = ""
-    facet_size: int | None = None
-    in_form: bool = True
-    position: int | None = None
-    buckets: list[dict[str, Any]] = field(default_factory=list)
-    """Named ranges, ``{"label", "from", "to"}``, for number and date fields."""
     groups: list[dict[str, Any]] = field(default_factory=list)
     """Value groups, ``{"label", "values", "contains", "swatch"}``, for keyword fields."""
 
@@ -175,7 +172,7 @@ def field_values(index: type[Index], name: str) -> FieldValues:
     ).first()
     if setting is not None:
         return FieldValues.of(setting)
-    return FieldValues(position=configuration.default_positions(index)[name])
+    return FieldValues()
 
 
 def save_field(index: type[Index], name: str, values: FieldValues) -> None:
@@ -193,17 +190,9 @@ def save_field(index: type[Index], name: str, values: FieldValues) -> None:
         values.boost, values.language = None, ""
         values.analyzer, values.analyzer_preset = None, ""
     values.groups = checked_groups(index, declared, values.groups)
-    values.buckets = checked_buckets(
-        declared,
-        values.buckets,
-        facetable=declared.facetable if values.facetable is None else values.facetable,
-    )
-    default_position = configuration.default_positions(index)[name]
-    if values.position is None:
-        values.position = default_position
     existing = FieldSetting.objects.filter(index_name=index_name, field_name=name)
     options = existing.values_list("options", flat=True).first()
-    if not options and _all_defaults(values, default_position):
+    if not options and _all_defaults(values):
         existing.delete()
         return
     FieldSetting.objects.update_or_create(
@@ -230,15 +219,6 @@ def _save_added(row: AddedField, values: FieldValues, index: type[Index]) -> Non
     row.groups = (
         checked_groups(index, declared, values.groups) if declared is not None else []
     )
-    if values.buckets and declared is None:
-        raise ChangeError(
-            f"{row.name} isn't in the index: rebuild it before adding buckets."
-        )
-    row.buckets = (
-        checked_buckets(declared, values.buckets, facetable=bool(values.facetable))
-        if declared is not None
-        else []
-    )
     for flag in FLAGS:
         setattr(row, flag, bool(getattr(values, flag)))
     if row.many:
@@ -250,14 +230,10 @@ def _save_added(row: AddedField, values: FieldValues, index: type[Index]) -> Non
     row.language = values.language if text else ""
     row.analyzer = values.analyzer if text else None
     row.analyzer_preset = values.analyzer_preset if text else ""
-    row.in_form = values.in_form
-    if values.position is not None:
-        row.position = values.position
-    row.facet_size = values.facet_size
     row.save()
 
 
-def _all_defaults(values: FieldValues, default_position: int) -> bool:
+def _all_defaults(values: FieldValues) -> bool:
     return (
         all(getattr(values, flag) is None for flag in FLAGS)
         and not values.label
@@ -265,11 +241,7 @@ def _all_defaults(values: FieldValues, default_position: int) -> bool:
         and not values.language
         and values.analyzer is None
         and not values.analyzer_preset
-        and values.facet_size is None
-        and not values.buckets
         and not values.groups
-        and values.in_form
-        and values.position == default_position
     )
 
 
@@ -282,7 +254,6 @@ def add_field(
     type: str,
     many: bool = False,
     label: str = "",
-    position: int | None = None,
 ) -> AddedField:
     """Add a field read from an attribute source: facetable and filterable,
     or searchable for text, like ticking it on the Fields tab."""
@@ -301,8 +272,6 @@ def add_field(
         or AddedField.objects.filter(index_name=index_name, name=name).exists()
     ):
         raise ChangeError(f"{index_name} already has a field {name!r}.")
-    if position is None:
-        position = 10_000 + AddedField.objects.filter(index_name=index_name).count()
     text = type == AddedField.Type.TEXT
     return AddedField.objects.create(
         index_name=index_name,
@@ -315,7 +284,6 @@ def add_field(
         facetable=not text,
         filterable=not text,
         searchable=text,
-        position=position,
     )
 
 
@@ -392,3 +360,115 @@ def save_analyzer(
         step.analyzer = analyzer
         step.save()
     return analyzer
+
+
+@dataclass
+class EntryValues:
+    """The admin's settings for one entry of a managed search form. Empty
+    values keep what the form's code says."""
+
+    label: str = ""
+    position: int | None = None
+    hidden: bool = False
+    facet_size: int | None = None
+    buckets: list[dict[str, Any]] = field(default_factory=list)
+    values: str = ""
+    """``raw`` or ``grouped``, for facets of fields with value groups."""
+
+    @classmethod
+    def of(cls, row: FormSetting) -> "EntryValues":
+        return cls(**{item.name: getattr(row, item.name) for item in fields(cls)})
+
+
+def entry_values(form: ManagedForm, name: str) -> EntryValues:
+    row = FormSetting.objects.filter(form=form.key, name=name).first()
+    return EntryValues.of(row) if row is not None else EntryValues()
+
+
+def entry_source(form: ManagedForm, name: str) -> Field[Any] | None:
+    """The index field an entry searches: its form field's, or for an
+    entry the admin added, the one it names."""
+    fields = form.index.get_fields()
+    base = form.form_class.base_fields.get(name)
+    if base is not None:
+        source = managed_forms.index_field_of(base)
+        return fields.get(source.name, source) if source is not None else None
+    row = FormSetting.objects.filter(form=form.key, name=name).first()
+    return fields.get(row.field) if row is not None and row.field else None
+
+
+def save_entry(form: ManagedForm, name: str, values: EntryValues) -> None:
+    """Store the admin's settings for an entry; an entry of the form's own
+    left with nothing but defaults loses its row, so the code applies."""
+    meta = form.meta
+    own = name in form.form_class.base_fields
+    row = FormSetting.objects.filter(form=form.key, name=name).first()
+    if not own and (row is None or not row.field):
+        raise ChangeError(f"The form {form.key!r} has no entry {name!r}.")
+    if name in getattr(meta, "locked", ()):
+        raise ChangeError(f"{name} is locked by the form's code.")
+    source = entry_source(form, name)
+    if values.buckets:
+        if source is None:
+            raise ChangeError(
+                f"{name} doesn't search an index field, so it can't have buckets."
+            )
+        values.buckets = checked_buckets(source, values.buckets)
+    if values.values and (source is None or not can_have_groups(source)):
+        raise ChangeError(
+            f"{name} isn't a keyword facet, so it has no value groups to show."
+        )
+    if values.values not in ("", "raw", "grouped"):
+        raise ChangeError("values is “raw”, “grouped” or empty.")
+    data = {item.name: getattr(values, item.name) for item in fields(EntryValues)}
+    if own and values == EntryValues():
+        FormSetting.objects.filter(form=form.key, name=name).delete()
+        return
+    FormSetting.objects.update_or_create(form=form.key, name=name, defaults=data)
+
+
+def add_entry(
+    form: ManagedForm,
+    *,
+    field: str,
+    kind: str = "facet",
+    name: str = "",
+    label: str = "",
+) -> FormSetting:
+    """Add a facet or range on another index field to a managed form."""
+    index = form.index
+    source = index.get_fields().get(field)
+    name = name or field
+    if source is None or source.grouped_from:
+        raise ChangeError(f"{index._meta.name} has no field {field!r}.")
+    if not NAME.match(name):
+        raise ChangeError(
+            "Names are lowercase letters, digits and underscores, starting with a letter."
+        )
+    if (
+        name in form.form_class.base_fields
+        or FormSetting.objects.filter(form=form.key, name=name).exists()
+    ):
+        raise ChangeError(f"The form already has an entry {name!r}.")
+    if kind == "range":
+        if not (configuration.can_have_buckets(source) and source.filterable):
+            raise ChangeError(
+                f"{field} isn't a filterable number or date field, so it can't be a range."
+            )
+    elif kind == "facet":
+        if not source.facetable:
+            raise ChangeError(
+                f"{field} isn't a facet: set Facet to Yes on the Fields tab first."
+            )
+    else:
+        raise ChangeError("kind is “facet” or “range”.")
+    return FormSetting.objects.create(
+        form=form.key, name=name, field=field, kind=kind, label=label
+    )
+
+
+def remove_entry(form: ManagedForm, name: str) -> None:
+    """Remove an entry the admin added, or reset one of the form's own."""
+    deleted, _ = FormSetting.objects.filter(form=form.key, name=name).delete()
+    if not deleted:
+        raise ChangeError(f"The form {form.key!r} has no settings for {name!r}.")

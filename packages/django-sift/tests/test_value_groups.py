@@ -9,7 +9,8 @@ from django.test import Client
 import pytest
 
 from django_sift import changes, configuration, mcp_tools
-from django_sift.forms import FacetField, configured_form
+from django_sift.forms import FacetField
+from django_sift.managed_forms import default_form
 from django_sift.models import FieldSetting
 from sift import indexing
 from tests.test_field_configuration import FIELDS, page_data, reload
@@ -69,7 +70,7 @@ def test_groups_are_stored_with_the_documents(articles):
 def test_configured_pages_offer_the_groups_with_swatches(articles, client: Client):
     group()
     indexing.update(ArticleIndex)
-    field = configured_form(ArticleIndex).base_fields["category"]
+    field = default_form(ArticleIndex)().fields["category"]
     assert isinstance(field, FacetField)
     assert field.param.field.name == "category_grouped"
     page = client.get("/configured/", {"category": "Blue"}).content.decode()

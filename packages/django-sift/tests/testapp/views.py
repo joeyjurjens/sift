@@ -9,7 +9,7 @@ from django_sift.views import (
     SearchView,
 )
 from tests.testapp.filters import ArticleFilterSet
-from tests.testapp.forms import ArticleSearchForm
+from tests.testapp.forms import ArticleSearchForm, ManagedArticleForm
 from tests.testapp.sift import ArticleIndex
 
 
@@ -88,3 +88,13 @@ class ConfiguredSearchView(SearchView):
 class ConfiguredJsonView(SearchJsonView):
     index = ArticleIndex
     document_fields = ["title", "category"]
+
+
+class ManagedSearchView(SearchView):
+    form_class = ManagedArticleForm
+    template_name = "testapp/search.html"
+
+
+class ManagedJsonView(SearchJsonView):
+    form_class = ManagedArticleForm
+    document_fields = ["title", "category", "views"]

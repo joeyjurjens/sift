@@ -787,19 +787,6 @@ class FieldSetting(models.Model):
             "keeps the code's label, or the field's name."
         ),
     )
-    position = models.IntegerField(
-        _("position"),
-        default=0,
-        help_text=_(
-            "Order in search forms built from this configuration; lower first."
-        ),
-    )
-    facet_size = models.PositiveSmallIntegerField(
-        _("facet size"),
-        null=True,
-        blank=True,
-        help_text=_("How many values the facet shows, most common first. Empty: 10."),
-    )
     groups = models.JSONField(
         _("value groups"),
         default=list,
@@ -811,27 +798,6 @@ class FieldSetting(models.Model):
             '{"label": …, "values": […], "contains": […], "swatch": "#1e40af"}: '
             "exact values, then words a value contains. Values in no group "
             "stay as they are. Needs a rebuild."
-        ),
-    )
-    buckets = models.JSONField(
-        _("buckets"),
-        default=list,
-        blank=True,
-        validators=[validate_buckets],
-        help_text=_(
-            "For number and date fields: named ranges shown as checkboxes with "
-            "counts, instead of minimum and maximum inputs, e.g. “4 stars & up” "
-            "from 4, or “Under €50” up to 50. Each is "
-            '{"label": …, "from": …, "to": …}; “from” is included, “to” is not, '
-            "and either may be left out for an open end. Applies at once."
-        ),
-    )
-    in_form = models.BooleanField(
-        _("show in search forms"),
-        default=True,
-        help_text=_(
-            "Whether search forms built from this configuration show the field "
-            "(as a facet, range or sort option, depending on how it's used)."
         ),
     )
     options = models.JSONField(
@@ -855,7 +821,7 @@ class FieldSetting(models.Model):
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
-        ordering = ["index_name", "position", "field_name"]
+        ordering = ["index_name", "field_name"]
         constraints = [
             models.UniqueConstraint(
                 fields=["index_name", "field_name"], name="sift_field_setting_unique"
@@ -1002,19 +968,6 @@ class AddedField(models.Model):
         choices=_language_choices,
         help_text=_("For text: the language whose stemming and stopwords apply."),
     )
-    position = models.IntegerField(
-        _("position"),
-        default=0,
-        help_text=_(
-            "Order in search forms built from this configuration; lower first."
-        ),
-    )
-    facet_size = models.PositiveSmallIntegerField(
-        _("facet size"),
-        null=True,
-        blank=True,
-        help_text=_("How many values the facet shows, most common first. Empty: 10."),
-    )
     groups = models.JSONField(
         _("value groups"),
         default=list,
@@ -1026,26 +979,6 @@ class AddedField(models.Model):
             '{"label": …, "values": […], "contains": […], "swatch": "#1e40af"}: '
             "exact values, then words a value contains. Values in no group "
             "stay as they are. Needs a rebuild."
-        ),
-    )
-    buckets = models.JSONField(
-        _("buckets"),
-        default=list,
-        blank=True,
-        validators=[validate_buckets],
-        help_text=_(
-            "For number and date fields: named ranges shown as checkboxes with "
-            "counts, instead of minimum and maximum inputs, e.g. “4 stars & up” "
-            "from 4, or “Under €50” up to 50. Each is "
-            '{"label": …, "from": …, "to": …}; “from” is included, “to” is not, '
-            "and either may be left out for an open end. Applies at once."
-        ),
-    )
-    in_form = models.BooleanField(
-        _("show in search forms"),
-        default=True,
-        help_text=_(
-            "Whether search forms built from this configuration show the field."
         ),
     )
     options = models.JSONField(
@@ -1068,7 +1001,7 @@ class AddedField(models.Model):
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
-        ordering = ["index_name", "position", "name"]
+        ordering = ["index_name", "name"]
         constraints = [
             models.UniqueConstraint(
                 fields=["index_name", "name"], name="sift_added_field_unique"
@@ -1086,6 +1019,115 @@ class AddedField(models.Model):
         if self.analyzer is not None:
             return self.analyzer.name
         return self.analyzer_preset or None
+
+
+class FormSetting(models.Model):
+    """An admin adjustment to one entry of a managed search form.
+
+    Forms are defined in code; a form whose author made it manageable
+    (``Meta.manageable``) can be adjusted here: entries hidden, relabelled,
+    reordered, facets resized or shown as buckets or grouped values, and
+    facets added for other index fields. The code stays the default: an
+    empty setting keeps what it says.
+    """
+
+    class Kind(models.TextChoices):
+        FACET = "facet", _("Facet: checkboxes of values")
+        RANGE = "range", _("Range: minimum and maximum")
+
+    class Values(models.TextChoices):
+        RAW = "raw", _("Each value")
+        GROUPED = "grouped", _("Value groups")
+
+    form = models.CharField(
+        _("form"),
+        max_length=200,
+        help_text=_(
+            "The form's key, e.g. “shop.products”; an index's name for the "
+            "index's default form."
+        ),
+    )
+    name = models.CharField(
+        _("entry"),
+        max_length=100,
+        help_text=_(
+            "The form field's name, which is also its name in URLs, e.g. “color”."
+        ),
+    )
+    field = models.CharField(
+        _("index field"),
+        max_length=100,
+        blank=True,
+        help_text=_(
+            "For entries the admin adds: the index field they filter on. Empty "
+            "for the form's own entries."
+        ),
+    )
+    kind = models.CharField(
+        _("kind"),
+        max_length=10,
+        blank=True,
+        choices=Kind.choices,
+        help_text=_("For entries the admin adds: how visitors pick values."),
+    )
+    label = models.CharField(
+        _("label"),
+        max_length=100,
+        blank=True,
+        help_text=_("The name visitors see. Empty keeps the form's."),
+    )
+    position = models.IntegerField(
+        _("position"),
+        null=True,
+        blank=True,
+        help_text=_("Order in the form, lowest first. Empty keeps the form's."),
+    )
+    hidden = models.BooleanField(
+        _("hidden"),
+        default=False,
+        help_text=_("Leave this entry out of the form."),
+    )
+    facet_size = models.PositiveSmallIntegerField(
+        _("facet size"),
+        null=True,
+        blank=True,
+        help_text=_(
+            "How many values the facet shows, most common first. Empty keeps the "
+            "form's."
+        ),
+    )
+    buckets = models.JSONField(
+        _("buckets"),
+        default=list,
+        blank=True,
+        validators=[validate_buckets],
+        help_text=_(
+            "For number and date fields: named ranges shown as checkboxes with "
+            "counts instead of minimum and maximum inputs, e.g. “4 stars & up” "
+            'from 4. Each is {"label": …, "from": …, "to": …}; “from” is '
+            "included, “to” is not. The field has to be a facet."
+        ),
+    )
+    values = models.CharField(
+        _("values"),
+        max_length=10,
+        blank=True,
+        choices=Values.choices,
+        help_text=_(
+            "For keyword fields with value groups: whether the facet offers the "
+            "groups or each raw value. Empty keeps the form's."
+        ),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["form", "position", "name"]
+        unique_together = [("form", "name")]
+        verbose_name = _("search form setting")
+        verbose_name_plural = _("search form settings")
+
+    def __str__(self) -> str:
+        return f"{self.form}: {self.name}"
 
 
 class AppliedSchema(models.Model):

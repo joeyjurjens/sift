@@ -23,13 +23,14 @@ from django.http import (
 from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
 
-from django_sift import changes, configuration
+from django_sift import changes, configuration, managed_forms
 from django_sift.admin import analyzers as analyzers_admin  # noqa: F401 - registers
 from django_sift.admin import buckets as bucket_editor
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
 from django_sift.admin import value_groups
 from django_sift.admin.editor import FieldsEditor
+from django_sift.admin.form_editor import FormEditor
 from django_sift.admin.sandbox import Sandbox
 from django_sift.admin.status import backend_status, field_rows
 from django_sift.jobs import start_job
@@ -85,6 +86,16 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/fields/",
                 view(self.fields_view),
                 name="django_sift_searchindex_fields",
+            ),
+            path(
+                "<str:name>/forms/",
+                view(self.forms_view),
+                name="django_sift_searchindex_forms",
+            ),
+            path(
+                "<str:name>/forms/<str:key>/",
+                view(self.forms_view),
+                name="django_sift_searchindex_form",
             ),
             path(
                 "<str:name>/fields/groups/",
@@ -175,6 +186,7 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 for key, view in (
                     ("overview", "detail"),
                     ("fields", "fields"),
+                    ("forms", "forms"),
                     ("search", "search"),
                 )
             },
@@ -271,6 +283,65 @@ class SearchIndexAdmin(admin.ModelAdmin):
             return JsonResponse({"error": str(exc)}, status=400)
         except SiftError as exc:  # the engine: shown, the editor still works
             return JsonResponse({"error": f"{type(exc).__name__}: {exc}"}, status=502)
+
+    def forms_view(
+        self, request: HttpRequest, name: str, key: str | None = None
+    ) -> HttpResponse:
+        """The Search forms tab: the index's managed forms, one edited at a time."""
+        index = self._index(request, name)
+        managed = managed_forms.forms_for(index)
+        chosen = next((form for form in managed if form.key == key), None)
+        if chosen is None:
+            if key is not None:
+                raise Http404(f"No managed search form {key!r} for {name}.")
+            chosen = managed[0]
+        can_edit = all(
+            has_perm(request, f"django_sift.{action}_formsetting")
+            for action in ("add", "change", "delete")
+        )
+        here = reverse("admin:django_sift_searchindex_form", args=[name, chosen.key])
+        if request.method == "POST":
+            if not can_edit:
+                raise PermissionDenied
+            editor = FormEditor(chosen, request.POST)
+            if editor.is_valid():
+                try:
+                    added = editor.save()
+                except changes.ChangeError as exc:
+                    messages.error(request, str(exc))
+                else:
+                    messages.success(
+                        request,
+                        f"Saved {chosen.title}."
+                        + (f" Added: {', '.join(added)}." if added else ""),
+                    )
+                    return HttpResponseRedirect(here)
+            else:
+                messages.error(request, "Some entries need a look; nothing was saved.")
+        else:
+            editor = FormEditor(chosen)
+        context = self._index_context(
+            request,
+            index,
+            "forms",
+            chosen=chosen,
+            form_links=[
+                (
+                    form,
+                    reverse(
+                        "admin:django_sift_searchindex_form", args=[name, form.key]
+                    ),
+                )
+                for form in managed
+            ],
+            editor=editor,
+            can_edit=can_edit,
+            code_path=f"{chosen.form_class.__module__}.{chosen.form_class.__qualname__}",
+            buckets_url=reverse("admin:django_sift_searchindex_buckets", args=[name]),
+        )
+        return TemplateResponse(
+            request, "admin/django_sift/searchindex/forms.html", context
+        )
 
     def groups_view(self, request: HttpRequest, name: str) -> HttpResponse:
         """The value-group editor's preview (``?field=&groups=[...]``) and

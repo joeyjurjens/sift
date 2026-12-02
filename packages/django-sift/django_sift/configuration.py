@@ -51,19 +51,28 @@ OVERRIDABLE = (
 
 @dataclass(frozen=True)
 class FormEntry:
-    """How a field appears in configured search forms."""
+    """The admin's adjustment to one entry of a managed search form; see
+    ``models.FormSetting``. Empty values keep what the form's code says."""
 
-    position: int = 0
+    name: str
+    field: str = ""
+    """For entries the admin adds: the index field they filter on."""
+    kind: str = ""
+    label: str = ""
+    position: int | None = None
+    hidden: bool = False
     facet_size: int | None = None
-    in_form: bool = True
     buckets: tuple[tuple[str, Any, Any], ...] = ()
     """Named ranges as stored: ``(label, from, to)`` in JSON form."""
+    values: str = ""
+    """``raw`` or ``grouped``, for fields with value groups."""
 
 
 @dataclass
 class Loaded:
     settings: dict[str, IndexSettings] = field(default_factory=dict)
-    form: dict[str, dict[str, FormEntry]] = field(default_factory=dict)
+    forms: dict[str, dict[str, FormEntry]] = field(default_factory=dict)
+    """Admin adjustments per managed form key, by entry name."""
 
 
 class Loader:
@@ -129,7 +138,7 @@ def _load_closing() -> Loaded:
 
 def load() -> Loaded:
     from django_sift.models import AddedField as AddedRow
-    from django_sift.models import Analyzer, FieldSetting
+    from django_sift.models import Analyzer, FieldSetting, FormSetting
 
     loaded = Loaded()
     fields: dict[str, dict[str, FieldSettings]] = {}
@@ -154,9 +163,6 @@ def load() -> Loaded:
             analyzer=row.analyzer_name,
             options=row.options or {},
         )
-        loaded.form.setdefault(row.index_name, {})[row.field_name] = FormEntry(
-            row.position, row.facet_size, row.in_form, stored_buckets(row.buckets)
-        )
     added: dict[str, list[AddedField]] = {}
     for row in AddedRow.objects.filter(enabled=True).select_related("analyzer"):
         _add_grouping(groupings, row.index_name, row.name, row.groups)
@@ -180,8 +186,17 @@ def load() -> Loaded:
                 options=row.options or {},
             )
         )
-        loaded.form.setdefault(row.index_name, {})[row.name] = FormEntry(
-            row.position, row.facet_size, row.in_form, stored_buckets(row.buckets)
+    for row in FormSetting.objects.all():
+        loaded.forms.setdefault(row.form, {})[row.name] = FormEntry(
+            name=row.name,
+            field=row.field,
+            kind=row.kind,
+            label=row.label,
+            position=row.position,
+            hidden=row.hidden,
+            facet_size=row.facet_size,
+            buckets=stored_buckets(row.buckets),
+            values=row.values,
         )
     for name in {*fields, *added}:
         loaded.settings[name] = IndexSettings(
@@ -215,8 +230,9 @@ def provider(index: type["Index"]) -> IndexSettings | None:
     )
 
 
-def form_entries(index: type["Index"]) -> dict[str, FormEntry]:
-    return loader.get().form.get(index._meta.name, {})
+def form_settings(key: str) -> dict[str, FormEntry]:
+    """The admin's adjustments to the managed form ``key``, by entry name."""
+    return loader.get().forms.get(key, {})
 
 
 def _add_grouping(
@@ -265,12 +281,6 @@ def bands(
 def editable(declared: Field[Any]) -> bool:
     """Whether a field has settings: not vectors, nor nested fields' stored elements."""
     return not isinstance(declared, ElementsField | VectorField)
-
-
-def default_positions(index: type["Index"]) -> dict[str, int]:
-    """Where code fields go in forms without a setting: in code order, 10 apart."""
-    names = [name for name, declared in index._fields.items() if editable(declared)]
-    return {name: (position + 1) * 10 for position, name in enumerate(names)}
 
 
 def added_problem(index: type["Index"], added: AddedField) -> str:
@@ -410,9 +420,9 @@ def connect() -> None:
     from django.db.models.signals import post_delete, post_save
 
     from django_sift.models import AddedField as AddedRow
-    from django_sift.models import Analyzer, AnalyzerStep, FieldSetting
+    from django_sift.models import Analyzer, AnalyzerStep, FieldSetting, FormSetting
 
-    for model in (FieldSetting, AddedRow, Analyzer, AnalyzerStep):
+    for model in (FieldSetting, AddedRow, Analyzer, AnalyzerStep, FormSetting):
         post_save.connect(
             _changed, sender=model, dispatch_uid=f"sift-config-save-{model.__name__}"
         )

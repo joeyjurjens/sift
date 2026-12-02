@@ -1,6 +1,6 @@
 """Buckets: named ranges of a number or date field, as checkboxes with
-counts. In code, in the admin's Fields tab (with live counts and
-suggestions), on configured pages, and from the MCP tools."""
+counts. In code, per search form in the admin (with live counts and
+suggestions), on pages, and from the MCP tools."""
 
 import json
 
@@ -9,10 +9,12 @@ from django.test import Client
 import pytest
 
 from django_sift import changes, configuration, mcp_tools
-from django_sift.forms import FacetField, configured_form, searchform_factory
-from django_sift.models import FieldSetting
+from django_sift.forms import FacetField, searchform_factory
+from django_sift.managed_forms import default_form
+from django_sift.models import FieldSetting, FormSetting
 from sift import indexing, params
-from tests.test_field_configuration import FIELDS, page_data, reload
+from tests.test_field_configuration import FIELDS, reload
+from tests.test_managed_forms import form_page_data
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
@@ -41,12 +43,11 @@ def articles(settings) -> None:
 
 
 def configure(buckets):
+    """views as a facet (data), shown as buckets on the default form."""
     FieldSetting.objects.create(
-        index_name="testapp.article",
-        field_name="views",
-        facetable=True,
-        buckets=buckets,
+        index_name="testapp.article", field_name="views", facetable=True
     )
+    FormSetting.objects.create(form="testapp.article", name="views", buckets=buckets)
     reload()
 
 
@@ -85,7 +86,7 @@ def test_in_code_buckets_replace_the_range(articles, faceted_views):
 
 def test_configured_pages_show_buckets_as_checkboxes(articles, client: Client):
     configure(POPULARITY)
-    views = configured_form(ArticleIndex).base_fields["views"]
+    views = default_form(ArticleIndex)().fields["views"]
     assert isinstance(views, FacetField)
     param = views.param
     assert isinstance(param, params.Buckets)
@@ -125,31 +126,28 @@ def test_buckets_are_checked_against_the_field():
         changes.checked_buckets(ArticleIndex.get_field("category"), POPULARITY)
 
 
-def test_the_fields_tab_saves_buckets_and_refuses_bad_ones(admin_client: Client):
+def test_the_forms_tab_saves_buckets_and_refuses_bad_ones(admin_client: Client):
+    forms = "/admin/django_sift/searchindex/testapp.article/forms/testapp.articles/"
     refused = admin_client.post(
-        FIELDS, page_data(**{"f-views-buckets": json.dumps(POPULARITY)})
+        forms, form_page_data(**{"e-views-buckets": json.dumps(POPULARITY)})
     )
     assert "has to be a facet" in refused.content.decode()
+    FieldSetting.objects.create(
+        index_name="testapp.article", field_name="views", facetable=True
+    )
+    reload()
     admin_client.post(
-        FIELDS,
-        page_data(
-            **{"f-views-buckets": json.dumps(POPULARITY), "f-views-facetable": "yes"}
-        ),
+        forms, form_page_data(**{"e-views-buckets": json.dumps(POPULARITY)})
     )
-    assert FieldSetting.objects.get(field_name="views").buckets == POPULARITY, (
-        "turning Facet on in the same save is enough"
-    )
-    page = admin_client.get(FIELDS).content.decode()
+    assert FormSetting.objects.get(name="views").buckets == POPULARITY
+    page = admin_client.get(forms).content.decode()
     assert "sift-buckets-toggle" in page and 'data-field="views"' in page
     bad = [{"label": "Backwards", "from": 100, "to": 1}]
     response = admin_client.post(
-        FIELDS,
-        page_data(**{"f-views-buckets": json.dumps(bad), "f-views-facetable": "yes"}),
+        forms, form_page_data(**{"e-views-buckets": json.dumps(bad)})
     )
     assert "is empty" in response.content.decode()
-    assert FieldSetting.objects.get(field_name="views").buckets == POPULARITY, (
-        "unchanged"
-    )
+    assert FormSetting.objects.get(name="views").buckets == POPULARITY, "unchanged"
 
 
 def test_the_editor_previews_counts_and_documents_in_no_bucket(
@@ -190,24 +188,14 @@ def test_suggestions_are_round_and_skip_empty_bands(
     assert 0 not in counts["counts"] and counts["uncovered"] == 0
 
 
-def test_the_assistant_sets_buckets_too(articles):
-    configuration.record_applied(ArticleIndex, "default")
-    changed = mcp_tools.configure_field(
-        "testapp.article",
-        "views",
-        facetable="yes",
-        buckets=[{"label": "Popular", "from": 100}],
+def test_the_assistant_sets_buckets_too(articles, faceted_views):
+    changed = mcp_tools.configure_form(
+        "testapp.article", "views", buckets=[{"label": "Popular", "from": 100}]
     )
-    assert changed["field"]["buckets"] == [
-        {"label": "Popular", "from": 100, "to": None}
-    ]
-    assert changed["pending"]["default"] == ["views: facetable changed"], (
-        "the facet needs a rebuild; the buckets themselves don't"
-    )
-    mcp_tools.configure_field(
-        "testapp.article", "views", facetable="default", buckets=[]
-    )
-    assert not FieldSetting.objects.filter(field_name="views").exists()
+    views = next(entry for entry in changed["entries"] if entry["name"] == "views")
+    assert views["buckets"] == [{"label": "Popular", "from": 100, "to": None}]
+    mcp_tools.configure_form("testapp.article", "views", buckets=[])
+    assert not FormSetting.objects.exists(), "back to the form's own"
 
 
 def test_whole_numbers_stay_whole_in_urls_and_storage():

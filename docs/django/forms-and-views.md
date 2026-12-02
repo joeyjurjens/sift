@@ -118,22 +118,33 @@ ProductSearchForm = searchform_factory(
 
 Each bucket is `(label, from, to)`: "from" included, "to" not, `None` for an open end. In URLs a bucket is its bounds (`?price=..50&price=100..`), so links stay readable and survive relabelling. Several can be ticked: hits fall in any of them, and the other buckets keep their counts. The field has to be a facet, since buckets count its values. In a hand-written form, use `FacetField(param=params.Buckets(ProductIndex.rating, [...]))`.
 
-Buckets can also be set per field in the [admin](admin.md#buckets), where forms built from the configuration pick them up.
+An admin can give a [managed form](#managed-forms-adjusted-in-the-admin)'s number and date entries buckets too.
 
-## Forms from the admin
+## Managed forms: adjusted in the admin
 
-A search view with an `index` and no `form_class` builds its form from the index's configuration, so it follows what's set in the [admin](admin.md#managing-fields):
+Data and forms are kept apart. What an index stores (fields, which are facets, value groups) is the index's business, set in code and on the admin's [Fields tab](admin.md#managing-fields). What a search page offers (which facets, their order, labels and sizes, buckets) belongs to its form. A form is written in code, and its author can let the admin adjust it:
 
 ```python
-class ProductSearchView(SearchView):
-    index = ProductIndex
-    template_name = "shop/search.html"
+class ProductSearchForm(SearchForm):
+    q = QueryField()
+    brand = FacetField(ProductIndex.brand)
+    price = RangeField(ProductIndex.price)
+    sort = SortField({...})
+
+    class Meta:
+        index = ProductIndex
+        manageable = True
+        key = "shop.products"  # stable: the admin's settings are stored under it
+        title = "Shop search"
+        locked = ["q", "sort"]  # entries the admin can't change
 ```
 
-- **Which fields:** a facet per facetable keyword, boolean or text field (its [value groups](admin.md#value-groups), when it has some), a range per filterable number or date field (or its [buckets](#buckets-named-ranges), when it has some), and a sort over the sortable fields. Fields set to not show in forms are left out.
-- **Order, labels, sizes:** as configured: by position, with each field's label (or its name, made readable) and facet size. Sort options read "Price, low to high", "Released, newest first", "Name, A–Z".
-- **Changes appear without a deploy:** the form is rebuilt when the configuration changes. A facet turned on, or a field added, shows up on the page.
-- The template should render the form's fields generically, e.g. by looping over `form.facet_fields` and the other fields. The demo's `shop/configured.html` does.
+The admin's [Search forms tab](admin.md#search-forms) then adjusts it on top of the code: hide, relabel, reorder, resize facets, show a number field as buckets or a keyword field's value groups, and add facets for other index fields. What it leaves alone follows the code, so the form's author can keep improving it, and the changes still arrive.
+
+- **Extending in code keeps the settings.** A subclass that inherits the key is the same form, extended: a package's form (say Oscar's product search), subclassed by your project to add an input, keeps what the shop's admins set.
+- **Opt-in.** Forms without `manageable` are never touched. Custom inputs (`SearchInput` subclasses) can be hidden and reordered in the admin, not defined there.
+- **Every index has a default form.** A view with an `index` and no `form_class` uses it: generated from the index's fields (a facet per facetable keyword, boolean or text field, offering its value groups when it has some; a range per filterable number or date field; sorting by the sortable ones), and managed under the index's name. `managed_forms.default_form(index)` returns it.
+- **Templates render what the form holds.** Loop over `form.facet_fields` and `form.other_fields` (ranges, custom inputs) rather than naming fields, so entries the admin adds or changes show up. The demo's `shop/search.html` does. `SearchJsonView` describes the adjusted form in its JSON (`form`), so sift.js follows the admin too.
 
 **Swatches.** A value group's colour comes with its checkbox: `data-swatch="#2563eb"` and a `--sift-swatch` custom property on the input, and `"swatch"` in the JSON. To show it as a coloured dot:
 
@@ -141,8 +152,6 @@ class ProductSearchView(SearchView):
 input[data-swatch] { appearance: none; width: 1.1em; height: 1.1em; border-radius: 50%; background: var(--sift-swatch); border: 1px solid #0003; }
 input[data-swatch]:checked { outline: 2px solid currentColor; outline-offset: 2px; }
 ```
-
-`configured_form(index)` returns the form class for use elsewhere, and `SearchJsonView` with an `index` describes it in its JSON (`form`), so a JavaScript page can follow the admin too. Hand-written forms keep working and are untouched by the configuration, apart from the fields' own settings.
 
 ## Autocomplete
 

@@ -32,3 +32,13 @@ class ArticleSearchForm(SearchForm):
 
     class Meta:
         index = ArticleIndex
+
+
+class ManagedArticleForm(ArticleSearchForm):
+    """The same form, made adjustable in the admin."""
+
+    class Meta(ArticleSearchForm.Meta):
+        manageable = True
+        key = "testapp.articles"
+        title = "Article search"
+        locked = ["q"]

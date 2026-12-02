@@ -23,7 +23,6 @@ from sift.attributes import Sample, sample
 from sift.fields import Field, ListField, TextField
 from sift.index import Index
 from sift.languages import LANGUAGES
-from sift.params import RANGED_TYPES
 
 FLAGS = changes.FLAGS
 DEFAULT, YES, NO = "", "yes", "no"
@@ -68,12 +67,7 @@ class FieldRowForm(forms.Form):
     label = forms.CharField(required=False, max_length=100)
     boost = forms.FloatField(required=False, min_value=0)
     language = forms.ChoiceField(required=False, choices=_languages("—"))
-    in_form = forms.BooleanField(required=False)
-    position = forms.IntegerField(widget=forms.HiddenInput)
-    facet_size = forms.IntegerField(required=False, min_value=1, max_value=1000)
     remove = forms.BooleanField(required=False)
-    buckets = forms.CharField(required=False, widget=forms.HiddenInput)
-    """JSON, kept in step by the bucket editor's script."""
     groups = forms.CharField(required=False, widget=forms.HiddenInput)
     """JSON, kept in step by the value-group editor's script."""
 
@@ -87,16 +81,6 @@ class FieldRowForm(forms.Form):
             ) from None
         if not isinstance(value, list):
             raise forms.ValidationError(_("Value groups are a list."))
-        return value
-
-    def clean_buckets(self) -> list[dict[str, Any]]:
-        raw = self.cleaned_data.get("buckets") or "[]"
-        try:
-            value = json.loads(raw)
-        except ValueError:
-            raise forms.ValidationError(_("The buckets aren't valid JSON.")) from None
-        if not isinstance(value, list):
-            raise forms.ValidationError(_("Buckets are a list."))
         return value
 
     def __init__(
@@ -161,8 +145,6 @@ class Row:
     """``code`` or ``added``."""
     text: bool
     """Whether boost and language apply."""
-    ranged: bool = False
-    """Whether it can have buckets: one number or date value."""
     groupable: bool = False
     """Whether its values can be grouped: keywords."""
     setting: FieldSetting | None = None
@@ -230,27 +212,19 @@ class FieldsEditor:
                 )
             )
         self.rows: list[Row] = []
-        self.default_positions = configuration.default_positions(index)
         for field_name, declared in index._fields.items():
             if not configuration.editable(declared):
                 continue
             setting = settings.get(field_name)
             code = configuration.code_defaults(declared)
-            initial: dict[str, Any] = {
-                "position": setting.position
-                if setting
-                else self.default_positions[field_name],
-                "in_form": setting.in_form if setting else True,
-            }
+            initial: dict[str, Any] = {}
             if setting is not None:
                 initial.update(
                     {flag: _tri(getattr(setting, flag)) for flag in FLAGS},
                     label=setting.label,
                     boost=setting.boost,
                     language=setting.language,
-                    facet_size=setting.facet_size,
                     analyzer=_analyzer_choice(setting),
-                    buckets=json.dumps(setting.buckets or []),
                     groups=json.dumps(setting.groups or []),
                 )
             inner = declared.inner if isinstance(declared, ListField) else declared
@@ -267,7 +241,6 @@ class FieldsEditor:
                     _type_of(declared),
                     "code",
                     isinstance(inner, TextField),
-                    ranged=configuration.can_have_buckets(declared),
                     groupable=changes.can_have_groups(declared),
                     setting=setting,
                 )
@@ -278,11 +251,7 @@ class FieldsEditor:
                 "label": row.label,
                 "boost": row.boost,
                 "language": row.language,
-                "in_form": row.in_form,
-                "position": row.position,
-                "facet_size": row.facet_size,
                 "analyzer": _analyzer_choice(row),
-                "buckets": json.dumps(row.buckets or []),
                 "groups": json.dumps(row.groups or []),
             }
             self.rows.append(
@@ -298,13 +267,11 @@ class FieldsEditor:
                     row.type + ("[]" if row.many else ""),
                     "added",
                     row.type == AddedField.Type.TEXT,
-                    ranged=not row.many and row.type in RANGED_TYPES,
                     groupable=row.type == AddedField.Type.KEYWORD,
                     added=row,
                     source=f"{row.source}.{row.key}",
                 )
             )
-        self.rows.sort(key=lambda row: int(row.form["position"].value() or 0))
         self.new_rows: list[NewRow] = []
         self.sample_errors: list[str] = []
         if samples:
@@ -348,25 +315,6 @@ class FieldsEditor:
                     raise changes.ChangeError(_("Rebuild before grouping values."))
                 row.form.cleaned_data["groups"] = changes.checked_groups(
                     self.index, declared, row.form.cleaned_data["groups"]
-                )
-            except changes.ChangeError as exc:
-                row.form.add_error(None, str(exc))
-                valid = False
-        for row in self.rows:
-            if not row.form.is_valid() or not row.form.cleaned_data.get("buckets"):
-                continue
-            declared = effective.get(row.name)
-            try:
-                if declared is None:
-                    raise changes.ChangeError(_("Rebuild before adding buckets."))
-                chosen = row.form.cleaned_data.get("facetable") or ""
-                facetable = (
-                    chosen == YES
-                    if row.origin == "added" or chosen
-                    else self.index._fields[row.name].facetable
-                )
-                row.form.cleaned_data["buckets"] = changes.checked_buckets(
-                    declared, row.form.cleaned_data["buckets"], facetable=facetable
                 )
             except changes.ChangeError as exc:
                 row.form.add_error(None, str(exc))
@@ -422,10 +370,6 @@ class FieldsEditor:
                     language=data["language"] or "",
                     analyzer=analyzer,
                     analyzer_preset=preset,
-                    facet_size=data["facet_size"],
-                    in_form=data["in_form"],
-                    position=data["position"],
-                    buckets=data.get("buckets") or [],
                     groups=data.get("groups") or [],
                 ),
             )
