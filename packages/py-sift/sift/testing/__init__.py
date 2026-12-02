@@ -359,6 +359,22 @@ class BackendConformance:
         hits = search.boost(index.price).execute().hits
         assert hits[0].score is not None and hits[0].score > (hits[-1].score or 0)
 
+    def test_collapse_keeps_the_best_hit_per_group(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.COLLAPSE)
+        index = ConformancePlaceIndex
+        by_price = search.order_by(index.price.desc()).collapse(index.kind).execute()
+        assert [hit.id for hit in by_price] == ["2", "1", "3"]
+        assert by_price.total == 3
+        relevant = search.query("sea").collapse(index.kind).execute()
+        assert [hit.id for hit in relevant][0] == "4"
+        assert sorted(hit.id for hit in relevant) == ["1", "4"]
+        assert relevant.total == 2
+        faceted = search.collapse(index.kind).facet(index.kind.terms()).execute()
+        counts = {b.value: b.count for b in faceted.facets[index.kind].buckets}
+        assert counts["apartment"] == 2, "facets count documents"
+
     def test_sort_and_pagination(self, search: Search[ConformancePlaceIndex]) -> None:
         ordered = search.order_by(ConformancePlaceIndex.price.desc())
         assert ids(ordered.page(1, size=2)) == ["2", "4"]

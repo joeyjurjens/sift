@@ -461,10 +461,13 @@ class SqlBackend(BaseBackend):
         keys = self.sort_keys(index, spec, score)
         if spec.after is not None:
             base.append(after_clause(keys, spec.after))
+        where = [*base, *selections.values()]
+        if spec.collapse is not None:
+            where.append(self._collapsed(spec.collapse, source, where, keys))
         request = SqlRequest(
             table=table,
             source=source,
-            where=[*base, *selections.values()],
+            where=where,
             order_by=order_clause(keys),
             score=score if score is not None else self.null_score(),
             limit=spec.page_size,
@@ -539,6 +542,33 @@ class SqlBackend(BaseBackend):
             facets=FacetResults(facets),
             raw=request,
         )
+
+    def _collapsed(
+        self,
+        field: str,
+        source: sa.FromClause,
+        where: list[Condition],
+        keys: list[SortKey],
+    ) -> Condition:
+        """Only each group's first row in the search's order (one hit per value).
+
+        A window function ranks the rows per value of ``field``; rows without
+        a value are groups of their own.
+        """
+        table = self.table
+        group = sa.func.coalesce(self.scalar(field), table.c.doc_id)
+        ranked = (
+            sa.select(
+                table.c.doc_id,
+                sa.func.row_number()
+                .over(partition_by=group, order_by=order_clause(keys))
+                .label("place"),
+            )
+            .select_from(source)
+            .where(*where)
+            .subquery("collapsed")
+        )
+        return table.c.doc_id.in_(sa.select(ranked.c.doc_id).where(ranked.c.place == 1))
 
     def score(
         self, index: type["Index"], spec: "SearchSpec", text: TextPart | None

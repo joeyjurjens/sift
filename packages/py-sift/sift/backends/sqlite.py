@@ -294,6 +294,7 @@ class SQLiteBackend(SqlBackend):
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
+                Feature.COLLAPSE,
                 Feature.SUGGEST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,

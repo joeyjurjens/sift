@@ -308,6 +308,7 @@ class PostgresBackend(SqlBackend):
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
+                Feature.COLLAPSE,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,

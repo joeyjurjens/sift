@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from sift.backends.highlight import Snippets
 from sift.exceptions import FieldError
-from sift.fields import Field
+from sift.fields import Field, ListField
 from sift.query import cursor as cursor_tokens
 from sift.query.facets import Facet
 from sift.query.lookups import Q
@@ -50,6 +50,7 @@ class SearchSpec:
     sort: tuple[Sort, ...] = ()
     highlight: tuple[str, ...] = ()
     boosts: tuple[Boost, ...] = ()
+    collapse: str | None = None
     snippets: Snippets | None = None
     page: int = 1
     page_size: int = 20
@@ -141,6 +142,19 @@ class Search[I: "Index"]:
             elif sort.field != SCORE:
                 self._require_flag(sort.field, "sortable")
         return self._with(sort=sorts)
+
+    def collapse(self, field: Field[Any] | None) -> Self:
+        """One hit per value of ``field`` (e.g. per product family): the best
+        one by the search's order. ``total`` then counts groups; facets still
+        count documents. Documents without a value are groups of their own.
+        ``None`` turns collapsing off.
+        """
+        if field is None:
+            return self._with(collapse=None)
+        self._require_flag(field.name, "facetable")
+        if isinstance(field, ListField):
+            raise FieldError(f"Collapse by a single-valued field, not {field.name!r}.")
+        return self._with(collapse=field.name)
 
     def boost(
         self,
@@ -240,7 +254,7 @@ class Search[I: "Index"]:
     def suggest(
         self, text: str, *, fields: Sequence[Field[Any]] | None = None
     ) -> "Suggestion | None":
-        """ "Did you mean": ``text`` with misspelled words replaced, or None.
+        """Spelling suggestion ("did you mean"): ``text`` corrected, or None.
 
         Each word not in the index becomes its closest indexed word (see
         ``sift.query.spelling``), looked up in ``fields`` (default: all

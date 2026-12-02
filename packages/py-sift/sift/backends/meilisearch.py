@@ -529,6 +529,8 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
         "filter": narrowed,
         "showRankingScore": text.q != "" or text.k is not None,
     }
+    if spec.collapse is not None:
+        main["distinct"] = attribute(index, spec.collapse)
     result = Plan(main, common=common, narrowed=narrowed)
     keys = sort_keys(index, spec, alias)
     by_distance = any(item.origin is not None for item in spec.sort)
@@ -556,6 +558,17 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
         if isinstance(facet, TermsFacet) and facet.multi and facet.selected
     }
     plain_facets = [name for name in facet_names if name not in disjunctive]
+    if spec.collapse is not None:
+        # distinct would count groups; facets count documents everywhere.
+        for name in plain_facets:
+            result.facets[name] = {
+                **common,
+                "filter": narrowed,
+                "facets": [name],
+                "page": 1,
+                "hitsPerPage": 0,
+            }
+        plain_facets = []
     for name in sorted(disjunctive):
         others = [s for field_name, s in selections.items() if field_name != name]
         result.facets[name] = {
@@ -657,6 +670,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.VECTOR_SEARCH,
                 Feature.SYNONYMS,
                 Feature.CURSOR_PAGINATION,
+                Feature.COLLAPSE,
             }
         ),
         emulated=frozenset(

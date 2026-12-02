@@ -445,8 +445,16 @@ def build_body(
         # post_filter narrows hits without narrowing the aggregations, which
         # each apply the selections they should see themselves.
         body["post_filter"] = _bool(filter=list(selections.values()))
+    if spec.collapse is not None:
+        body["collapse"] = {"field": spec.collapse}
+        # The group count, within the facet selections like the hits.
+        body.setdefault("aggs", {})["sift_groups"] = {
+            "filter": _bool(filter=list(selections.values())),
+            "aggs": {"count": {"cardinality": {"field": spec.collapse}}},
+        }
     if spec.facets:
-        body["aggs"] = {
+        body.setdefault("aggs", {})
+        body["aggs"] |= {
             f"facet_{facet.field}": _aggregation(index, facet, selections)
             for facet in spec.facets
         }
@@ -614,7 +622,11 @@ def parse_response[I: "Index"](
         )
         for hit in body["hits"]["hits"]
     )
-    total = body["hits"]["total"]
+    total: Json = body["hits"]["total"]
+    if spec.collapse is not None:
+        groups = body["aggregations"]["sift_groups"]["count"]["value"]
+        # Cardinality is approximate on large sets.
+        total = {"value": groups, "relation": "gte"}
     aggregations = body.get("aggregations", {})
     facets = {
         facet.field: _facet_result(index, facet, aggregations[f"facet_{facet.field}"])
@@ -764,6 +776,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
+                Feature.COLLAPSE,
                 Feature.SUGGEST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,

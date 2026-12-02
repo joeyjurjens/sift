@@ -370,6 +370,7 @@ class MemoryBackend(BaseBackend):
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
                 Feature.SUGGEST,
+                Feature.COLLAPSE,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -501,6 +502,10 @@ class MemoryBackend(BaseBackend):
             after = self._decode_key(spec.after, keys, fields)
             ordered = [item for item in ordered if _compare(item[0], after, keys) > 0]
 
+        total = len(rows)
+        if spec.collapse is not None:
+            ordered = self._collapsed(ordered, spec.collapse)
+            total = len(ordered)
         start = 0 if spec.after is not None else (spec.page - 1) * spec.page_size
         page = ordered[start : start + spec.page_size]
         terms, prefixes = self._query_terms(spec.query)
@@ -520,7 +525,7 @@ class MemoryBackend(BaseBackend):
             index=index,
             spec=spec,
             hits=hits,
-            total=len(rows),
+            total=total,
             facets=FacetResults(facet_results),
             raw={"matched": len(matched)},
         )
@@ -594,6 +599,20 @@ class MemoryBackend(BaseBackend):
                 return day.replace(day=1)
             case CalendarInterval.YEAR:
                 return day.replace(month=1, day=1)
+
+    @staticmethod
+    def _collapsed(ordered: list[Any], field: str) -> list[Any]:
+        """The first (best) item per value of ``field``; no value: its own group."""
+        seen: set[Any] = set()
+        kept = []
+        for item in ordered:
+            doc_id, data, _ = item[1]
+            group = data.get(field)
+            key = ("value", group) if group is not None else ("doc", doc_id)
+            if key not in seen:
+                seen.add(key)
+                kept.append(item)
+        return kept
 
     @staticmethod
     def _key(row: Row, keys: list[tuple[str, bool]]) -> tuple[Any, ...]:

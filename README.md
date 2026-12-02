@@ -403,6 +403,21 @@ Highlighted fields come back whole by default. For result pages showing long tex
 
 `hit.highlights["body"]` is then a tuple of safe HTML fragments. sift cuts the snippets itself, so they look the same on every backend.
 
+### One hit per group
+
+```python
+ProductIndex.search("shirt").collapse(ProductIndex.family)
+```
+
+`collapse()` keeps the best hit per value of a field, in the search's own order. Use it, for example, for one product per family or one article per story.
+
+- `total` counts groups; facets still count documents.
+- Documents without a value are groups of their own.
+- The field must be facetable and single-valued.
+- Collapsed results page by number, not with cursors.
+
+On Elasticsearch and OpenSearch, `total` comes from a cardinality aggregation: it's approximate on large sets (`total_is_exact` is `False`), and documents without a value form one group.
+
 ### "Did you mean"
 
 ```python
@@ -982,6 +997,7 @@ sift.search_backends["default"].features.as_dict()
 | Filters, `startswith`, geo distance and bounding box | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
 | Range facets, stats (min/max) | ✓ | ✓ | ✓ | ✓ (`range`/`stats` aggregations) | ✓ (`facetStats` + count queries) | ✓ (range facets, stats) |
+| One hit per group (`collapse()`) | ✓ | ✓ (window function) | ✓ (window function) | ✓ (`collapse`) | ✓ (`distinct`) | ✓ (`group_by`) |
 | Spelling suggestions (`suggest()`) | ✓ | with `fuzzy: True` | ✓ | ✓ (term suggester) | ✓ (from typo-tolerant matches) | ✓ (from typo-tolerant matches) |
 | Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ (`function_score`) | | |
 | Sort by distance | ✓ | ✓ | ✓ | ✓ (`_geo_distance`) | ✓ (`_geoPoint`; no cursors) | ✓ |

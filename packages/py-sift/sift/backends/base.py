@@ -154,6 +154,14 @@ class BaseBackend:
             self.require(Feature.SORT_GEO)
         if spec.boosts:
             self.require(Feature.RANKING_BOOST)
+        if spec.collapse is not None:
+            self.require(Feature.COLLAPSE)
+            if spec.after is not None:
+                raise UnsupportedFeature(
+                    "cursors over collapsed results",
+                    backend=self.alias,
+                    hint="Page collapsed results by number.",
+                )
         if spec.after is not None:
             self.require(Feature.CURSOR_PAGINATION)
             if spec.query is not None and (

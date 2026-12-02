@@ -508,14 +508,25 @@ def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) 
     }
     terms = [facet for facet in spec.facets if isinstance(facet, TermsFacet)]
     plain = [facet for facet in terms if facet.field not in disjunctive]
+    if spec.collapse is not None:
+        # group_by would count groups; facets count documents everywhere.
+        disjunctive |= {facet.field for facet in plain}
+        plain = []
     if plain:
         main["facet_by"] = ",".join(facet.field for facet in plain)
         main["max_facet_values"] = max(facet.size for facet in plain)
+    if spec.collapse is not None:
+        main.update(group_by=spec.collapse, group_limit=1)
     result = Plan(main, common=common, narrowed=joined([*base, *selections.values()]))
     for facet in terms:
         if facet.field not in disjunctive:
             continue
-        others = [s for name, s in selections.items() if name != facet.field]
+        own_excluded = facet.multi and bool(facet.selected)
+        others = [
+            s
+            for name, s in selections.items()
+            if not (own_excluded and name == facet.field)
+        ]
         query = {
             **common,
             "facet_by": facet.field,
@@ -572,6 +583,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.ATOMIC_REBUILD,
                 Feature.VECTOR_SEARCH,
                 Feature.SYNONYMS,
+                Feature.COLLAPSE,
             }
         ),
         emulated=frozenset(
@@ -884,7 +896,14 @@ class TypesenseBackend(BaseBackend):
         return Results(
             index=index,
             spec=spec,
-            hits=tuple(self._hit(index, spec, raw) for raw in main.get("hits", [])),
+            hits=tuple(
+                self._hit(index, spec, raw)
+                for raw in (
+                    [group["hits"][0] for group in main.get("grouped_hits", [])]
+                    if spec.collapse is not None
+                    else main.get("hits", [])
+                )
+            ),
             total=main.get("found", 0),
             facets=FacetResults(facets),
             raw=responses if len(responses) > 1 else main,

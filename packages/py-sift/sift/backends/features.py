@@ -22,6 +22,8 @@ class Feature(StrEnum):
     FILTER_GEO = "filters.geo"
     SORT_GEO = "sorting.geo_distance"
     RANKING_BOOST = "ranking.boost"
+    COLLAPSE = "results.collapse"
+    """One hit per value of a field (``Search.collapse()``)."""
     SUGGEST = "text.suggest"
     """Spelling suggestions: ``Search.suggest()``."""
     FACET_TERMS = "facets.terms"
