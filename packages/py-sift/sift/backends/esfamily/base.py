@@ -671,6 +671,8 @@ def build_body(
     if spec.after is not None:
         body["search_after"] = list(spec.after)
         body["from"] = 0
+    if spec.fields is not None:
+        body["_source"] = {"includes": [*spec.fields, ID_FIELD]}
     if spec.highlight:
         body["highlight"] = {
             "pre_tags": [highlight.START],

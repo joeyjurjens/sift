@@ -94,7 +94,7 @@ The views build on Django's own mixins, so the usual hooks apply: `FormMixin`'s 
 |---|---|
 | `SearchView` / `AsyncSearchView` | a rendered template |
 | `AutocompleteView` / `AsyncAutocompleteView` | JSON suggestions: `{"results": [{"id", "label"}]}` |
-| `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors. Set `document_fields` to a list of fields, or `"__all__"`. |
+| `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors. Set `document_fields` to a list of fields, or `"__all__"`; with a list, only those fields are fetched ([`only()`](../searching.md#results)). |
 | `FacetValuesView` / `AsyncFacetValuesView` | JSON: one facet's values matching typed text, for a search box over a long facet. See [below](#searching-facet-values). |
 
 ## Autocomplete

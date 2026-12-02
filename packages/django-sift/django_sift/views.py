@@ -205,6 +205,12 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
 
     cursor_kwarg: str = "cursor"
 
+    def build_search(self, form: SearchForm) -> Search[Any]:
+        """The search, fetching only the published ``document_fields``."""
+        search = super().build_search(form)
+        fields = self.get_document_fields()
+        return search.only(*fields) if fields else search
+
     def get_search(self, form: SearchForm) -> Search[Any]:
         """Page numbers as usual, or ``?cursor=`` for keyset pagination."""
         cursor = self.request.GET.get(self.cursor_kwarg)
@@ -370,6 +376,7 @@ class AutocompleteView(ThrottleMixin, View):
             self.get_base_search()
             .query(Autocomplete(text))
             .highlight(self.index.get_field(self.label_name()))
+            .only(self.label_name(), *self.document_fields)
             .page(1, size=self.limit)
         )
         return search.using(self.using) if self.using else search

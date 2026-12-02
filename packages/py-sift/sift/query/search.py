@@ -38,6 +38,45 @@ if TYPE_CHECKING:
     from sift.results import Hit, Results
 
 
+def stored_names(index: type["Index"], names: Sequence[str]) -> tuple[str, ...]:
+    """The stored fields behind ``names``: an object stands for its
+    sub-fields; a nested field, or one of its sub-fields, for its elements
+    and all their sub-fields (which are derived from the elements)."""
+    from sift.objects import NestedField
+
+    found: dict[str, None] = {}
+    for name in names:
+        composite = index._objects.get(name)
+        if composite is None:
+            parent = index.get_field(name).parent
+            composite = parent if isinstance(parent, NestedField) else None
+            if composite is None:
+                found[name] = None
+                continue
+        if isinstance(composite, NestedField):
+            found[composite.name] = None
+        found.update(dict.fromkeys(leaf.name for leaf in composite.leaves.values()))
+    return tuple(found)
+
+
+def trimmed[I: "Index"](
+    results: "Results[I]", fields: tuple[str, ...] | None
+) -> "Results[I]":
+    """``results`` with only ``fields`` left in each document."""
+    if fields is None:
+        return results
+    hits = tuple(
+        replace(
+            hit,
+            doc=type(hit.doc)(
+                {name: hit.doc._data.get(name) for name in fields}, id=hit.id
+            ),
+        )
+        for hit in results.hits
+    )
+    return replace(results, hits=hits)
+
+
 @dataclass(frozen=True)
 class SearchSpec:
     """Everything a backend needs to run a search, as plain data.
@@ -60,6 +99,8 @@ class SearchSpec:
     after: tuple[Any, ...] | None = None
     """The sort key to continue after (from a cursor), instead of an offset."""
     after_sort: str = ""
+    fields: tuple[str, ...] | None = None
+    """The document fields to return (``Search.only()``); ``None`` is all."""
     snapshot: cursor_tokens.Snapshot | None = None
     """Page over a point-in-time view (``Search.snapshot()``)."""
     native: tuple[Callable[[Any], Any], ...] = field(
@@ -194,6 +235,31 @@ class Search[I: "Index"]:
             half_life.total_seconds() if half_life is not None else None,
         )
         return self._with(boosts=(*self.spec.boosts, boost))
+
+    def only(self, *fields: Any) -> Self:
+        """Return only these fields of each document, e.g. to leave a long
+        ``body`` out of a result list. The others are ``None`` on the hits.
+
+        Takes fields (``ArticleIndex.title``), object and nested fields
+        (``ProductIndex.author``) and their sub-fields, or their names.
+        Engines that can are asked for less; the others are trimmed after
+        the search.
+        """
+        if not fields:
+            raise ValueError("Name at least one field.")
+        names = []
+        for item in fields:
+            name = (
+                item
+                if isinstance(item, str)
+                else getattr(item, "_path", None) or getattr(item, "name", None)
+            )
+            if not isinstance(name, str):
+                raise TypeError(
+                    f"only() takes fields of {self.index.__name__}, not {item!r}."
+                )
+            names.append(name)
+        return self._with(fields=stored_names(self.index, names))
 
     def highlight(
         self,
@@ -419,12 +485,14 @@ class Search[I: "Index"]:
         return self._annotate(await backend.aexecute(self.index, spec), backend.alias)
 
     def _annotate(self, results: "Results[I]", alias: str) -> "Results[I]":
-        """Remember the backend and the typed text, for ``results.suggest()``."""
+        """Remember the backend and the typed text, for ``results.suggest()``;
+        keep only the fields ``only()`` asked for."""
         query = self.spec.query
         while isinstance(query, Pinned):
             query = query.query
         typed = query.text if isinstance(query, TextNode) else None
-        return replace(results, alias=alias, query_text=typed)
+        results = replace(results, alias=alias, query_text=typed)
+        return trimmed(results, self.spec.fields)
 
     def _resolve_autocomplete(self, node: Node) -> Node:
         """Give ``Autocomplete`` nodes without fields the index's autocomplete fields."""

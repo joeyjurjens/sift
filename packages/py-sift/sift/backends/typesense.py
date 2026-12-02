@@ -707,6 +707,8 @@ def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) 
         main["filter_by"] = narrowed
     if (sort := sort_by(index, spec)) is not None:
         main["sort_by"] = sort
+    if spec.fields is not None:
+        main["include_fields"] = ",".join(["id", *spec.fields])
     if spec.highlight:
         names = ",".join(spec.highlight)
         main.update(

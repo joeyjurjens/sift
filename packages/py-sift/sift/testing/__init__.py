@@ -824,6 +824,37 @@ class BackendConformance:
             rewrite.rewriters[:] = registered
             backend.setup(index)
 
+    def test_only_some_fields(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        results = search.query("cabin").only(index.title, index.kind).execute()
+        (hit,) = results.hits
+        assert (hit.doc.title, hit.doc.kind) == ("Forest cabin", "cabin")
+        assert hit.doc.body is None and hit.doc.price is None
+        if backend.features.has(Feature.HIGHLIGHT):
+            marked = search.query("forest").only(index.kind).highlight(index.body)
+            assert "forest" in marked.execute().hits[0].highlights["body"][0].lower()
+        if backend.features.has(Feature.CURSOR_PAGINATION):
+            ordered = (
+                search.order_by(index.price.asc()).only(index.title).page(1, size=2)
+            )
+            first = ordered.execute()
+            second = ordered.after(first.next_cursor).execute()
+            assert [hit.id for hit in [*first, *second]] == ["3", "1", "4", "2"]
+
+    def test_only_object_and_nested_fields(
+        self, products: Search[ConformanceProductIndex]
+    ) -> None:
+        index = ConformanceProductIndex
+        docs = {hit.id: hit.doc for hit in products.only(index.variants).execute()}
+        assert docs["1"].author is None and docs["1"].title is None
+        assert [v.color for v in docs["1"].variants] == ["red", "blue"]
+        named = {hit.id: hit.doc for hit in products.only(index.author.name).execute()}
+        author = named["1"].author
+        assert author is not None
+        assert (author.name, author.country) == ("Ann Lee", None)
+
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

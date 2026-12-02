@@ -640,6 +640,16 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
         if spec.after is not None:
             narrowed = all_of([narrowed or "", keyset(keys, spec.after)])
             main["filter"] = narrowed
+    if spec.fields is not None:
+        # Sort fields too: cursors are built from the last hit's values.
+        sorted_by = [
+            attribute(index, item.field)
+            for item in spec.sort
+            if item.field != SCORE and item.origin is None
+        ]
+        main["attributesToRetrieve"] = list(
+            dict.fromkeys([*spec.fields, *sorted_by, ID_FIELD])
+        )
     if spec.highlight:
         main["attributesToHighlight"] = list(spec.highlight)
         main["highlightPreTag"] = highlight.START

@@ -343,6 +343,15 @@ results.raw  # the backend's native response
 
 Results are plain data and can be pickled, which is how the result cache stores them.
 
+**Fewer fields.** `only()` returns just some fields of each document, e.g. a list page that doesn't need the long `body`:
+
+```python
+ArticleIndex.search("climate").only(ArticleIndex.title, ArticleIndex.published_at)
+ProductIndex.search().only(ProductIndex.author.name, ProductIndex.variants)
+```
+
+The other fields are `None` on the hits. Highlights, sorting, cursors and facets are unaffected. Elasticsearch, OpenSearch (`_source`), Meilisearch (`attributesToRetrieve`) and Typesense (`include_fields`) send less; other backends trim the documents after the search. A nested field's sub-field brings its whole elements. Django's `SearchJsonView` and `AutocompleteView` fetch only the fields they publish.
+
 ## Several indexes at once
 
 A site-wide search box often searches articles, products and pages together. `MultiSearch` runs several searches and merges their hits into one ranked list:
