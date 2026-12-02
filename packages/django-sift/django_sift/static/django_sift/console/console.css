@@ -1185,22 +1185,37 @@ html[data-theme="dark"] .sift-console,
   background: var(--sift-warn-bg);
   color: var(--sift-loud);
 }
+/* Facts as a tidy grid: a small label over each value, so columns line
+   up whatever their lengths. The admin styles dt/dd; reset all of it. */
 .sift-result-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.2rem 1.1rem;
-  margin: 0.4rem 0 0;
-  font-size: 0.85rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.5rem 1.25rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
 }
 .sift-result-facts div {
-  display: flex;
-  gap: 0.3rem;
+  min-width: 0;
+}
+.sift-result-facts dt,
+.sift-result-facts dd {
+  margin: 0;
+  padding: 0;
+  line-height: 1.35;
 }
 .sift-result-facts dt {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
   color: var(--sift-quiet);
 }
 .sift-result-facts dd {
-  margin: 0;
+  font-size: 0.85rem;
+  color: var(--sift-loud);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sift-result-more {
   margin-top: 0.4rem;

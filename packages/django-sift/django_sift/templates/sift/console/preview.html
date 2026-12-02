@@ -78,7 +78,7 @@
           <div class="sift-result-body">
             <h3 class="sift-result-title">{% if card.title_html %}{{ card.title_html|safe }}{% else %}{{ card.title }}{% endif %}{% if card.pinned %} <span class="sift-badge sift-badge-accent">{% translate "pinned" %}</span>{% endif %}</h3>
             {% for name, parts in card.highlights.items %}<p class="sift-result-snippet">{% for part in parts %}{{ part|safe }}{% if not forloop.last %} … {% endif %}{% endfor %}</p>{% endfor %}
-            {% if card.facts %}<dl class="sift-result-facts">{% for label, value in card.facts %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
+            {% if card.facts %}<dl class="sift-result-facts">{% for label, value in card.facts %}<div><dt>{{ label }}</dt><dd title="{{ value }}">{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
             <details class="sift-result-more">
               <summary>{% translate "Why here?" %}</summary>
               <ul>
