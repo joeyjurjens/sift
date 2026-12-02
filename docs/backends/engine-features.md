@@ -1,0 +1,97 @@
+# Engine features and how to reach them
+
+sift's API covers what engines have in common. Each engine can do more, and the aim is that every engine feature is either supported or reachable. This page lists, per engine, its notable features and how to get at each from sift:
+
+| Mark | Means |
+|---|---|
+| **API** | in sift's API |
+| **option** | through field `options`, backend `OPTIONS` or `index_settings` |
+| **native()** | through a [`native()` hook](../escape-hatches.md) on one search, the engine's own query nodes, `results.raw`, or `backend.client` |
+| **not yet** | not reachable through sift; the reason, and what to do meanwhile |
+
+## Elasticsearch and OpenSearch
+
+| Feature | How |
+|---|---|
+| Analyzers, tokenizers, token filters, normalizers | **option**: `options={"elasticsearch": {"analyzer": ...}}`, as DSL objects or names; definitions in `index_settings["analysis"]`. See [analyzers](elasticsearch.md#text-analysis-analyzers). |
+| Similarity (BM25 parameters, boolean, custom) | **option**: per field `{"similarity": ...}`, or `index_settings` |
+| Multi-fields, `copy_to`, `index_options`, `norms` | **option**: mapping keys in field `options`. Querying a sub-field: **native()** or `RawQuery`. |
+| Shards, replicas, refresh interval, `max_result_window` | **option**: `index_settings` |
+| Function score, decay, field value factor | **API** (`boost()`), plus `FunctionScore`, `decay()`, `field_value_factor()` in `sift.backends.esfamily.query` |
+| Script score, rescoring, runtime fields, `min_score` | **native()**: `search.extra(...)`, `RawQuery` |
+| Pinned query | **API** (`Pinned`, curations) |
+| kNN, `dense_vector`/`knn_vector` | **API** (`nearest()`, `VectorField`); `num_candidates` is derived from `k` |
+| RRF retriever (native hybrid) | not used: sift fuses with RRF itself so hybrid search behaves the same everywhere. A native retriever query is possible through **native()**. |
+| More like this | **API** (`similar_to()`) |
+| Term suggester | **API** (`suggest()`); completion and phrase suggesters: **native()** |
+| Aggregations beyond facets (sum, avg, cardinality, nested and pipeline aggregations) | **native()**: `search.aggs...`, results in `results.raw` |
+| Collapse with `inner_hits` | `collapse()` is **API**; `inner_hits`: **native()** |
+| Highlighter options (type, fragmenter, order) | sift highlights whole fields and cuts snippets itself; other options: **native()** |
+| `track_total_hits` | sift asks for exact totals; lower it for speed with **native()** |
+| Point in time (consistent deep paging) | **not yet**: cursors use `search_after` without a PIT, so a cursor walk sees writes made during it |
+| Nested and object fields, parent/child joins | **not yet**: sift fields are flat. Use a `ListField`, or flatten values into separate fields. |
+| Geo shapes and polygons | **not yet**: geo points with radius and bounding box only |
+| Percolator, search templates, index lifecycle (ILM/ISM) | **native()**: `backend.client` |
+
+## Meilisearch
+
+| Feature | How |
+|---|---|
+| Ranking rules, custom ranking (e.g. `popularity:desc`) | **option**: `index_settings={"rankingRules": [...]}`; keep `sort` first |
+| Typo tolerance, separator tokens, dictionary, proximity precision, localized attributes, search cutoff | **option**: `index_settings` |
+| Synonyms, stopwords | **API** (admin rules, `synonyms.use()`, `stopwords.use()`), pushed to the engine |
+| Distinct attribute | **API** (`collapse()`) |
+| Filters, geo radius and bounding box, `_geoPoint` sorting | **API** |
+| Facet distribution and stats | **API** (`terms()`, `stats()`, `ranges()`, `histogram()`) |
+| Matching strategy `frequency`, ranking score threshold, ranking score details, matches position | **native()**: add the parameter in a hook |
+| User-provided vectors | **API** (`VectorField`, `nearest()`) |
+| AI embedders (OpenAI, Hugging Face, REST) and native hybrid (`semanticRatio`) | **not yet**: sift embeds in Python ([embedders](../vectors.md#embedders)) and fuses hybrid results itself, so that vectors and hybrid search work the same everywhere |
+| Federated multi-search | not used: [`MultiSearch`](../searching.md#several-indexes-at-once) merges with RRF on any backend |
+| Facet search (searching within facet values) | **not yet**; planned as a common feature |
+| Tenant tokens, keys, dumps, snapshots | **native()**: `backend.client` |
+
+## Typesense
+
+| Feature | How |
+|---|---|
+| Per-field `locale`, `stem`, `infix`, `token_separators`, `symbols_to_index` | **option**: field `options={"typesense": {...}}`, or `collection_settings` |
+| Synonym sets, stopword sets | **API**, pushed to the engine |
+| Pinned hits | **API** (`Pinned`, curations) |
+| Override rules (curation by rule, dynamic filters) | **not yet**: use sift curations, or **native()** |
+| Group by | **API** (`collapse()`) |
+| Facets, range facets, facet stats | **API** |
+| Typo settings (`num_typos`, `typo_tokens_threshold`), drop tokens, exhaustive search, `prioritize_*` | **native()**; sift sets some for `Fuzzy`, `Match` AND and `Autocomplete` |
+| Sorting by `_text_match` buckets, `_eval` (score boosting by conditions) | **native()**: `sort_by` in a hook |
+| Vector search (`float[]`, `vec_dist`) | **API** |
+| Auto-embedding (built-in or remote models) | **not yet**: use [sift's embedders](../vectors.md#embedders) |
+| Geo radius and polygons | radius and bounding box: **API**; arbitrary polygons: **native()** (`filter_by`) |
+| Conversational search, natural-language search, analytics rules, presets, scoped API keys | **native()**: `backend.client` |
+
+## PostgreSQL
+
+| Feature | How |
+|---|---|
+| Text search configuration (language, stemming, stopwords, `unaccent` through a custom configuration) | **option**: `config`. A custom configuration created with `CREATE TEXT SEARCH CONFIGURATION` works too. |
+| `ts_rank` or `ts_rank_cd` | **option**: `rank` |
+| Rank normalisation, `tsvector` weight classes (A–D) | **not yet** |
+| `websearch_to_tsquery` (quotes, `-exclude`, `or` typed by users) | **not yet**; planned |
+| Trigram similarity (`pg_trgm`) and its threshold | **option**: `fuzzy`; threshold as a PostgreSQL setting |
+| pgvector HNSW with iterative scans | **API** (`vectors: True`); index parameters (`m`, `ef_construction`) and IVFFlat: **not yet** |
+| PostGIS | **not yet**: geo is computed from the JSON points |
+| Anything SQL | **native()**: SQLAlchemy conditions on `request.table` |
+
+## SQLite
+
+| Feature | How |
+|---|---|
+| FTS5 tokenizers: `unicode61`, `porter` (stemming), `trigram` (substring matching) | **option**: `tokenize` |
+| BM25 column weights and parameters | **not yet** |
+| Spelling (`spellfix1`), vectors (`sqlite-vec`) | not used: sift's suggestions and exact vector scoring work without extensions |
+| Anything SQL | **native()** |
+
+## How to reach "not yet" items today
+
+- **Search-time features** can almost always be reached with `native()`, `RawQuery` (Elasticsearch and OpenSearch), or by searching through `backend.client` directly.
+- **Index-time features** (nested fields, PostGIS columns) need storage sift doesn't create yet. They're tracked as planned work.
+
+Tell us which ones you need first.

@@ -6,6 +6,8 @@
 - [Checking support in code](#checking-support-in-code)
 - [Errors](#errors)
 
+[Engine features and how to reach them](engine-features.md) lists, per engine, what's in sift's API, reachable through options or `native()`, or not yet reachable.
+
 Per backend: [PostgreSQL](postgres.md) · [SQLite](sqlite.md) · [Elasticsearch and OpenSearch](elasticsearch.md) · [Meilisearch](meilisearch.md) · [Typesense](typesense.md) · [Memory](memory.md). Each page covers the options, what sift chooses by default (ranking, text analysis) and how to change it, and what's native, emulated or unsupported.
 
 ## Choosing a backend

@@ -36,6 +36,7 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
 ## Backends
 
 - **[Choosing and configuring a backend](backends/README.md)**: options, and what each backend supports.
+- **[Engine features and how to reach them](backends/engine-features.md)**: every notable engine feature, and whether it's in the API, an option, a `native()` hook, or not yet reachable.
 - One page per backend, covering its options, what sift chooses by default (ranking, text analysis) and how to change it, and what's native, emulated or unsupported:
   - [PostgreSQL](backends/postgres.md)
   - [SQLite](backends/sqlite.md)
