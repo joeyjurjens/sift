@@ -407,7 +407,5 @@
     }
   }
 
-  for (const container of document.querySelectorAll(".sift-value-groups")) {
-    new GroupEditor(container);
-  }
+  window.sift.start(".sift-value-groups", (container) => new GroupEditor(container));
 })();

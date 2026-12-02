@@ -17,10 +17,11 @@ from sift.registry import registry
 
 NAV = (
     ("overview", "detail", "Overview"),
+    ("search", "search", "Search preview"),
     ("fields", "fields", "Fields"),
-    ("forms", "forms", "Search forms"),
-    ("search", "search", "Try a search"),
+    ("forms", "forms", "Search pages"),
 )
+"""The sections of an index: key, URL name and label, in sidebar order."""
 
 
 def find_index(name: str) -> type[Index]:
@@ -43,8 +44,23 @@ def index_context(
     ]
     if tab != "overview":
         crumbs.append({"label": labels.get(tab, tab), "url": ""})
+    pending = [
+        {"backend": status.alias, "changes": status.pending}
+        for status in statuses
+        if status.pending
+    ]
     return {
         "crumbs": crumbs,
+        "sections": [
+            {"key": key, "label": label, "url": host.url(page, name)}
+            for key, page, label in NAV
+        ],
+        "indexes": [
+            {"name": other._meta.name, "url": host.url("detail", other._meta.name)}
+            for other in sorted(registry, key=lambda found: found._meta.name)
+        ],
+        "pending": pending,
+        "pending_count": sum(len(item["changes"]) for item in pending),
         "console_frame": host.frame,
         "index": index,
         "index_name": name,

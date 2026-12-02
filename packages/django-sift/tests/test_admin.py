@@ -57,10 +57,11 @@ def test_overview_shows_indexes_and_document_counts(admin_client):
     assert "3 documents" in content
 
 
-def test_detail_shows_fields_backends_and_actions(admin_client):
+def test_overview_shows_backends_their_health_and_actions(admin_client):
     content = admin_client.get(DETAIL).content.decode()
-    assert "author_name" in content and "facetable" in content
-    assert "Rebuild" in content and "Try a search" in content
+    assert "Up to date" in content and "Memory" in content, "each backend's engine"
+    assert "Rebuild" in content and "Clear all documents" in content
+    assert "What this engine can do" in content and "Try a search" in content
     assert admin_client.get("/admin/django_sift/searchindex/nope/").status_code == 404
 
 

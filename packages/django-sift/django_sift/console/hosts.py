@@ -34,6 +34,8 @@ def admin_host(site: Any) -> Host:
             "opts": SearchIndex._meta,
             # Django 6's admin lists breadcrumbs; 5.2's runs them in a div.
             "crumbs_as_list": django.VERSION >= (6, 0),
+            # The console brings its own navigation, and needs the width.
+            "is_nav_sidebar_enabled": False,
         }
 
     return Host(

@@ -4,8 +4,8 @@
 (() => {
   "use strict";
 
-  const table = document.querySelector("table.sift-fields[data-buckets-url]");
-  if (!table) return;
+  // Started for each table of entries with buckets, whenever one appears.
+  window.sift.start("table[data-buckets-url]", (table) => {
   const url = table.dataset.bucketsUrl;
   const canEdit = table.dataset.canEdit === "true";
   const numbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
@@ -407,4 +407,5 @@
   for (const editor of editors) {
     if (editor.toggle.closest("tr")?.querySelector(".errornote")) editor.open(true);
   }
+  });
 })();

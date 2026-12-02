@@ -28,7 +28,6 @@
   --sift-gap: 1rem;
 
   color: var(--sift-text);
-  max-width: 78rem;
   line-height: 1.45;
 }
 
@@ -50,6 +49,298 @@
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+/* The app: sections on the left, the page on the right. */
+.sift-app {
+  display: grid;
+  grid-template-columns: 14.5rem minmax(0, 1fr);
+  gap: 2rem;
+  align-items: start;
+}
+.sift-app-side {
+  position: sticky;
+  top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.sift-app-main {
+  min-width: 0;
+  max-width: 76rem;
+}
+@media (max-width: 900px) {
+  .sift-app {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+  .sift-app-side {
+    position: static;
+  }
+  .sift-sections {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
+
+.sift-icon {
+  flex: none;
+}
+
+/* Index switcher: which index you're working on, and the way to others. */
+.sift-switcher {
+  position: relative;
+}
+.sift-switcher > summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--sift-hairline);
+  border-radius: var(--sift-radius);
+  background: var(--sift-bg);
+  cursor: pointer;
+  list-style: none;
+}
+.sift-switcher > summary::-webkit-details-marker {
+  display: none;
+}
+.sift-switcher > summary .sift-icon {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  color: var(--sift-quiet);
+}
+.sift-switcher-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sift-quiet);
+}
+.sift-switcher strong {
+  color: var(--sift-loud);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sift-menu {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  margin: 0.25rem 0 0;
+  padding: 0.3rem;
+  list-style: none;
+  background: var(--sift-bg);
+  border: 1px solid var(--sift-hairline);
+  border-radius: var(--sift-radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+.sift-menu li {
+  list-style: none;
+  margin: 0;
+}
+.sift-console .sift-menu a {
+  display: block;
+  padding: 0.4rem 0.6rem;
+  border-radius: 5px;
+  color: var(--sift-text);
+  text-decoration: none !important;
+}
+.sift-menu a:hover {
+  background: var(--sift-surface);
+}
+.sift-menu a[aria-current] {
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-menu-sep {
+  border-top: 1px solid var(--sift-hairline);
+  margin-top: 0.3rem !important;
+  padding-top: 0.3rem;
+}
+
+/* Sections of an index. */
+.sift-sections {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sift-sections li {
+  list-style: none;
+  margin: 0;
+}
+.sift-console .sift-sections a {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  color: var(--sift-text);
+  font-weight: 500;
+  text-decoration: none !important;
+}
+.sift-sections a:hover {
+  background: var(--sift-surface);
+}
+.sift-sections a .sift-icon {
+  color: var(--sift-quiet);
+}
+.sift-sections a[aria-current="page"] {
+  background: var(--sift-selected);
+  color: var(--sift-loud);
+  font-weight: 600;
+}
+.sift-sections a[aria-current="page"] .sift-icon {
+  color: var(--sift-accent);
+}
+
+/* Top of a page: its heading, and what you can do here. */
+.sift-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin: 0 0 1.25rem;
+}
+.sift-topbar h1,
+.sift-topbar h2 {
+  margin: 0;
+  padding: 0;
+  font-size: 1.6rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--sift-loud);
+  background: none;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sift-topbar h1:focus,
+.sift-topbar h2:focus {
+  outline: none;
+}
+.sift-topbar p {
+  margin: 0.3rem 0 0;
+  color: var(--sift-quiet);
+  max-width: 50rem;
+}
+.sift-console .sift-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--sift-link);
+  text-decoration: none !important;
+}
+
+.sift-console .sift-btn-attention {
+  border-color: #d97706;
+  color: var(--sift-loud);
+  background: var(--sift-warn-bg);
+}
+
+/* Popovers: a panel over the page, from a button. */
+.sift-popover {
+  margin: 0;
+  inset: auto;
+  position: fixed;
+  top: 6rem;
+  right: 2rem;
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: 70vh;
+  overflow: auto;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--sift-hairline);
+  border-radius: var(--sift-radius);
+  background: var(--sift-bg, #fff);
+  color: var(--sift-text, #333);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.18);
+}
+.sift-popover h2 {
+  margin: 0 0 0.3rem;
+  padding: 0;
+  font-size: 1.05rem;
+  background: none;
+  color: var(--sift-loud);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sift-pending-backend {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--sift-hairline);
+}
+.sift-pending-backend ul {
+  margin: 0.3rem 0 0.6rem;
+  padding-left: 1.1rem;
+}
+
+/* Toasts: what just happened. */
+.sift-toasts {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+.sift-toast {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--sift-radius);
+  background: var(--sift-info-bg);
+  color: var(--sift-text);
+  animation: sift-in 0.2s ease-out;
+}
+.sift-toast-success {
+  background: var(--sift-ok-bg);
+}
+.sift-toast-warning {
+  background: var(--sift-warn-bg);
+}
+.sift-toast-error {
+  background: var(--message-error-bg, #ffefef);
+}
+.sift-toast-close {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.1rem 0.3rem;
+}
+@keyframes sift-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* Loading: a thin bar at the top while a page comes in. */
+.sift-progress {
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 0;
+  background: var(--secondary, var(--w-color-primary, #417690));
+  opacity: 0;
+  transition: width 2s cubic-bezier(0.1, 0.7, 0.3, 1), opacity 0.3s;
+}
+.sift-progress-on {
+  width: 85%;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sift-progress,
+  .sift-toast {
+    transition: none;
+    animation: none;
+  }
 }
 
 /* Page header: what this is, and where you are. */
@@ -577,3 +868,160 @@
   .sift-be-status.sift-be-error { color: var(--error-fg); }
   .sift-banner { padding: 0.75rem 1rem; margin-bottom: 1rem; border-radius: 4px; background: var(--message-warning-bg); }
   .sift-banner form { display: inline; }
+.sift-badge-pending {
+  color: #b45309;
+  border-color: currentColor;
+  background: none;
+}
+
+/* Overview. */
+.sift-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--sift-gap);
+  margin: 0 0 1.5rem;
+}
+.sift-console .sift-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.9rem 1.1rem;
+  border: 1px solid var(--sift-hairline);
+  border-radius: var(--sift-radius);
+  background: var(--sift-bg);
+  color: var(--sift-text);
+  text-decoration: none !important;
+}
+.sift-console a.sift-tile:hover {
+  border-color: var(--sift-accent);
+}
+.sift-tile-value {
+  font-size: 1.7rem;
+  font-weight: 600;
+  color: var(--sift-loud);
+  font-variant-numeric: tabular-nums;
+}
+.sift-tile-label {
+  color: var(--sift-quiet);
+  font-size: 0.9rem;
+}
+.sift-tile-attention {
+  border-color: #d97706;
+  background: var(--sift-warn-bg);
+}
+.sift-section-title {
+  margin: 0 0 0.6rem;
+  padding: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--sift-loud);
+  background: none;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sift-backends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 0 var(--sift-gap);
+}
+.sift-card > header.sift-card-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.sift-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--sift-surface);
+}
+.sift-status::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sift-status-ok {
+  color: #15803d;
+}
+.sift-status-warn {
+  color: #b45309;
+}
+.sift-status-bad {
+  color: var(--sift-danger-fg);
+}
+.sift-big-number {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-big-number span {
+  font-size: 0.95rem;
+  font-weight: 400;
+  color: var(--sift-quiet);
+}
+.sift-error-text {
+  color: var(--sift-danger-fg);
+  margin: 0;
+}
+.sift-more-menu {
+  position: relative;
+}
+.sift-more-menu > summary {
+  list-style: none;
+}
+.sift-more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.sift-more-menu .sift-menu {
+  left: auto;
+  right: 0;
+  min-width: 14rem;
+}
+.sift-console .sift-menu-danger {
+  display: block;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--sift-danger-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sift-menu-danger:hover {
+  background: var(--sift-surface);
+}
+.sift-capabilities {
+  margin-top: 1rem;
+}
+.sift-capabilities > summary {
+  cursor: pointer;
+  color: var(--sift-link);
+}
+.sift-capabilities dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 1rem;
+  margin: 0.75rem 0 0.5rem;
+}
+.sift-capabilities dt {
+  color: var(--sift-quiet);
+  font-size: 0.85rem;
+  padding-top: 0.1rem;
+}
+.sift-capabilities dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}

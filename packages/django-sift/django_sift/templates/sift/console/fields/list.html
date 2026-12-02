@@ -1,15 +1,12 @@
 {% extends "sift/console/index.html" %}
 {% load i18n %}
 
+{% block heading %}<h1>{% translate "Fields" %}</h1><p>{% translate "What the index stores for each document, and what searches can do with it. Open a field to change it." %}</p>{% endblock %}
+
+{% block actions %}{% if can_edit %}<a class="sift-btn" href="{{ add_url }}">{% translate "Add a field" %}</a>{% endif %}{% endblock %}
+
 {% block page %}
 <section class="sift-card">
-  <header style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap">
-    <div>
-      <h2>{% translate "Fields" %}</h2>
-      <p>{% translate "What the index stores for each document, and what searches can do with it. Open a field to change it." %}</p>
-    </div>
-    {% if can_edit %}<a class="sift-btn" href="{{ add_url }}">{% translate "Add a field" %}</a>{% endif %}
-  </header>
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
       <thead>

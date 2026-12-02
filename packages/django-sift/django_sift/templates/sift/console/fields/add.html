@@ -1,15 +1,13 @@
 {% extends "sift/console/index.html" %}
 {% load i18n %}
 
-{% block page %}
-<div class="sift-page-header">
-  <div>
-    <p class="sift-eyebrow"><a href="{{ fields_url }}">← {% translate "All fields" %}</a></p>
-    <h2 style="margin: 0; font-size: 1.3rem; color: var(--sift-loud)">{% translate "Add a field" %}</h2>
-    <p>{% translate "Attributes the documents have that no field uses yet, found in the first 100 documents. Tick the ones to add: they become facets you can filter by (text: searched). A rebuild fills them in." %}</p>
-  </div>
-</div>
+{% block heading %}
+<a class="sift-back" href="{{ fields_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All fields" %}</a>
+<h1>{% translate "Add a field" %}</h1>
+<p>{% translate "Attributes the documents have that no field uses yet, found in the first 100 documents. Tick the ones to add: they become facets you can filter by (text: searched). A rebuild fills them in." %}</p>
+{% endblock %}
 
+{% block page %}
 {% for error in sample_errors %}<div class="sift-banner sift-banner-warn" role="alert"><p>{{ error }}</p></div>{% endfor %}
 
 <form method="post">{% csrf_token %}

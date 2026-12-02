@@ -31,10 +31,11 @@ from django_sift.admin import rewrites as rewrites
 from django_sift.admin import value_groups
 from django_sift.admin.form_editor import FormEditor
 from django_sift.admin.sandbox import Sandbox
-from django_sift.admin.status import backend_status, field_rows
+from django_sift.admin.status import backend_status
 from django_sift.console.base import index_context
 from django_sift.console.fields import AddFieldPage, FieldList, FieldPage
 from django_sift.console.hosts import Host, admin_host
+from django_sift.console.overview import Overview
 from django_sift.jobs import start_job
 from django_sift.models import IndexJob, PendingChange, SearchIndex
 from sift.backends.features import Feature
@@ -81,7 +82,7 @@ class SearchIndexAdmin(admin.ModelAdmin):
             ),
             path(
                 "<str:name>/",
-                view(self.detail_view),
+                view(Overview.as_view(host=self.host)),
                 name="django_sift_searchindex_detail",
             ),
             path(
@@ -135,7 +136,7 @@ class SearchIndexAdmin(admin.ModelAdmin):
         self, request: HttpRequest, title: str, **extra: Any
     ) -> dict[str, Any]:
         return {
-            **self.admin_site.each_context(request),
+            **self.host.context(request),
             "opts": self.model._meta,
             "title": title,
             "can_run": has_perm(request, RUN_PERMISSION),
@@ -195,20 +196,6 @@ class SearchIndexAdmin(admin.ModelAdmin):
             index._meta.name,
             **index_context(request, index, self.host, tab),
             **extra,
-        )
-
-    def detail_view(self, request: HttpRequest, name: str) -> HttpResponse:
-        index = self._index(request, name)
-        context = self._index_context(
-            request,
-            index,
-            "overview",
-            fields=field_rows(index),
-            jobs=IndexJob.objects.filter(index_name=name)[:10],
-            actions=IndexJob.Action.choices,
-        )
-        return TemplateResponse(
-            request, "admin/django_sift/searchindex/detail.html", context
         )
 
     def buckets_view(self, request: HttpRequest, name: str) -> HttpResponse:

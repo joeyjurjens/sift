@@ -7,9 +7,14 @@
 {% endblock %}
 
 {% block extrahead %}{{ block.super }}
+{% comment %}Every console script loads on every page: in-place navigation brings
+pages in without reloading, and each script starts its parts when they appear.{% endcomment %}
 <script src="{% static 'django_sift/console/console.js' %}" defer></script>
-{% block console_scripts %}{% endblock %}
+<script src="{% static 'django_sift/bucket-editor.js' %}" defer></script>
+<script src="{% static 'django_sift/value-groups.js' %}" defer></script>
 {% endblock %}
+
+{% block messages %}{% comment %}Shown by the console, as toasts that come along with in-place navigation.{% endcomment %}{% endblock %}
 
 {% block breadcrumbs %}
 {% comment %}Django 6 lists crumbs (each <li> adds its own separator); 5.2 runs them in a div.{% endcomment %}

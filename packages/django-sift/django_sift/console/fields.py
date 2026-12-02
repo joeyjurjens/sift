@@ -419,7 +419,7 @@ class FieldPage(IndexPage):
                 "form": form,
                 "is_text": isinstance(inner, TextField),
                 "groupable": changes.can_have_groups(declared),
-                "pending": self.field_name in pending
+                "field_pending": self.field_name in pending
                 or f"{self.field_name}_grouped" in pending,
                 "field_notices": [
                     n for n in data["notices"] if n.subject == self.field_name

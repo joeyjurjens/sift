@@ -141,7 +141,7 @@ def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
     )
     reload()
     overview = admin_client.get(DETAIL).content.decode()
-    assert "Changes waiting for a rebuild" in overview and "size: added" in overview
+    assert "1 change waiting" in overview and "size: added" in overview
     fields = admin_client.get(FIELDS).content.decode()
     assert "from meta.size" in fields, "added fields listed with the code's"
     assert f'href="{FIELDS}category/"' in fields, "each field has its page"

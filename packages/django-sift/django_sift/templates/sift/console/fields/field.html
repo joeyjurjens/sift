@@ -1,21 +1,17 @@
 {% extends "sift/console/index.html" %}
 {% load i18n static %}
 
-{% block console_scripts %}{% if groupable %}<script src="{% static 'django_sift/value-groups.js' %}" defer></script>{% endif %}{% endblock %}
+{% block heading %}
+<a class="sift-back" href="{{ fields_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All fields" %}</a>
+<h1>{{ field_name }}
+  <span class="sift-badge">{{ type_label }}</span>
+  {% if added %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% elif customized %}<span class="sift-badge">{% translate "customized" %}</span>{% endif %}
+  {% if field_pending %}<span class="sift-badge sift-badge-pending">{% translate "waiting for a rebuild" %}</span>{% endif %}
+</h1>
+<p>{% if added %}{% blocktranslate with source=added.source key=added.key %}Added here, read from <code>{{ source }}.{{ key }}</code> of each document.{% endblocktranslate %}{% else %}{% translate "Defined in code. “Default” keeps what the code says." %}{% endif %}</p>
+{% endblock %}
 
 {% block page %}
-<div class="sift-page-header">
-  <div>
-    <p class="sift-eyebrow"><a href="{{ fields_url }}">← {% translate "All fields" %}</a></p>
-    <h2 style="margin: 0; font-size: 1.3rem; color: var(--sift-loud)">{{ field_name }}
-      <span class="sift-badge">{{ type_label }}</span>
-      {% if added %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% elif customized %}<span class="sift-badge">{% translate "customized" %}</span>{% endif %}
-      {% if pending %}<span class="sift-badge" style="color: #b45309">{% translate "waiting for a rebuild" %}</span>{% endif %}
-    </h2>
-    <p>{% if added %}{% blocktranslate with source=added.source key=added.key %}Added here, read from <code>{{ source }}.{{ key }}</code> of each document.{% endblocktranslate %}{% else %}{% translate "Defined in code. “Default” keeps what the code says." %}{% endif %}</p>
-  </div>
-</div>
-
 <form method="post" id="sift-field-form" data-sift-dirty>{% csrf_token %}
   {% if form.non_field_errors %}
   <div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>

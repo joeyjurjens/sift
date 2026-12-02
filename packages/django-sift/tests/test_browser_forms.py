@@ -231,7 +231,7 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
     page.fill("[name=n-meta-size-label]", "Length")
     page.get_by_role("button", name="Add the ticked attributes").click()
     expect(page.get_by_text("Added size. A rebuild fills them in.")).to_be_visible()
-    expect(page.locator("h2", has_text="size")).to_be_visible()
+    expect(page.locator("h1", has_text="size")).to_be_visible()
     # Turn another field's facet off, on its own page.
     page.get_by_role("link", name="All fields").click()
     page.get_by_role("link", name="category", exact=True).click()
@@ -242,9 +242,9 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
     expect(page.get_by_text("Saved category.")).to_be_visible()
     configuration.loader.invalidate()  # this process's cache; others poll
     page.reload()
-    expect(page.get_by_text("size: added").first).to_be_visible()
+    page.locator(".sift-btn-attention").click()  # "N changes waiting"
     page.get_by_role("button", name="Rebuild default").click()
-    expect(page.get_by_text("Changes waiting for a rebuild")).to_have_count(0)
+    expect(page.locator(".sift-btn-attention")).to_have_count(0)  # rebuilt
     page.goto(f"{site}/configured/")
     legends = page.locator("legend")
     expect(legends.first).to_have_text(re.compile(r"^Tags"))
@@ -325,7 +325,9 @@ def test_admin_groups_values_into_one_facet_value(page: Page, site: str) -> None
     expect(editor.locator(".sift-vg-facet")).to_contain_text("Blue")
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.get_by_text("Saved category.")).to_be_visible()
+    page.locator(".sift-btn-attention").click()  # "N changes waiting"
     page.get_by_role("button", name="Rebuild default").click()
+    expect(page.locator(".sift-btn-attention")).to_have_count(0)  # rebuilt
     configuration.loader.invalidate()
     page.goto(f"{site}/configured/")
     page.get_by_label("Blue (2)").check()
