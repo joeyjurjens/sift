@@ -1,0 +1,119 @@
+import dataclasses
+
+from django.test import Client
+
+import pytest
+
+from django_sift import configuration
+from django_sift.models import Analyzer, AnalyzerStep, FieldSetting
+from sift.analysis import Stage
+from sift.backends.features import Feature
+from sift.backends.handler import backends
+from sift.backends.memory import MemoryBackend
+from tests.test_field_configuration import FIELDS, page_data, reload
+from tests.testapp.sift import ArticleIndex
+
+pytestmark = pytest.mark.django_db
+
+
+class ExplainingBackend(MemoryBackend):
+    """Stands in for Elasticsearch: tokens are the words, lowercased."""
+
+    features = dataclasses.replace(
+        MemoryBackend.features,
+        supported=MemoryBackend.features.supported | {Feature.ANALYZERS},
+    )
+
+    def _explain(self, analyzer, text, searching):
+        words = tuple(text.split())
+        lowered = tuple(word.lower() for word in words)
+        stages = [Stage("Words", "", words), Stage("Lowercase", "", lowered)]
+        if not searching:
+            stages.append(Stage("Prefixes", "", (*lowered, lowered[0][:3])))
+        return stages
+
+
+@pytest.fixture(autouse=True)
+def reset():
+    yield
+    configuration.loader.invalidate()
+    backends.close_all()
+
+
+def prefixes() -> Analyzer:
+    analyzer = Analyzer.objects.create(name="typing", label="Typing")
+    AnalyzerStep.objects.create(analyzer=analyzer, position=10, kind="lowercase")
+    AnalyzerStep.objects.create(
+        analyzer=analyzer, position=20, kind="prefixes", minimum=3, maximum=10
+    )
+    return analyzer
+
+
+def test_an_analyzer_becomes_the_portable_definition():
+    spec = prefixes().to_spec()
+    assert spec.name == "typing"
+    assert [step.kind for step in spec.filters] == ["lowercase", "prefixes"]
+    assert spec.filters[1].options == {"min": 3, "max": 10}
+    assert [step.kind for step in spec.search_filters] == ["lowercase"]
+
+
+def test_fields_get_analyzers_and_changes_need_a_rebuild():
+    configuration.record_applied(ArticleIndex, "default")
+    analyzer = prefixes()
+    FieldSetting.objects.create(
+        index_name="testapp.article", field_name="title", analyzer=analyzer
+    )
+    reload()
+    assert ArticleIndex.get_field("title").analyzer.name == "typing"
+    assert "title: analyzer changed" in configuration.pending_changes(
+        ArticleIndex, "default"
+    )
+    configuration.record_applied(ArticleIndex, "default")
+    AnalyzerStep.objects.create(analyzer=analyzer, position=5, kind="asciifolding")
+    reload()
+    assert configuration.pending_changes(ArticleIndex, "default"), (
+        "editing steps counts"
+    )
+
+
+def test_the_fields_tab_picks_analyzers(admin_client: Client):
+    prefixes()
+    admin_client.post(FIELDS, page_data(**{"f-title-analyzer": "typing"}))
+    assert FieldSetting.objects.get(field_name="title").analyzer.name == "typing"
+    page = admin_client.get(FIELDS).content.decode()
+    assert '<option value="typing" selected>Typing</option>' in page
+
+
+def test_presets_fill_the_add_page(admin_client: Client):
+    page = admin_client.get(
+        "/admin/django_sift/analyzer/add/?preset=search_as_you_type"
+    ).content.decode()
+    assert 'value="search_as_you_type"' in page
+    assert '<option value="prefixes" selected>' in page
+    assert "Start from:" in page and "What each choice does" in page
+
+
+def test_try_it_shows_each_step_and_where_a_search_meets(
+    admin_client: Client, settings
+):
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "explaining": {"BACKEND": f"{__name__}.ExplainingBackend"},
+    }
+    backends.close_all()
+    analyzer = prefixes()
+    page = admin_client.get(
+        f"/admin/django_sift/analyzer/{analyzer.pk}/change/",
+        {"try_text": "Desk Lamp", "try_query": "DESK"},
+    ).content.decode()
+    assert "Stored text becomes" in page
+    assert '<span class="sift-tag sift-meets">desk</span>' in page
+    assert "The search finds this text." in page
+
+
+def test_try_it_explains_when_no_backend_can(admin_client: Client):
+    analyzer = prefixes()
+    page = admin_client.get(
+        f"/admin/django_sift/analyzer/{analyzer.pk}/change/"
+    ).content.decode()
+    assert "needs a backend with custom analysis" in page

@@ -22,6 +22,7 @@ from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
 
 from django_sift import configuration
+from django_sift.admin import analyzers as analyzers_admin  # noqa: F401 - registers
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
 from django_sift.admin.editor import FieldsEditor

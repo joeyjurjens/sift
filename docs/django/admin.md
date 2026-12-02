@@ -6,6 +6,7 @@ Run `manage.py migrate` once. The Django admin then gets a **Sift** section:
 |---|---|
 | **Search indexes** | every registered index: backends, document counts, errors, last job, outbox backlog |
 | an index's page | three tabs. **Overview**: backends, what each supports, **Set up / Update / Rebuild / Clear**, recent jobs. **Fields**: [every field, edited on one page](#managing-fields). **Try a search**: the sandbox, and **Analyze text** (the tokens a field's analysis makes of some text, on backends that can show it) |
+| **Analyzers** | [how text becomes tokens](#analyzers): steps explained, presets, and a “Try it” panel |
 | **Index jobs** | the history of every run: status, documents written, duration, errors, who started it |
 | **Pending index changes** | task mode's outbox: changes waiting to sync, failures with their errors, "Retry now" |
 | **Synonym rules**, **Stopword lists**, **Curations** | [relevance tuning](../relevance.md) |
@@ -46,6 +47,21 @@ Code defines an index: which objects, which fields, how values are read. An inde
 - an added field no longer fits the code (its source was removed, or a code field took its name). It's left out of the index rather than breaking searches.
 
 Changing fields needs permission to change field settings and added fields; others see the tab read-only. Settings are cached per process and reloaded within a second of a change, in every process.
+
+## Analyzers
+
+When a document is indexed, and again when someone searches, text is cut into words and each word goes through steps: lowercased, stripped of accents, stemmed, turned into prefixes. What comes out are **tokens**, and a search finds a document when their tokens meet. An analyzer is that recipe, so it decides what "matches" means.
+
+**Analyzers** in the Sift section lists them. Each has:
+- **Split text into**: words (the usual), at spaces only (keeps codes like "AB-12/3" together), or the whole value as one token.
+- **Steps**, in order, each explained on the page with an example: lowercase, ignore accents, leave out stopwords (per language), stemming (per language), prefixes for search as you type, split and join word parts (so "40W", "40 W" and "40-w" meet), leave out short or long words, remove repeats.
+- **Presets** to start from: standard, language (stopwords and stemming), search as you type, exact value ignoring case and accents, product codes.
+
+**Try it.** Below the steps, type text as it would be stored (a product name) and a search. The page shows the tokens after every step, for both, and highlights the stored tokens the search meets. It runs on a backend with custom analysis (Elasticsearch or OpenSearch), without needing an index, and uses the saved steps.
+
+Steps for stored text only (prefixes) aren't applied to searches, so "lam" finds "lamp", while "lamp" doesn't also match everything that starts with "la".
+
+**Using one.** On an index's [Fields tab](#managing-fields), text fields have an **Analyzer** column. Choosing one, or editing an analyzer a field uses, needs a rebuild, which the index's page offers. Elasticsearch and OpenSearch get it as a custom analyzer named `sift_<name>` (plus `sift_<name>_search` when searches skip steps). Other engines have no custom analysis: there, use a field's [language](../indexes.md#labels-and-languages).
 
 ## Permissions
 

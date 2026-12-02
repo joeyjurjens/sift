@@ -16,7 +16,7 @@ from django.utils.translation import gettext_lazy as _
 
 from django_sift import configuration
 from django_sift.admin.status import suggested_name
-from django_sift.models import AddedField, FieldSetting
+from django_sift.models import AddedField, Analyzer, FieldSetting
 from sift.attributes import Sample, sample
 from sift.fields import Field, ListField, TextField
 from sift.index import Index
@@ -52,8 +52,18 @@ class FieldRowForm(forms.Form):
     facet_size = forms.IntegerField(required=False, min_value=1, max_value=1000)
     remove = forms.BooleanField(required=False)
 
-    def __init__(self, *args: Any, code: dict[str, Any] | None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        code: dict[str, Any] | None,
+        analyzers: list[tuple[str, str]] = (),  # ty: ignore[invalid-parameter-default]
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
+        default = _("Default") if code is not None else _("None")
+        self.fields["analyzer"] = forms.ChoiceField(
+            required=False, choices=[("", default), *analyzers]
+        )
         for flag in FLAGS:
             if code is None:  # an added field: its own value, no code default
                 choices = [(YES, _("Yes")), (NO, _("No"))]
@@ -138,9 +148,23 @@ class FieldsEditor:
         self.index = index
         name = index._meta.name
         settings = {
-            row.field_name: row for row in FieldSetting.objects.filter(index_name=name)
+            row.field_name: row
+            for row in FieldSetting.objects.filter(index_name=name).select_related(
+                "analyzer"
+            )
         }
-        added = {row.name: row for row in AddedField.objects.filter(index_name=name)}
+        added = {
+            row.name: row
+            for row in AddedField.objects.filter(index_name=name).select_related(
+                "analyzer"
+            )
+        }
+        self.analyzers = {
+            analyzer.name: analyzer for analyzer in Analyzer.objects.all()
+        }
+        choices = [
+            (analyzer.name, str(analyzer)) for analyzer in self.analyzers.values()
+        ]
         self.rows: list[Row] = []
         self.default_positions = configuration.default_positions(index)
         for field_name, declared in index._fields.items():
@@ -161,13 +185,18 @@ class FieldsEditor:
                     boost=setting.boost,
                     language=setting.language,
                     facet_size=setting.facet_size,
+                    analyzer=setting.analyzer.name if setting.analyzer else "",
                 )
             inner = declared.inner if isinstance(declared, ListField) else declared
             self.rows.append(
                 Row(
                     field_name,
                     FieldRowForm(
-                        data, prefix=f"f-{field_name}", initial=initial, code=code
+                        data,
+                        prefix=f"f-{field_name}",
+                        initial=initial,
+                        code=code,
+                        analyzers=choices,
                     ),
                     _type_of(declared),
                     "code",
@@ -184,12 +213,17 @@ class FieldsEditor:
                 "in_form": row.in_form,
                 "position": row.position,
                 "facet_size": row.facet_size,
+                "analyzer": row.analyzer.name if row.analyzer else "",
             }
             self.rows.append(
                 Row(
                     field_name,
                     FieldRowForm(
-                        data, prefix=f"a-{field_name}", initial=initial, code=None
+                        data,
+                        prefix=f"a-{field_name}",
+                        initial=initial,
+                        code=None,
+                        analyzers=choices,
                     ),
                     row.type + ("[]" if row.many else ""),
                     "added",
@@ -263,13 +297,16 @@ class FieldsEditor:
         for row in self.rows:
             data = row.form.cleaned_data
             if row.added is not None:
-                self._save_added(row.added, data)
+                self._save_added(row.added, data, self.analyzers)
                 continue
             values = {
                 **{flag: _from_tri(data.get(flag) or "") for flag in FLAGS},
                 "label": data["label"],
                 "boost": data["boost"] if row.text else None,
                 "language": (data["language"] or "") if row.text else "",
+                "analyzer": self.analyzers.get(data.get("analyzer") or "")
+                if row.text
+                else None,
                 "facet_size": data["facet_size"],
                 "in_form": data["in_form"],
                 "position": data["position"],
@@ -313,7 +350,9 @@ class FieldsEditor:
         return created
 
     @staticmethod
-    def _save_added(row: AddedField, data: dict[str, Any]) -> None:
+    def _save_added(
+        row: AddedField, data: dict[str, Any], analyzers: dict[str, Analyzer]
+    ) -> None:
         if data["remove"]:
             row.delete()
             return
@@ -325,6 +364,7 @@ class FieldsEditor:
         if data["boost"] is not None:
             row.boost = data["boost"]
         row.language = data["language"] or ""
+        row.analyzer = analyzers.get(data.get("analyzer") or "")
         row.in_form = data["in_form"]
         row.position = data["position"]
         row.facet_size = data["facet_size"]
@@ -337,6 +377,7 @@ class FieldsEditor:
             and not values["label"]
             and values["boost"] is None
             and not values["language"]
+            and values["analyzer"] is None
             and values["facet_size"] is None
             and values["in_form"]
             and values["position"] == default_position

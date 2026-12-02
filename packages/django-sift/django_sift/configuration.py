@@ -124,11 +124,17 @@ def _load_closing() -> Loaded:
 
 def load() -> Loaded:
     from django_sift.models import AddedField as AddedRow
-    from django_sift.models import FieldSetting
+    from django_sift.models import Analyzer, FieldSetting
 
     loaded = Loaded()
     fields: dict[str, dict[str, FieldSettings]] = {}
-    for row in FieldSetting.objects.all():
+    analyzers: dict[str, Any] = {}
+    for analyzer in Analyzer.objects.prefetch_related("steps"):
+        analyzers[analyzer.name] = analyzer.to_spec()
+    used: dict[str, set[str]] = {}
+    for row in FieldSetting.objects.select_related("analyzer"):
+        if row.analyzer is not None:
+            used.setdefault(row.index_name, set()).add(row.analyzer.name)
         fields.setdefault(row.index_name, {})[row.field_name] = FieldSettings(
             searchable=row.searchable,
             filterable=row.filterable,
@@ -137,13 +143,16 @@ def load() -> Loaded:
             boost=row.boost,
             language=row.language or None,
             label=row.label,
+            analyzer=row.analyzer.name if row.analyzer else None,
             options=row.options or {},
         )
         loaded.form.setdefault(row.index_name, {})[row.field_name] = FormEntry(
             row.position, row.facet_size, row.in_form
         )
     added: dict[str, list[AddedField]] = {}
-    for row in AddedRow.objects.filter(enabled=True):
+    for row in AddedRow.objects.filter(enabled=True).select_related("analyzer"):
+        if row.analyzer is not None:
+            used.setdefault(row.index_name, set()).add(row.analyzer.name)
         added.setdefault(row.index_name, []).append(
             AddedField(
                 name=row.name,
@@ -158,6 +167,7 @@ def load() -> Loaded:
                 boost=row.boost,
                 language=row.language or None,
                 label=row.label,
+                analyzer=row.analyzer.name if row.analyzer else None,
                 options=row.options or {},
             )
         )
@@ -166,7 +176,13 @@ def load() -> Loaded:
         )
     for name in {*fields, *added}:
         loaded.settings[name] = IndexSettings(
-            fields=fields.get(name, {}), added=tuple(added.get(name, ()))
+            fields=fields.get(name, {}),
+            added=tuple(added.get(name, ())),
+            analyzers={
+                analyzer: analyzers[analyzer]
+                for analyzer in sorted(used.get(name, ()))
+                if analyzer in analyzers
+            },
         )
     return loaded
 
@@ -181,7 +197,9 @@ def provider(index: type["Index"]) -> IndexSettings | None:
     )
     if len(fitting) == len(settings.added):
         return settings
-    return IndexSettings(fields=settings.fields, added=fitting)
+    return IndexSettings(
+        fields=settings.fields, added=fitting, analyzers=settings.analyzers
+    )
 
 
 def form_entries(index: type["Index"]) -> dict[str, FormEntry]:
@@ -331,9 +349,9 @@ def connect() -> None:
     from django.db.models.signals import post_delete, post_save
 
     from django_sift.models import AddedField as AddedRow
-    from django_sift.models import FieldSetting
+    from django_sift.models import Analyzer, AnalyzerStep, FieldSetting
 
-    for model in (FieldSetting, AddedRow):
+    for model in (FieldSetting, AddedRow, Analyzer, AnalyzerStep):
         post_save.connect(
             _changed, sender=model, dispatch_uid=f"sift-config-save-{model.__name__}"
         )

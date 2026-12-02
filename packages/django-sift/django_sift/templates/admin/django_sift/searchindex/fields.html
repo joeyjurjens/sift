@@ -17,6 +17,7 @@
         <th>{% translate "Sort" %}</th>
         <th>{% translate "Boost" %}</th>
         <th>{% translate "Language" %}</th>
+        <th title="{% translate 'How text becomes tokens, on engines with custom analysis' %}">{% translate "Analyzer" %} <a href="{% url 'admin:django_sift_analyzer_changelist' %}" title="{% translate 'Manage analyzers' %}">⚙</a></th>
         <th title="{% translate 'Shown in search forms built from this configuration' %}">{% translate "In forms" %}</th>
         <th>{% translate "Facet size" %}</th>
         <th></th>
@@ -38,6 +39,7 @@
         <td>{{ form.sortable }}</td>
         <td>{% if row.text %}{{ form.boost }}{% else %}<span class="sift-default">—</span>{% endif %}</td>
         <td>{% if row.text %}{{ form.language }}{% else %}<span class="sift-default">—</span>{% endif %}</td>
+        <td>{% if row.text %}{{ form.analyzer }}{% else %}<span class="sift-default">—</span>{% endif %}</td>
         <td>{{ form.in_form }}</td>
         <td>{{ form.facet_size }}</td>
         <td>
