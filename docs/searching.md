@@ -27,6 +27,7 @@ A search is immutable: every method returns a new search, and nothing runs until
 - [One hit per group](#one-hit-per-group)
 - ["Did you mean"](#did-you-mean)
 - [Results](#results)
+- [Several indexes at once](#several-indexes-at-once)
 - [Choosing a backend per search](#choosing-a-backend-per-search)
 - [Sync and async](#sync-and-async)
 
@@ -255,6 +256,34 @@ results.raw  # the backend's native response
 ```
 
 Results are plain data and can be pickled, which is how the result cache stores them.
+
+## Several indexes at once
+
+A site-wide search box often searches articles, products and pages together. `MultiSearch` runs several searches and merges their hits into one ranked list:
+
+```python
+results = (
+    sift.MultiSearch(
+        ArticleIndex.search("climate"),
+        ProductIndex.search("climate").filter(ProductIndex.in_stock == True),
+        weights=[1, 0.5],  # optional: favour articles
+    )
+    .page(1, size=20)
+    .execute()
+)
+
+for hit in results:  # MultiHit
+    hit.index, hit.id, hit.doc, hit.highlights, hit.score
+results.total  # the searches' totals added up
+results.parts[1].facets[ProductIndex.brand]  # each search keeps its own facets
+results.to_json({"blog.article": ["title"], "shop.product": ["name", "price"]})
+```
+
+- **How hits are merged.** Scores from different indexes, and different engines, aren't comparable, so hits are merged by **reciprocal rank fusion**. A hit at position `r` of a search scores `weight / (60 + r)`, so each search's best hits come first and alternate.
+- **Each search runs as usual:** its own backend, filters, facets, highlighting and sorting. Searches can be on different backends.
+- **Paging.** To fill page `n`, each search fetches its first `n × size` hits, so deep pages cost more. Pages stop at the first 1,000 hits, and cursors aren't supported.
+- **Async.** `await multi.aexecute()` runs the searches concurrently.
+- **Per-user restrictions** apply per search: build each one with `Index.search_for(request)`, or apply `restrict()` yourself.
 
 ## Choosing a backend per search
 

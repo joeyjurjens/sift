@@ -59,6 +59,7 @@ from sift.query.facets import (
     TermsFacet,
 )
 from sift.query.lookups import Q, register_lookup
+from sift.query.multi import MultiHit, MultiResults, MultiSearch
 from sift.query.nodes import (
     Autocomplete,
     Comparison,
@@ -125,6 +126,9 @@ __all__ = [
     "Limits",
     "ListField",
     "Match",
+    "MultiHit",
+    "MultiResults",
+    "MultiSearch",
     "Node",
     "Operator",
     "Phrase",
