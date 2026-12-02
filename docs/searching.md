@@ -25,6 +25,7 @@ A search is immutable: every method returns a new search, and nothing runs until
 - [Highlighting and snippets](#highlighting-and-snippets)
 - [Paging and cursors](#paging-and-cursors)
 - [One hit per group](#one-hit-per-group)
+- [More like this](#more-like-this)
 - ["Did you mean"](#did-you-mean)
 - [Results](#results)
 - [Several indexes at once](#several-indexes-at-once)
@@ -204,6 +205,20 @@ Keeps the best hit per value of a field, in the search's own order: one product 
 - **Paging.** Collapsed results page by number, not with cursors.
 
 On Elasticsearch and OpenSearch, `total` comes from a cardinality aggregation: it's approximate on large sets, and `total_is_exact` is `False`.
+
+## More like this
+
+```python
+ArticleIndex.search().similar_to("42")  # articles like article 42
+ArticleIndex.search().similar_to("42", "57", fields=[ArticleIndex.body], terms=20)
+ArticleIndex.search().similar_to("42").filter(ArticleIndex.category == "news")
+```
+
+Finds documents with text like the given documents' text, and leaves out the given documents themselves. Combine it with filters, facets and paging as usual.
+
+- **Elasticsearch and OpenSearch** run their native `more_like_this` query, which picks the most telling words of the documents. It can't read autocomplete (`search_as_you_type`) fields, so those are left out.
+- **Every other backend** emulates it. sift reads the documents, takes their `terms` most frequent words (three letters or more, without common words and your stopwords), and searches for those.
+- **With vectors**, `ArticleIndex.embedding.nearest(article_vector)` finds documents close in meaning rather than in words.
 
 ## "Did you mean"
 

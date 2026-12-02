@@ -27,6 +27,8 @@ class Feature(StrEnum):
     RANKING_BOOST = "ranking.boost"
     COLLAPSE = "results.collapse"
     """One hit per value of a field (``Search.collapse()``)."""
+    MORE_LIKE_THIS = "text.more_like_this"
+    """A native "more like this" query; others emulate ``similar_to()``."""
     ANALYZE = "text.analyze"
     """``backend.analyze()``: the tokens the engine makes of some text."""
     SUGGEST = "text.suggest"

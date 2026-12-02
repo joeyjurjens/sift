@@ -30,6 +30,7 @@ from sift.backends.features import (
     Limits,
     WriteVisibility,
 )
+from sift.exceptions import UnsupportedFeature
 from sift.fields import Field, ListField, TextField, VectorField
 from sift.index import Document
 from sift.query.facets import (
@@ -63,6 +64,7 @@ from sift.query.nodes import (
     Pinned,
     Range,
     Similarity,
+    SimilarTo,
     StartsWith,
     TextNode,
 )
@@ -382,6 +384,31 @@ class TextCompiler(Compiler[Json]):
                 "fields": self._fields(node),
                 "type": "most_fields",
                 "operator": node.operator.value,
+            }
+        }
+
+    @handles(SimilarTo)
+    def similar_to(self, node: SimilarTo) -> Json:
+        # more_like_this can't read search_as_you_type (autocomplete) fields.
+        fields = [
+            boost.field
+            for boost in node.fields or self.default_fields
+            if boost.field not in self.shingled
+        ]
+        if not fields:
+            raise UnsupportedFeature(
+                "more like this on autocomplete fields only",
+                backend="elasticsearch",
+                hint="Include a field without autocomplete=True.",
+            )
+        return {
+            "more_like_this": {
+                "fields": fields,
+                "like": [{"_id": doc_id} for doc_id in node.ids],
+                "max_query_terms": node.terms,
+                # Small indexes would otherwise find no term frequent enough.
+                "min_term_freq": 1,
+                "min_doc_freq": 1,
             }
         }
 
@@ -842,6 +869,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.COLLAPSE,
                 Feature.SUGGEST,
                 Feature.ANALYZE,
+                Feature.MORE_LIKE_THIS,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,

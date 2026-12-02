@@ -87,6 +87,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Synonyms | E (query expansion) | E | E | E | ✓ | ✓ |
 | Stopwords | E (removed from queries) | E, plus `config`'s own | E | E | ✓ | ✓ |
 | Collapse (`collapse()`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| More like this (`similar_to()`) | E | E | E | ✓ | E | E |
 | "Did you mean" (`suggest()`) | ✓ | with `fuzzy: True` | ✓ | ✓ | E | E |
 | Cursors | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | |
 | Vector search | ✓ exact | with `vectors: True` | ✓ exact | ✓ | ✓ cosine only | ✓ cosine, inner product |

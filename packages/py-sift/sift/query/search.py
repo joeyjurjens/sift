@@ -22,6 +22,7 @@ from sift.query.nodes import (
     Not,
     Or,
     Pinned,
+    SimilarTo,
     TextNode,
 )
 from sift.query.ranking import Boost
@@ -250,6 +251,22 @@ class Search[I: "Index"]:
         from sift.backends.handler import backends
 
         return backends[self.backend_alias]
+
+    def similar_to(
+        self,
+        *ids: str,
+        fields: Sequence[Field[Any] | FieldBoost] | None = None,
+        terms: int = 12,
+    ) -> Self:
+        """Documents like the documents ``ids``, by their text ("more like this").
+
+        Native on Elasticsearch and OpenSearch, emulated elsewhere; see
+        ``sift.query.similar``. Combine with filters as usual.
+        """
+        if not ids:
+            raise ValueError("Give at least one document id.")
+        node = SimilarTo(tuple(str(i) for i in ids), self._boosts(fields), terms)
+        return self._with(query=node)
 
     def suggest(
         self, text: str, *, fields: Sequence[Field[Any]] | None = None

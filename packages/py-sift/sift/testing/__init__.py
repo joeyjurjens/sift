@@ -263,6 +263,18 @@ class BackendConformance:
         assert search.suggest("forest cabin") is None
         assert search.suggest("xyzzy") is None, "nothing close: no suggestion"
 
+    def test_similar_documents(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH)
+        index = ConformancePlaceIndex
+        similar = ids(search.similar_to("4"))  # "Sea view apartment"
+        assert similar and "4" not in similar
+        assert set(similar) <= {"1", "2", "3"}
+        assert "1" in similar or "2" in similar, "the other sea places"
+        narrowed = ids(search.similar_to("4").filter(index.kind == "apartment"))
+        assert narrowed == ["2"]
+
     def test_fuzzy_matches_misspellings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

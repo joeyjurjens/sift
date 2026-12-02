@@ -242,3 +242,16 @@ class Hybrid(Node):
         yield self
         yield from self.text.walk()
         yield from self.vector.walk()
+
+
+@dataclass(frozen=True)
+class SimilarTo(Node):
+    """Documents like ``ids``, by their text in ``fields`` (default: all searchable).
+
+    ``terms`` is how many of their words to search for. The documents
+    themselves are left out. Built with ``Search.similar_to()``.
+    """
+
+    ids: tuple[str, ...]
+    fields: tuple[FieldBoost, ...] = ()
+    terms: int = 12

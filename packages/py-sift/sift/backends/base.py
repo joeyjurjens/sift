@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from sift.backends.cache import ResultCache
 from sift.backends.features import Feature, Features, WriteVisibility
 from sift.exceptions import UnsupportedFeature
-from sift.query import cursor, hybrid, spelling
+from sift.query import cursor, hybrid, similar, spelling
 from sift.query.facets import TermsFacet
 from sift.query.sorting import SCORE
 
@@ -208,6 +208,10 @@ class BaseBackend:
         return self.cache if spec.cache and not spec.native else None
 
     def execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        if similar.find(spec) is not None and not self.features.has(
+            Feature.MORE_LIKE_THIS
+        ):
+            spec = similar.emulate(self, index, spec)
         if hybrid.find_hybrid(spec) is not None:
             self.require(Feature.HYBRID_SEARCH)
             return hybrid.execute(self, index, spec)
@@ -226,6 +230,10 @@ class BaseBackend:
     async def aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
+        if similar.find(spec) is not None and not self.features.has(
+            Feature.MORE_LIKE_THIS
+        ):
+            spec = await asyncio.to_thread(similar.emulate, self, index, spec)
         if hybrid.find_hybrid(spec) is not None:
             self.require(Feature.HYBRID_SEARCH)
             return await hybrid.aexecute(self, index, spec)
