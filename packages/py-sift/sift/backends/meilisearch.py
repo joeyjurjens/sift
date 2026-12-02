@@ -65,8 +65,10 @@ from sift.backends.features import (
 from sift.backends.hosted import (
     NUMBER_PREFIX,
     NUMERIC_SHADOW,
+    HistogramBucket,
     element,
     facet_value,
+    histogram_buckets,
     number,
     numbers,
 )
@@ -75,7 +77,7 @@ from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, VectorField
 from sift.index import Document
 from sift.query import synonyms
-from sift.query.facets import Bucket, FacetResult, TermsFacet
+from sift.query.facets import Bucket, FacetResult, HistogramFacet, TermsFacet
 from sift.query.nodes import (
     And,
     AnyOf,
@@ -460,6 +462,10 @@ class Plan:
     pinned: PinnedPlan | None = None
     facets: dict[str, Json] = field(default_factory=dict)
     cursor_keys: list[tuple[str, bool]] = field(default_factory=list)
+    common: Json = field(default_factory=dict)
+    """The query string and its parameters, for follow-up queries."""
+    narrowed: str | None = None
+    """Filters plus facet selections, for follow-up queries."""
 
     def queries(self) -> list[Json]:
         pinned = (
@@ -487,7 +493,7 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
         "filter": narrowed,
         "showRankingScore": text.q != "" or text.k is not None,
     }
-    result = Plan(main)
+    result = Plan(main, common=common, narrowed=narrowed)
     keys = sort_keys(index, spec, alias)
     if keys and text.k is None and not text.pinned:
         main["sort"] = [f"{name}:{'desc' if desc else 'asc'}" for name, desc in keys]
@@ -607,7 +613,9 @@ class MeilisearchBackend(BaseBackend):
                 Feature.CURSOR_PAGINATION,
             }
         ),
-        emulated=frozenset({Feature.PINNED, Feature.FACET_DISJUNCTIVE}),
+        emulated=frozenset(
+            {Feature.PINNED, Feature.FACET_DISJUNCTIVE, Feature.FACET_HISTOGRAM}
+        ),
         write_visibility=WriteVisibility.TASK,
     )
 
@@ -732,6 +740,71 @@ class MeilisearchBackend(BaseBackend):
         return {"queries": self.plan(index, spec).queries()}
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        results = self._search(index, spec)
+        histograms = self._histograms(index, spec)
+        if not histograms:
+            return results
+        return replace(results, facets=FacetResults({**results.facets, **histograms}))
+
+    def _histograms(
+        self, index: type["Index"], spec: "SearchSpec"
+    ) -> dict[str, FacetResult]:
+        """Histograms in two steps: each field's min and max, then a count per bucket."""
+        facets = [facet for facet in spec.facets if isinstance(facet, HistogramFacet)]
+        if not facets:
+            return {}
+        search_plan = plan(index, spec, self.index_uid(index), self.alias)
+        base = {
+            **search_plan.common,
+            "filter": search_plan.narrowed,
+            "page": 1,
+            "hitsPerPage": 0,
+        }
+        names = [attribute(index, facet.field) for facet in facets]
+        stats = self.client.multi_search(
+            [{**base, "facets": [name]} for name in names]
+        )["results"]
+        planned: list[tuple[str, HistogramBucket]] = []
+        for facet, name, response in zip(facets, names, stats, strict=True):
+            bounds = (response.get("facetStats") or {}).get(name)
+            if bounds is None:
+                continue
+            declared = element(index.get_field(facet.field))
+            try:
+                buckets = histogram_buckets(
+                    declared, facet, bounds["min"], bounds["max"]
+                )
+            except ValueError as exc:
+                raise UnsupportedFeature(str(exc), backend=self.alias) from exc
+            planned.extend((facet.field, bucket) for bucket in buckets)
+        counts = (
+            self.client.multi_search(
+                [
+                    {
+                        **base,
+                        "filter": all_of(
+                            [
+                                search_plan.narrowed or "",
+                                f"{attribute(index, name)} >= {quote(bucket.lower)} "
+                                f"AND {attribute(index, name)} < {quote(bucket.upper)}",
+                            ]
+                        ),
+                    }
+                    for name, bucket in planned
+                ]
+            )["results"]
+            if planned
+            else []
+        )
+        found: dict[str, list[Bucket]] = {facet.field: [] for facet in facets}
+        for (name, bucket), response in zip(planned, counts, strict=True):
+            if response["totalHits"]:
+                found[name].append(Bucket(bucket.key, response["totalHits"]))
+        return {
+            name: FacetResult(name, tuple(buckets)) for name, buckets in found.items()
+        }
+
+    def _search[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         search_plan = self.plan(index, spec)
         extra = search_plan.pinned
         if extra is None:

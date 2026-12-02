@@ -6,6 +6,8 @@ as strings; these convert in both directions.
 
 import datetime as dt
 import json
+import math
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -50,3 +52,98 @@ def facet_value(field: Field[Any], key: str) -> Any:
     if field.type_name == "geo_point":
         return field.from_json(json.loads(key))
     return key
+
+
+MAX_BUCKETS = 100
+"""Histograms are counted per bucket, so their number is capped."""
+
+
+def _shadow_to_date(declared: Field[Any], value: float) -> dt.date:
+    if declared.type_name == "datetime":
+        return dt.datetime.fromtimestamp(value / 1000, dt.UTC).date()
+    return dt.date(1970, 1, 1) + dt.timedelta(days=int(value // 86400))
+
+
+def _date_to_shadow(declared: Field[Any], day: dt.date) -> int:
+    if declared.type_name == "datetime":
+        midnight = dt.datetime(day.year, day.month, day.day, tzinfo=dt.UTC)
+        return round(midnight.timestamp() * 1000)
+    return (day - dt.date(1970, 1, 1)).days * 86400
+
+
+def _period_start(day: dt.date, interval: Any) -> dt.date:
+    from sift.query.facets import CalendarInterval
+
+    if interval is CalendarInterval.WEEK:
+        return day - dt.timedelta(days=day.weekday())
+    if interval is CalendarInterval.MONTH:
+        return day.replace(day=1)
+    if interval is CalendarInterval.YEAR:
+        return day.replace(month=1, day=1)
+    return day
+
+
+def _next_period(start: dt.date, interval: Any) -> dt.date:
+    from sift.query.facets import CalendarInterval
+
+    if interval is CalendarInterval.WEEK:
+        return start + dt.timedelta(days=7)
+    if interval is CalendarInterval.MONTH:
+        return (start.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    if interval is CalendarInterval.YEAR:
+        return start.replace(year=start.year + 1)
+    return start + dt.timedelta(days=1)
+
+
+@dataclass(frozen=True)
+class HistogramBucket:
+    key: Any
+    lower: float | int
+    """Inclusive, in the stored (numeric) form."""
+    upper: float | int
+    """Exclusive."""
+
+
+def histogram_buckets(
+    declared: Field[Any], facet: Any, low: float, high: float
+) -> list[HistogramBucket]:
+    """The buckets between a field's stored min and max, for engines that count
+    each bucket with a range query. Raises ``ValueError`` beyond ``MAX_BUCKETS``."""
+    from sift.query.facets import CalendarInterval
+
+    buckets: list[HistogramBucket] = []
+    if isinstance(facet.interval, CalendarInterval):
+        start = _period_start(_shadow_to_date(declared, low), facet.interval)
+        last = _shadow_to_date(declared, high)
+        while start <= last:
+            end = _next_period(start, facet.interval)
+            buckets.append(
+                HistogramBucket(
+                    start,
+                    _date_to_shadow(declared, start),
+                    _date_to_shadow(declared, end),
+                )
+            )
+            start = end
+            if len(buckets) > MAX_BUCKETS:
+                break
+    else:
+        interval = float(facet.interval)
+        position = math.floor(low / interval) * interval
+        while position <= high:
+            if declared.type_name == "integer" and interval.is_integer():
+                key: Any = int(position)
+            elif declared.type_name == "decimal":
+                key = Decimal(str(position))
+            else:
+                key = position
+            buckets.append(HistogramBucket(key, position, position + interval))
+            position += interval
+            if len(buckets) > MAX_BUCKETS:
+                break
+    if len(buckets) > MAX_BUCKETS:
+        raise ValueError(
+            f"A histogram on {getattr(declared, 'name', 'this field')} would have more "
+            f"than {MAX_BUCKETS} buckets here; use a larger interval."
+        )
+    return buckets

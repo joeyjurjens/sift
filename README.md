@@ -920,7 +920,7 @@ sift.search_backends["default"].features.as_dict()
 | Synonyms | query expansion | query expansion | query expansion | query expansion | native | native (synonym sets) |
 | Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
-| Histogram facets | ✓ | ✓ | ✓ | ✓ | | |
+| Histogram facets | ✓ | ✓ | ✓ | ✓ | ✓ (stats + a count per bucket, up to 100 buckets) | ✓ (stats + range facets, up to 100 buckets) |
 | Highlighting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Cursor pagination | ✓ | ✓ (keyset) | ✓ (keyset) | ✓ (`search_after`) | ✓ (keyset filters; not by relevance) | |
 | Vector search (`nearest()`) | ✓ (exact) | with `vectors: True` (pgvector) | ✓ (exact) | ✓ | ✓ (cosine) | ✓ (cosine, inner product) |

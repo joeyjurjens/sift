@@ -40,7 +40,7 @@ return a modified copy. ``backend.client`` is the native client.
 import re
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
@@ -62,6 +62,7 @@ from sift.backends.hosted import (
     NUMERIC_SHADOW,
     element,
     facet_value,
+    histogram_buckets,
     number,
     numbers,
 )
@@ -69,7 +70,7 @@ from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, ListField, VectorField
 from sift.index import Document
 from sift.query import synonyms
-from sift.query.facets import Bucket, FacetResult, TermsFacet
+from sift.query.facets import Bucket, FacetResult, HistogramFacet, TermsFacet
 from sift.query.nodes import (
     And,
     AnyOf,
@@ -175,7 +176,7 @@ def schema_fields(index: type["Index"]) -> list[Json]:
                 )
             continue
         if inner.type_name in NUMERIC_SHADOW and (
-            declared.filterable or declared.sortable
+            declared.filterable or declared.sortable or declared.facetable
         ):
             numeric = "float" if inner.type_name == "decimal" else "int64"
             fields.append(
@@ -183,6 +184,8 @@ def schema_fields(index: type["Index"]) -> list[Json]:
                     "name": NUMBER_PREFIX + name,
                     "type": numeric + ("[]" if many else ""),
                     "optional": True,
+                    # Histograms count ranges of the numbers.
+                    "facet": declared.facetable,
                 }
             )
         if inner.type_name == "decimal":
@@ -432,6 +435,8 @@ class Plan:
 
     main: Json
     facets: dict[str, Json] = field(default_factory=dict)
+    common: Json = field(default_factory=dict)
+    narrowed: str | None = None
 
     def queries(self) -> list[Json]:
         return [self.main, *self.facets.values()]
@@ -481,7 +486,7 @@ def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) 
     if plain:
         main["facet_by"] = ",".join(facet.field for facet in plain)
         main["max_facet_values"] = max(facet.size for facet in plain)
-    result = Plan(main)
+    result = Plan(main, common=common, narrowed=joined([*base, *selections.values()]))
     for facet in terms:
         if facet.field not in disjunctive:
             continue
@@ -543,7 +548,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.SYNONYMS,
             }
         ),
-        emulated=frozenset({Feature.FACET_DISJUNCTIVE}),
+        emulated=frozenset({Feature.FACET_DISJUNCTIVE, Feature.FACET_HISTOGRAM}),
         limits=Limits(max_page_size=MAX_PAGE_SIZE),
     )
 
@@ -620,15 +625,24 @@ class TypesenseBackend(BaseBackend):
                 alias, {"collection_name": self.create_collection(index)}
             )
             return
-        existing = {
-            spec["name"]
-            for spec in self.client.collections[target].retrieve()["fields"]
-        }
-        missing = [
-            spec for spec in schema_fields(index) if spec["name"] not in existing
-        ]
-        if missing:
-            self.client.collections[target].update(cast(Any, {"fields": missing}))
+        current = self.client.collections[target].retrieve()
+        existing = {spec["name"]: spec for spec in current["fields"]}
+        updates: list[Json] = []
+        for spec in schema_fields(index):
+            have = existing.get(spec["name"])
+            if have is None:
+                updates.append(spec)
+            elif any(have.get(key, False) != value for key, value in spec.items()):
+                # Typesense redefines a field in place: drop it, add it anew.
+                updates += [{"name": spec["name"], "drop": True}, spec]
+        changes: dict[str, Any] = {}
+        if updates:
+            changes["fields"] = updates
+        self.set_synonyms(index, synonyms.rules_for(index))
+        if self.synonym_set(index) not in (current.get("synonym_sets") or []):
+            changes["synonym_sets"] = [self.synonym_set(index)]
+        if changes:
+            self.client.collections[target].update(cast(Any, changes))
 
     def import_documents(
         self, collection: str, index: type["Index"], docs: list[Document]
@@ -679,6 +693,86 @@ class TypesenseBackend(BaseBackend):
         return {"searches": self.plan(index, spec).queries()}
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        results = self._search(index, spec)
+        histograms = self._histograms(index, spec)
+        if not histograms:
+            return results
+        return replace(results, facets=FacetResults({**results.facets, **histograms}))
+
+    def _multi(self, searches: list[Json]) -> list[Json]:
+        if not searches:
+            return []
+        response = self.client.multi_search.perform(cast(Any, {"searches": searches}))
+        results: list[Json] = list(cast(Any, response)["results"])
+        for result in results:
+            if "error" in result:
+                raise SiftError(f"Typesense: {result['error']}")
+        return results
+
+    def _histograms(
+        self, index: type["Index"], spec: "SearchSpec"
+    ) -> dict[str, FacetResult]:
+        """Histograms in two steps: each field's min and max, then range facets."""
+        facets = [facet for facet in spec.facets if isinstance(facet, HistogramFacet)]
+        if not facets:
+            return {}
+        search_plan = plan(index, spec, self.alias_name(index), self.alias)
+        base = {**search_plan.common, "per_page": 0, "highlight_fields": "none"}
+        base.pop("pinned_hits", None)
+        if search_plan.narrowed:
+            base["filter_by"] = search_plan.narrowed
+        names = [attribute(index, facet.field) for facet in facets]
+        stats = self._multi([{**base, "facet_by": name} for name in names])
+        searches, planned = [], []
+        for facet, name, response in zip(facets, names, stats, strict=True):
+            entry = next(iter(response.get("facet_counts") or []), {})
+            bounds = entry.get("stats") or {}
+            if "min" not in bounds:
+                continue
+            declared = element(index.get_field(facet.field))
+            try:
+                buckets = histogram_buckets(
+                    declared, facet, bounds["min"], bounds["max"]
+                )
+            except ValueError as exc:
+                raise UnsupportedFeature(str(exc), backend=self.alias) from exc
+            whole = declared.type_name != "decimal" and declared.type_name != "float"
+
+            def bound(value: float, whole: bool = whole) -> str:
+                return str(int(value)) if whole else repr(float(value))
+
+            ranges = ", ".join(
+                f"b{n}:[{bound(bucket.lower)}, {bound(bucket.upper)}]"
+                for n, bucket in enumerate(buckets)
+            )
+            searches.append(
+                {
+                    **base,
+                    "facet_by": f"{name}({ranges})",
+                    # Also caps the distinct values a range facet counts.
+                    "max_facet_values": 1_000_000,
+                }
+            )
+            planned.append((facet.field, buckets))
+        found: dict[str, FacetResult] = {
+            facet.field: FacetResult(facet.field, ()) for facet in facets
+        }
+        for (name, buckets), response in zip(
+            planned, self._multi(searches), strict=True
+        ):
+            entry = next(iter(response.get("facet_counts") or []), {})
+            counts = {item["value"]: item["count"] for item in entry.get("counts", [])}
+            found[name] = FacetResult(
+                name,
+                tuple(
+                    Bucket(bucket.key, counts[f"b{n}"])
+                    for n, bucket in enumerate(buckets)
+                    if counts.get(f"b{n}")
+                ),
+            )
+        return found
+
+    def _search[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         search_plan = self.plan(index, spec)
         response = self.client.multi_search.perform(
             cast(Any, {"searches": search_plan.queries()})
