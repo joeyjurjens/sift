@@ -20,6 +20,14 @@ class Document:
     data: Mapping[str, Any]
 
 
+def _as_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, list | tuple):
+        return " ".join(str(item) for item in value if item is not None)
+    return str(value)
+
+
 class IndexOptions:
     """Index-level settings from the inner ``Meta`` class.
 
@@ -187,9 +195,32 @@ class Index:
     @classmethod
     def prepare(cls, obj: Any) -> Document:
         """Build the document to index for a source object."""
+        return cls.prepare_many([obj])[0]
+
+    @classmethod
+    def prepare_many(cls, objs: Iterable[Any]) -> list[Document]:
+        """Build documents for several objects; embedders run once per batch."""
+        docs = [cls._prepare_one(obj) for obj in objs]
+        for name, field in cls._fields.items():
+            embedder = getattr(field, "embedder", None)
+            if embedder is None:
+                continue
+            pending = [doc for doc in docs if isinstance(doc.data.get(name), str)]
+            if not pending:
+                continue
+            vectors = embedder.embed([doc.data[name] for doc in pending])
+            for doc, vector in zip(pending, vectors, strict=True):
+                doc.data[name] = field.normalize(vector)  # ty: ignore[invalid-assignment]
+        return docs
+
+    @classmethod
+    def _prepare_one(cls, obj: Any) -> Document:
         doc = cls(id=cls.get_document_id(obj))
         for name, field in cls._fields.items():
             hook = getattr(doc, f"prepare_{name}", None)
+            embed_from = getattr(field, "embed_from", ())
+            if hook is None and embed_from:
+                continue  # needs the other fields; filled in below
             value = field.normalize(hook(obj) if hook else field.extract(obj))
             if value is None and not field.null:
                 raise ValueError(
@@ -197,6 +228,13 @@ class Index:
                     "declare the field with null=True or provide a value."
                 )
             doc._data[name] = value
+        for name, field in cls._fields.items():
+            embed_from = getattr(field, "embed_from", ())
+            if embed_from and name not in doc._data:
+                text = "\n".join(
+                    _as_text(doc._data.get(source)) for source in embed_from
+                ).strip()
+                doc._data[name] = text or None
         return Document(doc._id, doc._data)
 
     @classmethod

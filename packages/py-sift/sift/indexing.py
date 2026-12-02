@@ -28,7 +28,7 @@ def update(
         backends[alias].setup(index)
     results: list[WriteResult] = []
     for batch in batched(source, batch_size):
-        docs = [index.prepare(obj) for obj in batch]
+        docs = index.prepare_many(batch)
         results.extend(backends[alias].upsert(index, docs) for alias in aliases)
         if progress is not None:
             progress(len(docs))
@@ -57,7 +57,7 @@ def rebuild(
     results: list[WriteResult] = []
     try:
         for batch in batched(source, batch_size):
-            docs = [index.prepare(obj) for obj in batch]
+            docs = index.prepare_many(batch)
             results.extend(rebuild.upsert(docs) for rebuild in rebuilds.values())
             if progress is not None:
                 progress(len(docs))

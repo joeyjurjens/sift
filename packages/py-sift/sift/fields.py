@@ -15,7 +15,7 @@ Values are non-null unless declared ``null=True``, which types them as
 
 import datetime as dt
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import (
     TYPE_CHECKING,
@@ -575,8 +575,11 @@ class VectorField(Field[_Vector], Present):
     """An embedding: a fixed number of floats, searched with ``nearest()``.
 
     ``similarity`` is part of the field because engines build their vector
-    indexes for one metric. Values are supplied like any other field, e.g.
-    from a ``prepare_<name>()`` hook that calls your embedding model.
+    indexes for one metric. Supply vectors like any other value, or give an
+    ``embedder`` (see ``sift.embedders``): the field then embeds the text of
+    ``embed_from`` (field names), or text its ``prepare_<name>()`` hook
+    returns, in batches at indexing time, and ``nearest_text()`` embeds
+    queries.
     """
 
     type_name = "vector"
@@ -587,6 +590,8 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int,
         similarity: Similarity = Similarity.COSINE,
+        embedder: Any = None,
+        embed_from: Sequence[str] = (),
         null: Literal[False] = False,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
@@ -596,6 +601,8 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int,
         similarity: Similarity = Similarity.COSINE,
+        embedder: Any = None,
+        embed_from: Sequence[str] = (),
         null: Literal[True],
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
@@ -604,6 +611,8 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int,
         similarity: Similarity = Similarity.COSINE,
+        embedder: Any = None,
+        embed_from: Sequence[str] = (),
         null: bool = False,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
@@ -612,10 +621,23 @@ class VectorField(Field[_Vector], Present):
             raise ValueError("A vector needs at least one dimension.")
         self.dims = dims
         self.similarity = similarity
+        self.embedder = embedder
+        self.embed_from = tuple(embed_from)
+        if embed_from and embedder is None:
+            raise ValueError("embed_from needs an embedder.")
+        # A dims property may load a model; only compare declared sizes.
+        lazy = isinstance(getattr(type(embedder), "dims", None), property)
+        embedder_dims = None if lazy else getattr(embedder, "dims", None)
+        if embedder_dims is not None and embedder_dims != dims:
+            raise ValueError(
+                f"The embedder makes {embedder_dims}-dimensional vectors, not {dims}."
+            )
 
     def normalize(self, value: Any) -> Any:
         if value is None:
             return None
+        if isinstance(value, str) and self.embedder is not None:
+            return value  # text, embedded by Index.prepare_many()
         vector = tuple(float(x) for x in value)
         if len(vector) != self.dims:
             raise ValueError(
@@ -628,6 +650,14 @@ class VectorField(Field[_Vector], Present):
 
     def decode(self, value: Any) -> Any:
         return tuple(float(x) for x in value)
+
+    def nearest_text(self, text: str, *, k: int = 10) -> Nearest:
+        """The ``k`` documents closest to ``text``, embedded with the field's embedder."""
+        if self.embedder is None:
+            name = getattr(self, "name", "This vector field")
+            raise ValueError(f"{name} has no embedder; pass a vector to nearest().")
+        (vector,) = self.embedder.embed([text])
+        return self.nearest(vector, k=k)
 
     def nearest(self, vector: Iterable[float], *, k: int = 10) -> Nearest:
         """The ``k`` documents closest to ``vector``; use as the search's query."""

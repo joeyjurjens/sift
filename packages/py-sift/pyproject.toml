@@ -32,6 +32,9 @@ meilisearch = ["meilisearch>=0.43,<1"]
 typesense = ["typesense>=2.2,<3"]
 # The PostgreSQL and SQLite backends build their SQL with SQLAlchemy Core.
 sql = ["sqlalchemy>=2.0.36"]
+# Embedders for VectorField(embedder=...).
+sentence-transformers = ["sentence-transformers>=3"]
+openai = ["openai>=1.40"]
 # The conformance suite and service fixtures for testing backends.
 testing = ["pytest>=9", "testcontainers>=4.15"]
 
