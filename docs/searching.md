@@ -1,0 +1,279 @@
+# Searching
+
+```python
+import sift  # with Django: import django_sift as sift
+
+results = (
+    ArticleIndex.search("climate policy")
+    .filter(ArticleIndex.category == "news", ArticleIndex.published_at >= last_month)
+    .exclude(ArticleIndex.topics.any_of(["opinion", "sponsored"]))
+    .facet(ArticleIndex.category.terms(multi=True).select("news"))
+    .order_by(sift.score.desc(), ArticleIndex.published_at.desc())
+    .highlight(ArticleIndex.title)
+    .page(2, size=20)
+    .execute()
+)
+```
+
+A search is immutable: every method returns a new search, and nothing runs until `.execute()` or `await .aexecute()`. That makes it easy to build a base search once and vary it.
+
+- [Text](#text)
+- [Filters](#filters)
+- [Facets](#facets)
+- [Sorting](#sorting)
+- [Ranking boosts](#ranking-boosts)
+- [Highlighting and snippets](#highlighting-and-snippets)
+- [Paging and cursors](#paging-and-cursors)
+- [One hit per group](#one-hit-per-group)
+- ["Did you mean"](#did-you-mean)
+- [Results](#results)
+- [Choosing a backend per search](#choosing-a-backend-per-search)
+- [Sync and async](#sync-and-async)
+
+When a backend can't do something a search asks for, the search raises `UnsupportedFeature` before anything is sent. The table in [Backends](backends/README.md#what-each-backend-supports) shows what's supported where.
+
+## Text
+
+```python
+ArticleIndex.search("climate")  # any of the words, in all searchable fields
+ArticleIndex.search(
+    "climate", fields=[ArticleIndex.title.boosted(3), ArticleIndex.body]
+)
+ArticleIndex.search(
+    sift.Match("climate policy", operator=sift.Operator.AND)
+)  # all words
+ArticleIndex.search(sift.Phrase("climate policy"))  # the exact phrase
+ArticleIndex.search(sift.Fuzzy("climte"))  # tolerates typos
+ArticleIndex.search(sift.Autocomplete("climate pol"))  # search as you type
+ArticleIndex.search(sift.Phrase("climate policy") | sift.Fuzzy("klimate"))
+```
+
+| Query | Matches | Notes |
+|---|---|---|
+| plain text / `Match` | any of the words (`Operator.OR`, the default), or all of them (`Operator.AND`) | Ranked by relevance |
+| `Phrase` | the words next to each other, in order | |
+| `Fuzzy` | words within a small edit distance | Always on in Meilisearch and Typesense. PostgreSQL needs `fuzzy: True`; SQLite has none. |
+| `Autocomplete` | every word, the last one as a prefix: `"climate pol"` finds "Climate policy" | Uses the fields declared `TextField(autocomplete=True)`, or all searchable ones |
+
+- **Fields and boosts.** Without `fields=`, every searchable field is used with its declared `boost`. With `fields=`, only those, with the boosts given there.
+- **Combining.** Text queries combine with `&`, `|` and `~`. Meilisearch and Typesense take one query string per search, so they refuse combinations.
+- **How relevance is computed** depends on the engine: BM25 in Elasticsearch, OpenSearch and SQLite, `ts_rank` in PostgreSQL, ranking rules in Meilisearch, and Typesense's text match score. Each [backend page](backends/README.md) explains what sift uses and what you can change. Scores aren't comparable across backends.
+
+## Filters
+
+Filters are expressions on the index's fields. They never affect relevance.
+
+```python
+.filter(ArticleIndex.category == "news")
+.filter(ArticleIndex.rating >= 4.5, ArticleIndex.views < 1000)  # several = AND
+.filter((ArticleIndex.category == "news") | (ArticleIndex.rating > 4))
+.filter(~ArticleIndex.author_name.exists())  # missing values
+.filter(ArticleIndex.published_at.range(start, end))  # inclusive; None = open-ended
+.filter(ArticleIndex.category.any_of(["news", "blog"]))
+.filter(ArticleIndex.category.startswith("tech-"))  # case-sensitive
+.filter(ArticleIndex.location.within(sift.GeoPoint(52.37, 4.90), km=5))
+.filter(ArticleIndex.location.within_box(sift.GeoPoint(52.5, 4.7), sift.GeoPoint(52.2, 5.1)))
+.filter(sift.DocumentIds(("12", "13")))
+.exclude(ArticleIndex.category == "draft")
+```
+
+- **List fields** match when any element matches.
+- **`!=` and `exclude()`** also match documents where the field is missing, as search engines do.
+
+**Keyword lookups.** For field names that only arrive at runtime (forms, URL parameters, admin configuration), the same filters can be written as lookups, with Django's lookup names. They're validated against the index:
+
+```python
+.filter(category="news", rating__gte=4.5)
+.filter(sift.Q(category="news") | sift.Q(rating__gt=4))
+```
+
+The lookups are `exact` (the default), `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull` and `startswith`, and `sift.register_lookup(name)` adds your own. Don't build lookups from arbitrary request keys; [search parameters](search-params.md) read only what you declare.
+
+## Facets
+
+Facets count values over the matching documents, e.g. for a filter sidebar.
+
+```python
+.facet(ArticleIndex.category.terms(size=20))  # value counts
+.facet(ArticleIndex.category.terms(multi=True).select("news", "blog"))
+.facet(ArticleIndex.views.histogram(interval=1000))
+.facet(ArticleIndex.published_at.histogram(interval=sift.CalendarInterval.WEEK))
+.facet(ArticleIndex.price.ranges([(None, 50), (50, 100), (100, None)]))
+.facet(ArticleIndex.price.ranges([(None, 50), (50, None)], stats=True))  # plus min/max
+.facet(ArticleIndex.price.stats())  # min and max, e.g. for a slider
+```
+
+| Facet | Result |
+|---|---|
+| `terms(size=10)` | the `size` most common values with counts, most common first |
+| `terms(multi=True).select(...)` | **multi-select**: the selection narrows the hits and the *other* facets, but not this facet's own counts, so users can tick several values |
+| `terms().select(...)` | single-select: the selection narrows everything, its own counts included |
+| `histogram(interval=)` | counts per bucket: a number width, or a `CalendarInterval` (day, week starting Monday, month, year) for dates. Empty buckets are left out. |
+| `ranges([...])` | counts per `(lower, upper)` range: lower inclusive, upper exclusive, `None` open-ended. A bucket's `value` is its pair. |
+| `stats()` | `FacetResult.stats`: `Stats(min, max)` over the matching documents |
+
+```python
+for bucket in results.facets[ArticleIndex.category].buckets:
+    bucket.value, bucket.count, bucket.selected
+results.facets[ArticleIndex.price].stats  # Stats(min=..., max=...)
+```
+
+A search holds one facet per field; a later `.facet()` on the same field replaces the earlier one. On Meilisearch and Typesense, multi-select facets, histograms, ranges and stats are emulated with extra queries, sent in one request.
+
+## Sorting
+
+```python
+.order_by(ArticleIndex.published_at.desc())
+.order_by(ArticleIndex.category.asc(), sift.score.desc())  # relevance as a tiebreak
+.order_by(ArticleIndex.location.by_distance(sift.GeoPoint(52.37, 4.90)))  # nearest first
+```
+
+- **Default order.** With text and no `order_by()`, results are ordered by relevance. Without text, the order is backend-defined but stable.
+- **Ties.** Ties are broken by document id, so the order is always total.
+- **Missing values** sort last.
+- Sort fields must be declared `sortable`.
+
+## Ranking boosts
+
+Boosts let a number (popularity, sales, rating) or a date (recency) lift the relevance score:
+
+```python
+.query("tent").boost(ProductIndex.sales)  # score × (1 + ln(1 + sales))
+.query("news").boost(ArticleIndex.published_at, half_life=timedelta(days=30))
+.boost(ProductIndex.sales, weight=0.5)  # no text: boosts alone order the results
+```
+
+- **Numbers:** the score is multiplied by `1 + weight × ln(1 + value)`, so the lift grows ever more slowly.
+- **Dates:** by `1 + weight × 0.5^(age / half_life)`, so the lift halves every `half_life`.
+- **Several boosts** add up. Documents without a value aren't lifted.
+
+Boost fields must be `filterable` or `sortable`.
+
+Backends: Elasticsearch and OpenSearch use `function_score`, and PostgreSQL, SQLite and memory compute the same formula. Meilisearch and Typesense have no per-query numeric scoring, so boosts raise `UnsupportedFeature` there; their backend pages describe their native ranking settings instead.
+
+## Highlighting and snippets
+
+```python
+.highlight(ArticleIndex.title, ArticleIndex.body)  # whole fields, matches in <mark>
+.highlight(ArticleIndex.body, snippets=True)  # fragments around the matches
+.highlight(ArticleIndex.body, snippets=sift.Snippets(size=80, count=1))
+```
+
+`hit.highlights["title"]` is a tuple of **safe HTML** strings: the text is HTML-escaped first, and only then are `<mark>` tags added, whatever the indexed text contains.
+
+- **Snippets** are about `size` characters (default 150), at most `count` per field (default 3). They're cut at word boundaries, with `…` where text was left out.
+- **Same on every engine:** sift cuts snippets itself from the engine's highlighted text.
+- **Which fields:** only fields with a match appear.
+
+## Paging and cursors
+
+```python
+.page(3, size=50)  # pages start at 1
+```
+
+**Page numbers have a depth limit.** The engine has to find and skip every earlier hit, so deep pages get slow. Elasticsearch and OpenSearch refuse anything past 10,000 hits, and Meilisearch past `max_total_hits` (1,000 by default). sift raises `UnsupportedFeature` before sending such a request.
+
+**Cursors** (keyset pagination) cost the same at any depth. Use them for "load more", infinite scroll or exports:
+
+```python
+first = search.order_by(ArticleIndex.published_at.desc()).page(1, size=20).execute()
+more = (
+    search.order_by(ArticleIndex.published_at.desc())
+    .page(1, size=20)
+    .after(first.next_cursor)
+    .execute()
+)
+```
+
+- **The cursor itself.** `next_cursor` is an opaque string, `None` after the last page. A cursor only works with the sort it came from; any other sort raises `InvalidCursor`.
+- **Forged cursors.** django-sift signs cursors with your `SECRET_KEY`, so forged ones are refused. Without Django, call `sift.query.cursor.set_secret(...)`.
+- **Backends.** Supported everywhere except Typesense. Meilisearch can't continue a relevance order, so its cursors need an `order_by()` on fields.
+
+## One hit per group
+
+```python
+ProductIndex.search("shirt").collapse(ProductIndex.family)
+```
+
+Keeps the best hit per value of a field, in the search's own order: one product per family, one article per story.
+
+- **Counting.** `total` counts groups; facets still count documents.
+- **Missing values.** Documents without a value are groups of their own. Elasticsearch and OpenSearch are the exception: they put them together in one group.
+- **Which field.** It must be facetable and single-valued.
+- **Paging.** Collapsed results page by number, not with cursors.
+
+On Elasticsearch and OpenSearch, `total` comes from a cardinality aggregation: it's approximate on large sets, and `total_is_exact` is `False`.
+
+## "Did you mean"
+
+```python
+results = ArticleIndex.search("cotage by the sea").execute()
+if not results.total:
+    suggestion = results.suggest()
+    # Suggestion(text="cottage by the sea", corrections={"cotage": "cottage"})
+
+ArticleIndex.search().suggest("cotage")  # directly, without searching first
+```
+
+Each word that isn't in the index becomes the closest indexed word:
+- at most 1 edit for words up to 4 letters, 2 for longer ones;
+- ties go to the word found in most documents;
+- indexed words stay as typed.
+
+`None` means nothing needs correcting, or nothing is close enough. A suggestion is one extra request, so ask for one when a search found little. [Search parameters](search-params.md) and the Django views add it by themselves when nothing is found.
+
+Where the candidate words come from:
+
+| Backend | Candidates |
+|---|---|
+| Elasticsearch, OpenSearch | the term suggester |
+| Meilisearch, Typesense | a typo-tolerant search for each word, reading which words matched |
+| SQLite | FTS5's vocabulary table; only words with the same first letter |
+| PostgreSQL | trigram similarity; needs `fuzzy: True`. It reads the index's documents, so keep it for searches that found little. |
+| Memory | the documents |
+
+## Results
+
+```python
+results.total  # number of matches (groups, when collapsed)
+results.total_is_exact  # False where an engine only estimates
+results.page, results.page_size, results.num_pages, results.has_next
+
+for hit in results:  # Hit[ArticleIndex]
+    hit.id  # the document id (the primary key for model indexes)
+    hit.doc.title  # typed: str
+    hit.doc.rating  # typed: float | None
+    hit.score  # relevance, or None without text; scales differ per backend
+    hit.highlights  # {"title": ("Climate <mark>policy</mark>",)}
+
+results.facets[ArticleIndex.category].buckets
+results.objects()  # model indexes: the model instances, in hit order
+results.next_cursor  # for cursor paging
+results.suggest()  # "did you mean"
+results.to_json(fields=["title"])  # JSON-ready; name the fields to publish
+results.raw  # the backend's native response
+```
+
+Results are plain data and can be pickled, which is how the result cache stores them.
+
+## Choosing a backend per search
+
+An index's searches run on the first alias in `Meta.backends`. `.using("alias")` picks another backend the index lives on, e.g. a PostgreSQL backend for the admin and Elasticsearch for the site.
+
+## Sync and async
+
+Everything that touches a backend has an async counterpart:
+
+| Sync | Async |
+|---|---|
+| `search.execute()` | `await search.aexecute()` |
+| `search.suggest(text)`, `results.suggest()` | `await search.asuggest(text)`, `await results.asuggest()` |
+| `results.objects()` | `await results.aobjects()`; model indexes use Django's async ORM |
+| `SearchView`, `SearchJsonView`, `AutocompleteView` | `AsyncSearchView`, `AsyncSearchJsonView`, `AsyncAutocompleteView` |
+
+How each backend runs async searches:
+- **Elasticsearch and OpenSearch:** their native async clients.
+- **Django's PostgreSQL and SQLite backends:** through `sync_to_async`, on the thread Django uses for database access.
+- **Everything else:** in a worker thread.
+
+Indexing is synchronous. It runs after commit, in a task, or from a command, so it doesn't block requests. DRF views are synchronous, so `SearchAPIView` is too.

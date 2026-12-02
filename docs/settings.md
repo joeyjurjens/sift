@@ -1,0 +1,90 @@
+# Settings
+
+Every setting in one place. Defaults are what you get when a key is left out.
+
+## Django settings
+
+### `SEARCH_BACKENDS`
+
+```python
+SEARCH_BACKENDS = {
+    "<alias>": {
+        "BACKEND": "dotted.path.to.Backend",
+        "OPTIONS": {...},  # per backend, see below
+        "CACHE": {...},  # optional result cache
+    },
+}
+```
+
+`OPTIONS` per backend; the backend pages explain each option:
+
+| Backend | Options (default) |
+|---|---|
+| [PostgreSQL](backends/postgres.md) | `database` (`"default"`), `table` (`"sift_documents"`), `config` (`"english"`), `rank` (`"ts_rank"`), `fuzzy` (`False`), `vectors` (`False`) |
+| [SQLite](backends/sqlite.md) | `database` (`"default"`), `table` (`"sift_documents"`), `tokenize` (`"unicode61 remove_diacritics 2"`) |
+| [Elasticsearch / OpenSearch](backends/elasticsearch.md) | `hosts` (`["http://localhost:9200"]`), `index_prefix` (`""`), `index_settings` (`{}`), `client` (`{}`) |
+| [Meilisearch](backends/meilisearch.md) | `url` (`"http://localhost:7700"`), `api_key`, `index_prefix`, `max_total_hits` (`1000`), `max_values_per_facet` (`100`), `index_settings` (`{}`), `task_timeout` (`30`) |
+| [Typesense](backends/typesense.md) | `nodes` (`["http://localhost:8108"]`), `api_key`, `index_prefix`, `collection_settings` (`{}`), `client` (`{}`) |
+| [Memory](backends/memory.md) | none |
+
+`CACHE` (see [Caching](caching.md)):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ALIAS` | `"default"` | The `CACHES` entry to use |
+| `TIMEOUT` | `60` | Seconds a result is kept |
+| `KEY_PREFIX` | `"sift"` | Prefix for cache keys |
+| `MAX_STALENESS` | `0` | Above 0: coalesce invalidations into windows of this many seconds |
+| `STORE_RAW` | `False` | Also cache the engine's raw response (`results.raw`) |
+
+### `SEARCH_INDEXING`
+
+See [Keeping indexes up to date](indexing.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mode` | `"on_commit"` | `"on_commit"`, `"task"`, `"inline"` or `"off"` |
+| `batch_window` | `0.5` | Seconds over which bursts of changes are written together; `0` writes each change at once |
+| `task_backend` | Django's default | Task mode: the Django task backend to enqueue on |
+| `queue_name` | the backend's default | Task mode: the queue |
+
+### `SEARCH_THROTTLE`
+
+Rate limits for the search views. Off until set; see [Security](security.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `search` | none | e.g. `"120/min"`, for `SearchView`, `SearchJsonView`, `SearchAPIView` |
+| `autocomplete` | none | e.g. `"600/min"`, for the autocomplete views |
+| `cache` | `"default"` | The `CACHES` entry that keeps the counts; shared across processes |
+| `client` | user id, or `REMOTE_ADDR` | Dotted path to `function(request) -> str`, e.g. to read the client address your proxy sets |
+
+Views can use another rate key with `search_throttle_scope = "..."`, or opt out with `None`.
+
+### `SEARCH_ANALYTICS`
+
+Recording what visitors search for; see [Admin](django/admin.md#search-analytics).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `False` | Record searches |
+| `retention_days` | `90` | `sift prune` removes queries not searched this long |
+
+### Other Django settings sift reads
+
+- **`SECRET_KEY`** signs cursors, so forged ones are refused.
+
+## Without Django
+
+| Call | Does |
+|---|---|
+| `sift.search_backends.configure({...})` | the backends, shaped like `SEARCH_BACKENDS` (also takes a callable that returns them) |
+| `sift.search_backends.cache_factory = ...` | how a backend's `CACHE` setting becomes a `ResultCache`; see [Caching](caching.md#without-django) |
+| `sift.query.cursor.set_secret(key)` | sign cursors |
+| `sift.query.synonyms.use(...)`, `sift.query.stopwords.use(...)`, `sift.query.curation.use(...)` | relevance rules; see [Relevance tuning](relevance.md) |
+| `sift.register_rewriter(fn)` | your own query rewriter |
+
+## Per index and per field
+
+- [Meta options](indexes.md#meta-options): `name`, `model`, `description`, `backends`, `related`, `abstract`.
+- [Field flags and options](indexes.md#what-a-field-is-used-for-flags): `searchable`, `filterable`, `facetable`, `sortable`, `null`, `source`, `boost`, `autocomplete`, `options` (per engine).

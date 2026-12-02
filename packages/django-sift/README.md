@@ -27,4 +27,4 @@ Install: `pip install django-sift` (extras: `elasticsearch`, `opensearch`,
 `meilisearch`, `typesense`, `drf`, `filters`), then add `"django_sift"` to
 `INSTALLED_APPS`.
 
-See the [full guide](https://github.com/joeyjurjens/django-sift#readme).
+See the [documentation](https://github.com/joeyjurjens/django-sift/blob/master/docs/README.md), starting with [Getting started](https://github.com/joeyjurjens/django-sift/blob/master/docs/getting-started.md).

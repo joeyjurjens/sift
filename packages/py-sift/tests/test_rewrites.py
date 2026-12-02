@@ -123,3 +123,21 @@ class TestStopwords:
         from sift.query.stopwords import parse
 
         assert parse("The, a\nof  and") == frozenset({"the", "a", "of", "and"})
+
+
+def test_use_rules_without_django():
+    from sift.query import curation as curations
+    from sift.query import stopwords, synonyms
+
+    indexing.update(PlaceIndex, PLACES)
+    rules = synonyms.parse(["hut, cabin"])
+    synonyms.use(lambda index: rules)
+    stopwords.use(lambda index: frozenset({"the"}))
+    curations.use(lambda index: [Curation("forest", pinned=("1",))])
+    try:
+        assert [hit.id for hit in PlaceIndex.search("hut").execute()] == ["3"]
+        assert PlaceIndex.search("the hut").rewritten().query == Match("hut cabin")
+        assert [hit.id for hit in PlaceIndex.search("forest").execute()][0] == "1"
+    finally:
+        synonyms.set_source(None)
+        stopwords.set_source(None)

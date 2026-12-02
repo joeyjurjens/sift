@@ -12,7 +12,7 @@ Terms may have several words (``new york, nyc``). Expansion only touches
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sift.query.nodes import (
     And,
@@ -161,3 +161,24 @@ def expand(node: Node | None, synonyms: Synonyms) -> Node | None:
     if isinstance(node, Hybrid):
         return replace(node, text=expand(node.text, synonyms) or node.text)
     return node
+
+
+def use(rules: Source) -> None:
+    """Apply ``rules(index)`` to every search, without Django.
+
+    Engines with native synonyms get the rules on setup and rebuild (and
+    ``backend.set_synonyms()`` pushes changes); other backends get expanded
+    queries. django-sift does this for its admin-managed rules.
+    """
+    from sift.backends.features import Feature, Support
+    from sift.query.rewrite import register_rewriter
+
+    set_source(rules)
+
+    def apply(index: type["Index"], spec: Any, backend: Any) -> Any:
+        if backend.features.support(Feature.SYNONYMS) is Support.NATIVE:
+            return spec
+        found = rules(index)
+        return replace(spec, query=expand(spec.query, found)) if found else spec
+
+    register_rewriter(apply)

@@ -1,0 +1,59 @@
+# Search parameters, in any framework
+
+`sift.SearchParams` declares what a search page or endpoint accepts. It turns untrusted query parameters into a `Search`, and works with any framework:
+
+```python
+import sift
+
+
+class ArticleSearch(sift.SearchParams):
+    q = sift.params.Text()  # ?q=
+    category = sift.params.Facet(ArticleIndex.category, labels={"dev": "Development"})
+    views = sift.params.Range(ArticleIndex.views)  # ?views_min=&views_max=
+    sort = sift.params.Sort(
+        {
+            "relevance": ("Relevance", sift.score.desc()),
+            "newest": ("Newest", ArticleIndex.published_at.desc()),
+        }
+    )
+    page = sift.params.Page(size=20, size_param="size", max_size=100)
+
+    class Meta:
+        index = ArticleIndex
+
+
+# Flask's request.args, Starlette's query_params, Django's request.GET, or a dict
+parsed = ArticleSearch.parse(request.args)
+
+# request= applies the index's restrict(), as every request-driven search should
+results = parsed.search(request=request).execute()
+
+# hits, total, labelled facets, errors, and a "did you mean" when nothing was found
+data = parsed.to_json(results, fields=["title", "category"])
+```
+
+**What it accepts.** `parse()` reads only the declared parameters. Values are converted to their field's type: integer facets get integers, and ranges get dates or `Decimal`s.
+
+**Limits.** It enforces the limits that keep requests cheap:
+- text length: 200 characters
+- facet values selected at once: 20
+- page size: `max_size`
+- paging depth: `max_results` (default 10,000)
+
+**Invalid values.** Invalid parameters land in `parsed.errors` (as `ParamError`s with a `code`) and are left out of the search, so one bad filter never breaks the page. Use `parse(data, strict=True)` to raise `InvalidParams` instead, e.g. for a 400 response.
+
+| Parameter | Query keys | Applies |
+|---|---|---|
+| `Text(fields=..., max_length=200)` | `name` | `search.query(...)` |
+| `Facet(field, multi=True, size=10, max_selected=20, labels=...)` | `name`, repeated | a terms facet with those values selected |
+| `Range(field)` | `name_min`, `name_max` | `field.range(min, max)` |
+| `Sort({key: (label, sort)})` | `name` | `order_by(...)`; the first option is the default |
+| `Page(size=20, size_param=None, max_size=100, max_results=10_000)` | `name`, plus `size_param` | `page(number, size=...)` |
+| `Cursor(size=20)` | `name` | keyset pagination with `next_cursor` |
+
+Other useful methods:
+- `ArticleSearch.openapi()` returns OpenAPI parameter objects for every parameter.
+- `sift.SearchParams.for_index(ArticleIndex)` generates parameters from an index's fields.
+
+Django forms are built on these parameters, so a Django page and, say, a FastAPI endpoint can share one definition.
+

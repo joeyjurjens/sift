@@ -1,14 +1,15 @@
 """Curations: pin documents to the top of, or hide them from, chosen queries."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sift.query.nodes import DocumentIds, Not, Pinned, TextNode
 from sift.query.synonyms import words
 
 if TYPE_CHECKING:
+    from sift.index import Index
     from sift.query.search import SearchSpec
 
 
@@ -59,3 +60,15 @@ def apply(spec: "SearchSpec", curations: Iterable[Curation]) -> "SearchSpec":
                 filters = (*filters, Not(DocumentIds(curation.hidden)))
             return replace(spec, query=query, filters=filters)
     return spec
+
+
+def use(curations: "Callable[[type[Index]], Iterable[Curation]]") -> None:
+    """Apply ``curations(index)`` to every search, without Django."""
+    from sift.query.rewrite import register_rewriter
+
+    def rewriter(
+        index: type["Index"], spec: "SearchSpec", backend: Any
+    ) -> "SearchSpec":
+        return apply(spec, curations(index))
+
+    register_rewriter(rewriter)

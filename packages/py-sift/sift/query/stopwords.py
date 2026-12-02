@@ -8,7 +8,7 @@ stopwords (``Feature.STOPWORDS``) get the list instead (``set_stopwords``).
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sift.query.nodes import And, Hybrid, Match, Node, Not, Or, Pinned
 
@@ -60,3 +60,24 @@ def remove(node: Node | None, stopwords: frozenset[str]) -> Node | None:
     if isinstance(node, Hybrid):
         return replace(node, text=remove(node.text, stopwords) or node.text)
     return node
+
+
+def use(words: Source) -> None:
+    """Leave ``words(index)`` out of every search, without Django.
+
+    Engines with native stopwords get the list on setup and rebuild (and
+    ``backend.set_stopwords()`` pushes changes); other backends get queries
+    without them.
+    """
+    from sift.backends.features import Feature, Support
+    from sift.query.rewrite import register_rewriter
+
+    set_source(words)
+
+    def apply(index: type["Index"], spec: Any, backend: Any) -> Any:
+        if backend.features.support(Feature.STOPWORDS) is Support.NATIVE:
+            return spec
+        found = words(index)
+        return replace(spec, query=remove(spec.query, found)) if found else spec
+
+    register_rewriter(apply)

@@ -42,4 +42,4 @@ Install a backend with an extra: `pip install py-sift[elasticsearch]`
 (also `opensearch`, `meilisearch`, `typesense`, and `sql` for PostgreSQL and SQLite). For Django, install
 [django-sift](https://pypi.org/project/django-sift/).
 
-See the [full guide](https://github.com/joeyjurjens/django-sift#readme).
+See the [documentation](https://github.com/joeyjurjens/django-sift/blob/master/docs/README.md), starting with [Getting started](https://github.com/joeyjurjens/django-sift/blob/master/docs/getting-started.md).

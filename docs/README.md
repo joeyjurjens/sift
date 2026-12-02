@@ -1,0 +1,57 @@
+# sift documentation
+
+sift is search for Python with one typed API across engines: PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense, or an in-memory backend for tests. Django gets a full integration on top.
+
+| Package | Import | Use it for |
+|---|---|---|
+| `py-sift` | `sift` | Any Python project. Fields, indexes, searching, every backend. |
+| `django-sift` | `django_sift` | Django projects. Adds model indexes, automatic syncing, admin pages, forms, views, DRF and django-filter. `import django_sift as sift` includes everything from `sift`. |
+
+## Start here
+
+- **[Getting started](getting-started.md)**: a working search in a few minutes, with Django or without.
+
+## Using sift
+
+1. **[Defining indexes](indexes.md)**: what to index. Fields, their types and flags, model indexes, indexes without a model.
+2. **[Keeping indexes up to date](indexing.md)**: automatic syncing for Django models, and indexing by hand.
+3. **[Searching](searching.md)**: text, filters, sorting, paging, highlighting, boosts, collapsing, "did you mean", results, async.
+4. **[Facets](searching.md#facets)**: value counts, multi-select, histograms, ranges, stats.
+5. **[Vector and hybrid search](vectors.md)**
+6. **[Relevance tuning](relevance.md)**: synonyms, stopwords, curations (pinned and hidden results), custom query rewriters.
+7. **[Search parameters](search-params.md)**: turning request input into a safe search, in any framework.
+8. **[Caching](caching.md)**
+9. **[Security and limits](security.md)**
+
+## Django
+
+- **[Forms, views, autocomplete and sift.js](django/forms-and-views.md)**
+- **[Django REST Framework and django-filter](django/api.md)**
+- **[Admin](django/admin.md)**: index management, the search sandbox, synonyms, curations, stopwords, analytics.
+
+## Backends
+
+- **[Choosing and configuring a backend](backends/README.md)**: options, and what each backend supports.
+- One page per backend, covering its options, what sift chooses by default (ranking, text analysis) and how to change it, and what's native, emulated or unsupported:
+  - [PostgreSQL](backends/postgres.md)
+  - [SQLite](backends/sqlite.md)
+  - [Elasticsearch and OpenSearch](backends/elasticsearch.md)
+  - [Meilisearch](backends/meilisearch.md)
+  - [Typesense](backends/typesense.md)
+  - [Memory](backends/memory.md)
+
+## Reference and extending
+
+- **[Settings](settings.md)**: every setting and option in one place.
+- **[Escape hatches](escape-hatches.md)**: reaching each engine's native API.
+- **[Writing a backend](writing-a-backend.md)**
+- **[Contributing](contributing.md)**: repository layout, running tests.
+- **[Design notes](design/plan.md)**: the architecture plan, and [research](design/research.md) on the engines.
+
+## Concepts in one minute
+
+- **Index:** a class describing documents: which fields they have and what each field is used for (searched, filtered, faceted, sorted). It doesn't depend on any engine.
+- **Backend:** a configured engine, under an alias, like Django's `DATABASES`. An index lives on one or more backends.
+- **Search:** an immutable builder, `ArticleIndex.search("text").filter(...).facet(...)`. It runs when you call `.execute()` (or `await .aexecute()`), on the index's first backend unless you pick another with `.using("alias")`.
+- **Capabilities:** each backend declares what it supports. A search that needs something the backend can't do raises `UnsupportedFeature` before anything is sent. Nothing is silently ignored.
+- **Native, emulated, unsupported:** sift uses each engine's own feature where there is one. Where there isn't, it emulates the feature when that can be done correctly, e.g. with extra queries. Otherwise the feature is unsupported on that backend, and the backend pages say so.

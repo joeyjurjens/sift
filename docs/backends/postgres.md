@@ -1,0 +1,96 @@
+# PostgreSQL
+
+Full-text search in the database you already have: no extra service, writes that join your transactions, and stemming and stopwords for many languages.
+
+## Configure
+
+```python
+# Django: runs on a Django database
+SEARCH_BACKENDS = {
+    "default": {
+        "BACKEND": "django_sift.backends.postgres.PostgresBackend",
+        "OPTIONS": {"database": "default", "config": "english"},
+    },
+}
+
+# Without Django: a SQLAlchemy URL or engine (pip install py-sift[sql] psycopg)
+{
+    "BACKEND": "sift.backends.postgres.PostgresBackend",
+    "OPTIONS": {"url": "postgresql+psycopg://user:pass@host/db"},
+}  # or {"engine": engine}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `database` | `"default"` | Django only: the `DATABASES` alias to use |
+| `url` / `engine` | | Without Django: a SQLAlchemy URL, or an existing `Engine` |
+| `table` | `"sift_documents"` | The table every index is stored in |
+| `config` | `"english"` | The [text search configuration](https://www.postgresql.org/docs/current/textsearch-configuration.html): stemming and stopwords, e.g. `"dutch"`, `"german"`, `"simple"` (no stemming) |
+| `rank` | `"ts_rank"` | The ranking function: `"ts_rank"` (how often the words occur) or `"ts_rank_cd"` (cover density: also how close together) |
+| `fuzzy` | `False` | `True` enables `Fuzzy` queries and "did you mean", through the `pg_trgm` extension |
+| `vectors` | `False` | `True` enables vector search, through the `pgvector` extension |
+
+`setup` creates the extensions it needs, which takes the privilege to do so. Alternatively, have a superuser run `CREATE EXTENSION pg_trgm` / `vector` beforehand.
+
+## How your index is stored
+
+One table holds every index: `index_name`, `doc_id`, `data` (the document as JSONB) and `search` (a `tsvector` over all searchable fields). `setup` creates:
+
+- a GIN index on `search`, for text matching;
+- a GIN index on `data` (`jsonb_path_ops`), for equality filters;
+- per index, partial expression indexes for each `sortable` field and each `filterable` number or date field, for ranges and sorting;
+- with `vectors`, a partial HNSW index per vector field.
+
+## Text matching and ranking
+
+| Query | Compiled to |
+|---|---|
+| `Match`, any word (default) | one `plainto_tsquery` per word, OR-ed (`\|\|`) |
+| `Match(operator=AND)` | `plainto_tsquery(text)` |
+| `Phrase` | `phraseto_tsquery` |
+| `Autocomplete` | `to_tsquery` with the last word as a prefix (`'pol':*`) |
+| `Fuzzy` (with `fuzzy`) | `pg_trgm` word similarity (`<%`), ranked by `word_similarity` |
+
+**What sift chooses, and what you can change:**
+
+- **Language analysis.** Stemming and stopwords come from `config`, one per backend. To index another language, configure a second backend with another `config` and put those indexes on it. Per-field configurations aren't supported.
+- **Ranking.** The score is the sum, over the searched fields, of `boost × rank(field, query)`, with `rank` being `ts_rank` or `ts_rank_cd`. sift uses no length normalisation (PostgreSQL's default). That isn't configurable, nor are the `tsvector` weight classes (A–D).
+- **Typo tolerance.** `Fuzzy` matches words with a trigram word similarity above `pg_trgm.word_similarity_threshold` (PostgreSQL's default is 0.6). Change it with `SET` or `ALTER DATABASE ... SET pg_trgm.word_similarity_threshold = 0.5`. `Fuzzy`'s `distance` has no trigram equivalent and is ignored.
+- **Matching uses the `search` column**, which the GIN index serves. With `fields=`, sift builds `to_tsvector` per field at query time; that's still exact, but not index-backed, so it's slower on big tables.
+- **Highlighting** uses `ts_headline` over the whole field; sift cuts snippets itself.
+
+## Filters, facets and sorting
+
+- **Equality** compiles to JSONB containment (`data @> ...`), served by the GIN index.
+- **Ranges and sorting** cast the JSON value per field type, matching the expression indexes.
+- **List fields** use `jsonb_array_elements_text`.
+- **Facets** run one `GROUP BY` query each. Histograms use `date_trunc`, or `floor` for numbers.
+- **Geo filters and distance sorting** compute the haversine distance in SQL. There's no spatial index, so they're scans within the other filters.
+- **Totals are exact**: a `count(*)` per search.
+
+## Native, emulated, unsupported
+
+- **Native:** everything in the [support table](README.md#what-each-backend-supports) except the two below.
+- **Emulated:** synonyms (query expansion) and stopwords (removed from queries, on top of `config`'s own).
+- **Vectors.** `nearest()` picks the `k` closest among the filtered documents. With pgvector 0.8+, it uses iterative index scans, so filtered searches still return `k` hits.
+
+## Escape hatches
+
+`search.native(hook)` gets the `SqlRequest`: SQLAlchemy conditions over `request.table` that you can extend:
+
+```python
+import sqlalchemy as sa
+
+
+def in_stock(request):
+    stock = request.table.c.data["stock"].astext.cast(sa.Integer)
+    request.where.append(stock > 0)
+
+
+ArticleIndex.search("boots").native(in_stock)
+```
+
+## Operations
+
+- **Django.** Search writes run on Django's connection and join its transactions: a rolled-back save leaves no index change.
+- **Rebuilds** write the new documents under a staging name, then swap them in within one transaction.

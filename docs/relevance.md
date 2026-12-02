@@ -1,0 +1,132 @@
+# Relevance tuning: synonyms, stopwords, curations
+
+Three tools change what a search finds without reindexing anything:
+
+| Tool | Does | Example |
+|---|---|---|
+| **Synonyms** | Searching one term also finds others | "tv" finds "television" |
+| **Stopwords** | Common words are left out of queries | "the cabin" searches "cabin" |
+| **Curations** | For one query, chosen documents come first or are hidden | "summer sale" shows the campaign page first |
+
+With Django, all three are managed in the admin. Without Django, you supply them in code. Either way, they apply to every search on every backend.
+
+- [How they apply](#how-they-apply)
+- [Synonyms](#synonyms)
+- [Stopwords](#stopwords)
+- [Curations](#curations)
+- [Custom rewriters](#custom-rewriters)
+
+## How they apply
+
+Before a search reaches its backend, sift passes it through **rewriters** in this order:
+
+1. **Curations** match the words as typed, so a curation for "tv" doesn't also fire for "television".
+2. **Stopwords** are removed.
+3. **Synonyms** are expanded.
+
+Where an engine has the feature natively, sift gives it the rules instead of rewriting the query:
+
+| | Meilisearch, Typesense | Every other backend |
+|---|---|---|
+| Synonyms | pushed into the engine's synonym settings | query expansion |
+| Stopwords | pushed into the engine's stopword settings | removed from the query |
+| Curations | rewritten into the query (pinned results, hidden ids) | same |
+
+- **When native rules are pushed:** whenever the rules change, and whenever an index is set up or rebuilt.
+- **The result cache** needs no extra invalidation, because the rewritten query is part of the cache key.
+- **To see or skip rewriting:** `search.rewritten()` shows the spec the backend will receive, and `.without_rewrites()` skips rewriting for one search.
+- **The admin sandbox** shows the rewritten query.
+
+## Synonyms
+
+Rules use the common Solr/Elasticsearch format, one rule each:
+
+- `tv, television, telly`: **equivalents**. Searching any of them finds all of them.
+- `i-pod, ipod touch => ipod`: **one way**. The terms on the left are searched as the term on the right.
+
+How rules are applied:
+
+- **Multi-word terms.** A term can have up to four words (`new york, nyc`), and longer terms are matched first.
+- **Normalising.** Case and punctuation are ignored.
+- **Which queries.** Only `Match` text is expanded; phrases, fuzzy and autocomplete queries are searched as typed.
+- **AND.** With `Operator.AND`, every term is still required, through any of its synonyms.
+
+**Django:** add **Synonym rules** in the admin. A rule applies to one index, or to all indexes when the index is left empty. The admin rejects invalid rules and shows what each one does ("“telly” → “tv”, “television”, “telly”").
+
+**Without Django:**
+
+```python
+from sift.query import synonyms
+
+rules = synonyms.parse(["tv, television, telly", "i-pod => ipod"])
+synonyms.use(lambda index: rules)  # or a function returning rules per index
+```
+
+When rules change, call `backend.set_synonyms(index, rules)` for native engines.
+
+## Stopwords
+
+Stopwords are words to leave out of searches ("the, a, of, and"), so they don't match nearly everything.
+
+- **What's kept.** Phrase searches keep every word, and a search made only of stopwords is kept as typed.
+- **PostgreSQL** already drops its language's stopwords through `config`; lists here add to that.
+
+**Django:** add **Stopword lists** in the admin, for one index or all of them.
+
+**Without Django:**
+
+```python
+from sift.query import stopwords
+
+stopwords.use(lambda index: stopwords.parse("the, a, of, and"))
+```
+
+## Curations
+
+A curation changes the results for one query:
+
+- **Pinned documents** come first, in the order given, as long as they pass the search's filters.
+- **Hidden documents** are left out.
+
+It matches when the query is **exactly** its words, or **contains** them in order.
+
+**Django:** add **Curations** in the admin.
+- **Scheduling:** "active from" and "active until" limit a curation to a period, e.g. a campaign.
+- **Checking ids:** the change page lists each id with the object it names, so typos show up before visitors see them.
+- **Trying it:** a **Try this search** link opens the sandbox.
+
+**Without Django:**
+
+```python
+from sift.query.curation import Curation, MatchType, use
+
+use(
+    lambda index: [
+        Curation("summer sale", pinned=("42", "17")),
+        Curation("tv", MatchType.CONTAINS, hidden=("99",)),
+    ]
+)
+```
+
+Pinning works on every backend: natively on Elasticsearch and Typesense, and emulated on the others.
+
+## Custom rewriters
+
+Rewriters are open to code too. Each one receives the index, the spec and the backend that will run it, and returns a spec:
+
+```python
+import dataclasses
+
+import sift
+
+
+@sift.register_rewriter
+def hide_embargoed(index, spec, backend):
+    """Every article search leaves out embargoed articles, however it was built."""
+    if index is ArticleIndex:
+        embargo = ~(ArticleIndex.category == "embargoed")
+        return dataclasses.replace(spec, filters=(*spec.filters, embargo))
+    return spec
+```
+
+For visibility rules that depend on the request (users, tenants), use `Index.restrict()` instead; see [Security](security.md).
