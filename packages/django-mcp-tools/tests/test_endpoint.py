@@ -269,3 +269,26 @@ def test_stdio_runs_as_the_given_user():
     with calling_as(Caller(alice)):
         result = asyncio.run(run())
     assert result.structured_content == {"user": "alice", "host": None}
+
+
+def test_native_apps_log_in_on_any_localhost_port():
+    """Claude Code registers http://localhost/callback and listens on a
+    random port: RFC 8252 loopback redirects, extended to "localhost"."""
+    application = Application.objects.create(
+        name="Claude Code",
+        client_type=Application.CLIENT_PUBLIC,
+        authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+        redirect_uris="http://localhost/callback http://127.0.0.1/callback",
+    )
+    browser = DjangoClient()
+    browser.force_login(user("alice"))
+    query = {
+        "response_type": "code",
+        "client_id": application.client_id,
+        "redirect_uri": "http://localhost:54321/callback",
+        "code_challenge": "x" * 43,
+        "code_challenge_method": "S256",
+    }
+    response = browser.get(f"/authorize/?{urlencode(query)}")
+    assert response.status_code == 200, response.content
+    assert b"Mismatching redirect URI" not in response.content

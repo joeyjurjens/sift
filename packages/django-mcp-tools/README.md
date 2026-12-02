@@ -62,6 +62,8 @@ OAUTH2_PROVIDER = {
     ),
     "CIMD_ENABLED": True,
     "PKCE_REQUIRED": True,
+    # Native apps (Claude Code) receive the login on http://localhost:<any port>.
+    "ALLOW_LOCALHOST_LOOPBACK": True,
 }
 
 MCP_TOOLS = {
