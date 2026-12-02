@@ -119,6 +119,7 @@ It works on every backend with both text and vector search, the way each engine 
 |---|---|
 | Meilisearch | native: `q` plus `hybrid.semanticRatio`, with your vector or the engine's embedding |
 | Typesense | native for engine-embedded fields: keywords and the embedding in `query_by`, `alpha` as the ratio. With your own vectors, sift fuses |
+| OpenSearch | native: a `hybrid` query with a search pipeline in the request, scores normalised (min-max) and weighted by the ratio. Sift fuses for ratios of exactly 0 or 1, and with sorting, cursors, collapsing, boosts or pins |
 | Others | sift runs the text search and the vector search with the same filters, then fuses the two rankings with reciprocal rank fusion. RRF only looks at positions, so the incomparable scores of the two sides don't matter |
 
 So scores and the exact order differ per engine; the ratio means the same everywhere (0 text only, 1 vector only).

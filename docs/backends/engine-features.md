@@ -23,7 +23,8 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | kNN, `dense_vector`/`knn_vector` | **API** (`nearest()`, `VectorField`); `num_candidates` is derived from `k` |
 | RRF retriever (native hybrid) | not used: sift fuses with RRF itself. A native retriever query is possible through **native()**. |
 | `semantic_text`, inference endpoints | **not used**: they need a paid licence. sift's Python embedders fill vector fields instead |
-| OpenSearch ML Commons (ingest `text_embedding`, `neural` queries) | **API** (`options={"opensearch": {"model": ...}}`); see [embedding in the engine](../vectors.md#embedding-in-the-engine). OpenSearch's `hybrid` query: not used yet, sift fuses |
+| OpenSearch ML Commons (ingest `text_embedding`, `neural` queries) | **API** (`options={"opensearch": {"model": ...}}`); see [embedding in the engine](../vectors.md#embedding-in-the-engine) |
+| OpenSearch `hybrid` query with a normalization search pipeline | **API** (`hybrid()`), the pipeline sent with the request |
 | More like this | **API** (`similar_to()`) |
 | Term suggester | **API** (`suggest()`); completion and phrase suggesters: **native()** |
 | `terms` aggregation `include` patterns | **API** for searching within facet values (`facet_values()`); other patterns: **native()** |

@@ -101,7 +101,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Cursors | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | | ✓ `cursorMark` |
 | Embedding in the engine | | | | OpenSearch | ✓ | ✓ | |
 | Vector search | ✓ exact | with `vectors: True` | ✓ exact | ✓ | ✓ cosine only | ✓ cosine, inner product | ✓ |
-| Hybrid search | E (rank fusion) | E | E | E | ✓ native | ✓ for engine-embedded fields, else E | E |
+| Hybrid search | E (rank fusion) | E | E | E (OpenSearch: ✓ `hybrid` query) | ✓ native | ✓ for engine-embedded fields, else E | E |
 | Atomic rebuilds | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Writes visible | at once | at once | at once | after refresh | after the task | at once | after a commit (`commit_within`) |
 | Max page size | | | | | | 250 | |

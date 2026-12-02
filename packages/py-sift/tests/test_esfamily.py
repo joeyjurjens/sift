@@ -47,6 +47,11 @@ class ESFamilyConformance(BackendConformance):
         with pytest.raises(InvalidCursor, match="expired"):
             paged.page(1, size=2).after(first.next_cursor).execute()
 
+    def test_native_hooks_see_vector_queries(self, search) -> None:
+        nearest = ConformancePlaceIndex.embedding.nearest((0, 1, 0), k=2)
+        results = search.query(nearest).native(lambda request: request).execute()
+        assert [hit.id for hit in results][0] == "3"
+
     def test_rebuild_moves_the_alias_and_drops_the_old_index(self, backend) -> None:
         assert isinstance(backend, ESFamilyBackend)
         index = ConformancePlaceIndex
@@ -118,6 +123,31 @@ class TestElasticsearchBackend(ESFamilyConformance):
 class TestOpenSearchBackend(ESFamilyConformance):
     backend_path = "sift.backends.opensearch.OpenSearchBackend"
     url_fixture = "opensearch_url"
+
+    def test_hybrid_runs_as_an_opensearch_hybrid_query(self, search) -> None:
+        index = ConformancePlaceIndex
+        sent = []
+
+        def capture(request):
+            sent.append(request.to_dict())
+            return request
+
+        near_forest = index.embedding.nearest((0, 1, 0), k=4)
+        results = (
+            search.hybrid("sea", near_forest, semantic_ratio=0.7)
+            .facet(index.kind.terms())
+            .native(capture)
+            .execute()
+        )
+        assert "hybrid" in sent[0]["query"]
+        assert len(sent) == 1, "one request: no fusion by sift"
+        assert sorted(hit.id for hit in results) == ["1", "2", "3", "4"]
+        assert results.hits[0].id == "3", "mostly semantic: the forest first"
+        assert {b.value for b in results.facets[index.kind].buckets} == {
+            "apartment",
+            "cottage",
+            "cabin",
+        }
 
     @pytest.fixture(autouse=True)
     def ml_on_data_nodes(self, backend) -> None:

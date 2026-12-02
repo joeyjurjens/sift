@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from opensearchpy import AsyncOpenSearch, NotFoundError, OpenSearch, RequestError
 from opensearchpy import helpers as os_helpers
+from opensearchpy.helpers.query import Query
 from opensearchpy.helpers.search import Search
 
 from sift.backends.esfamily.base import (
@@ -33,9 +34,30 @@ from sift.exceptions import ConfigurationError
 from sift.fields import VectorField
 from sift.index import Document
 from sift.query.cursor import Snapshot
+from sift.query.nodes import Hybrid
 
 if TYPE_CHECKING:
     from sift.index import Index
+    from sift.query.search import SearchSpec
+
+
+class HybridQuery(Query):
+    """``hybrid`` for opensearch-py's DSL, so ``native()`` hooks get it parsed."""
+
+    name = "hybrid"
+    _param_defs = {"queries": {"type": "query", "multi": True}}
+
+
+class NeuralQuery(Query):
+    """``neural`` (ML Commons), kept as given."""
+
+    name = "neural"
+
+
+class KnnQuery(Query):
+    """``knn`` (k-NN plugin), kept as given."""
+
+    name = "knn"
 
 
 DEFAULT_MODEL: Json = {
@@ -89,6 +111,20 @@ class OpenSearchBackend(ESFamilyBackend):
         if self.embedding_models(index):
             settings = {**settings, "index.default_pipeline": self.pipeline_name(index)}
         return settings
+
+    def native_hybrid(self, index: type["Index"], spec: "SearchSpec") -> bool:
+        # OpenSearch's hybrid query, with scores normalised and weighted by
+        # semantic_ratio; sift fuses where it can't take part: pins, sorts,
+        # cursors, collapsing, boosts, and ratios of exactly 0 or 1.
+        query = spec.query
+        return (
+            isinstance(query, Hybrid)
+            and 0 < query.semantic_ratio < 1
+            and not spec.sort
+            and spec.after is None
+            and spec.collapse is None
+            and not spec.boosts
+        )
 
     def model_fields(self, index: type["Index"]) -> dict[str, Json]:
         return {

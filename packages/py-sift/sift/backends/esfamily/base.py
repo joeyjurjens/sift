@@ -63,6 +63,7 @@ from sift.query.nodes import (
     GeoBox,
     GeoDistance,
     GeoPolygon,
+    Hybrid,
     Match,
     Nearest,
     NearestText,
@@ -560,28 +561,57 @@ def build_body(
     """
     filters = FilterCompiler(index)
     compiled_filters = [filters.compile(node) for node in spec.filters]
-    text = (
-        TextCompiler(
-            index.searchable_fields(),
-            _autocomplete_names(index),
-            native_pinned,
-            family,
-            compiled_filters,
-            models or {},
-        ).compile(spec.query)
-        if spec.query is not None
-        else None
+    compiler = TextCompiler(
+        index.searchable_fields(),
+        _autocomplete_names(index),
+        native_pinned,
+        family,
+        compiled_filters,
+        models or {},
     )
+    native_hybrid = isinstance(spec.query, Hybrid)
+    text = None
+    if isinstance(spec.query, Hybrid):
+        # OpenSearch's hybrid query: top-level, filters inside each side.
+        query: Json = {
+            "hybrid": {
+                "queries": [
+                    _bool(
+                        must=[compiler.compile(spec.query.text)],
+                        filter=compiled_filters,
+                    ),
+                    compiler.compile(spec.query.vector),
+                ],
+                "pagination_depth": min(10_000, spec.page * spec.page_size),
+            }
+        }
+    else:
+        text = compiler.compile(spec.query) if spec.query is not None else None
+        query = _bool(must=[text] if text is not None else [], filter=compiled_filters)
     body: Json = {
-        "query": _bool(
-            must=[text] if text is not None else [],
-            filter=compiled_filters,
-        ),
+        "query": query,
         "from": (spec.page - 1) * spec.page_size,
         "size": spec.page_size,
         "track_total_hits": True,
-        "track_scores": text is not None,
+        "track_scores": text is not None or native_hybrid,
     }
+    if isinstance(spec.query, Hybrid):
+        ratio = spec.query.semantic_ratio
+        # Scores normalised per side, then mixed by semantic_ratio, in a
+        # search pipeline that comes with the request.
+        body["search_pipeline"] = {
+            "phase_results_processors": [
+                {
+                    "normalization-processor": {
+                        "normalization": {"technique": "min_max"},
+                        "combination": {
+                            "technique": "arithmetic_mean",
+                            "parameters": {"weights": [1 - ratio, ratio]},
+                        },
+                    }
+                }
+            ]
+        }
     if spec.boosts:
         # score x (1 + sum of boosts); without text, just 1 + sum of boosts.
         body["query"] = {
@@ -636,7 +666,8 @@ def build_body(
     ]
     if not sort and (text is not None or spec.boosts):
         sort = [{"_score": {"order": "desc"}}]
-    body["sort"] = [*sort, {ID_FIELD: {"order": "asc"}}]
+    if not native_hybrid:
+        body["sort"] = [*sort, {ID_FIELD: {"order": "asc"}}]
     if spec.after is not None:
         body["search_after"] = list(spec.after)
         body["from"] = 0
