@@ -31,6 +31,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from sift.analysis import Analyzer
 from sift.exceptions import ConfigurationError
 from sift.fields import (
     BooleanField,
@@ -74,6 +75,8 @@ class FieldSettings:
     boost: float | None = None
     language: str | None = None
     label: str = ""
+    analyzer: str | None = None
+    """The name of one of ``IndexSettings.analyzers``; ``""`` removes the code's."""
     options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     """Per-engine options, merged over the field's own (``{"elasticsearch": {...}}``)."""
 
@@ -94,6 +97,7 @@ class AddedField:
     boost: float = 1.0
     language: str | None = None
     label: str = ""
+    analyzer: str | None = None
     options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
@@ -101,6 +105,8 @@ class AddedField:
 class IndexSettings:
     fields: Mapping[str, FieldSettings] = field(default_factory=dict)
     added: tuple[AddedField, ...] = ()
+    analyzers: Mapping[str, Analyzer] = field(default_factory=dict)
+    """Analyzers the settings name, by name."""
 
     @property
     def version(self) -> str:
@@ -108,6 +114,7 @@ class IndexSettings:
         data = {
             "fields": {name: asdict(s) for name, s in sorted(self.fields.items())},
             "added": [asdict(a) for a in self.added],
+            "analyzers": {n: a.fingerprint for n, a in sorted(self.analyzers.items())},
         }
         raw = json.dumps(data, sort_keys=True, default=str).encode()
         return hashlib.sha256(raw).hexdigest()[:16]
@@ -142,18 +149,26 @@ def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
     fields: dict[str, Field[Any]] = {}
     for name, declared in index._fields.items():
         overrides = settings.fields.get(name)
-        fields[name] = configured(declared, overrides) if overrides else declared
+        fields[name] = (
+            configured(declared, overrides, settings.analyzers)
+            if overrides
+            else declared
+        )
     for added in settings.added:
         if added.name in fields:
             raise ConfigurationError(
                 f"{index._meta.name}: added field {added.name!r} clashes with a field."
             )
-        fields[added.name] = build(index, added)
+        fields[added.name] = build(index, added, settings.analyzers)
     _cache[index] = (version, fields)
     return fields
 
 
-def configured(declared: Field[Any], overrides: FieldSettings) -> Field[Any]:
+def configured(
+    declared: Field[Any],
+    overrides: FieldSettings,
+    analyzers: Mapping[str, Analyzer] | None = None,
+) -> Field[Any]:
     """A copy of ``declared`` with ``overrides`` applied."""
     result = copy.copy(declared)
     for flag in ("searchable", "filterable", "facetable", "sortable"):
@@ -168,6 +183,10 @@ def configured(declared: Field[Any], overrides: FieldSettings) -> Field[Any]:
         target.boost = overrides.boost
     if overrides.language is not None:
         target.language = overrides.language or None
+    if overrides.analyzer is not None:
+        target.analyzer = (
+            (analyzers or {}).get(overrides.analyzer) if overrides.analyzer else None
+        )
     if overrides.label:
         result.label = overrides.label
     if overrides.options:
@@ -175,7 +194,11 @@ def configured(declared: Field[Any], overrides: FieldSettings) -> Field[Any]:
     return result
 
 
-def build(index: type["Index"], added: AddedField) -> Field[Any]:
+def build(
+    index: type["Index"],
+    added: AddedField,
+    analyzers: Mapping[str, Analyzer] | None = None,
+) -> Field[Any]:
     """The field an ``AddedField`` describes."""
     if not _NAME.match(added.name):
         raise ConfigurationError(
@@ -194,6 +217,8 @@ def build(index: type["Index"], added: AddedField) -> Field[Any]:
     if isinstance(inner, TextField):
         inner.boost = added.boost
     inner.language = added.language
+    if added.analyzer:
+        inner.analyzer = (analyzers or {}).get(added.analyzer)
     result: Field[Any] = (
         ListField(
             inner,
@@ -241,6 +266,7 @@ def schema_signature(index: type["Index"]) -> dict[str, Any]:
             "facetable": declared.facetable,
             "sortable": declared.sortable,
             "language": getattr(inner, "language", None),
+            "analyzer": inner.analyzer.fingerprint if inner.analyzer else None,
             "options": json.loads(json.dumps(declared.options, default=str)),
             "attribute": list(declared.attribute) if declared.attribute else None,
         }

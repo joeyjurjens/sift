@@ -13,6 +13,8 @@ class Feature(StrEnum):
     TEXT_MATCH = "text.match"
     TEXT_PHRASE = "text.phrase"
     TEXT_FUZZY = "text.fuzzy"
+    ANALYZERS = "text.analyzers"
+    """Custom analyzers (``sift.analysis``) on text fields, and previews of them."""
     TEXT_LANGUAGE = "text.language"
     """Text fields analysed in their own ``language`` (stemming per field)."""
     TEXT_AUTOCOMPLETE = "text.autocomplete"

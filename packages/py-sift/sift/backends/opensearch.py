@@ -339,6 +339,9 @@ class OpenSearchBackend(ESFamilyBackend):
         )
         return response.get("deleted", 0)
 
+    def explain_request(self, body: Json) -> Json:
+        return self.client.indices.analyze(body=body)
+
     def analyze_text(self, alias: str, field: str, text: str) -> list[str]:
         response = self.client.indices.analyze(
             index=alias, body={"field": field, "text": text}

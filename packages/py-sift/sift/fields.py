@@ -107,6 +107,9 @@ class Field[V]:
     text per language; ``None`` is the backend's default."""
     attribute: tuple[str, str] | None = None
     """For fields configuration adds: the attribute source and key read."""
+    analyzer: Any = None
+    """A ``sift.analysis.Analyzer`` for the text, on engines with custom
+    analysis; ``None`` uses the language's (or the backend's) analysis."""
 
     def __init__(
         self,
@@ -328,6 +331,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
+        analyzer: Any = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     @overload
@@ -338,6 +342,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
+        analyzer: Any = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     def __init__(
@@ -347,6 +352,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
+        analyzer: Any = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         kwargs.setdefault("searchable", True)
@@ -354,6 +360,7 @@ class TextField(Field[_Str]):
         self.boost = boost
         self.autocomplete = autocomplete
         self.language = language
+        self.analyzer = analyzer
 
 
 class KeywordField(Field[_Str], Filterable[str]):

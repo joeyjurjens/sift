@@ -14,6 +14,7 @@ from sift.query.nodes import AnyOf
 from sift.query.sorting import SCORE
 
 if TYPE_CHECKING:
+    from sift.analysis import Analyzer, Stage
     from sift.index import Document, Index
     from sift.query.search import SearchSpec
     from sift.query.spelling import Suggestion
@@ -446,6 +447,19 @@ class BaseBackend:
         scan = replace(spec, facets=(TermsFacet(field, size=FACET_SCAN),))
         buckets = self.execute(index, scan).facets[field].buckets
         return [b for b in buckets if value_matches(b.value, prefix)][:size]
+
+    def explain(
+        self, analyzer: "Analyzer", text: str, *, searching: bool = False
+    ) -> list["Stage"]:
+        """The tokens ``analyzer`` makes of ``text`` after each of its steps
+        (``searching``: as a search is analysed), without an index."""
+        self.require(Feature.ANALYZERS)
+        return self._explain(analyzer, text, searching)
+
+    def _explain(
+        self, analyzer: "Analyzer", text: str, searching: bool
+    ) -> list["Stage"]:
+        raise NotImplementedError
 
     def close_snapshot(self, snapshot: cursor.Snapshot) -> None:
         """Release a snapshot before it expires; ``scan()`` does this itself."""

@@ -23,6 +23,7 @@ from collections.abc import Iterator
 import pytest
 
 from sift import configuration
+from sift.analysis import PRESETS
 from sift.attributes import Attributes
 from sift.backends.base import BaseBackend
 from sift.backends.features import Feature
@@ -211,6 +212,19 @@ class ConformanceDutchIndex(Index):
 DUTCH = [
     {"id": "bike", "text": "Mijn fiets is rood"},
     {"id": "cat", "text": "De kat slaapt"},
+]
+
+
+class ConformanceTypingIndex(Index):
+    name = TextField(analyzer=PRESETS["search_as_you_type"])
+
+    class Meta:
+        name = "sift_conformance_typing"
+
+
+TYPED = [
+    {"id": "lamp", "name": "Desk lamp"},
+    {"id": "lantern", "name": "Camping lantern"},
 ]
 
 
@@ -941,6 +955,27 @@ class BackendConformance:
         backend.upsert(index, index.prepare_many(DUTCH)).wait()
         found = index.search("fietsen").using(alias).execute()
         assert [hit.id for hit in found] == ["bike"]
+        backend.clear(index).wait()
+
+    def test_custom_analyzers(self, backend: BaseBackend, alias: str) -> None:
+        """Prefixes are stored, not searched: "lam" finds lamp, not lantern."""
+        _requires(backend, Feature.ANALYZERS)
+        index = ConformanceTypingIndex
+        backend.setup(index)
+        backend.clear(index).wait()
+        backend.upsert(index, index.prepare_many(TYPED)).wait()
+        search = index.search().using(alias)
+        assert [hit.id for hit in search.query("lam").execute()] == ["lamp"]
+        assert sorted(hit.id for hit in search.query("la").execute()) == [
+            "lamp",
+            "lantern",
+        ]
+        stages = backend.explain(PRESETS["search_as_you_type"], "Lamp")
+        assert stages[-1].tokens == ("la", "lam", "lamp")
+        searched = backend.explain(
+            PRESETS["search_as_you_type"], "Lamp", searching=True
+        )
+        assert searched[-1].tokens == ("lamp",)
         backend.clear(index).wait()
 
     def test_histograms(

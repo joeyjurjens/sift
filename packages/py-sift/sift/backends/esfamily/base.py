@@ -22,7 +22,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from sift import languages
+from sift import analysis, languages
+from sift.analysis import Analyzer, Stage
 from sift.backends import highlight
 from sift.backends.base import FACET_SCAN, BaseBackend, Rebuild, WriteResult
 from sift.backends.compiler import Compiler, handles
@@ -159,6 +160,9 @@ def mapping_for(
     return {"dynamic": False, "properties": properties}
 
 
+MAX_ANALYZE_TEXT = 2000
+"""Characters an analyzer preview takes."""
+
 ENGINE_OPTIONS = frozenset({"model"})
 """Field option keys that configure the engine's embedding, not the mapping."""
 
@@ -177,10 +181,16 @@ def _field_mapping(
     if autocomplete:
         # A text field plus prefix-friendly shingle subfields.
         mapping = {"type": "search_as_you_type"}
-    language = languages.get(getattr(_element(field), "language", None))
-    if language is not None and mapping.get("type") in ("text", "search_as_you_type"):
-        # The language's built-in analyzer, unless the options name another.
-        mapping["analyzer"] = language.elasticsearch
+    inner = _element(field)
+    language = languages.get(getattr(inner, "language", None))
+    if mapping.get("type") in ("text", "search_as_you_type"):
+        if inner.analyzer is not None:
+            # A configured analyzer; searches skip its index-only steps.
+            mapping["analyzer"] = analysis.engine_name(inner.analyzer)
+            mapping["search_analyzer"] = analysis.search_name(inner.analyzer)
+        elif language is not None:
+            # The language's built-in analyzer, unless the options name another.
+            mapping["analyzer"] = language.elasticsearch
     mapping.update(field.options.get(family, {}))
     return _named(mapping)
 
@@ -233,11 +243,16 @@ def _merge(base: Json, extra: Json) -> Json:
 
 def analysis_for(index: type["Index"], family: str) -> Json:
     """The ``analysis`` settings the fields' DSL analyzers and normalizers need."""
-    analysis: Json = {}
+    definitions: Json = {}
     for field in index.get_fields().values():
         for item in _analysis_objects(dict(field.options.get(family, {}))):
-            analysis = _merge(analysis, item.get_analysis_definition())
-    return analysis
+            definitions = _merge(definitions, item.get_analysis_definition())
+        configured = _element(field).analyzer
+        if configured is not None:
+            definitions = _merge(
+                definitions, analysis.elasticsearch_definition(configured)
+            )
+    return definitions
 
 
 def _vector_mapping(field: VectorField, family: str, dims: int | None = None) -> Json:
@@ -1001,6 +1016,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
+                Feature.ANALYZERS,
                 Feature.PINNED,
                 Feature.TEXT_FUZZY,
                 Feature.FILTER_STARTSWITH,
@@ -1140,6 +1156,17 @@ class ESFamilyBackend(BaseBackend):
 
     def _analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
         return self.analyze_text(self.alias_name(index), field, text)
+
+    def _explain(self, analyzer: Analyzer, text: str, searching: bool) -> list[Stage]:
+        request = analysis.elasticsearch_explain_request(
+            analyzer, text[:MAX_ANALYZE_TEXT], searching=searching
+        )
+        return analysis.elasticsearch_stages(
+            analyzer, self.explain_request(request), searching=searching
+        )
+
+    def explain_request(self, body: Json) -> Json:
+        raise NotImplementedError
 
     def analyze_text(self, alias: str, field: str, text: str) -> list[str]:
         raise NotImplementedError
