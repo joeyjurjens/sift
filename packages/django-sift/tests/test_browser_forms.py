@@ -281,7 +281,9 @@ def test_admin_buckets_with_live_counts_reach_the_configured_page(
     # Live counts from the engine, and the documents no bucket covers.
     expect(editor.locator(".sift-be-count")).to_have_text("2")
     # One "& up" bucket is a threshold: what's below it is left out on purpose.
-    expect(editor.get_by_text("2 of 4 documents are below every threshold")).to_be_visible()
+    expect(
+        editor.get_by_text("2 of 4 documents are below every threshold")
+    ).to_be_visible()
     editor.get_by_role("button", name="+ Add bucket").click()
     editor.locator("input.sift-be-bound").nth(3).fill("100")
     expect(editor.get_by_text("Every document with a value is in")).to_be_visible()
