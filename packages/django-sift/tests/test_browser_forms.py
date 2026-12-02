@@ -1,6 +1,7 @@
 """Search forms in a real browser: plain forms, sift.js in both modes, the admin."""
 
 import os
+import re
 
 from django.contrib.auth.models import User
 
@@ -68,8 +69,11 @@ def test_sort_reorders_in_place(page: Page, site: str) -> None:
     page.goto(f"{site}/live/")
     not_reloaded(page)
     page.select_option("[name=sort]", "popular")
-    expect(page.locator("[data-sift-results] li").first).to_have_text("Django search")
-    assert "sort=popular" in page.url and still_same_page(page)
+    expect(page).to_have_url(re.compile(r"sort=popular"))
+    expect(page.locator("[data-sift-results] li")).to_have_text(
+        ["Django search", "Search for food"]
+    )
+    assert still_same_page(page)
 
 
 def test_ranges_and_checkboxes_filter_in_place(page: Page, site: str) -> None:
