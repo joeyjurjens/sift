@@ -1,7 +1,7 @@
-"""The framework-agnostic core.
+"""py-sift: backend-agnostic search for Python.
 
-Nothing under this package may import Django (enforced by a ruff rule and
-a test), so it can later be extracted into its own distribution.
+Nothing here may import Django (enforced by a ruff rule and a test);
+framework integrations such as django-sift build on it.
 """
 
 from sift.backends import (
@@ -46,6 +46,7 @@ from sift.fields import (
     VectorField,
 )
 from sift.index import Document, Index
+from sift.params import InvalidParams, ParamError, SearchParams
 from sift.query.facets import (
     Bucket,
     CalendarInterval,
@@ -121,7 +122,11 @@ __all__ = [
     "Q",
     "RegistryError",
     "Results",
+    "InvalidParams",
+    "ParamError",
     "Search",
+    "SearchParams",
+    "params",
     "SearchSpec",
     "SiftError",
     "Sort",

@@ -229,3 +229,42 @@ def test_searchform_factory_builds_a_form_from_the_index():
     assert [hit.doc.title for hit in results] == ["Django search", "Search engines"]
     limited = searchform_factory(ArticleIndex, facets=["tags"], ranges=[], sorts=[])
     assert set(limited.base_fields) == {"q", "tags", "sort"}
+
+
+class TestSharedParams:
+    """Forms and other frameworks share one definition through sift.params."""
+
+    def test_form_for_a_params_class(self):
+        import sift
+        from django_sift.forms import FacetField, RangeField, form_for
+
+        class ArticleParams(sift.SearchParams):
+            q = sift.params.Text()
+            category = sift.params.Facet(ArticleIndex.category)
+            views = sift.params.Range(ArticleIndex.views)
+
+            class Meta:
+                index = ArticleIndex
+
+        form_class = form_for(ArticleParams)
+        assert isinstance(form_class.base_fields["category"], FacetField)
+        assert isinstance(form_class.base_fields["views"], RangeField)
+        form = form_class(data={"q": "search", "views_min": "100"})
+        assert titles(form.get_search().execute()) == [
+            "Django search",
+            "Search for food",
+        ]
+        same = ArticleParams.parse({"q": "search", "views_min": "100"})
+        assert titles(same.search().execute()) == ["Django search", "Search for food"]
+
+    def test_forms_report_the_core_limits(self):
+        form = ArticleSearchForm(
+            data={"q": "x" * 201, "views_min": "9", "views_max": "1"}
+        )
+        assert not form.is_valid()
+        assert form.errors.as_data()["q"][0].code == "max_length"
+        assert form.errors.as_data()["views"][0].code == "inverted"
+
+    def test_a_form_describes_itself_as_params(self):
+        names = [spec["name"] for spec in ArticleSearchForm.params().openapi()]
+        assert names == ["q", "category", "tags", "views_min", "views_max", "sort"]

@@ -41,13 +41,13 @@ from rest_framework.schemas.openapi import AutoSchema
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.views import APIView
 
-from django_sift.forms import FacetField, RangeField, SearchForm
+from django_sift.forms import FacetField, SearchForm
+from sift.params import MAX_TEXT_LENGTH
 from sift.query.cursor import InvalidCursor
 from sift.query.search import Search
 from sift.results import Results
 
 ALL_FIELDS = "__all__"
-MAX_QUERY_LENGTH = 200
 
 
 class SearchPagination(PageNumberPagination):
@@ -200,40 +200,8 @@ class SearchCursorPagination(SearchPagination):
 
 
 def form_parameters(form_class: type[SearchForm]) -> list[dict[str, Any]]:
-    """OpenAPI query parameters for a search form's fields."""
-    parameters = []
-    for name, field in form_class.base_fields.items():
-        description = str(field.help_text or field.label or name)
-        if isinstance(field, RangeField):
-            for suffix in ("min", "max"):
-                parameters.append(
-                    {
-                        "name": f"{name}_{suffix}",
-                        "in": "query",
-                        "required": False,
-                        "description": f"{description} ({suffix})",
-                        "schema": {"type": "string"},
-                    }
-                )
-            continue
-        schema: dict[str, Any] = {"type": "string"}
-        if isinstance(field, FacetField):
-            schema = {"type": "array", "items": {"type": "string"}}
-        parameters.append(
-            {
-                "name": name,
-                "in": "query",
-                "required": False,
-                "description": description,
-                "schema": schema,
-                **(
-                    {"style": "form", "explode": True}
-                    if isinstance(field, FacetField)
-                    else {}
-                ),
-            }
-        )
-    return parameters
+    """OpenAPI query parameters for a search form's fields (from ``sift.params``)."""
+    return form_class.params().openapi()
 
 
 class SearchFormFilter(BaseFilterBackend):
@@ -378,9 +346,9 @@ class SearchFilter(BaseFilterBackend):
         text = request.query_params.get(param, "").strip()
         if not text:
             return queryset
-        if len(text) > MAX_QUERY_LENGTH:
+        if len(text) > MAX_TEXT_LENGTH:
             raise serializers.ValidationError(
-                {param: f"Ensure this value has at most {MAX_QUERY_LENGTH} characters."}
+                {param: f"Ensure this value has at most {MAX_TEXT_LENGTH} characters."}
             )
         index = getattr(view, "search_index", None)
         if index is None:
@@ -404,7 +372,7 @@ class SearchFilter(BaseFilterBackend):
                 "required": False,
                 "in": "query",
                 "description": "Full-text search",
-                "schema": {"type": "string", "maxLength": MAX_QUERY_LENGTH},
+                "schema": {"type": "string", "maxLength": MAX_TEXT_LENGTH},
             }
         ]
 
