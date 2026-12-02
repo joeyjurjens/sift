@@ -786,9 +786,11 @@ A term can have up to four words (`new york, nyc`), and longer terms are matched
 
 A curation matches when the query is exactly its words ("Query is exactly"), or when the query contains them in order ("Query contains"). It can run for a limited time with "active from" and "active until". The change page lists each id together with the object it names, so typos show up early. It also has a **Try this search** link to the sandbox. The sandbox shows the rewritten query whenever synonyms or curations changed it. Curations match the words as typed, before synonyms expand them.
 
+On Meilisearch and Typesense, synonyms are native: the rules are pushed into the engine's own synonym settings, and queries aren't expanded. A push happens whenever rules change and whenever an index is set up or rebuilt. On the other backends, sift expands queries. Without Django, hand rules to a native engine with `backend.set_synonyms(index, sift.query.synonyms.parse([...]))`, or register a source with `sift.query.synonyms.set_source(...)`.
+
 Rules are loaded once per process and kept in memory. Saving or deleting one bumps a version key in Django's default cache, so other processes reload within a second. The result cache needs no extra invalidation, because the rewritten query is part of the cache key.
 
-To skip rewrites for one search, use `.without_rewrites()`. `.rewritten()` returns the spec the backend will receive. Rewriters are open to code as well:
+To skip rewrites for one search, use `.without_rewrites()`. `.rewritten()` returns the spec the backend will receive. Rewriters are open to code as well. Each one receives the index, the spec and the backend that will run it:
 
 ```python
 import dataclasses
@@ -797,7 +799,7 @@ import django_sift as sift
 
 
 @sift.register_rewriter
-def hide_embargoed(index, spec):
+def hide_embargoed(index, spec, backend):
     """Every article search leaves out embargoed articles, however it was built."""
     if index is ArticleIndex:
         embargo = ~(ArticleIndex.category == "embargoed")
@@ -915,6 +917,7 @@ sift.search_backends["default"].features.as_dict()
 | Autocomplete | ✓ | ✓ (prefix `tsquery`) | ✓ (FTS5 prefix) | ✓ (`search_as_you_type`) | ✓ | ✓ |
 | Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ (always on) | ✓ |
 | Pinned results | ✓ | ✓ | ✓ | ✓ | ✓ (extra queries) | ✓ (`pinned_hits`) |
+| Synonyms | query expansion | query expansion | query expansion | query expansion | native | native (synonym sets) |
 | Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
 | Histogram facets | ✓ | ✓ | ✓ | ✓ | | |

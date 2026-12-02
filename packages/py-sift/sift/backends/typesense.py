@@ -68,6 +68,7 @@ from sift.backends.hosted import (
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, ListField, VectorField
 from sift.index import Document
+from sift.query import synonyms
 from sift.query.facets import Bucket, FacetResult, TermsFacet
 from sift.query.nodes import (
     And,
@@ -539,6 +540,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.VECTOR_SEARCH,
+                Feature.SYNONYMS,
             }
         ),
         emulated=frozenset({Feature.FACET_DISJUNCTIVE}),
@@ -586,11 +588,25 @@ class TypesenseBackend(BaseBackend):
         except ObjectNotFound:
             return None
 
+    def synonym_set(self, index: type["Index"]) -> str:
+        return f"{self.alias_name(index)}-synonyms"
+
+    def set_synonyms(self, index: type["Index"], rules: Any) -> None:
+        items = [
+            {"id": str(n), "root": term, "synonyms": alternatives}
+            for n, (term, alternatives) in enumerate(synonyms.pairs(rules).items())
+        ]
+        self.client.synonym_sets[self.synonym_set(index)].upsert(
+            cast(Any, {"items": items})
+        )
+
     def create_collection(self, index: type["Index"]) -> str:
         name = f"{self.alias_name(index)}__{uuid.uuid4().hex[:8]}"
+        self.set_synonyms(index, synonyms.rules_for(index))
         schema = {
             "name": name,
             "fields": schema_fields(index),
+            "synonym_sets": [self.synonym_set(index)],
             **self.collection_settings,
         }
         self.client.collections.create(cast(Any, schema))

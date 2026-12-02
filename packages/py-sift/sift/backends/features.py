@@ -15,6 +15,9 @@ class Feature(StrEnum):
     TEXT_FUZZY = "text.fuzzy"
     TEXT_AUTOCOMPLETE = "text.autocomplete"
     PINNED = "text.pinned"
+    SYNONYMS = "text.synonyms"
+    """The engine applies synonym rules itself (``set_synonyms``); without
+    it, sift expands queries instead."""
     FILTER_STARTSWITH = "filters.startswith"
     FILTER_GEO = "filters.geo"
     FACET_TERMS = "facets.terms"

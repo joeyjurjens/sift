@@ -3,8 +3,14 @@
 Rows are loaded once per process and kept until they change. Saving or
 deleting one bumps a version key in Django's cache, so other processes reload
 within ``CHECK_INTERVAL`` seconds; the process that saved reloads at once.
+
+Engines with native synonyms (``Feature.SYNONYMS``: Meilisearch, Typesense)
+get the rules pushed to them when rules change and whenever an index is set
+up or rebuilt; for them, queries aren't expanded. Every other backend gets
+expanded queries.
 """
 
+import logging
 import threading
 import time
 from collections import defaultdict
@@ -15,12 +21,16 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
+from sift.backends.features import Feature, Support
 from sift.query import curation
 from sift.query.synonyms import InvalidRule, Synonyms, expand, parse
 
 if TYPE_CHECKING:
+    from sift.backends.base import BaseBackend
     from sift.index import Index
     from sift.query.search import SearchSpec
+
+logger = logging.getLogger(__name__)
 
 VERSION_KEY = "sift:rewrites:version"
 CHECK_INTERVAL = 1.0
@@ -122,7 +132,13 @@ def synonyms_for(rules: Rules, index_name: str) -> Synonyms:
     return own or shared or Synonyms()
 
 
-def apply(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
+def native_synonyms(backend: "BaseBackend") -> bool:
+    return backend.features.support(Feature.SYNONYMS) is Support.NATIVE
+
+
+def apply(
+    index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+) -> "SearchSpec":
     """The rewriter registered in ``apps.ready``: curations first, then synonyms.
 
     Curations match the words as typed, so a curation for "tv" doesn't also
@@ -137,9 +153,39 @@ def apply(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
         now = timezone.now()
         spec = curation.apply(spec, [c.rule for c in scheduled if c.active(now)])
     synonyms = synonyms_for(rules, name)
-    if synonyms:
+    if synonyms and not native_synonyms(backend):
         spec = replace(spec, query=expand(spec.query, synonyms))
     return spec
+
+
+def index_synonyms(index: type["Index"]) -> Synonyms:
+    """The current rules for ``index``: what native-synonym engines are given."""
+    return synonyms_for(loader.rules(), index._meta.name)
+
+
+def push_synonyms() -> None:
+    """Give every native-synonym backend its indexes' current rules.
+
+    Failures are logged, not raised: a saved rule shouldn't fail because an
+    engine is down; the next setup or rebuild pushes the rules again.
+    """
+    from sift.backends.handler import backends
+    from sift.registry import registry
+
+    for index in registry:
+        for alias in index._meta.backends:
+            backend = backends[alias]
+            if not native_synonyms(backend):
+                continue
+            try:
+                backend.set_synonyms(index, index_synonyms(index))
+            except Exception:  # noqa: BLE001 - logged; retried on setup/rebuild
+                logger.warning(
+                    "Couldn't push synonyms for %s to %s.",
+                    index._meta.name,
+                    alias,
+                    exc_info=True,
+                )
 
 
 def connect() -> None:
@@ -158,6 +204,10 @@ def connect() -> None:
         )
 
 
-def _changed(**kwargs: Any) -> None:
+def _changed(sender: Any, **kwargs: Any) -> None:
     # After commit, so no process can reload the old rows under the new version.
     transaction.on_commit(loader.invalidate)
+    from django_sift.models import SynonymRule
+
+    if sender is SynonymRule:
+        transaction.on_commit(push_synonyms)

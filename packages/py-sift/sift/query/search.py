@@ -191,7 +191,7 @@ class Search[I: "Index"]:
 
     def rewritten(self) -> SearchSpec:
         """The spec as the backend will see it, after rewriters."""
-        return rewrite(self.index, self.spec)
+        return rewrite(self.index, self.spec, self.get_backend())
 
     def execute(self) -> "Results[I]":
         return self.get_backend().execute(self.index, self.rewritten())

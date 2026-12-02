@@ -1,8 +1,13 @@
+from dataclasses import replace
+from typing import Any, ClassVar
+
 import pytest
 
 from django_sift.models import Curation as DjangoCuration
 from django_sift.models import SynonymRule
 from sift import indexing
+from sift.backends.features import Feature
+from sift.backends.memory import MemoryBackend
 from tests.testapp.search import ArticleIndex
 
 
@@ -136,3 +141,34 @@ class TestRewriteAdmin:
         ).content.decode()
         assert "Rewritten by synonyms and curations" in content
         assert "tv television" in content
+
+
+class NativeSynonymsBackend(MemoryBackend):
+    """A memory backend that claims native synonyms and records what it gets."""
+
+    received: ClassVar[dict[str, Any]] = {}
+    features = replace(
+        MemoryBackend.features,
+        supported=MemoryBackend.features.supported | {Feature.SYNONYMS},
+    )
+
+    def set_synonyms(self, index, rules):
+        type(self).received[index._meta.name] = rules
+
+
+@pytest.mark.django_db
+def test_rules_are_pushed_to_native_engines_not_expanded(
+    settings, django_capture_on_commit_callbacks
+):
+    import sift
+
+    settings.SEARCH_BACKENDS = {
+        "default": {"BACKEND": f"{__name__}.NativeSynonymsBackend"}
+    }
+    sift.search_backends.close_all()
+    with django_capture_on_commit_callbacks(execute=True):
+        SynonymRule.objects.create(rule="tv, television")
+    pushed = NativeSynonymsBackend.received["testapp.article"]
+    assert pushed.mapping[("tv",)] == (("tv",), ("television",))
+    rewritten = ArticleIndex.search("tv").rewritten()
+    assert rewritten.query == sift.Match("tv")

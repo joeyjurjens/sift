@@ -74,6 +74,7 @@ from sift.backends.vectors import find_nearest
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, VectorField
 from sift.index import Document
+from sift.query import synonyms
 from sift.query.facets import Bucket, FacetResult, TermsFacet
 from sift.query.nodes import (
     And,
@@ -558,6 +559,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.VECTOR_SEARCH,
+                Feature.SYNONYMS,
             }
         ),
         emulated=frozenset({Feature.PINNED, Feature.FACET_DISJUNCTIVE}),
@@ -622,6 +624,7 @@ class MeilisearchBackend(BaseBackend):
             self.wait(self.client.create_index(uid, {"primaryKey": ID_FIELD}))
         settings = {
             **settings_for(index, self.ranking_rules()),
+            "synonyms": synonyms.pairs(synonyms.rules_for(index)),
             "pagination": {"maxTotalHits": self.max_total_hits},
             "faceting": {"maxValuesPerFacet": self.max_values_per_facet},
             **self.index_settings,
@@ -630,6 +633,13 @@ class MeilisearchBackend(BaseBackend):
 
     def setup(self, index: type["Index"]) -> None:
         self.create_index(index, self.index_uid(index))
+
+    def set_synonyms(self, index: type["Index"], rules: Any) -> None:
+        self.wait(
+            self.client.index(self.index_uid(index)).update_synonyms(
+                synonyms.pairs(rules)
+            )
+        )
 
     def add_documents(
         self, uid: str, index: type["Index"], docs: list[Document]

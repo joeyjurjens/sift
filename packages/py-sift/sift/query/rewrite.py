@@ -1,20 +1,22 @@
 """Query rewriting: transforms applied to every search before it runs.
 
-Rewriters receive the index and the ``SearchSpec`` and return a (possibly)
-new spec; synonyms and curations are built on this. Because rewriting
-happens before the backend sees the search, it works the same on every
-backend, and the result cache keys on the rewritten search, so changing a
-rule changes which entries are used.
+Rewriters receive the index, the ``SearchSpec`` and the backend that will run
+it, and return a (possibly) new spec; synonyms and curations are built on
+this. Because rewriting happens before the backend sees the search, it works
+the same on every backend (a rewriter may leave out what a backend does
+natively, like synonyms on Meilisearch), and the result cache keys on the
+rewritten search, so changing a rule changes which entries are used.
 """
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from sift.backends.base import BaseBackend
     from sift.index import Index
     from sift.query.search import SearchSpec
 
-type Rewriter = Callable[[type["Index"], "SearchSpec"], "SearchSpec"]
+type Rewriter = Callable[[type["Index"], "SearchSpec", "BaseBackend"], "SearchSpec"]
 
 rewriters: list[Rewriter] = []
 
@@ -25,9 +27,11 @@ def register_rewriter(rewriter: Rewriter) -> Rewriter:
     return rewriter
 
 
-def rewrite(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
+def rewrite(
+    index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+) -> "SearchSpec":
     if not spec.rewrite:
         return spec
     for rewriter in rewriters:
-        spec = rewriter(index, spec)
+        spec = rewriter(index, spec, backend)
     return spec

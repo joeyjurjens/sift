@@ -10,8 +10,9 @@ Terms may have several words (``new york, nyc``). Expansion only touches
 """
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 from sift.query.nodes import (
     And,
@@ -23,6 +24,9 @@ from sift.query.nodes import (
     Or,
     Pinned,
 )
+
+if TYPE_CHECKING:
+    from sift.index import Index
 
 _WORD = re.compile(r"\w+")
 MAX_TERM_WORDS = 4
@@ -46,6 +50,31 @@ class Synonyms:
 
 class InvalidRule(ValueError):
     pass
+
+
+type Source = Callable[[type["Index"]], "Synonyms"]
+
+source: Source | None = None
+"""Where backends with native synonyms get an index's rules when they set it
+up or rebuild it; django-sift sets it to the admin-managed rules."""
+
+
+def set_source(rules: Source | None) -> None:
+    global source
+    source = rules
+
+
+def rules_for(index: type["Index"]) -> "Synonyms":
+    return source(index) if source is not None else Synonyms()
+
+
+def pairs(synonyms: "Synonyms") -> dict[str, list[str]]:
+    """The rules as ``{term: [terms it also finds]}``, the shape engines take."""
+    return {
+        " ".join(term): [" ".join(t) for t in targets if t != term]
+        for term, targets in synonyms.mapping.items()
+        if any(t != term for t in targets)
+    }
 
 
 def parse(rules: Iterable[str]) -> Synonyms:

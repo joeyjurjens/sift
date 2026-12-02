@@ -256,6 +256,10 @@ class BaseBackend:
     def clear(self, index: type["Index"]) -> WriteResult:
         return self._written(index, self._clear(index))
 
+    def set_synonyms(self, index: type["Index"], rules: Any) -> None:
+        """Store ``index``'s synonym rules in the engine (``Feature.SYNONYMS``)."""
+        raise NotImplementedError(f"{type(self).__name__} applies no synonyms itself.")
+
     def start_rebuild(self, index: type["Index"]) -> Rebuild:
         """Begin replacing every document of ``index``; see ``Rebuild``.
 

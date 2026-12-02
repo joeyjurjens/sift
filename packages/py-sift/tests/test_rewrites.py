@@ -83,7 +83,7 @@ class TestPipeline:
         synonyms = parse(["cabin, hut"])
         curations = [Curation("seaside", pinned=("3",), hidden=("2",))]
 
-        def apply(index, spec):
+        def apply(index, spec, backend):
             spec = curation.apply(spec, curations)
             from dataclasses import replace
 

@@ -66,3 +66,15 @@ class TestMeilisearchBackend(BackendConformance):
         assert settings["rankingRules"][0] == "sort"
         assert "sift_n_listed" in settings["sortableAttributes"]
         assert "_geo" in settings["filterableAttributes"]
+
+    def test_native_synonyms(self, backend, search) -> None:
+        from sift.query.synonyms import parse
+
+        assert backend.features.support(sift.Feature.SYNONYMS) is sift.Support.NATIVE
+        backend.set_synonyms(ConformancePlaceIndex, parse(["hut, cabin"]))
+        try:
+            assert [hit.id for hit in search.query("hut").execute()] == ["3"]
+            strict = sift.Match("forest hut", operator=sift.Operator.AND)
+            assert [hit.id for hit in search.query(strict).execute()] == ["3"]
+        finally:
+            backend.set_synonyms(ConformancePlaceIndex, parse([]))
