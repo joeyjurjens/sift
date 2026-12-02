@@ -8,11 +8,39 @@ from sift.params import Facet
 from sift.query.facets import Bucket
 
 
-def test_colour_names_read_colours_from_the_words():
+def test_colour_names_are_css_names_first():
     names = looks.ColourNames()
-    assert names.of("Navy blue") == names.of("sky BLUE") == "#2563eb"
-    assert names.of("Burgundy") == "#dc2626"
+    assert names.of("Sky blue") == "#87ceeb", "CSS skyblue"
+    assert names.of("Dark olive green") == "#556b2f"
+    assert names.of("Navy blue") == "#000080", "the longest name in it: navy"
+    assert names.of("Off-white") == "#ffffff"
+    assert names.of("Burgundy") == "#dc2626", "not CSS: its colour family"
     assert names.of("Blueberry") is None, "whole words only"
+
+
+def test_the_css_names_match_a_browsers():
+    """The table is the CSS Color specification's; a browser knows it too."""
+    from sift.css_colours import NAMED
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except Exception as exc:  # noqa: BLE001 - no browser installed here
+            pytest.skip(f"No browser: {exc}")
+        page = browser.new_page()
+        found = page.evaluate(
+            """names => names.map(name => {
+                const context = document.createElement("canvas").getContext("2d");
+                context.fillStyle = "#123456";
+                context.fillStyle = name;
+                return context.fillStyle;
+            })""",
+            list(NAMED),
+        )
+        browser.close()
+    assert len(NAMED) == 148
+    assert dict(zip(NAMED, found, strict=True)) == NAMED
 
 
 def test_mapped_looks_match_the_value_or_its_text():
@@ -30,7 +58,7 @@ def test_a_facet_composes_its_looks_the_first_answer_winning():
     ).with_looks(looks.Colours({"navy": "#000080"}))
     assert facet.label("navy") == "Navy" and facet.label("teal") == "teal"
     assert facet.look("colour", "navy") == "#000080", "the admin's goes first"
-    assert facet.look("colour", "sky blue") == "#2563eb"
+    assert facet.look("colour", "sky blue") == "#87ceeb"
     assert facet.kinds() == {"label", "colour"}
     described = facet.describe_buckets([Bucket("navy", 3), Bucket("plain", 1)])
     assert described[0] | {} == {

@@ -22,6 +22,8 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, ClassVar
 
+from sift.css_colours import NAMED
+
 LABEL = "label"
 COLOUR = "colour"
 IMAGE = "image"
@@ -83,8 +85,8 @@ class Images(Mapped):
     kind = IMAGE
 
 
-# Colour families and the words that mean them. A value gets a family's
-# colour when one of its words is a family word: "Navy blue" is blue.
+# Colour families and the words that mean them, for names CSS doesn't
+# have ("burgundy" is red) and for suggesting value groups.
 FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
     "Red": ("#dc2626", ("red", "burgundy", "maroon", "crimson", "ruby", "scarlet",
                         "cherry", "wine", "bordeaux")),
@@ -109,21 +111,35 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
 
 
 class ColourNames(Look):
-    """Colours read from the values' words: "Navy blue" and "Sky blue" get
-    blue, "Burgundy" red. Values naming no colour get none."""
+    """Colours read from the values' names, as CSS names colours
+    (``sift.css_colours``, from the CSS Color specification): "Sky blue" is
+    CSS's ``skyblue``, "Navy blue" its ``navy``. Names CSS doesn't have
+    ("Burgundy", "Mustard") fall back to the colour family their word
+    belongs to (``FAMILIES``). Values naming no colour get none."""
 
     kind = COLOUR
 
     def __init__(
-        self, families: Mapping[str, tuple[str, Iterable[str]]] | None = None
+        self,
+        named: Mapping[str, str] | None = None,
+        families: Mapping[str, tuple[str, Iterable[str]]] | None = None,
     ) -> None:
+        self.named = dict(NAMED if named is None else named)
         self.words: dict[str, str] = {}
-        for colour, words in (families or FAMILIES).values():
+        for colour, words in (FAMILIES if families is None else families).values():
             for word in words:
                 self.words.setdefault(word, colour)
 
     def of(self, value: Any) -> Any:
-        for word in re.findall(r"\w+", str(value).casefold()):
+        words = re.findall(r"[^\W_]+", str(value).casefold())
+        # The longest run of words that's a CSS name, leftmost first: the
+        # whole "dark olive green", else "navy" of "navy blue".
+        for size in range(len(words), 0, -1):
+            for start in range(len(words) - size + 1):
+                found = self.named.get("".join(words[start : start + size]))
+                if found is not None:
+                    return found
+        for word in words:
             if word in self.words:
                 return self.words[word]
         return None
