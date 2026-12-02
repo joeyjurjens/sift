@@ -18,6 +18,8 @@ urlpatterns = [
     path("search.json", views.ArticleSearchJsonView.as_view()),
     path("unconfigured.json", views.UnconfiguredJsonView.as_view()),
     path("autocomplete/", views.ArticleAutocomplete.as_view()),
+    path("facet-values/", views.ArticleFacetValuesView.as_view()),
+    path("async/facet-values/", views.AsyncArticleFacetValuesView.as_view()),
     path("async/autocomplete/", views.AsyncArticleAutocomplete.as_view()),
     path("async/search.json", views.AsyncArticleSearchJsonView.as_view()),
     path("api/search/", api.ArticleSearchAPI.as_view()),

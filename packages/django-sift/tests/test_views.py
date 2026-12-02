@@ -109,6 +109,41 @@ class TestViews:
         assert "views" in data["errors"]
 
 
+class TestFacetValues:
+    def values(self, url="/facet-values/", **params):
+        response = Client().get(url, params)
+        return response.status_code, response.json()
+
+    def test_values_within_the_search(self):
+        status, data = self.values(facet="category", facet_q="D", q="search")
+        assert status == 200
+        assert data == {
+            "facet": "category",
+            "values": [
+                {"value": "dev", "label": "Development", "count": 2, "selected": False}
+            ],
+        }
+
+    def test_own_selection_is_ignored_others_narrow(self):
+        _, data = self.values(facet="category", facet_q="f", category="dev")
+        assert [v["value"] for v in data["values"]] == ["food"]
+        _, data = self.values(facet="category", facet_q="d", tags="cooking")
+        assert data["values"] == []
+
+    def test_only_facets_of_the_form(self):
+        status, data = self.values(facet="q", facet_q="d")
+        assert status == 400
+        assert "facet" in data["error"]
+        status, _ = self.values(facet="category", facet_q="x" * 101)
+        assert status == 400
+
+    def test_async(self):
+        response = Client().get(
+            "/async/facet-values/", {"facet": "category", "facet_q": "ho"}
+        )
+        assert [v["value"] for v in response.json()["values"]] == ["home"]
+
+
 class TestSafeguards:
     def test_long_queries_are_form_errors(self):
         form = ArticleSearchForm(data={"q": "x" * 201})

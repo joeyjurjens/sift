@@ -523,6 +523,31 @@ class BackendConformance:
         kinds = {b.value: b.count for b in results.facets[index.kind].buckets}
         assert kinds == {"cabin": 1, "cottage": 1}
 
+    def test_facet_value_search(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FACET_SEARCH)
+        index = ConformancePlaceIndex
+
+        def values(search: Search[ConformancePlaceIndex], field, prefix: str):
+            return [(b.value, b.count) for b in search.facet_values(field, prefix)]
+
+        assert sorted(values(search, index.kind, "c")) == [("cabin", 1), ("cottage", 1)]
+        assert values(search, index.kind, "AP") == [("apartment", 2)]
+        assert values(search, index.amenities, "fire") == [("fireplace", 1)]
+        assert values(search, index.kind, "x") == []
+        assert values(search, index.kind, "  ") == []
+        # Counted within the search's text and filters.
+        sea = ConformancePlaceIndex.search("sea").using(backend.alias)
+        assert values(sea, index.kind, "c") == [("cottage", 1)]
+        garden = search.filter(index.amenities == "garden")
+        assert values(garden, index.kind, "a") == []
+        # The field's own selection doesn't hide its values; others' do.
+        chosen = search.facet(index.kind.terms(multi=True).select("cabin"))
+        assert values(chosen, index.kind, "ap") == [("apartment", 2)]
+        other = search.facet(index.amenities.terms().select("wifi"))
+        assert sorted(values(other, index.kind, "c")) == [("cottage", 1)]
+
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

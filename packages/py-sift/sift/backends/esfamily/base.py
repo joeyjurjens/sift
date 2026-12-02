@@ -22,7 +22,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from sift.backends import highlight
-from sift.backends.base import BaseBackend, Rebuild, WriteResult
+from sift.backends.base import FACET_SCAN, BaseBackend, Rebuild, WriteResult
 from sift.backends.compiler import Compiler, handles
 from sift.backends.features import (
     Feature,
@@ -34,6 +34,7 @@ from sift.exceptions import UnsupportedFeature
 from sift.fields import Field, ListField, TextField, VectorField
 from sift.index import Document
 from sift.query.facets import (
+    TEXT_TYPES,
     Bucket,
     CalendarInterval,
     Facet,
@@ -43,6 +44,7 @@ from sift.query.facets import (
     Stats,
     StatsFacet,
     TermsFacet,
+    value_matches,
 )
 from sift.query.nodes import (
     And,
@@ -607,6 +609,18 @@ def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Jso
     return {}
 
 
+def word_prefix_pattern(prefix: str) -> str:
+    """A Lucene regular expression for values with a word starting with
+    ``prefix``, ignoring case (``include`` patterns have no flag for it)."""
+
+    def char(c: str) -> str:
+        if c.lower() != c.upper():
+            return f"[{c.lower()}{c.upper()}]"
+        return c if c.isalnum() else "\\" + c
+
+    return "(.*[^a-zA-Z0-9])?" + "".join(map(char, prefix)) + ".*"
+
+
 def _aggregation(
     index: type["Index"], facet: Facet, selections: dict[str, Json]
 ) -> Json:
@@ -871,6 +885,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.ANALYZE,
                 Feature.MORE_LIKE_THIS,
                 Feature.FACET_TERMS,
+                Feature.FACET_SEARCH,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
@@ -1049,6 +1064,28 @@ class ESFamilyBackend(BaseBackend):
         for hook in spec.native:
             request = hook(request) or request
         return self.request_body(request)
+
+    def _facet_values(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        field: str,
+        prefix: str,
+        size: int,
+    ) -> list[Bucket]:
+        """A terms aggregation limited by an ``include`` pattern."""
+        if _element(index.get_field(field)).type_name not in TEXT_TYPES:
+            return super()._facet_values(index, spec, field, prefix, size)
+        # The pattern counts any non-ASCII-alphanumeric as a word boundary;
+        # value_matches() drops the few extra values that lets through.
+        wanted = min(FACET_SCAN, size * 4)
+        scan = replace(spec, facets=(TermsFacet(field, size=wanted),))
+        body = self.request(index, scan)
+        terms = body["aggs"][f"facet_{field}"]["aggs"]["values"]["terms"]
+        terms["include"] = word_prefix_pattern(prefix)
+        response = self.search(self.alias_name(index), body)
+        buckets = parse_response(index, scan, response).facets[field].buckets
+        return [b for b in buckets if value_matches(b.value, prefix)][:size]
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         body = self.search(self.alias_name(index), self.request(index, spec))

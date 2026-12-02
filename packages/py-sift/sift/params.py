@@ -300,6 +300,9 @@ class Facet(Param[list[Any]]):
         return results.facets[self.field.name].buckets
 
     def describe(self, results: "Results[Any]") -> list[dict[str, Any]]:
+        return self.describe_buckets(self.buckets(results))
+
+    def describe_buckets(self, buckets: Sequence[Bucket]) -> list[dict[str, Any]]:
         inner = _element(self.field)
         return [
             {
@@ -308,7 +311,7 @@ class Facet(Param[list[Any]]):
                 "count": bucket.count,
                 "selected": bucket.selected,
             }
-            for bucket in self.buckets(results)
+            for bucket in buckets
         ]
 
     def openapi(self) -> list[dict[str, Any]]:

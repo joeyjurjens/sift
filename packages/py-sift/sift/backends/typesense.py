@@ -73,6 +73,7 @@ from sift.fields import GeoPointField, ListField, VectorField
 from sift.index import Document
 from sift.query import spelling, stopwords, synonyms, syntax
 from sift.query.facets import (
+    TEXT_TYPES,
     Bucket,
     FacetResult,
     HistogramFacet,
@@ -80,6 +81,7 @@ from sift.query.facets import (
     Stats,
     StatsFacet,
     TermsFacet,
+    value_matches,
 )
 from sift.query.nodes import (
     And,
@@ -148,6 +150,9 @@ _SYMBOLS = {
     Comparison.LT: ":<",
     Comparison.LTE: ":<=",
 }
+
+FACET_QUERY_VALUES = 100
+"""How many values a facet value search asks Typesense for."""
 
 
 class ImportFailed(SiftError):
@@ -610,6 +615,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
                 Feature.FACET_TERMS,
+                Feature.FACET_SEARCH,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.VECTOR_SEARCH,
@@ -824,6 +830,47 @@ class TypesenseBackend(BaseBackend):
             if "error" in result:
                 raise SiftError(f"Typesense: {result['error']}")
         return results
+
+    def _facet_values(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        field: str,
+        prefix: str,
+        size: int,
+    ) -> list[Bucket]:
+        """Typesense's ``facet_query``, within the search's query and filters."""
+        inner = element(index.get_field(field))
+        if inner.type_name not in TEXT_TYPES:
+            return super()._facet_values(index, spec, field, prefix, size)
+        search_plan = self.plan(index, spec)
+        query: Json = {
+            **search_plan.common,
+            "facet_by": field,
+            # Typesense reads the query up to a comma as the next facet's.
+            "facet_query": f"{field}:{prefix.replace(',', ' ')}",
+            "max_facet_values": FACET_QUERY_VALUES,
+            "per_page": 0,
+            "highlight_fields": "none",
+        }
+        query.pop("pinned_hits", None)
+        if search_plan.narrowed is not None:
+            query["filter_by"] = search_plan.narrowed
+        (result,) = self._multi([query])
+        counts = next(
+            (
+                c["counts"]
+                for c in result.get("facet_counts", [])
+                if c["field_name"] == field
+            ),
+            [],
+        )
+        ranked = sorted(counts, key=lambda c: (-c["count"], str(c["value"])))
+        return [
+            Bucket(facet_value(inner, str(c["value"])), c["count"])
+            for c in ranked
+            if value_matches(c["value"], prefix)
+        ][:size]
 
     def _histograms(
         self, index: type["Index"], spec: "SearchSpec"

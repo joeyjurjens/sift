@@ -79,6 +79,7 @@ from sift.fields import GeoPointField, VectorField
 from sift.index import Document
 from sift.query import spelling, stopwords, synonyms, syntax
 from sift.query.facets import (
+    TEXT_TYPES,
     Bucket,
     FacetResult,
     HistogramFacet,
@@ -86,6 +87,7 @@ from sift.query.facets import (
     Stats,
     StatsFacet,
     TermsFacet,
+    value_matches,
 )
 from sift.query.nodes import (
     And,
@@ -687,6 +689,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.FILTER_GEO,
                 Feature.SORT_GEO,
                 Feature.FACET_TERMS,
+                Feature.FACET_SEARCH,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.VECTOR_SEARCH,
@@ -859,6 +862,44 @@ class MeilisearchBackend(BaseBackend):
         if not histograms:
             return results
         return replace(results, facets=FacetResults({**results.facets, **histograms}))
+
+    def _facet_values(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        field: str,
+        prefix: str,
+        size: int,
+    ) -> list[Bucket]:
+        """Meilisearch's facet search, within the search's query and filters.
+
+        Its matching is typo tolerant; values without a word starting with
+        ``prefix`` are dropped, so results agree with other backends.
+        """
+        search_plan = self.plan(index, spec)
+        common = search_plan.common
+        if element(index.get_field(field)).type_name not in TEXT_TYPES or (
+            "vector" in common or "hybrid" in common
+        ):
+            return super()._facet_values(index, spec, field, prefix, size)
+        params: Json = {
+            key: common[key]
+            for key in ("q", "matchingStrategy", "attributesToSearchOn")
+            if key in common
+        }
+        params["filter"] = search_plan.narrowed
+        params["exhaustiveFacetCount"] = True
+        response = self.client.index(self.index_uid(index)).facet_search(
+            attribute(index, field), prefix, params
+        )
+        hits = sorted(
+            response["facetHits"], key=lambda hit: (-hit["count"], str(hit["value"]))
+        )
+        return [
+            Bucket(hit["value"], hit["count"])
+            for hit in hits
+            if value_matches(hit["value"], prefix)
+        ][:size]
 
     def _histograms(
         self, index: type["Index"], spec: "SearchSpec"

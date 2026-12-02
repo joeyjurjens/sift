@@ -9,7 +9,8 @@ from sift.backends.cache import ResultCache
 from sift.backends.features import Feature, Features, WriteVisibility
 from sift.exceptions import UnsupportedFeature
 from sift.query import cursor, hybrid, similar, spelling
-from sift.query.facets import TermsFacet
+from sift.query.facets import Bucket, TermsFacet, value_matches
+from sift.query.nodes import AnyOf
 from sift.query.sorting import SCORE
 
 if TYPE_CHECKING:
@@ -19,6 +20,9 @@ if TYPE_CHECKING:
     from sift.results import Results
 
 
+FACET_SCAN = 1000
+"""How many values emulated facet_values() looks through."""
+MAX_PREFIX = 100
 REBUILD_CHECK_INTERVAL = 1.0
 """Seconds a process trusts its last look for a running rebuild."""
 
@@ -334,6 +338,71 @@ class BaseBackend:
 
     def clear(self, index: type["Index"]) -> WriteResult:
         return self._written(index, self._clear(index))
+
+    def facet_values(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        field: str,
+        prefix: str,
+        size: int,
+    ) -> list[Bucket]:
+        """Values of ``field`` with a word starting with ``prefix``, counted
+        among the matches of ``spec``: a search box over a long facet.
+
+        Like a multi-select facet, the field's own selection doesn't narrow
+        its own values; selections on other facets do.
+        """
+        self.require(Feature.FACET_SEARCH)
+        prefix = prefix.strip()[:MAX_PREFIX]
+        if not prefix or size < 1:
+            return []
+        selected = tuple(
+            AnyOf(f.field, f.selected)
+            for f in spec.facets
+            if isinstance(f, TermsFacet) and f.selected and f.field != field
+        )
+        narrowed = replace(
+            spec,
+            filters=(*spec.filters, *selected),
+            facets=(),
+            highlight=(),
+            snippets=None,
+            sort=(),
+            page=1,
+            page_size=1,
+            after=None,
+            after_sort="",
+        )
+        self.validate(narrowed, index)
+        return self._facet_values(index, narrowed, field, prefix, min(size, 100))
+
+    async def afacet_values(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        field: str,
+        prefix: str,
+        size: int,
+    ) -> list[Bucket]:
+        return await asyncio.to_thread(
+            self.facet_values, index, spec, field, prefix, size
+        )
+
+    def _facet_values(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        field: str,
+        prefix: str,
+        size: int,
+    ) -> list[Bucket]:
+        """Emulated: the field's ``FACET_SCAN`` most common values among the
+        matches, filtered here. Exact unless the field has more values than
+        that among the matches; backends override it with a native search."""
+        scan = replace(spec, facets=(TermsFacet(field, size=FACET_SCAN),))
+        buckets = self.execute(index, scan).facets[field].buckets
+        return [b for b in buckets if value_matches(b.value, prefix)][:size]
 
     def analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
         """The tokens ``field``'s text analysis makes of ``text`` (``Feature.ANALYZE``).

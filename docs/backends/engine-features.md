@@ -24,6 +24,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | RRF retriever (native hybrid) | not used: sift fuses with RRF itself so hybrid search behaves the same everywhere. A native retriever query is possible through **native()**. |
 | More like this | **API** (`similar_to()`) |
 | Term suggester | **API** (`suggest()`); completion and phrase suggesters: **native()** |
+| `terms` aggregation `include` patterns | **API** for searching within facet values (`facet_values()`); other patterns: **native()** |
 | Aggregations beyond facets (sum, avg, cardinality, nested and pipeline aggregations) | **native()**: `search.aggs...`, results in `results.raw` |
 | Collapse with `inner_hits` | `collapse()` is **API**; `inner_hits`: **native()** |
 | Highlighter options (type, fragmenter, order) | sift highlights whole fields and cuts snippets itself; other options: **native()** |
@@ -47,7 +48,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | User-provided vectors | **API** (`VectorField`, `nearest()`) |
 | AI embedders (OpenAI, Hugging Face, REST) and native hybrid (`semanticRatio`) | **not yet**: sift embeds in Python ([embedders](../vectors.md#embedders)) and fuses hybrid results itself, so that vectors and hybrid search work the same everywhere |
 | Federated multi-search | not used: [`MultiSearch`](../searching.md#several-indexes-at-once) merges with RRF on any backend |
-| Facet search (searching within facet values) | **not yet**; planned as a common feature |
+| Facet search (searching within facet values) | **API** (`facet_values()`); Meilisearch's typo-tolerant matches are narrowed to word prefixes, like other backends |
 | Tenant tokens, keys, dumps, snapshots | **native()**: `backend.client` |
 
 ## Typesense
@@ -60,6 +61,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Override rules (curation by rule, dynamic filters) | **not yet**: use sift curations, or **native()** |
 | Group by | **API** (`collapse()`) |
 | Facets, range facets, facet stats | **API** |
+| `facet_query` (searching within facet values) | **API** (`facet_values()`) |
 | Typo settings (`num_typos`, `typo_tokens_threshold`), drop tokens, exhaustive search, `prioritize_*` | **native()**; sift sets some for `Fuzzy`, `Match` AND and `Autocomplete` |
 | Sorting by `_text_match` buckets, `_eval` (score boosting by conditions) | **native()**: `sort_by` in a hook |
 | Vector search (`float[]`, `vec_dist`) | **API** |

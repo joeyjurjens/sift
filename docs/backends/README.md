@@ -82,6 +82,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Multi-select facets | ✓ | ✓ | ✓ | ✓ | E | E |
 | Histograms | ✓ | ✓ | ✓ | ✓ | E (≤ 100 buckets) | E (≤ 100 buckets) |
 | Range facets, stats | ✓ | ✓ | ✓ | ✓ | E | E |
+| Facet value search (`facet_values()`) | E | E | E | ✓ | ✓ | ✓ |
 | Highlighting, snippets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Analyze text (`analyze()`) | | ✓ | | ✓ | | |
 | Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ | | |

@@ -54,6 +54,7 @@ data = parsed.to_json(results, fields=["title", "category"])
 Other useful methods:
 - `ArticleSearch.openapi()` returns OpenAPI parameter objects for every parameter.
 - `sift.SearchParams.for_index(ArticleIndex)` generates parameters from an index's fields.
+- `Facet.describe_buckets(search.facet_values(field, text))` gives the same labelled JSON as `to_json` facets, for a [search box over a facet's values](searching.md#searching-within-a-facets-values): build the search with `parsed.search(request=request)` so counts follow the page's parameters.
 
 Django forms are built on these parameters, so a Django page and, say, a FastAPI endpoint can share one definition.
 

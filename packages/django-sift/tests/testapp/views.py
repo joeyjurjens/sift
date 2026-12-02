@@ -1,8 +1,10 @@
 from django_sift.views import (
     AsyncAutocompleteView,
+    AsyncFacetValuesView,
     AsyncSearchJsonView,
     AsyncSearchView,
     AutocompleteView,
+    FacetValuesView,
     SearchJsonView,
     SearchView,
 )
@@ -58,3 +60,11 @@ class FilteredJsonView(SearchJsonView):
 
 class LiveSearchView(ArticleSearchView):
     template_name = "testapp/live.html"
+
+
+class ArticleFacetValuesView(FacetValuesView):
+    form_class = ArticleSearchForm
+
+
+class AsyncArticleFacetValuesView(AsyncFacetValuesView):
+    form_class = ArticleSearchForm

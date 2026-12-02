@@ -84,3 +84,18 @@ class FacetResult:
     stats: Stats | None = None
     """Minimum and maximum, for ``StatsFacet`` and ``RangeFacet(stats=True)``;
     ``Stats(None, None)`` when no matching document has a value."""
+
+
+TEXT_TYPES = frozenset({"text", "keyword"})
+"""Field types engines can search facet values of natively."""
+
+
+def value_matches(value: object, prefix: str) -> bool:
+    """Whether a facet value has a word starting with ``prefix`` (ignoring case)."""
+    import re
+
+    text = str(value).lower()
+    prefix = prefix.lower()
+    return text.startswith(prefix) or any(
+        word.startswith(prefix) for word in re.findall(r"\w+", text)
+    )

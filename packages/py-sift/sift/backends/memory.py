@@ -390,7 +390,8 @@ class MemoryBackend(BaseBackend):
                 Feature.CURSOR_BY_RELEVANCE,
                 Feature.VECTOR_SEARCH,
             }
-        )
+        ),
+        emulated=frozenset({Feature.FACET_SEARCH}),
     )
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:

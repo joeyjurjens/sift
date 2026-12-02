@@ -321,7 +321,8 @@ class PostgresBackend(SqlBackend):
                 Feature.CURSOR_PAGINATION,
                 Feature.CURSOR_BY_RELEVANCE,
             }
-        )
+        ),
+        emulated=frozenset({Feature.FACET_SEARCH}),
     )
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:

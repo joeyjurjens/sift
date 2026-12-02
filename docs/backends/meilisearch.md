@@ -71,7 +71,7 @@ Changing `rankingRules` is how you rank by popularity on Meilisearch, which has 
 | **Emulated, with follow-up queries** | histograms (≤ 100 buckets), range facets and stats (`facetStats` plus a count query per bucket or range), "did you mean" (which words typo-tolerant searches matched) |
 | **Unsupported** | combined text queries (`a \| b`): one query string per search; `boost()`; cursors over relevance-ordered searches; cursors over distance sorts; pinning vector results |
 | **Vectors** | cosine similarity only (Meilisearch's `userProvided` embedders) |
-| **Native** | everything else, including synonyms, stopwords, collapse (`distinct`) and cursors over field sorts |
+| **Native** | everything else, including synonyms, stopwords, collapse (`distinct`), cursors over field sorts and facet value search (the facet-search API, for text and keyword fields) |
 
 Writes are tasks: `WriteResult.wait()` waits for the task and raises if it failed.
 

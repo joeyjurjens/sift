@@ -8,7 +8,7 @@ from sift.backends.highlight import Snippets
 from sift.exceptions import FieldError
 from sift.fields import Field, ListField
 from sift.query import cursor as cursor_tokens
-from sift.query.facets import Facet
+from sift.query.facets import Bucket, Facet
 from sift.query.lookups import Q
 from sift.query.nodes import (
     And,
@@ -296,6 +296,30 @@ class Search[I: "Index"]:
             self._require_flag(name, "searchable")
         return names
 
+    def facet_values(
+        self, field: Field[Any], prefix: str, *, size: int = 10
+    ) -> list["Bucket"]:
+        """Values of a facetable field with a word starting with ``prefix``,
+        counted among this search's matches: for a search box over a long
+        facet (brands, tags, authors). The field's own selection is ignored,
+        so values stay pickable. One request.
+        """
+        self._require_flag(field.name, "facetable")
+        return self.get_backend().facet_values(
+            self.index, self.rewritten(), field.name, prefix, size
+        )
+
+    async def afacet_values(
+        self, field: Field[Any], prefix: str, *, size: int = 10
+    ) -> list["Bucket"]:
+        self._require_flag(field.name, "facetable")
+        spec = (
+            await asyncio.to_thread(self.rewritten) if rewriters else self.rewritten()
+        )
+        return await self.get_backend().afacet_values(
+            self.index, spec, field.name, prefix, size
+        )
+
     def without_rewrites(self) -> Self:
         """Skip registered rewriters (synonyms, curations) for this search."""
         return self._with(rewrite=False)
@@ -311,7 +335,9 @@ class Search[I: "Index"]:
 
     async def aexecute(self) -> "Results[I]":
         # Rewriters may read rules from a database; keep that off the event loop.
-        spec = await asyncio.to_thread(self.rewritten) if rewriters else self.spec
+        spec = (
+            await asyncio.to_thread(self.rewritten) if rewriters else self.rewritten()
+        )
         backend = self.get_backend()
         return self._annotate(await backend.aexecute(self.index, spec), backend.alias)
 

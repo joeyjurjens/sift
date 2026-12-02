@@ -72,7 +72,7 @@ One table holds every index: `index_name`, `doc_id`, `data` (the document as JSO
 ## Native, emulated, unsupported
 
 - **Native:** everything in the [support table](README.md#what-each-backend-supports) except the two below.
-- **Emulated:** synonyms (query expansion) and stopwords (removed from queries, on top of `config`'s own).
+- **Emulated:** synonyms (query expansion) and stopwords (removed from queries, on top of `config`'s own), and [facet value search](../searching.md#searching-within-a-facets-values) (filtered from the 1,000 most common values).
 - **Vectors.** `nearest()` picks the `k` closest among the filtered documents. With pgvector 0.8+, it uses iterative index scans, so filtered searches still return `k` hits.
 
 ## Escape hatches

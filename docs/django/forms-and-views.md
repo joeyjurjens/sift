@@ -95,6 +95,7 @@ The views build on Django's own mixins, so the usual hooks apply: `FormMixin`'s 
 | `SearchView` / `AsyncSearchView` | a rendered template |
 | `AutocompleteView` / `AsyncAutocompleteView` | JSON suggestions: `{"results": [{"id", "label"}]}` |
 | `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors. Set `document_fields` to a list of fields, or `"__all__"`. |
+| `FacetValuesView` / `AsyncFacetValuesView` | JSON: one facet's values matching typed text, for a search box over a long facet. See [below](#searching-facet-values). |
 
 ## Autocomplete
 
@@ -109,6 +110,20 @@ class ArticleAutocomplete(AutocompleteView):
 ```
 
 `GET ?q=climate pol` returns `{"results": [{"id": "7", "label": "Climate policy", "document": {"category": "news"}}]}`. Queries shorter than `min_length` (2) return no suggestions, longer than `max_length` (100) are a 400, and `limit` (10) caps the suggestions. They're limited by `Index.restrict()` like every other search; override `get_base_search()` for more scoping. `QueryField(autocomplete_url=reverse_lazy("article-autocomplete"))` renders the URL as `data-autocomplete-url` on the input for your front-end code.
+
+## Searching facet values
+
+For a facet with too many values to list, a search box over its values ([how matching and counting work](../searching.md#searching-within-a-facets-values)):
+
+```python
+from django_sift.views import FacetValuesView
+
+
+class ProductFacetValues(FacetValuesView):
+    form_class = ProductSearchForm  # the search page's form
+```
+
+`GET ?facet=brand&facet_q=ad&q=running+shoes` returns `{"facet": "brand", "values": [{"value": "adidas", "label": "Adidas", "count": 31, "selected": false}]}`. Send the page's own search parameters along, so counts follow the current search. `facet` must name a `FacetField` of the form (anything else is a 400), and `facet_q` longer than `max_length` (100) is a 400; `limit` (10) caps the values. Labels come from the field's `labels`, but matching uses the indexed values. Rate limits use the `autocomplete` scope, and `Index.restrict()` applies as on every search.
 
 ## JavaScript
 

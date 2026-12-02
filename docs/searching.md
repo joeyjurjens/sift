@@ -143,6 +143,23 @@ results.facets[ArticleIndex.price].stats  # Stats(min=..., max=...)
 
 A search holds one facet per field; a later `.facet()` on the same field replaces the earlier one. On Meilisearch and Typesense, multi-select facets, histograms, ranges and stats are emulated with extra queries, sent in one request.
 
+### Searching within a facet's values
+
+When a facet has too many values to list (brands, tags, authors), give it a search box:
+
+```python
+search = ProductIndex.search("running shoes").facet(ProductIndex.brand.terms(multi=True))
+search.facet_values(ProductIndex.brand, "ad")  # [Bucket("Adidas", 31), Bucket("New Balance Advanced", 4)]
+await search.afacet_values(ProductIndex.brand, "ad", size=5)
+```
+
+- **What matches:** values with a word starting with the typed text, ignoring case: `"bal"` finds `"New Balance"`. Values are matched as indexed, so index the text people see (a brand's name rather than its id).
+- **What's counted:** the search's matches, its text and filters included, most common first. Like a multi-select facet, the field's own selection is ignored, so every value stays pickable; selections on other facets narrow it.
+- **Cost:** one request. It's native on Elasticsearch, OpenSearch, Meilisearch (facet search) and Typesense (`facet_query`) for text and keyword fields. Elsewhere, and for other field types, sift looks through the field's 1,000 most common values among the matches, so it's exact unless the field has more distinct values than that among the matches.
+- `size` defaults to 10 and is capped at 100. The typed text is cut at 100 characters; blank text returns no values.
+
+Django has a [ready-made JSON view](django/forms-and-views.md#searching-facet-values) for it.
+
 ## Sorting
 
 ```python

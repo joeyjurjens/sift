@@ -59,7 +59,7 @@ Your Python's SQLite needs FTS5. Most builds have it, and `setup` says so if you
 ## Native, emulated, unsupported
 
 - **Unsupported:** `Fuzzy`.
-- **Emulated:** synonyms and stopwords, through the query.
+- **Emulated:** synonyms and stopwords, through the query; [facet value search](../searching.md#searching-within-a-facets-values), filtered from the 1,000 most common values.
 - **"Did you mean"** only considers words with the same first letter as the typed one.
 - **Vectors** are scored exactly, by a full scan within the filters.
 - Everything else is native.

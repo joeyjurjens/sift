@@ -40,6 +40,8 @@ class Feature(StrEnum):
     FACET_HISTOGRAM = "facets.histogram"
     FACET_RANGES = "facets.ranges"
     FACET_STATS = "facets.stats"
+    FACET_SEARCH = "facets.search"
+    """Searching within a facet's values (``facet_values()``)."""
     HIGHLIGHT = "highlight"
     ATOMIC_REBUILD = "indexing.atomic_rebuild"
     CURSOR_PAGINATION = "pagination.cursor"
