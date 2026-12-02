@@ -31,6 +31,7 @@
       <ul class="errorlist" id="q-errors" hidden></ul>
     </div>
     <div data-sift-results>
+      <div class="sift-selected" id="selected" aria-label="Active filters"></div>
       <div class="toolbar"><span id="summary"></span><label id="sort"></label></div>
       <ul class="results" id="results"></ul>
       <nav class="pagination" id="pages"></nav>
@@ -140,6 +141,13 @@
   function render(data, { url }) {
     if (!built) { buildControls(data.form); built = true; }
     renderFacets(data.form, data.facets);
+    // Active filters: each a link to the search without it.
+    const chips = data.selected.map((chip) => el("a", {
+      className: "sift-selected-chip", href: chip.remove, ariaLabel: `Remove ${chip.field}: ${chip.label}`,
+    }, ...(chip.label === chip.field ? [] : [el("span", { className: "sift-selected-field", textContent: `${chip.field}:` }), " "]),
+      chip.label, el("span", { className: "sift-selected-x", ariaHidden: "true", textContent: "×" })));
+    if (chips.length > 1) chips.push(el("a", { className: "sift-selected-clear", href: data.clear, textContent: "Clear all" }));
+    $("selected").replaceChildren(...chips);
     const query = data.form.q?.value;
     $("summary").textContent = `${data.total} product${data.total === 1 ? "" : "s"}${query ? ` for “${query}”` : ""}`;
     const hits = data.hits.map(renderHit);

@@ -35,6 +35,7 @@
   <section>
     <div class="search">{{ form.q }}</div>
     <div data-sift-results>
+      {% include "sift/selected.html" %}
       <div class="toolbar">
         <span>{{ results.total }} product{{ results.total|pluralize }}</span>
         <label>Sort {{ form.sort }}</label>

@@ -10,7 +10,10 @@ from sift.query.facets import Bucket
 
 def test_colour_names_are_css_names_first():
     names = looks.ColourNames()
-    assert names.of("Sky blue") == "#87ceeb", "CSS skyblue"
+    spellings = ("Sky blue", "SKYBLUE", "sky-blue", "sky_blue", "Sky  Blue")
+    assert {names.of(v) for v in spellings} == {"#87ceeb"}, (
+        "CSS skyblue, however written"
+    )
     assert names.of("Dark olive green") == "#556b2f"
     assert names.of("Navy blue") == "#000080", "the longest name in it: navy"
     assert names.of("Off-white") == "#ffffff"

@@ -250,7 +250,8 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
                 buckets = results.facets[field.param.field.name].buckets
                 element = getattr(field.index_field, "inner", field.index_field)
                 # The widget's labels: a toggle's yes says what yes means.
-                chosen = {str(key): str(label) for key, label in field.choices}
+                choices: Any = field.choices
+                chosen = {str(key): str(label) for key, label in choices}
                 for item, bucket in zip(data["facets"][name], buckets, strict=True):
                     item["value"] = field.param.json_value(element, bucket.value)
                     item["label"] = chosen.get(
@@ -262,6 +263,11 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
                             item[kind] = found
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
         data["form"] = form.describe()
+        data["selected"] = [
+            {"name": s.name, "field": s.field, "label": s.label, "remove": s.remove}
+            for s in form.selected(reset=(self.page_kwarg, "cursor"))
+        ]
+        data["clear"] = form.clear_filters(reset=(self.page_kwarg, "cursor"))
         if self.filterset is not None and self.filterset.is_bound:
             data["errors"] |= self.filterset.errors.get_json_data()
         return data

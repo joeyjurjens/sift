@@ -80,7 +80,7 @@ register(
     ColourKind(
         core.COLOUR,
         _("Colour"),
-        _("A colour shown with the value by the swatches widget."),
+        _("A colour shown beside the value: a dot next to its checkbox."),
         core.Colours,
         input_type="color",
         max_length=7,
@@ -90,7 +90,7 @@ register(
     ImageKind(
         core.IMAGE,
         _("Image"),
-        _("An image's address, shown by the images widget: a logo, a flag, an icon."),
+        _("An image's address, shown beside the value: a logo, a flag, an icon."),
         core.Images,
         input_type="url",
         placeholder=_("https://… or /static/…"),

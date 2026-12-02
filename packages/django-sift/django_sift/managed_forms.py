@@ -226,8 +226,6 @@ def _displayed(field: Any, index_name: str) -> Any:
         return field
     # The field is the form's own copy; the param is shared, hence a new one.
     field.param = field.param.with_looks(*stored)
-    if not field.chosen_widget:
-        field.use_default_widget()
     return field
 
 

@@ -1,9 +1,10 @@
-"""How a facet shows its values: checkboxes, one toggle, colour swatches, a
-dropdown. Each is a Django widget with a template for the whole facet
+"""How a facet shows its values: checkboxes, one box for yes/no, a
+dropdown. Colours and images set for values (``sift.looks``) show beside
+the labels of whichever widget lists them. Each is a Django widget with a template for the whole facet
 (``{{ field.as_field_group }}``), so pages render any facet with one line,
 and a project can override a widget's templates or register its own.
 
-A facet picks its widget in code (``FacetField(field, widget="swatches")``)
+A facet picks its widget in code (``FacetField(field, widget="dropdown")``)
 or in the admin, per search page. The JSON a form describes names the
 widget, for front ends rendering in JavaScript.
 """
@@ -22,23 +23,23 @@ if TYPE_CHECKING:
 
 
 class FacetWidget(forms.CheckboxSelectMultiple):
-    """Checkboxes, one per value: the default. ``draws`` names the kind of
-    look (``sift.looks``) a widget shows besides the label; the facet hands
-    each option's looks over in ``looks``, by choice value."""
+    """Checkboxes, one per value: the default. A value with a colour or an
+    image shows it beside its label, the checkbox staying a checkbox; the
+    facet hands each option's looks over in ``looks``, by choice value."""
 
     name: ClassVar[str] = "checkboxes"
     title: ClassVar[Any] = _("Checkboxes")
-    description: ClassVar[Any] = _("A box per value; visitors tick several.")
+    description: ClassVar[Any] = _(
+        "A box per value; visitors tick several. Values with a colour or an "
+        "image show it beside their label."
+    )
     field_template: ClassVar[str] = "sift/widgets/checkboxes.html"
-    draws: ClassVar[str | None] = None
+    shows: ClassVar[tuple[str, ...]] = (COLOUR, IMAGE)
+    """The kinds of look (``sift.looks``) shown beside each label."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.looks: dict[str, Any] = {}
-
-    def drawn(self, option: dict[str, Any]) -> Any:
-        """The look this widget draws for an option, if it has one."""
-        return self.looks.get(str(option["value"])) if self.draws else None
+        self.looks: dict[str, dict[str, Any]] = {}
 
     @classmethod
     def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
@@ -55,55 +56,15 @@ class FacetWidget(forms.CheckboxSelectMultiple):
             for bucket in buckets
         ]
 
-
-class Swatches(FacetWidget):
-    """A checkbox per value, each carrying its colour (``data-swatch`` and
-    the ``--sift-swatch`` custom property) for the page's CSS to show."""
-
-    name = "swatches"
-    title = _("Colour swatches")
-    description = _(
-        "A dot in each value's colour, set under how values look on the field."
-    )
-    field_template = "sift/widgets/swatches.html"
-    draws = COLOUR
-
-    @classmethod
-    def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
-        return not bucketed
+    def chip(self, field: "FacetField", value: Any) -> str | None:
+        """How a selected value reads among the active filters; ``None``
+        leaves just the field's label."""
+        return field.param.label(value)
 
     def create_option(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         option = super().create_option(*args, **kwargs)
-        colour = self.drawn(option)
-        if colour:
-            option["attrs"] = {
-                **option["attrs"],
-                "data-swatch": colour,
-                "style": f"--sift-swatch: {colour}",
-            }
-        return option
-
-
-class Images(FacetWidget):
-    """A checkbox per value with its image beside the label: brand logos,
-    flags, icons."""
-
-    name = "images"
-    title = _("Images")
-    description = _(
-        "Each value's image beside its label: a logo, a flag. Set images under "
-        "how values look on the field."
-    )
-    field_template = "sift/widgets/images.html"
-    draws = IMAGE
-
-    @classmethod
-    def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
-        return not bucketed
-
-    def create_option(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        option = super().create_option(*args, **kwargs)
-        option["image"] = self.drawn(option) or ""
+        # In templates: {{ choice.data.looks.colour }}, {{ choice.data.looks.image }}.
+        option["looks"] = self.looks.get(str(option["value"]), {})
         return option
 
 
@@ -135,6 +96,12 @@ class Toggle(FacetWidget):
         shown = f"{label} ({yes.count})" if field.show_counts else label
         return [(field.param.key(True), shown)]
 
+    def chip(self, field: "FacetField", value: Any) -> str | None:
+        """What yes means (“In stock”), else nothing: the field's own label
+        says it then."""
+        named = field.param.label(value)
+        return named if named not in ("True", "true") else None
+
 
 class Dropdown(forms.Select):
     """One value at a time, from a list: for long lists of exclusive values."""
@@ -159,6 +126,11 @@ class Dropdown(forms.Select):
             ),
         ]
 
+    shows: ClassVar[tuple[str, ...]] = ()
+
+    def chip(self, field: "FacetField", value: Any) -> str:
+        return field.param.label(value)
+
     def value_from_datadict(self, data: Any, files: Any, name: str) -> Any:
         # The facet takes a list, like checkboxes give.
         value = data.get(name)
@@ -179,20 +151,14 @@ def register(widget: type[Any]) -> type[Any]:
     return widget
 
 
-for builtin in (FacetWidget, Swatches, Images, Toggle, Dropdown):
+for builtin in (FacetWidget, Toggle, Dropdown):
     register(builtin)
 
 
-def default_for(source: Field[Any], *, bucketed: bool, kinds: set[str]) -> str:
+def default_for(source: Field[Any], *, bucketed: bool) -> str:
     """The widget a facet gets when nobody chose one: one box for yes/no,
-    swatches when its values have colours, images when they have images."""
-    if Toggle.fits(source, bucketed=bucketed):
-        return Toggle.name
-    for widget in WIDGETS.values():
-        drawn = getattr(widget, "draws", None)
-        if drawn in kinds and widget.fits(source, bucketed=bucketed):
-            return widget.name
-    return FacetWidget.name
+    checkboxes otherwise."""
+    return Toggle.name if Toggle.fits(source, bucketed=bucketed) else FacetWidget.name
 
 
 def choices_for(source: Field[Any], *, bucketed: bool) -> list[type[Any]]:

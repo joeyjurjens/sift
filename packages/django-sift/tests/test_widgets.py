@@ -1,11 +1,13 @@
 """Facet widgets: how a facet shows its values, chosen in code or in the
 admin, each rendering the whole facet."""
 
+from django.template.loader import render_to_string
+
 import pytest
 
 import sift
 from django_sift import changes, configuration, managed_forms
-from django_sift.forms import FacetField, SearchForm
+from django_sift.forms import FacetField, QueryField, SearchForm
 from sift.backends.handler import backends
 
 pytestmark = pytest.mark.django_db
@@ -21,6 +23,7 @@ class ShopIndex(sift.Index):
 
 
 class ShopForm(SearchForm):
+    q = QueryField()
     in_stock = FacetField(ShopIndex.in_stock)
     colour = FacetField(ShopIndex.colour)
     colour_list = FacetField(ShopIndex.colour, widget="dropdown")
@@ -74,13 +77,17 @@ def test_a_dropdown_offers_any_value_and_picks_one():
     assert form.describe()["colour_list"]["widget"] == "dropdown"
 
 
-def test_values_with_colours_show_as_swatches_unless_the_page_says_otherwise():
+def test_colours_and_images_show_beside_a_real_checkbox():
     changes.save_looks(ShopIndex, "colour", "colour", {"red": "#dc2626"})
+    changes.save_looks(ShopIndex, "colour", "image", {"blue": "/static/blue.svg"})
     configuration.loader.invalidate()
     form = run()
-    assert form.fields["colour"].widget.name == "swatches"
-    assert 'data-swatch="#dc2626"' in str(form["colour"].as_field_group())
-    assert form.fields["colour_list"].widget.name == "dropdown", "chosen in code"
+    assert form.fields["colour"].widget.name == "checkboxes"
+    html = str(form["colour"].as_field_group())
+    assert 'type="checkbox"' in html and "--sift-colour: #dc2626" in html
+    assert 'src="/static/blue.svg"' in html
+    dropdown = str(form["colour_list"].as_field_group())
+    assert "--sift-colour" not in dropdown, "options can't hold a dot"
 
 
 def test_the_admin_picks_a_widget_that_fits():
@@ -96,12 +103,25 @@ def test_the_admin_picks_a_widget_that_fits():
     assert run().fields["in_stock"].widget.name == "checkboxes"
 
 
-def test_values_with_images_show_them():
-    changes.save_looks(ShopIndex, "colour", "image", {"red": "/static/red.svg"})
-    configuration.loader.invalidate()
-    form = run()
-    assert form.fields["colour"].widget.name == "images"
-    html = str(form["colour"].as_field_group())
-    assert 'src="/static/red.svg"' in html
+def test_an_image_must_be_an_address():
     with pytest.raises(changes.ChangeError, match="Enter a valid URL"):
         changes.save_looks(ShopIndex, "colour", "image", {"red": "javascript:x"})
+
+
+def test_active_filters_each_link_to_the_search_without_them():
+    changes.save_looks(ShopIndex, "in_stock", "label", {"True": "In stock"})
+    configuration.loader.invalidate()
+    from django.http import QueryDict
+
+    data = QueryDict("q=pan&colour=red&colour=blue&in_stock=True&page=3")
+    form = ShopForm(data)
+    chips = {(chip.field, chip.label): chip.remove for chip in form.selected()}
+    assert set(chips) == {
+        ("Colour", "red"),
+        ("Colour", "blue"),
+        ("In stock", "In stock"),
+    }
+    assert chips[("Colour", "red")] == "?q=pan&colour=blue&in_stock=True"
+    assert form.clear_filters() == "?q=pan"
+    html = render_to_string("sift/selected.html", {"form": form})
+    assert "Remove Colour: blue" in html and "Clear all" in html

@@ -67,7 +67,7 @@ def test_groups_are_stored_with_the_documents(articles):
     )
 
 
-def test_configured_pages_offer_the_groups_with_swatches(articles, client: Client):
+def test_configured_pages_offer_the_groups_with_their_colours(articles, client: Client):
     group()
     changes.save_looks(ArticleIndex, "category", "label", {"Blue": "Blues"})
     changes.save_looks(ArticleIndex, "category", "colour", {"Blue": "#2563eb"})
@@ -78,7 +78,7 @@ def test_configured_pages_offer_the_groups_with_swatches(articles, client: Clien
     assert field.param.field.name == "category_grouped"
     page = client.get("/configured/", {"category": "Blue"}).content.decode()
     assert 'value="Blue"' in page and "checked" in page and "Blues" in page
-    assert 'data-swatch="#2563eb"' in page and "--sift-swatch: #2563eb" in page
+    assert "--sift-colour: #2563eb" in page, "a dot beside the checkbox"
     assert "Five" not in page, "filtered to the group"
     data = client.get("/configured.json", {"category": "Blue"}).json()
     assert data["total"] == 2

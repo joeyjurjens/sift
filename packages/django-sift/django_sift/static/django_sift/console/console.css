@@ -1094,19 +1094,67 @@ html[data-theme="dark"] .sift-console,
   width: 6rem;
   margin-right: 0.3rem;
 }
-.sift-facet input[data-swatch] {
-  appearance: none;
-  width: 1rem;
-  height: 1rem;
-  margin: 0;
+.sift-facet-colour {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
   border-radius: 50%;
-  background: var(--sift-swatch);
+  background: var(--sift-colour);
   border: 1px solid var(--sift-border);
-  cursor: pointer;
+  flex: none;
 }
-.sift-facet input[data-swatch]:checked {
-  outline: 2px solid var(--sift-loud);
-  outline-offset: 2px;
+.sift-facet-image {
+  width: 1.1rem;
+  height: 1.1rem;
+  object-fit: contain;
+  flex: none;
+}
+.sift-facet legend {
+  font-weight: 600;
+}
+/* Active filters above the results, each a link that drops it. */
+.sift-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.8rem;
+}
+.sift-selected-list,
+.sift-selected-list li {
+  display: contents;
+}
+.sift-selected-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.35rem 0.2rem 0.65rem;
+  border: 1px solid var(--sift-border);
+  border-radius: 999px;
+  background: var(--sift-surface);
+  color: var(--sift-loud) !important;
+  font-size: 0.85rem;
+  text-decoration: none !important;
+}
+.sift-selected-chip:hover {
+  border-color: var(--sift-loud);
+}
+.sift-selected-field {
+  color: var(--sift-quiet);
+}
+.sift-selected-x {
+  display: inline-grid;
+  place-items: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  line-height: 1;
+}
+.sift-selected-chip:hover .sift-selected-x {
+  background: var(--sift-hairline);
+}
+.sift-selected-clear {
+  font-size: 0.85rem;
 }
 .sift-results-head {
   display: flex;

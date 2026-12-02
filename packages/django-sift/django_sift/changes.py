@@ -61,7 +61,7 @@ class FieldValues:
     analyzer_preset: str = ""
     groups: list[dict[str, Any]] = field(default_factory=list)
     """Value groups, ``{"label", "values", "contains"}``, for keyword fields.
-    A group may carry a ``swatch`` (suggestions do); saving moves it into
+    A group may carry a ``colour`` (suggestions do); saving moves it into
     value display, where colours live."""
     options: dict[str, Any] = field(default_factory=dict)
     """Per-engine options, for experts: ``{"elasticsearch": {...}}``."""

@@ -1122,8 +1122,9 @@ class FormSetting(models.Model):
         blank=True,
         help_text=_(
             "How a facet shows its values: “checkboxes”, “toggle” (one box for "
-            "a yes/no field), “swatches” (a dot in each value's colour), "
-            "“dropdown”, or one the project registers. Empty keeps the form's."
+            "a yes/no field), “dropdown”, or one the project registers. Colours "
+            "and images set for values show beside their labels. Empty keeps the "
+            "form's."
         ),
     )
     updated_at = models.DateTimeField(_("updated"), auto_now=True)

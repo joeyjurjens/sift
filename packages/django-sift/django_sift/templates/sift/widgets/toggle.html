@@ -1,6 +1,6 @@
 {% load i18n %}{# A heading, and one box saying what yes means: “In stock (241)”. #}
 <fieldset class="sift-facet sift-facet-toggle">
   <legend>{{ field.label }}</legend>
-  {% for choice in field %}<label class="sift-facet-option">{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>{% empty %}<p class="sift-facet-empty">{% translate "No values here." %}</p>{% endfor %}
+  {% for choice in field %}{% include "sift/widgets/option.html" %}{% empty %}<p class="sift-facet-empty">{% translate "No values here." %}</p>{% endfor %}
   {{ field.errors }}
 </fieldset>

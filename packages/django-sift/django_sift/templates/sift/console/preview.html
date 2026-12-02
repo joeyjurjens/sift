@@ -41,6 +41,7 @@
       {% if error %}
         <div class="sift-banner sift-banner-warn" role="alert"><p>{{ error }}</p></div>
       {% elif results is not None %}
+      {% include "sift/selected.html" %}
       <div class="sift-results-head">
         <p><strong>{{ results.total }}</strong> {% blocktranslate count count=results.total %}result{% plural %}results{% endblocktranslate %}{% if text %} {% blocktranslate %}for “{{ text }}”{% endblocktranslate %}{% endif %}</p>
         {% if sort_field %}<label class="sift-preview-choice">{% translate "Sort" %} {{ sort_field }}</label>{% endif %}

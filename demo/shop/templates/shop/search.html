@@ -44,6 +44,7 @@
       {{ form.q.errors }}
     </div>
     <div data-sift-results>
+      {% include "sift/selected.html" %}
     <div class="toolbar">
       <span>{{ results.total }} product{{ results.total|pluralize }}{% if form.q.value %} for “{{ form.q.value }}”{% endif %}</span>
       <label>Sort {{ form.sort }}</label>

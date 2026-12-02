@@ -30,10 +30,12 @@ the results (``update_from``). Custom fields plug in by mixing in
 
 import copy
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.http import QueryDict
 from django.utils.functional import Promise
 from django.utils.translation import gettext as _
 
@@ -134,7 +136,7 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
     tick several values, at most ``max_selected`` (default 20). ``labels``
     maps values to display text (a mapping or a callable); counts are
     appended unless ``show_counts=False``. ``widget`` is how the values
-    show, by name (``"checkboxes"``, ``"toggle"``, ``"swatches"``,
+    show, by name (``"checkboxes"``, ``"toggle"``,
     ``"dropdown"``; see ``django_sift.widgets``) or as a widget; yes/no
     fields default to one checkbox. Render the whole facet with
     ``{{ field.as_field_group }}``. After the search, ``buckets`` holds the
@@ -207,24 +209,23 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
                 for bucket in self.buckets
             ]
         )
-        drawn = getattr(self.widget, "draws", None)
-        if drawn:
+        shown = [
+            k for k in getattr(self.widget, "shows", ()) if k in self.param.kinds()
+        ]
+        if shown:
             self.widget.looks = {
-                self.param.key(bucket.value): self.param.look(drawn, bucket.value)
+                self.param.key(bucket.value): {
+                    kind: found
+                    for kind in shown
+                    if (found := self.param.look(kind, bucket.value)) is not None
+                }
                 for bucket in self.buckets
             }
 
     def _default_widget(self) -> str:
         return sift_widgets.default_for(
-            self.param.field,
-            bucketed=isinstance(self.param, params.Buckets),
-            kinds=self.param.kinds(),
+            self.param.field, bucketed=isinstance(self.param, params.Buckets)
         )
-
-    def use_default_widget(self) -> None:
-        """The widget the facet's looks suggest, when nobody chose one."""
-        self.widget = sift_widgets.WIDGETS[self._default_widget()]()
-        self.template_name = self.widget.field_template
 
     def use_widget(self, name: str) -> None:
         """Show the facet with the widget registered as ``name``."""
@@ -346,6 +347,17 @@ class SortField(SearchInput, forms.ChoiceField):
         return self.param.apply(search, value)
 
 
+@dataclass(frozen=True)
+class Selected:
+    """One active filter, as visitors see it above the results: “Colour:
+    Blue ×”. ``remove`` is the query string without it."""
+
+    name: str
+    field: str
+    label: str
+    remove: str
+
+
 class SearchForm(forms.Form):
     """A form whose search fields build a ``Search`` for ``Meta.index``.
 
@@ -388,6 +400,85 @@ class SearchForm(forms.Form):
             if isinstance(field, SearchInput):
                 search = field.apply(search, values.get(name))
         return search
+
+    def selected(self, *, reset: Sequence[str] = ("page", "cursor")) -> list[Selected]:
+        """The active filters: every picked facet value and every range,
+        each with the link that drops just it. Paging (``reset``) starts over
+        when a filter goes. Render them with ``sift/selected.html``."""
+        if not self.is_bound:
+            return []
+        values = self.search_values()
+        found: list[Selected] = []
+        for name, field in self.fields.items():
+            label = str(self[name].label)
+            if isinstance(field, FacetField):
+                keys = [k for k in self._query().getlist(name) if k != ""]
+                chip = getattr(field.widget, "chip", None)
+                for value in values.get(name) or ():
+                    key = field.param.key(value)
+                    shown = (chip(field, value) if chip else None) or label
+                    found.append(
+                        Selected(
+                            name,
+                            label,
+                            str(shown),
+                            self._without(reset, {name: [k for k in keys if k != key]}),
+                        )
+                    )
+            elif isinstance(field, RangeField) and values.get(name):
+                lower, upper = values[name]
+                shown = (
+                    f"{lower} – {upper}"
+                    if lower is not None and upper is not None
+                    else _("from %(value)s") % {"value": lower}
+                    if lower is not None
+                    else _("up to %(value)s") % {"value": upper}
+                )
+                found.append(
+                    Selected(
+                        name,
+                        label,
+                        shown,
+                        self._without(reset, dict.fromkeys(field.param.keys(), [])),
+                    )
+                )
+        return found
+
+    def clear_filters(self, *, reset: Sequence[str] = ("page", "cursor")) -> str:
+        """The query string with no filters: the search and sorting stay."""
+        kept = {
+            name
+            for name, field in self.fields.items()
+            if isinstance(field, QueryField | SortField)
+        }
+        given = self._query()
+        data = QueryDict(mutable=True)
+        for key in given:
+            if key in kept:
+                data.setlist(key, given.getlist(key))
+        return "?" + data.urlencode()
+
+    def _query(self) -> QueryDict:
+        """The bound data as a query, whatever it was given as."""
+        if isinstance(self.data, QueryDict):
+            return self.data.copy()
+        data = QueryDict(mutable=True)
+        for key, value in self.data.items():
+            data.setlist(
+                key, list(value) if isinstance(value, list | tuple) else [value]
+            )
+        return data
+
+    def _without(self, reset: Sequence[str], changes: dict[str, list[str]]) -> str:
+        data = self._query()
+        for key in reset:
+            data.pop(key, None)
+        for key, kept in changes.items():
+            if kept:
+                data.setlist(key, kept)
+            else:
+                data.pop(key, None)
+        return "?" + data.urlencode()
 
     def update_from(self, results: Results[Any]) -> None:
         """Let fields reflect the results, e.g. facet choices and counts."""

@@ -466,7 +466,7 @@ def set_value_looks(
 ) -> dict[str, Any]:
     """How a field's values look on every search page, per value: a
     ``label`` instead of the stored value, a ``colour`` (#1e40af) for the
-    swatches widget, an ``image`` address for the images widget. E.g.
+    dot beside the value's checkbox, an ``image`` address shown beside it. E.g.
     [{"value": "Blue", "colour": "#2563eb"}, {"value": "True", "label": "In
     stock"}, {"value": "nl", "label": "Dutch", "image": "/static/flags/nl.svg"}].
     A value is a raw value (yes/no fields: "True", "False") or a value
@@ -584,8 +584,7 @@ def configure_form(
     4}, {"label": "Under 50", "to": 50}] ("from" included, "to" not; dates
     as "2026-01-01"); [] removes them. ``values`` picks a keyword facet's
     value groups or each raw value. ``widget`` is how a facet shows:
-    "checkboxes", "toggle" (one box for a yes/no field), "swatches" (colours
-    from sift_set_value_looks), "images", "dropdown", or "" for the form's. Applies
+    "checkboxes", "toggle" (one box for a yes/no field), "dropdown", or "" for the form's. Applies
     at once, without a rebuild."""
     found = _index(index)
     managed = _form(found, form)
