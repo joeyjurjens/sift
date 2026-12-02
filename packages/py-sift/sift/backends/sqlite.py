@@ -127,7 +127,8 @@ def register_functions(dbapi_connection: Any) -> None:
 
 
 def _path(name: str) -> str:
-    return f"$.{name}"
+    # Quoted, so sub-field names like "author.name" are one key, not a path.
+    return f'$."{name}"'
 
 
 class TextCompiler(Compiler[TextPart]):
@@ -291,6 +292,7 @@ class SQLiteBackend(SqlBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
                 Feature.COLLAPSE,
@@ -349,6 +351,12 @@ class SQLiteBackend(SqlBackend):
 
     def list_values(self, name: str) -> Any:
         return sa.func.json_each(self.table.c.data, _path(name)).table_valued("value")
+
+    def element_values(self, name: str) -> Any:
+        return sa.func.json_each(self.table.c.data, _path(name)).table_valued("value")
+
+    def element_value(self, element: Expr, attr: str) -> Expr:
+        return sa.func.json_extract(element, _path(attr))
 
     def cast(self, expr: Expr, declared: Field[Any]) -> Expr:
         if declared.type_name in NUMERIC:

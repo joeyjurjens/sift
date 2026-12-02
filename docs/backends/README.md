@@ -76,6 +76,8 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Autocomplete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ always on | ✓ |
 | Filters, `startswith` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (no excluding by `startswith`) |
+| Object and nested fields | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| One nested element matching several conditions (`match()`) | ✓ | ✓ | ✓ | ✓ | | ✓ (no negation inside) |
 | Geo: radius, bounding box | ✓ | ✓ | ✓ | ✓ | ✓ one geo field | ✓ (no excluding) |
 | Sort by distance | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Terms facets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |

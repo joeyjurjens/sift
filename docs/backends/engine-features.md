@@ -30,7 +30,9 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Highlighter options (type, fragmenter, order) | sift highlights whole fields and cuts snippets itself; other options: **native()** |
 | `track_total_hits` | sift asks for exact totals; lower it for speed with **native()** |
 | Point in time (consistent deep paging) | **not yet**: cursors use `search_after` without a PIT, so a cursor walk sees writes made during it |
-| Nested and object fields, parent/child joins | **not yet**: sift fields are flat. Use a `ListField`, or flatten values into separate fields. |
+| Object and nested fields | **API** (`ObjectField`, `NestedField`, `match()` as a `nested` query); [how they're mapped](../indexes.md#how-backends-store-them) |
+| Nested aggregations, `inner_hits` | **native()** |
+| Parent/child joins (`join` field, `has_child`) | **not yet**: index each child's data on its parent with a `NestedField` |
 | Geo shapes and polygons | **not yet**: geo points with radius and bounding box only |
 | Percolator, search templates, index lifecycle (ILM/ISM) | **native()**: `backend.client` |
 
@@ -48,6 +50,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | User-provided vectors | **API** (`VectorField`, `nearest()`) |
 | AI embedders (OpenAI, Hugging Face, REST) and native hybrid (`semanticRatio`) | **not yet**: sift embeds in Python ([embedders](../vectors.md#embedders)) and fuses hybrid results itself, so that vectors and hybrid search work the same everywhere |
 | Federated multi-search | not used: [`MultiSearch`](../searching.md#several-indexes-at-once) merges with RRF on any backend |
+| Nested attributes (objects, arrays of objects) | **API** (`ObjectField`, `NestedField`); Meilisearch has no filter within one array element, so `match()` is unsupported |
 | Facet search (searching within facet values) | **API** (`facet_values()`); Meilisearch's typo-tolerant matches are narrowed to word prefixes, like other backends |
 | Tenant tokens, keys, dumps, snapshots | **native()**: `backend.client` |
 
@@ -66,6 +69,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Sorting by `_text_match` buckets, `_eval` (score boosting by conditions) | **native()**: `sort_by` in a hook |
 | Vector search (`float[]`, `vec_dist`) | **API** |
 | Auto-embedding (built-in or remote models) | **not yet**: use [sift's embedders](../vectors.md#embedders) |
+| Nested objects (`enable_nested_fields`, `object[]`, filters within one element) | **API** (`ObjectField`, `NestedField`, `match()`) |
 | Geo radius and polygons | radius and bounding box: **API**; arbitrary polygons: **native()** (`filter_by`) |
 | Conversational search, natural-language search, analytics rules, presets, scoped API keys | **native()**: `backend.client` |
 
@@ -94,6 +98,6 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 ## How to reach "not yet" items today
 
 - **Search-time features** can almost always be reached with `native()`, `RawQuery` (Elasticsearch and OpenSearch), or by searching through `backend.client` directly.
-- **Index-time features** (nested fields, PostGIS columns) need storage sift doesn't create yet. They're tracked as planned work.
+- **Index-time features** (PostGIS columns, parent/child joins) need storage sift doesn't create yet. They're tracked as planned work.
 
 Tell us which ones you need first.

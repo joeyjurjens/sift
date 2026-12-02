@@ -65,7 +65,7 @@ else:
 
 
 if TYPE_CHECKING:
-    from sift.index import Index
+    pass
 
 
 class GeoPoint(NamedTuple):
@@ -83,9 +83,17 @@ class FieldOptions(TypedDict, total=False):
     options: Mapping[str, Mapping[str, Any]]
 
 
+class Record:
+    """Something holding field values: an index's documents, an object's values."""
+
+    _data: dict[str, Any]
+
+
 class Field[V]:
     type_name: str
     name: str
+    parent: Any = None
+    """The object or nested field this is a sub-field of."""
 
     def __init__(
         self,
@@ -126,13 +134,11 @@ class Field[V]:
     @overload
     def __get__(self, instance: None, owner: type) -> Self: ...
     @overload
-    def __get__(self, instance: "Index", owner: type) -> V: ...
+    def __get__(self, instance: Record, owner: type) -> V: ...
     @overload
     def __get__(self, instance: object, owner: type) -> Self: ...
     def __get__(self, instance: object, owner: type) -> Self | V:
-        from sift.index import Index
-
-        if not isinstance(instance, Index):
+        if not isinstance(instance, Record):
             # On the index class, or stored on some other class: a reference.
             return self
         return cast(V, instance._data.get(self.name))
@@ -681,6 +687,10 @@ class ListField[T](Field[list[T]], Filterable[T]):
         super().__init__(**kwargs)
         self.inner = inner
         self.type_name = inner.type_name
+
+    @property
+    def boost(self) -> float:
+        return getattr(self.inner, "boost", 1.0)
 
     def normalize(self, value: Any) -> Any:
         return [] if value is None else list(value)

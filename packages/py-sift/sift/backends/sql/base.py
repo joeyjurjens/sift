@@ -48,6 +48,7 @@ from sift.query.nodes import (
     Range,
     StartsWith,
     TextNode,
+    Within,
 )
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
@@ -176,6 +177,18 @@ class FilterCompiler(Compiler[Condition]):
             return sa.exists(sa.select(sa.literal(1)).select_from(values).where(inner))
         return condition(self.backend.scalar(name), declared)
 
+    def fast_equals(self, node: Compare) -> Condition | None:
+        return self.backend.equals(self.index, node.field, node.value)
+
+    @handles(Within)
+    def within(self, node: Within) -> Condition:
+        elements = self.backend.element_values(node.path)
+        scoped = ElementFilterCompiler(self.backend, self.index, node.path, elements)
+        condition = scoped.compile(node.child)
+        return sa.exists(
+            sa.select(sa.literal(1)).select_from(elements).where(condition)
+        )
+
     @handles(And)
     def and_(self, node: And) -> Condition:
         return sa.and_(*(self.compile(child) for child in node.children))
@@ -195,7 +208,7 @@ class FilterCompiler(Compiler[Condition]):
             equal = self.compare(Compare(node.field, Comparison.EQ, node.value))
             return sa.not_(sa.func.coalesce(equal, sa.false()))
         if node.op is Comparison.EQ:
-            fast = self.backend.equals(self.index, node.field, node.value)
+            fast = self.fast_equals(node)
             if fast is not None:
                 return fast
         compare = _OPERATORS[node.op]
@@ -261,6 +274,36 @@ class FilterCompiler(Compiler[Condition]):
     @handles(TextNode)
     def text(self, node: TextNode) -> Condition:
         raise TypeError("Text queries belong in search(), not filter().")
+
+
+class ElementFilterCompiler(FilterCompiler):
+    """Filters on one element of a nested field (inside ``match()``)."""
+
+    def __init__(
+        self, backend: "SqlBackend", index: type["Index"], path: str, elements: Any
+    ) -> None:
+        super().__init__(backend, index)
+        self.prefix = f"{path}."
+        self.elements = elements
+
+    def element_value(self, name: str) -> tuple[Expr, Field[Any]]:
+        declared = self.index.get_field(name)
+        inner = declared.inner if isinstance(declared, ListField) else declared
+        attr = name.removeprefix(self.prefix)
+        return self.backend.element_value(self.elements.c.value, attr), inner
+
+    def on_values(
+        self, name: str, condition: Callable[[Expr, Field[Any]], Condition]
+    ) -> Condition:
+        return condition(*self.element_value(name))
+
+    def fast_equals(self, node: Compare) -> Condition | None:
+        return None
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> Condition:
+        expr, _ = self.element_value(node.field)
+        return expr.is_not(None)
 
 
 REBUILDING = "__sift_rebuilding__"
@@ -368,6 +411,15 @@ class SqlBackend(BaseBackend):
 
     def list_values(self, name: str) -> Any:
         """A list field's elements, as a table-valued function with column ``value``."""
+        raise NotImplementedError
+
+    def element_values(self, name: str) -> Any:
+        """A nested field's elements, as a table-valued function with column
+        ``value`` holding each element (a JSON object)."""
+        raise NotImplementedError
+
+    def element_value(self, element: Expr, attr: str) -> Expr:
+        """One value of an element from ``element_values``, read like ``scalar``."""
         raise NotImplementedError
 
     def cast(self, expr: Expr, declared: Field[Any]) -> Expr:

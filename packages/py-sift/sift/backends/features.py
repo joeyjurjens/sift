@@ -22,6 +22,8 @@ class Feature(StrEnum):
     """The engine applies synonym rules itself (``set_synonyms``); without
     it, sift expands queries instead."""
     FILTER_STARTSWITH = "filters.startswith"
+    FILTER_NESTED = "filters.nested"
+    """Conditions matched within one element of a nested field (``match()``)."""
     FILTER_GEO = "filters.geo"
     SORT_GEO = "sorting.geo_distance"
     RANKING_BOOST = "ranking.boost"

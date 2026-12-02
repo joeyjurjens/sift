@@ -1,10 +1,11 @@
 import asyncio
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from sift.exceptions import ConfigurationError, FieldError
-from sift.fields import Field, TextField
+from sift.fields import Field, Record, TextField
+from sift.objects import Composite, NestedField, ObjectField, is_leaf
 from sift.query.nodes import FieldBoost
 
 if TYPE_CHECKING:
@@ -65,7 +66,7 @@ class IndexOptions:
             raise ConfigurationError(f"{index.__qualname__} needs Meta.name.")
 
 
-class Index:
+class Index(Record):
     """Declares what gets indexed and how, independent of any backend.
 
     The class describes the schema; an instance is one document, with field
@@ -77,16 +78,25 @@ class Index:
     options_class: ClassVar[type[IndexOptions]] = IndexOptions
     _meta: ClassVar[IndexOptions]
     _fields: ClassVar[dict[str, Field[Any]]]
+    _objects: ClassVar[dict[str, Composite[Any]]]
 
     def __init_subclass__(cls, *, abstract: bool = False, **kwargs: Any) -> None:
         """``class Base(Index, abstract=True)`` declares a reusable, unregistrable base."""
         super().__init_subclass__(**kwargs)
         fields: dict[str, Field[Any]] = {}
+        objects: dict[str, Composite[Any]] = {}
         for klass in reversed(cls.__mro__):
             for attr, value in vars(klass).items():
                 if isinstance(value, Field):
                     fields[attr] = value
+                elif isinstance(value, Composite):
+                    objects[attr] = value
+                    if isinstance(value, NestedField):
+                        fields[attr] = value.stored
+                    for leaf in value.leaves.values():
+                        fields[leaf.name] = leaf
         cls._fields = fields
+        cls._objects = objects
         parent = next(
             (
                 base.__dict__["_meta"]
@@ -127,7 +137,7 @@ class Index:
     @classmethod
     def searchable_fields(cls) -> tuple[FieldBoost, ...]:
         return tuple(
-            FieldBoost(name, field.boost if isinstance(field, TextField) else 1.0)
+            FieldBoost(name, getattr(field, "boost", 1.0))
             for name, field in cls._fields.items()
             if field.searchable
         )
@@ -216,7 +226,15 @@ class Index:
     @classmethod
     def _prepare_one(cls, obj: Any) -> Document:
         doc = cls(id=cls.get_document_id(obj))
+        label = f"{cls._meta.name} document {doc._id!r}"
+        for name, composite in cls._objects.items():
+            hook = getattr(doc, f"prepare_{name}", None)
+            composite.fill(
+                doc._data, hook(obj) if hook else composite.extract(obj), label
+            )
         for name, field in cls._fields.items():
+            if is_leaf(field) or name in cls._objects:
+                continue
             hook = getattr(doc, f"prepare_{name}", None)
             embed_from = getattr(field, "embed_from", ())
             if hook is None and embed_from:
@@ -245,10 +263,45 @@ class Index:
         }
 
     @classmethod
+    def document_json(
+        cls, data: Mapping[str, Any], fields: Collection[str] | None = None
+    ) -> dict[str, Any]:
+        """A document as published JSON, e.g. in API responses.
+
+        Unlike ``to_json`` (the storage form), objects are nested
+        (``{"author": {"name": ...}}``) and nested fields appear only as
+        their elements. ``fields`` picks top-level names (``"author"``) or
+        single sub-fields (``"author.name"``).
+        """
+        encoded = cls.to_json(data)
+        published: dict[str, Any] = {}
+        for name, field in cls._fields.items():
+            parent = field.parent if is_leaf(field) else None
+            if parent is None:
+                if fields is None or name in fields:
+                    published[name] = encoded[name]
+            elif isinstance(parent, ObjectField) and (
+                fields is None or name in fields or parent.name in fields
+            ):
+                values = published.setdefault(parent.name, {})
+                values[name.removeprefix(f"{parent.name}.")] = encoded[name]
+        for name, composite in cls._objects.items():
+            values = published.get(name)
+            if isinstance(composite, ObjectField) and isinstance(values, dict):
+                if all(value is None for value in values.values()):
+                    published[name] = None
+        return published
+
+    @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> dict[str, Any]:
-        return {
+        decoded = {
             name: field.from_json(data.get(name)) for name, field in cls._fields.items()
         }
+        for composite in cls._objects.values():
+            if isinstance(composite, NestedField):
+                # Some engines keep only the elements (Elasticsearch: nested).
+                composite.derive(decoded)
+        return decoded
 
     @classmethod
     def from_document(cls, document: Document) -> Self:

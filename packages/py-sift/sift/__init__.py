@@ -47,6 +47,7 @@ from sift.fields import (
     VectorField,
 )
 from sift.index import Document, Index
+from sift.objects import NestedField, Object, ObjectField
 from sift.params import InvalidParams, ParamError, SearchParams
 from sift.query.facets import (
     Bucket,
@@ -126,6 +127,9 @@ __all__ = [
     "Level",
     "Limits",
     "ListField",
+    "NestedField",
+    "Object",
+    "ObjectField",
     "Match",
     "MultiHit",
     "MultiResults",

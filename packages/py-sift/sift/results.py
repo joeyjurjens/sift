@@ -30,11 +30,7 @@ class Hit[I: "Index"]:
         ``fields`` limits which document fields are included (default all);
         public APIs should pass it so internal fields never leak.
         """
-        document = type(self.doc).to_json(self.doc._data)
-        if fields is not None:
-            document = {
-                name: value for name, value in document.items() if name in fields
-            }
+        document = type(self.doc).document_json(self.doc._data, fields)
         return {
             "id": self.id,
             "score": self.score,

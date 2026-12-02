@@ -64,6 +64,19 @@ class Not(Node):
         yield from self.child.walk()
 
 
+@dataclass(frozen=True)
+class Within(Node):
+    """``child`` matched by one element of the nested field ``path``."""
+
+    requires = Feature.FILTER_NESTED
+    path: str
+    child: Node
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        yield from self.child.walk()
+
+
 class Comparison(StrEnum):
     EQ = "eq"
     NE = "ne"

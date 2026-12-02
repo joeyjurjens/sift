@@ -109,8 +109,8 @@ class Vector(UserDefinedType[Any]):
 def _key(name: str) -> Any:
     # Field names are inlined, not bound, so query expressions match the
     # expression indexes from setup(). They're Python identifiers, checked
-    # here because they enter the SQL text.
-    if not name.isidentifier():
+    # here because they enter the SQL text (sub-fields add dots: "author.name").
+    if not all(part.isidentifier() for part in name.split(".")):
         raise ValueError(f"Invalid field name {name!r}.")
     return sa.literal_column(f"'{name}'")
 
@@ -307,6 +307,7 @@ class PostgresBackend(SqlBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
                 Feature.COLLAPSE,
@@ -371,6 +372,14 @@ class PostgresBackend(SqlBackend):
         return sa.func.jsonb_array_elements_text(
             self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
         ).table_valued("value")
+
+    def element_values(self, name: str) -> Any:
+        return sa.func.jsonb_array_elements(
+            self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
+        ).table_valued(sa.column("value", pg.JSONB()))
+
+    def element_value(self, element: Expr, attr: str) -> Expr:
+        return element.op("->>", return_type=sa.Text())(_key(attr))
 
     def vector(self, name: str, declared: VectorField) -> Expr:
         json_value = self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))

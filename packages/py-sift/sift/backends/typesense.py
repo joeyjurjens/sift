@@ -68,9 +68,15 @@ from sift.backends.hosted import (
     numbers,
     stored_number,
 )
-from sift.exceptions import SiftError, UnsupportedFeature
-from sift.fields import GeoPointField, ListField, VectorField
+from sift.exceptions import (
+    ConfigurationError,
+    FieldError,
+    SiftError,
+    UnsupportedFeature,
+)
+from sift.fields import Field, GeoPointField, ListField, VectorField
 from sift.index import Document
+from sift.objects import NestedField
 from sift.query import spelling, stopwords, synonyms, syntax
 from sift.query.facets import (
     TEXT_TYPES,
@@ -108,6 +114,7 @@ from sift.query.nodes import (
     StartsWith,
     TextNode,
     UserQuery,
+    Within,
 )
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
@@ -151,6 +158,7 @@ _SYMBOLS = {
     Comparison.LTE: ":<=",
 }
 
+ELEMENTS_SUFFIX = "__elements"
 FACET_QUERY_VALUES = 100
 """How many values a facet value search asks Typesense for."""
 
@@ -231,7 +239,53 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         spec.update(declared.options.get("typesense", {}))
         fields.append(spec)
     fields.append({"name": PRESENT_FIELD, "type": "string[]", "optional": True})
+    for name, nested in nested_fields(index).items():
+        fields.append(
+            {"name": elements_name(name), "type": "object[]", "optional": True}
+        )
+        for attr, leaf in nested.leaves.items():
+            if not leaf.filterable:
+                continue
+            inner = element(leaf)
+            kind = (
+                ("float" if inner.type_name == "decimal" else "int64")
+                if inner.type_name in NUMERIC_SHADOW
+                else _SCHEMA_TYPES[inner.type_name]
+            )
+            fields.append(
+                {
+                    "name": f"{elements_name(name)}.{attr}",
+                    "type": kind + "[]",
+                    "optional": True,
+                }
+            )
     return fields
+
+
+def nested_fields(index: type["Index"]) -> dict[str, NestedField[Any]]:
+    return {
+        name: composite
+        for name, composite in index._objects.items()
+        if isinstance(composite, NestedField)
+    }
+
+
+def elements_name(name: str) -> str:
+    """Where a nested field's elements are indexed whole, for ``match()``.
+
+    Next to the stored elements and their flat sub-fields, so those keep
+    their usual types and shadow fields.
+    """
+    return f"{name}{ELEMENTS_SUFFIX}"
+
+
+def _element_value(declared: Field[Any], value: Any) -> Any:
+    inner = element(declared)
+    if value is None:
+        return None
+    if inner.type_name in NUMERIC_SHADOW:
+        return number(inner, value)
+    return inner.to_json(value)
 
 
 def to_typesense(index: type["Index"], doc: Document) -> Json:
@@ -247,6 +301,15 @@ def to_typesense(index: type["Index"], doc: Document) -> Json:
         elif element(declared).type_name in NUMERIC_SHADOW:
             body[NUMBER_PREFIX + name] = numbers(declared, value)
     body[PRESENT_FIELD] = present
+    for name, nested in nested_fields(index).items():
+        body[elements_name(name)] = [
+            {
+                attr: _element_value(leaf, item.get(attr))
+                for attr, leaf in nested.leaves.items()
+                if leaf.filterable and item.get(attr) is not None
+            }
+            for item in doc.data.get(name) or ()
+        ]
     # Typesense rejects explicit nulls for optional fields; leave them out.
     return {key: value for key, value in body.items() if value is not None}
 
@@ -288,6 +351,12 @@ def negate(node: Node, alias: str) -> Node:
         return Or(tuple(parts))
     if isinstance(node, Exists | DocumentIds):
         return Not(node)  # compiled directly
+    if isinstance(node, Within):
+        raise UnsupportedFeature(
+            "excluding by match()",
+            backend=alias,
+            hint="Typesense can't negate a filter on nested elements.",
+        )
     raise UnsupportedFeature(
         f"excluding by {type(node).__qualname__}",
         backend=alias,
@@ -327,19 +396,27 @@ class FilterCompiler(Compiler[str]):
             return f"id:!=[{', '.join(literal(i) for i in child.ids)}]"
         return self.compile(negate(child, self.alias))
 
+    @handles(Within)
+    def within(self, node: Within) -> str:
+        scoped = ElementFilterCompiler(self.index, self.alias, node.path)
+        return f"{elements_name(node.path)}.{{{scoped.compile(node.child)}}}"
+
+    def name_of(self, field: str) -> str:
+        return attribute(self.index, field)
+
     @handles(Compare)
     def compare(self, node: Compare) -> str:
-        name = attribute(self.index, node.field)
+        name = self.name_of(node.field)
         return f"{name}{_SYMBOLS[node.op]}{self._value(node.field, node.value)}"
 
     @handles(AnyOf)
     def any_of(self, node: AnyOf) -> str:
         values = ", ".join(self._value(node.field, value) for value in node.values)
-        return f"{attribute(self.index, node.field)}:=[{values}]"
+        return f"{self.name_of(node.field)}:=[{values}]"
 
     @handles(Range)
     def range(self, node: Range) -> str:
-        name = attribute(self.index, node.field)
+        name = self.name_of(node.field)
         bounds = [
             f"{name}{symbol}{self._value(node.field, value)}"
             for symbol, value in ((":>=", node.gte), (":<=", node.lte))
@@ -381,6 +458,48 @@ class FilterCompiler(Compiler[str]):
     @handles(TextNode)
     def text(self, node: TextNode) -> str:
         raise TypeError("Text queries belong in search(), not filter().")
+
+
+class ElementFilterCompiler(FilterCompiler):
+    """Filters inside ``match()``: on one element, by the element's own names.
+
+    Typesense evaluates ``!=`` inside an element filter over the whole
+    document, so negations are refused rather than answered wrongly.
+    """
+
+    def __init__(self, index: type["Index"], alias: str, path: str) -> None:
+        super().__init__(index, alias)
+        self.prefix = f"{path}."
+
+    def name_of(self, field: str) -> str:
+        if not self.index.get_field(field).filterable:
+            raise FieldError(f"{field!r} isn't filterable.")
+        return field.removeprefix(self.prefix)
+
+    def refuse(self, what: str) -> UnsupportedFeature:
+        return UnsupportedFeature(
+            f"{what} inside match()",
+            backend=self.alias,
+            hint="Typesense filters on nested elements take positive comparisons.",
+        )
+
+    @handles(Not)
+    def not_(self, node: Not) -> str:
+        raise self.refuse("negation")
+
+    @handles(Compare)
+    def compare(self, node: Compare) -> str:
+        if node.op is Comparison.NE:
+            raise self.refuse("!=")
+        return super().compare(node)
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> str:
+        raise self.refuse("exists()")
+
+    @handles(StartsWith)
+    def startswith(self, node: StartsWith) -> str:
+        raise self.refuse("startswith()")
 
 
 def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
@@ -613,6 +732,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.FACET_TERMS,
                 Feature.FACET_SEARCH,
@@ -708,6 +828,7 @@ class TypesenseBackend(BaseBackend):
         schema = {
             "name": name,
             "fields": schema_fields(index),
+            "enable_nested_fields": bool(nested_fields(index)),
             "synonym_sets": [self.synonym_set(index)],
             **self.collection_settings,
         }
@@ -723,6 +844,11 @@ class TypesenseBackend(BaseBackend):
             )
             return
         current = self.client.collections[target].retrieve()
+        if nested_fields(index) and not current.get("enable_nested_fields"):
+            raise ConfigurationError(
+                f"{alias} was created without nested fields; rebuild it "
+                "(sift rebuild) to add a NestedField."
+            )
         existing = {spec["name"]: spec for spec in current["fields"]}
         updates: list[Json] = []
         for spec in schema_fields(index):

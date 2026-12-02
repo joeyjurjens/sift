@@ -33,6 +33,7 @@ from sift.backends.features import (
 from sift.exceptions import UnsupportedFeature
 from sift.fields import Field, ListField, TextField, VectorField
 from sift.index import Document
+from sift.objects import ElementsField, nested_parent
 from sift.query.facets import (
     TEXT_TYPES,
     Bucket,
@@ -69,6 +70,7 @@ from sift.query.nodes import (
     SimilarTo,
     StartsWith,
     TextNode,
+    Within,
 )
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
@@ -119,23 +121,51 @@ def mapping_for(index: type["Index"], family: str) -> Json:
     the mapping gets their names and ``analysis_for()`` their definitions.
     """
     properties = {}
+    autocomplete = _autocomplete_names(index)
     for name, field in index.get_fields().items():
-        if isinstance(field, VectorField):
+        if nested_parent(field) is not None:
+            continue  # mapped inside its nested field, copied to the root
+        if isinstance(field, ElementsField):
+            nested = field.parent
             properties[name] = {
-                **_vector_mapping(field, family),
-                **field.options.get(family, {}),
+                "type": "nested",
+                # Sub-fields are also indexed on the document itself, so
+                # filters and facets on variants.color work without match().
+                "include_in_root": True,
+                "properties": {
+                    attr: _field_mapping(leaf, family, autocomplete=False)
+                    for attr, leaf in nested.leaves.items()
+                },
             }
             continue
-        mapping = dict(_MAPPING_TYPES[_element(field).type_name])
-        if name in _autocomplete_names(index):
-            # A text field plus prefix-friendly shingle subfields.
-            mapping = {"type": "search_as_you_type"}
-        mapping.update(field.options.get(family, {}))
-        properties[name] = _named(mapping)
+        properties[name] = _field_mapping(
+            field, family, autocomplete=name in autocomplete
+        )
     # The document id as a sortable keyword: the tiebreak that makes cursor
     # pagination exact (Elasticsearch 9 can't sort on _id).
     properties[ID_FIELD] = {"type": "keyword"}
     return {"dynamic": False, "properties": properties}
+
+
+def _field_mapping(field: Field[Any], family: str, *, autocomplete: bool) -> Json:
+    if isinstance(field, VectorField):
+        return {**_vector_mapping(field, family), **field.options.get(family, {})}
+    mapping = dict(_MAPPING_TYPES[_element(field).type_name])
+    if autocomplete:
+        # A text field plus prefix-friendly shingle subfields.
+        mapping = {"type": "search_as_you_type"}
+    mapping.update(field.options.get(family, {}))
+    return _named(mapping)
+
+
+def source_for(index: type["Index"], doc: Document) -> Json:
+    """A document's ``_source``. Nested fields' sub-fields are left out:
+    Elasticsearch derives them from the elements (``include_in_root``)."""
+    data = index.to_json(doc.data)
+    for name, field in index.get_fields().items():
+        if nested_parent(field) is not None:
+            del data[name]
+    return {**data, ID_FIELD: doc.id}
 
 
 def _is_analysis(value: Any) -> bool:
@@ -278,6 +308,10 @@ class FilterCompiler(Compiler[Json]):
     @handles(Exists)
     def exists(self, node: Exists) -> Json:
         return {"exists": {"field": node.field}}
+
+    @handles(Within)
+    def within(self, node: Within) -> Json:
+        return {"nested": {"path": node.path, "query": self.compile(node.child)}}
 
     @handles(StartsWith)
     def startswith(self, node: StartsWith) -> Json:
@@ -878,6 +912,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.TEXT_FUZZY,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
                 Feature.COLLAPSE,
@@ -952,7 +987,7 @@ class ESFamilyBackend(BaseBackend):
                 {
                     "_index": target,
                     "_id": doc.id,
-                    "_source": {**index.to_json(doc.data), ID_FIELD: doc.id},
+                    "_source": source_for(index, doc),
                 }
                 for doc in docs
             ],

@@ -55,6 +55,7 @@ from sift.query.nodes import (
     Similarity,
     StartsWith,
     TextNode,
+    Within,
 )
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Highlights, Hit, Results
@@ -162,6 +163,19 @@ class FilterCompiler(Compiler[Predicate]):
     def not_(self, node: Not) -> Predicate:
         inner = self.compile(node.child)
         return lambda data: not inner(data)
+
+    @handles(Within)
+    def within(self, node: Within) -> Predicate:
+        inner = self.compile(node.child)
+        prefix = f"{node.path}."
+
+        def matches(data: Data) -> bool:
+            return any(
+                inner({prefix + key: value for key, value in element.items()})
+                for element in data.get(node.path) or ()
+            )
+
+        return matches
 
     @handles(Compare)
     def compare(self, node: Compare) -> Predicate:
@@ -375,6 +389,7 @@ class MemoryBackend(BaseBackend):
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
+                Feature.FILTER_NESTED,
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
                 Feature.SUGGEST,

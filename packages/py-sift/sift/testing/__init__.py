@@ -37,6 +37,7 @@ from sift.fields import (
     VectorField,
 )
 from sift.index import Index
+from sift.objects import NestedField, Object, ObjectField
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import CalendarInterval, Stats
 from sift.query.nodes import (
@@ -115,6 +116,54 @@ class ConformancePlaceIndex(Index):
     @classmethod
     def get_documents(cls) -> list[dict[str, object]]:
         return PLACES
+
+
+class ConformanceAuthor(Object):
+    name = KeywordField(filterable=True, sortable=True)
+    country = KeywordField(filterable=True, facetable=True)
+    bio = TextField(null=True)
+
+
+class ConformanceVariant(Object):
+    color = KeywordField(filterable=True, facetable=True)
+    size = KeywordField(filterable=True)
+    stock = IntegerField(filterable=True)
+
+
+class ConformanceProductIndex(Index):
+    title = TextField()
+    author = ObjectField(ConformanceAuthor, null=True)
+    variants = NestedField(ConformanceVariant)
+
+    class Meta:
+        name = "sift_conformance_products"
+
+    @classmethod
+    def get_documents(cls) -> list[dict[str, object]]:
+        return PRODUCTS
+
+
+PRODUCTS: list[dict[str, object]] = [
+    {
+        "id": 1,
+        "title": "Trail runner",
+        "author": {"name": "Ann Lee", "country": "nl", "bio": "Writes about trails"},
+        "variants": [
+            {"color": "red", "size": "M", "stock": 3},
+            {"color": "blue", "size": "S", "stock": 0},
+        ],
+    },
+    {
+        "id": 2,
+        "title": "Road runner",
+        "author": {"name": "Bo Chen", "country": "us", "bio": None},
+        "variants": [
+            {"color": "red", "size": "S", "stock": 5},
+            {"color": "blue", "size": "M", "stock": 2},
+        ],
+    },
+    {"id": 3, "title": "Hiking boot", "author": None, "variants": []},
+]
 
 
 def ids(search: Search[ConformancePlaceIndex]) -> list[str]:
@@ -547,6 +596,97 @@ class BackendConformance:
         assert values(chosen, index.kind, "ap") == [("apartment", 2)]
         other = search.facet(index.amenities.terms().select("wifi"))
         assert sorted(values(other, index.kind, "c")) == [("cottage", 1)]
+
+    @pytest.fixture
+    def products(
+        self, backend: BaseBackend
+    ) -> Iterator[Search[ConformanceProductIndex]]:
+        index = ConformanceProductIndex
+        backend.setup(index)
+        backend.clear(index).wait()
+        backend.upsert(index, index.prepare_many(PRODUCTS)).wait()
+        yield index.search().using(backend.alias)
+        backend.clear(index).wait()
+
+    def test_object_and_nested_fields(
+        self, products: Search[ConformanceProductIndex]
+    ) -> None:
+        index = ConformanceProductIndex
+
+        def found(search: Search[ConformanceProductIndex]) -> list[str]:
+            return sorted(hit.id for hit in search.execute())
+
+        assert found(products.filter(index.author.country == "nl")) == ["1"]
+        assert found(products.filter(index.variants.color == "red")) == ["1", "2"]
+        assert found(products.filter(index.variants.stock > 4)) == ["2"]
+        assert found(products.filter(index.variants.color.exists())) == ["1", "2"]
+        assert found(products.query("trails")) == ["1"]
+        ordered = products.filter(index.author.name.exists()).order_by(
+            index.author.name.desc()
+        )
+        assert [hit.id for hit in ordered.execute()] == ["2", "1"]
+        facets = products.facet(
+            index.author.country.terms(), index.variants.color.terms()
+        ).execute()
+        countries = {
+            b.value: b.count for b in facets.facets[index.author.country].buckets
+        }
+        colors = {b.value: b.count for b in facets.facets[index.variants.color].buckets}
+        assert countries == {"nl": 1, "us": 1}
+        assert colors == {"red": 2, "blue": 2}
+        docs = {hit.id: hit.doc for hit in products.execute()}
+        author = docs["1"].author
+        assert author is not None
+        assert (author.name, author.country) == ("Ann Lee", "nl")
+        assert docs["3"].author is None
+        assert [(v.color, v.size, v.stock) for v in docs["2"].variants] == [
+            ("red", "S", 5),
+            ("blue", "M", 2),
+        ]
+        assert docs["3"].variants == []
+
+    def test_nested_match_within_one_element(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_NESTED)
+        variants = ConformanceProductIndex.variants
+
+        def found(search: Search[ConformanceProductIndex]) -> list[str]:
+            return sorted(hit.id for hit in search.execute())
+
+        red_medium = variants.match((variants.color == "red") & (variants.size == "M"))
+        assert found(products.filter(red_medium)) == ["1"]
+        # Two separate filters may match different variants.
+        both = products.filter(variants.color == "red", variants.size == "M")
+        assert found(both) == ["1", "2"]
+        in_stock_blue = variants.match(
+            (variants.color == "blue") & (variants.stock > 0)
+        )
+        assert found(products.filter(in_stock_blue)) == ["2"]
+        either = variants.match(
+            (variants.color == "blue")
+            & (variants.size.any_of(["S", "XL"]) | (variants.stock >= 9))
+        )
+        assert found(products.filter(either)) == ["1"]
+
+    def test_nested_match_with_negation(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_NESTED)
+        variants = ConformanceProductIndex.variants
+
+        def found(search: Search[ConformanceProductIndex]) -> list[str]:
+            return sorted(hit.id for hit in search.execute())
+
+        red_medium = variants.match((variants.color == "red") & (variants.size == "M"))
+        try:
+            not_medium = variants.match(
+                (variants.color == "red") & ~(variants.size == "M")
+            )
+            assert found(products.filter(not_medium)) == ["2"]
+            assert found(products.exclude(red_medium)) == ["2", "3"]
+        except UnsupportedFeature as error:
+            pytest.skip(str(error))
 
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

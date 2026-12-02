@@ -51,6 +51,7 @@ class ArticleIndex(sift.ModelIndex):
 - **By name.** Fields read the model attribute with the same name.
 - **Elsewhere:** `source="author.name"` follows a dotted path, and calls callables on the way.
 - **Computed:** a `prepare_<field>(self, obj)` method computes the value. It runs in field order and can use fields prepared before it (`self.title`).
+- **Related objects as structured values:** `author = sift.ObjectField(Author)` reads `obj.author`'s fields; `variants = sift.NestedField(Variant, source="variants.all")` reads every related variant. See [object and nested fields](../indexes.md#object-and-nested-fields). Add the models to `Meta.related` so changes to them re-index, and prefetch them in `get_queryset()`.
 
 ## Related models: `Meta.related`
 

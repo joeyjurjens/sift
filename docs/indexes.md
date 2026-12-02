@@ -57,6 +57,58 @@ Fields only offer the operations that make sense for them, so the type checker r
 
 **Datetimes:** aware datetimes are stored in UTC. Naive ones are stored as given, and the engines that need a zone take them as UTC, so use aware datetimes (Django's `USE_TZ = True`).
 
+## Object and nested fields
+
+For structured values, declare their fields on a `sift.Object` and attach it with `ObjectField` (one value) or `NestedField` (a list of values):
+
+```python
+class Author(sift.Object):
+    name = sift.KeywordField(filterable=True, sortable=True)
+    country = sift.KeywordField(filterable=True, facetable=True)
+    bio = sift.TextField(null=True)
+
+
+class Variant(sift.Object):
+    color = sift.KeywordField(filterable=True, facetable=True)
+    size = sift.KeywordField(filterable=True)
+    stock = sift.IntegerField(filterable=True)
+
+
+class ProductIndex(sift.Index):
+    title = sift.TextField()
+    author = sift.ObjectField(Author, null=True)
+    variants = sift.NestedField(Variant)
+```
+
+**Sub-fields are fields of the index**, named by their path: `ProductIndex.author.country` is the field `author.country`. They're searched, filtered, faceted and sorted like any other field, on every backend, and keep their types: `ProductIndex.variants.stock > 0` type-checks, `ProductIndex.author.nmae` doesn't.
+
+- **A nested field's sub-fields hold every element's values**, like a `ListField`: `ProductIndex.variants.color == "red"` finds products with any red variant, and the `variants.color` facet counts products per color. A nested sub-field can't be sorted on.
+- **One element matching several conditions:** `ProductIndex.variants.match(...)`. Two filters, `color == "red"` and `size == "M"`, also match a product with a red small variant and a blue medium one; `match()` needs one variant that is both:
+
+  ```python
+  variants = ProductIndex.variants
+  .filter(variants.match((variants.color == "red") & (variants.size == "M")))
+  .filter(variants.match((variants.color == "blue") & (variants.stock > 0)))
+  ```
+
+  It takes filters on that field's own sub-fields, combined with `&`, `|` and `~`. Support differs per backend: see [below](#how-backends-store-them).
+- **On documents**, `hit.doc.author` is an `Author` (or `None`) and `hit.doc.variants` a list of `Variant`, with typed attributes: `hit.doc.author.name`. In JSON (`hit.to_json()`), objects are nested: `{"author": {"name": ...}, "variants": [{...}]}`. `to_json(["author.name"])` picks one sub-field.
+- **Values** come from the attribute with the field's name (`obj.author`) or from `source=`; each sub-field reads from the object by its own name or `source`. A callable at the end of a path is called, so `NestedField(Variant, source="variants.all")` reads a Django related manager. `prepare_author(self, obj)` can return the value instead (a dict or any object).
+- **Missing values:** a missing object needs `ObjectField(..., null=True)`, which leaves its sub-fields empty. A missing nested value becomes `[]`. Inside, sub-fields follow their own `null`.
+- **Limits:** objects contain plain fields (no objects within objects), and sub-field names can't be used as `prepare_<field>` hooks; prepare the whole object instead.
+
+### How backends store them
+
+| Backend | Objects | Nested sub-fields | `match()` |
+|---|---|---|---|
+| Elasticsearch, OpenSearch | `object` mapping | `nested` mapping with `include_in_root`, so plain filters and facets work without `match()` | ✓ `nested` query |
+| Meilisearch | nested attributes | the elements, flattened by Meilisearch | unsupported: Meilisearch can't filter within one array element |
+| Typesense | dotted fields | flat lists, plus the elements as an `object[]` field (collections get `enable_nested_fields`) | ✓ `field.{...}` filters; negation inside `match()`, and excluding a `match()`, are unsupported |
+| PostgreSQL, SQLite | JSON keys | JSON arrays | ✓ `EXISTS` over the elements |
+| Memory | ✓ | ✓ | ✓ |
+
+Turning a field into a `NestedField` on an existing Elasticsearch index, or adding the first one to a Typesense collection, needs a rebuild (`sift rebuild` in Django). sift reports it rather than mapping it wrongly.
+
 ## What a field is used for: flags
 
 You declare what each field is used for, and both sift and the backends rely on it:

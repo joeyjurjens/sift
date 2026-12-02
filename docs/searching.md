@@ -101,6 +101,7 @@ Filters are expressions on the index's fields. They never affect relevance.
 ```
 
 - **List fields** match when any element matches.
+- **Object and nested fields** are filtered by their sub-fields: `ProductIndex.author.country == "nl"`. For several conditions on one element of a nested field, use [`match()`](indexes.md#object-and-nested-fields).
 - **`!=` and `exclude()`** also match documents where the field is missing, as search engines do.
 
 **Keyword lookups.** For field names that only arrive at runtime (forms, URL parameters, admin configuration), the same filters can be written as lookups, with Django's lookup names. They're validated against the index:
@@ -148,8 +149,12 @@ A search holds one facet per field; a later `.facet()` on the same field replace
 When a facet has too many values to list (brands, tags, authors), give it a search box:
 
 ```python
-search = ProductIndex.search("running shoes").facet(ProductIndex.brand.terms(multi=True))
-search.facet_values(ProductIndex.brand, "ad")  # [Bucket("Adidas", 31), Bucket("New Balance Advanced", 4)]
+search = ProductIndex.search("running shoes").facet(
+    ProductIndex.brand.terms(multi=True)
+)
+search.facet_values(
+    ProductIndex.brand, "ad"
+)  # [Bucket("Adidas", 31), Bucket("New Balance Advanced", 4)]
 await search.afacet_values(ProductIndex.brand, "ad", size=5)
 ```
 
