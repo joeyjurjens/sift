@@ -10,6 +10,14 @@
   .sift-explain dd { margin: 0 0 0 1rem; }
   .sift-try label { display: block; font-weight: bold; margin-top: 0.5rem; }
   .sift-try input[type=text] { width: 100%; max-width: 40rem; }
+  .sift-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 0.6rem; margin: 0.5rem 0 1rem; max-width: 72rem; }
+  .sift-preset { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.7rem 0.9rem; border: 1px solid var(--hairline-color); border-radius: 6px; color: var(--body-fg); }
+  .sift-preset, .sift-preset * { text-decoration: none !important; }
+  .sift-preset:hover, .sift-preset:focus-visible { border-color: var(--link-fg); background: var(--darkened-bg); }
+  .sift-preset strong { color: var(--link-fg); font-size: 1.05em; }
+  .sift-preset .sift-good-for { color: var(--body-quiet-color); }
+  .sift-preset .sift-example { font-size: 0.9em; margin-top: 0.15rem; color: var(--body-quiet-color); }
+  .sift-preset .sift-example q { font-weight: 600; color: var(--body-fg); }
 </style>
 {% endblock %}
 
@@ -17,9 +25,16 @@
 <div class="module" style="padding: 0.5rem 1rem">
   <p>{% blocktranslate %}When a document is indexed, and again when someone searches, text is cut into words and each word goes through these steps in order. What comes out are <strong>tokens</strong>: a search finds a document when their tokens meet. An analyzer decides what “matches” means: more steps match more, but can also match too much.{% endblocktranslate %}</p>
   {% if add %}
-    <p>{% translate "Start from:" %}
-    {% for name, preset in presets.items %}<a href="?preset={{ name }}" class="button" style="margin: 2px">{{ preset.label }}</a>{% endfor %}
-    </p>
+    <p><strong>{% translate "Start from a common recipe:" %}</strong></p>
+    <div class="sift-presets">
+      {% for name, preset in presets.items %}
+      <a href="?preset={{ name }}" class="sift-preset">
+        <strong>{{ preset.label }}</strong>
+        <span class="sift-good-for">{{ preset.good_for }}</span>
+        {% if preset.example %}<span class="sift-example">{% blocktranslate with search=preset.example.1 stored=preset.example.0 %}<q>{{ search }}</q> finds <q>{{ stored }}</q>{% endblocktranslate %}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
   {% endif %}
   <details>
     <summary>{% translate "What each choice does" %}</summary>
@@ -48,6 +63,7 @@
       <select id="sift-try-backend" name="try_backend">{% for alias in analyzing_backends %}<option{% if alias == trial.backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select>
     {% endif %}
     <p><button type="submit" class="button default">{% translate "Try" %}</button>
+    {% if example %}<a style="margin: 0 0.75rem" href="?try_text={{ example.0|urlencode }}&amp;try_query={{ example.1|urlencode }}{% if trial.backend %}&amp;try_backend={{ trial.backend|urlencode }}{% endif %}">{% blocktranslate with search=example.1 stored=example.0 %}Try the example: “{{ search }}” finding “{{ stored }}”{% endblocktranslate %}</a>{% endif %}
     <span class="help">{% translate "Uses the saved steps: save first after changing them." %}</span></p>
   </form>
   {% if trial.error %}<p class="errornote">{{ trial.error }}</p>{% endif %}

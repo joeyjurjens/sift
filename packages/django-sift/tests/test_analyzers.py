@@ -90,7 +90,8 @@ def test_presets_fill_the_add_page(admin_client: Client):
     ).content.decode()
     assert 'value="search_as_you_type"' in page
     assert '<option value="prefixes" selected>' in page
-    assert "Start from:" in page and "What each choice does" in page
+    assert "Start from a common recipe:" in page and "What each choice does" in page
+    assert "<q>zoe saldana</q> finds <q>Zoë Saldaña</q>" in page
 
 
 def test_try_it_shows_each_step_and_where_a_search_meets(

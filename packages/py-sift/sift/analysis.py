@@ -176,6 +176,9 @@ class Analyzer:
     tokenizer: Step = Step("standard")
     filters: tuple[Step, ...] = ()
     label: str = ""
+    good_for: str = ""
+    example: tuple[str, str] = ()  # ty: ignore[invalid-assignment]
+    """Stored text and a search that finds it, to show what the recipe does."""
 
     def __post_init__(self) -> None:
         if self.tokenizer.kind not in TOKENIZERS:
@@ -208,7 +211,16 @@ PRESETS: dict[str, Analyzer] = {
         Analyzer(
             "standard",
             filters=(Step("lowercase"),),
-            label="Standard: words, lowercase",
+            label="Standard",
+            good_for="Short text searched by whole words: titles, labels",
+            example=("Blue Denim Jacket", "jacket"),
+        ),
+        Analyzer(
+            "names",
+            filters=(Step("lowercase"), Step("asciifolding")),
+            label="Names",
+            good_for="People, places and brands, typed without accents",
+            example=("Zoë Saldaña", "zoe saldana"),
         ),
         Analyzer(
             "language",
@@ -218,24 +230,32 @@ PRESETS: dict[str, Analyzer] = {
                 Step("stop", {"language": "en"}),
                 Step("stemmer", {"language": "en"}),
             ),
-            label="Language: stopwords and stemming",
+            label="Language",
+            good_for="Prose: articles, descriptions, reviews",
+            example=("Running shoes for the winter", "run shoe"),
         ),
         Analyzer(
             "search_as_you_type",
             filters=(Step("lowercase"), Step("asciifolding"), Step("prefixes")),
-            label="Search as you type: prefixes of every word",
+            label="Search as you type",
+            good_for="Search boxes that find results while typing",
+            example=("Wireless headphones", "wire head"),
         ),
         Analyzer(
             "exact_insensitive",
             tokenizer=Step("keyword"),
             filters=(Step("lowercase"), Step("asciifolding")),
-            label="Exact value, ignoring case and accents",
+            label="Exact value",
+            good_for="Tags, colours, e-mail addresses: whole, any case",
+            example=("Dark Grey", "dark grey"),
         ),
         Analyzer(
             "product_codes",
             tokenizer=Step("whitespace"),
             filters=(Step("word_parts"), Step("lowercase"), Step("unique")),
-            label="Product codes: “40W”, “40 W” and “40-w” meet",
+            label="Product codes",
+            good_for="SKUs and model numbers, however they're typed",
+            example=("WD-40 Spray", "wd40"),
         ),
     ]
 }

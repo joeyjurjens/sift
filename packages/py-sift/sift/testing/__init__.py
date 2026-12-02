@@ -978,6 +978,15 @@ class BackendConformance:
         assert searched[-1].tokens == ("lamp",)
         backend.clear(index).wait()
 
+    def test_preset_examples_hold(self, backend: BaseBackend) -> None:
+        """The admin shows each preset's example; the engine must agree."""
+        _requires(backend, Feature.ANALYZERS)
+        for preset in PRESETS.values():
+            stored, query = preset.example
+            kept = set(backend.explain(preset, stored)[-1].tokens)
+            searched = backend.explain(preset, query, searching=True)[-1].tokens
+            assert set(searched) <= kept, (preset.name, searched, kept)
+
     def test_histograms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

@@ -82,7 +82,10 @@ class AnalyzerAdmin(admin.ModelAdmin):
         preset = PRESETS.get(request.GET.get("preset", ""))
         if preset is not None:
             initial.update(
-                name=preset.name, label=preset.label, tokenizer=preset.tokenizer.kind
+                name=preset.name,
+                label=preset.label,
+                description=preset.good_for,
+                tokenizer=preset.tokenizer.kind,
             )
         return initial
 
@@ -128,6 +131,8 @@ class AnalyzerAdmin(admin.ModelAdmin):
             analyzer = self.get_object(request, object_id)
             if analyzer is not None:
                 context["trial"] = self.trial(request, analyzer)
+                preset = PRESETS.get(analyzer.name)
+                context["example"] = preset.example if preset else ()
                 context["analyzing_backends"] = analyzing_backends()
         return super().changeform_view(request, object_id, form_url, context)
 

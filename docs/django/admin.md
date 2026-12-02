@@ -55,7 +55,18 @@ When a document is indexed, and again when someone searches, text is cut into wo
 **Analyzers** in the Sift section lists them. Each has:
 - **Split text into**: words (the usual), at spaces only (keeps codes like "AB-12/3" together), or the whole value as one token.
 - **Steps**, in order, each explained on the page with an example: lowercase, ignore accents, leave out stopwords (per language), stemming (per language), prefixes for search as you type, split and join word parts (so "40W", "40 W" and "40-w" meet), leave out short or long words, remove repeats.
-- **Presets** to start from: standard, language (stopwords and stemming), search as you type, exact value ignoring case and accents, product codes.
+- **Presets** to start from, each with what it's good for and an example the engines are tested against:
+
+  | Preset | Good for | Example |
+  |---|---|---|
+  | Standard | short text searched by whole words | "jacket" finds "Blue Denim Jacket" |
+  | Names | people, places, brands, typed without accents | "zoe saldana" finds "Zoë Saldaña" |
+  | Language | prose: articles, descriptions, reviews | "run shoe" finds "Running shoes for the winter" |
+  | Search as you type | search boxes that find results while typing | "wire head" finds "Wireless headphones" |
+  | Exact value | tags, colours, e-mail addresses | "dark grey" finds "Dark Grey", but "grey" doesn't |
+  | Product codes | SKUs and model numbers | "wd40" finds "WD-40 Spray" |
+
+  An analyzer made from a preset keeps its name, and its Try it panel offers the example in one click.
 
 **Try it.** Below the steps, type text as it would be stored (a product name) and a search. The page shows the tokens after every step, for both, and highlights the stored tokens the search meets. It runs on a backend with custom analysis (Elasticsearch, OpenSearch or Solr), without needing an index, and uses the saved steps.
 
