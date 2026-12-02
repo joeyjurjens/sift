@@ -2,8 +2,8 @@
 {% with chips=form.selected %}{% if chips %}
 <div class="sift-selected" role="region" aria-label="{% translate 'Active filters' %}">
   <ul class="sift-selected-list">
-    {% for chip in chips %}<li><a class="sift-selected-chip" href="{{ chip.remove }}" aria-label="{% blocktranslate with field=chip.field value=chip.label %}Remove {{ field }}: {{ value }}{% endblocktranslate %}">{% if chip.label != chip.field %}<span class="sift-selected-field">{{ chip.field }}:</span> {% endif %}{{ chip.label }}<span class="sift-selected-x" aria-hidden="true">×</span></a></li>{% endfor %}
+    {% for chip in chips %}<li><a class="sift-selected-chip" href="{{ chip.remove }}" rel="nofollow" aria-label="{% blocktranslate with field=chip.field value=chip.label %}Remove {{ field }}: {{ value }}{% endblocktranslate %}">{% if chip.label != chip.field %}<span class="sift-selected-field">{{ chip.field }}:</span> {% endif %}{{ chip.label }}<span class="sift-selected-x" aria-hidden="true">×</span></a></li>{% endfor %}
   </ul>
-  {% if chips|length > 1 %}<a class="sift-selected-clear" href="{{ form.clear_filters }}">{% translate "Clear all" %}</a>{% endif %}
+  {% if chips|length > 1 %}<a class="sift-selected-clear" href="{{ form.clear_filters }}" rel="nofollow">{% translate "Clear all" %}</a>{% endif %}
 </div>
 {% endif %}{% endwith %}
