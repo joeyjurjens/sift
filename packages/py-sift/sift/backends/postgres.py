@@ -52,6 +52,7 @@ from sift.backends.sql.base import (
     element,
 )
 from sift.backends.vectors import find_nearest
+from sift.exceptions import ConfigurationError
 from sift.fields import Field, ListField, VectorField
 from sift.index import Document
 from sift.query.facets import CalendarInterval, HistogramFacet
@@ -149,7 +150,8 @@ class TextCompiler(Compiler[TextPart]):
             condition = table.c.search.op("@@", is_comparison=True)(query)
         rank = sum(
             (
-                boost.boost * sa.func.ts_rank(self._vector(boost.field), query)
+                boost.boost
+                * getattr(sa.func, self.backend.rank)(self._vector(boost.field), query)
                 for boost in fields
             ),
             start=sa.literal(0.0),
@@ -325,6 +327,11 @@ class PostgresBackend(SqlBackend):
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
         self.config: str = self.options.get("config", "english")
+        self.rank: str = self.options.get("rank", "ts_rank")
+        if self.rank not in ("ts_rank", "ts_rank_cd"):
+            raise ConfigurationError(
+                f"OPTIONS['rank'] is 'ts_rank' or 'ts_rank_cd', not {self.rank!r}."
+            )
         self.fuzzy: bool = self.options.get("fuzzy", False)
         self.vectors: bool = self.options.get("vectors", False)
         self._iterative: bool | None = None

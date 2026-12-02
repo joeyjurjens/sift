@@ -221,6 +221,8 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         }
         if declared.sortable and inner.type_name in ("text", "keyword") and not many:
             spec["sort"] = True
+        # Per-field Typesense settings, e.g. {"locale": "nl", "stem": True}.
+        spec.update(declared.options.get("typesense", {}))
         fields.append(spec)
     fields.append({"name": PRESENT_FIELD, "type": "string[]", "optional": True})
     return fields
