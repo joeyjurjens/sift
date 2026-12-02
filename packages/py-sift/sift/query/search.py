@@ -3,6 +3,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
+from sift.backends.highlight import Snippets
 from sift.exceptions import FieldError
 from sift.fields import Field
 from sift.query import cursor as cursor_tokens
@@ -45,6 +46,7 @@ class SearchSpec:
     facets: tuple[Facet, ...] = ()
     sort: tuple[Sort, ...] = ()
     highlight: tuple[str, ...] = ()
+    snippets: Snippets | None = None
     page: int = 1
     page_size: int = 20
     after: tuple[Any, ...] | None = None
@@ -130,11 +132,22 @@ class Search[I: "Index"]:
                 self._require_flag(sort.field, "sortable")
         return self._with(sort=sorts)
 
-    def highlight(self, *fields: Field[Any]) -> Self:
+    def highlight(
+        self,
+        *fields: Field[Any],
+        snippets: bool | Snippets = False,
+    ) -> Self:
+        """Mark matches in ``fields``; results carry them in ``hit.highlights``.
+
+        By default each field comes back whole. ``snippets=True`` (or a
+        ``Snippets(size=, count=)``) cuts long text to fragments around the
+        matches, as search result pages show them.
+        """
         names = tuple(field.name for field in fields)
         for name in names:
             self._require_flag(name, "searchable")
-        return self._with(highlight=names)
+        options = Snippets() if snippets is True else snippets or None
+        return self._with(highlight=names, snippets=options)
 
     def page(self, number: int, size: int | None = None) -> Self:
         if number < 1:

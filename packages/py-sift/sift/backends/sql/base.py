@@ -492,7 +492,7 @@ class SqlBackend(BaseBackend):
         for doc_id, data, score, *rest in rows:
             marked, key_values = rest[:headlines], rest[headlines:]
             highlights = {
-                name: (highlight.render(fragment),)
+                name: highlight.fragments(fragment, spec.snippets)
                 for name, fragment in zip(spec.highlight, marked, strict=False)
                 if highlight.has_match(fragment)
             }

@@ -426,7 +426,9 @@ class MemoryBackend(BaseBackend):
                 id=doc_id,
                 doc=index.from_document(Document(doc_id, data)),
                 score=score,
-                highlights=self._highlights(data, spec.highlight, terms, prefixes),
+                highlights=self._highlights(
+                    data, spec.highlight, terms, prefixes, spec.snippets
+                ),
                 sort_key=self._encode_key(key, keys, fields),
             )
             for key, (doc_id, data, score) in page
@@ -538,7 +540,11 @@ class MemoryBackend(BaseBackend):
 
     @staticmethod
     def _highlights(
-        data: Data, fields: tuple[str, ...], terms: set[str], prefixes: set[str]
+        data: Data,
+        fields: tuple[str, ...],
+        terms: set[str],
+        prefixes: set[str],
+        snippets: highlight.Snippets | None = None,
     ) -> Highlights:
         if not terms and not prefixes:
             return {}
@@ -561,7 +567,7 @@ class MemoryBackend(BaseBackend):
                     text,
                 )
                 if marked != text:
-                    fragments.append(highlight.render(marked))
+                    fragments.extend(highlight.fragments(marked, snippets))
             if fragments:
                 result[name] = tuple(fragments)
         return result

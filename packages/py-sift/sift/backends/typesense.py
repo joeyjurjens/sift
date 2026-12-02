@@ -820,9 +820,10 @@ class TypesenseBackend(BaseBackend):
             entry = (raw.get("highlight") or {}).get(name)
             entries = entry if isinstance(entry, list) else [entry]
             marked = tuple(
-                highlight.render(item["value"])
+                part
                 for item in entries
                 if isinstance(item, dict) and highlight.has_match(item.get("value"))
+                for part in highlight.fragments(item["value"], spec.snippets)
             )
             if marked:
                 highlights[name] = marked

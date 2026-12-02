@@ -893,9 +893,10 @@ class MeilisearchBackend(BaseBackend):
             value = formatted.get(name)
             fragments = value if isinstance(value, list) else [value]
             marked = tuple(
-                highlight.render(fragment)
+                part
                 for fragment in fragments
                 if isinstance(fragment, str) and highlight.has_match(fragment)
+                for part in highlight.fragments(fragment, spec.snippets)
             )
             if marked:
                 highlights[name] = marked

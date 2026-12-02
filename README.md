@@ -371,6 +371,15 @@ Lookups: `exact` (the default), `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull
 
 With text and no `order_by()`, results are sorted by relevance.
 
+Highlighted fields come back whole by default. For result pages showing long text, ask for snippets: fragments of about `size` characters around the matches, at most `count` per field. They're cut at word boundaries, with `…` where text was left out:
+
+```python
+.highlight(ArticleIndex.body, snippets=True)  # Snippets(size=150, count=3)
+.highlight(ArticleIndex.body, snippets=sift.Snippets(size=80, count=1))
+```
+
+`hit.highlights["body"]` is then a tuple of safe HTML fragments. sift cuts the snippets itself, so they look the same on every backend.
+
 ### Deep pagination with cursors
 
 Page numbers get slower the deeper you go: the engine has to find and skip every earlier hit, which is why `max_results` caps them. For "load more", infinite scroll or exports, use cursors (keyset pagination) instead. They cost the same at any depth:

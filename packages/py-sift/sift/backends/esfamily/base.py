@@ -528,7 +528,11 @@ def parse_response[I: "Index"](
             score=hit.get("_score") if spec.query is not None else None,
             sort_key=tuple(hit["sort"]) if "sort" in hit else None,
             highlights={
-                name: tuple(highlight.render(fragment) for fragment in fragments)
+                name: tuple(
+                    part
+                    for fragment in fragments
+                    for part in highlight.fragments(fragment, spec.snippets)
+                )
                 for name, fragments in hit.get("highlight", {}).items()
             },
         )

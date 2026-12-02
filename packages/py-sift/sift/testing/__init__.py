@@ -24,6 +24,7 @@ import pytest
 from sift.backends.base import BaseBackend
 from sift.backends.features import Feature
 from sift.backends.handler import backends
+from sift.backends.highlight import Snippets
 from sift.exceptions import UnsupportedFeature
 from sift.fields import (
     DateField,
@@ -452,6 +453,24 @@ class BackendConformance:
         index = ConformancePlaceIndex
         hit = search.query("cabin").highlight(index.title).execute().hits[0]
         assert any("<mark>cabin</mark>" in f.lower() for f in hit.highlights["title"])
+
+    def test_highlight_snippets(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH, Feature.HIGHLIGHT)
+        index = ConformancePlaceIndex
+        body = "quiet words " * 40 + "a hidden lake nearby " + "more words " * 40
+        backend.upsert(
+            index, [index.prepare({**PLACES[2], "id": 6, "body": body})]
+        ).wait()
+        results = search.query("lake").highlight(
+            index.body, snippets=Snippets(size=60, count=2)
+        )
+        hit = next(hit for hit in results.execute() if hit.id == "6")
+        (fragment,) = hit.highlights["body"]
+        assert "<mark>lake</mark>" in fragment.lower()
+        assert fragment.startswith("…") and fragment.endswith("…")
+        assert len(fragment) < 100
 
     def test_highlights_escape_indexed_markup(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

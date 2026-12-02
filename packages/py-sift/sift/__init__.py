@@ -22,6 +22,7 @@ from sift.backends.features import (
     Support,
     WriteVisibility,
 )
+from sift.backends.highlight import Snippets
 from sift.exceptions import (
     ConfigurationError,
     FieldError,
@@ -126,6 +127,7 @@ __all__ = [
     "ParamError",
     "Search",
     "SearchParams",
+    "Snippets",
     "params",
     "SearchSpec",
     "SiftError",
