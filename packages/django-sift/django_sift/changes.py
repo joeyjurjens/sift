@@ -7,8 +7,8 @@ that needs a rebuild shows up as pending until one runs.
 """
 
 import re
-from decimal import Decimal
 from dataclasses import dataclass, field, fields
+from decimal import Decimal
 from typing import Any
 
 from django.core.exceptions import ValidationError
