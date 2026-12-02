@@ -19,7 +19,7 @@ dev = [
     { name = "meilisearch", specifier = ">=0.43,<1" },
     { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
-    { name = "py-sift", extras = ["testing"], editable = "packages/py-sift" },
+    { name = "py-sift", extras = ["sql", "testing"], editable = "packages/py-sift" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-django", specifier = ">=4.14.0" },
     { name = "pytest-playwright", specifier = ">=0.7" },
