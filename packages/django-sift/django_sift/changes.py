@@ -7,18 +7,25 @@ that needs a rebuild shows up as pending until one runs.
 """
 
 import re
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from django_sift import configuration
-from django_sift.models import AddedField, Analyzer, AnalyzerStep, FieldSetting
+from django_sift.models import (
+    AddedField,
+    Analyzer,
+    AnalyzerStep,
+    FieldSetting,
+    validate_buckets,
+)
 from sift.analysis import FILTERS, PRESETS, TOKENIZERS, Step
 from sift.analysis import Analyzer as Spec
 from sift.fields import Field, ListField, TextField
 from sift.index import Index
+from sift.params import Buckets
 
 FLAGS = ("searchable", "filterable", "facetable", "sortable")
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -48,10 +55,52 @@ class FieldValues:
     facet_size: int | None = None
     in_form: bool = True
     position: int | None = None
+    buckets: list[dict[str, Any]] = field(default_factory=list)
+    """Named ranges, ``{"label", "from", "to"}``, for number and date fields."""
 
     @classmethod
     def of(cls, row: FieldSetting | AddedField) -> "FieldValues":
         return cls(**{item.name: getattr(row, item.name) for item in fields(cls)})
+
+
+def checked_buckets(
+    declared: Field[Any],
+    buckets: list[dict[str, Any]],
+    *,
+    facetable: bool | None = None,
+) -> list[dict[str, Any]]:
+    """Buckets that fit ``declared``, with bounds in the field's JSON form;
+    raises ``ChangeError`` saying what's wrong. ``facetable`` is whether the
+    field will be a facet, when that's being changed alongside."""
+    if not buckets:
+        return []
+    if not configuration.can_have_buckets(declared):
+        raise ChangeError(
+            f"{declared.name} is a {declared.type_name} field; buckets need a "
+            "number or date field holding one value."
+        )
+    if not (declared.facetable if facetable is None else facetable):
+        raise ChangeError(
+            f"Buckets count values, so {declared.name} has to be a facet: set "
+            "Facet to Yes."
+        )
+    try:
+        validate_buckets(buckets)
+        stored = configuration.stored_buckets(buckets)
+        bands = configuration.bands(declared, stored)
+        Buckets(declared, bands)  # its own checks: empty or repeated ranges
+    except ValidationError as exc:
+        raise ChangeError("; ".join(exc.messages)) from exc
+    except (TypeError, ValueError, ArithmeticError) as exc:
+        raise ChangeError(f"Buckets for {declared.name}: {exc}") from exc
+    return [
+        {
+            "label": band.label.strip(),
+            "from": None if band.lower is None else declared.to_json(band.lower),
+            "to": None if band.upper is None else declared.to_json(band.upper),
+        }
+        for band in bands
+    ]
 
 
 def resolve_analyzer(name: str | None) -> tuple[Analyzer | None, str]:
@@ -90,7 +139,7 @@ def save_field(index: type[Index], name: str, values: FieldValues) -> None:
     index_name = index._meta.name
     added = AddedField.objects.filter(index_name=index_name, name=name).first()
     if added is not None:
-        _save_added(added, values)
+        _save_added(added, values, index)
         return
     declared = index._fields.get(name)
     if declared is None or not configuration.editable(declared):
@@ -98,6 +147,11 @@ def save_field(index: type[Index], name: str, values: FieldValues) -> None:
     if not _is_text(declared):
         values.boost, values.language = None, ""
         values.analyzer, values.analyzer_preset = None, ""
+    values.buckets = checked_buckets(
+        declared,
+        values.buckets,
+        facetable=declared.facetable if values.facetable is None else values.facetable,
+    )
     default_position = configuration.default_positions(index)[name]
     if values.position is None:
         values.position = default_position
@@ -121,7 +175,17 @@ def _is_text(declared: Field[Any]) -> bool:
     return isinstance(inner, TextField)
 
 
-def _save_added(row: AddedField, values: FieldValues) -> None:
+def _save_added(row: AddedField, values: FieldValues, index: type[Index]) -> None:
+    declared = index.get_fields().get(row.name)
+    if values.buckets and declared is None:
+        raise ChangeError(
+            f"{row.name} isn't in the index: rebuild it before adding buckets."
+        )
+    row.buckets = (
+        checked_buckets(declared, values.buckets, facetable=bool(values.facetable))
+        if declared is not None
+        else []
+    )
     for flag in FLAGS:
         setattr(row, flag, bool(getattr(values, flag)))
     if row.many:
@@ -149,6 +213,7 @@ def _all_defaults(values: FieldValues, default_position: int) -> bool:
         and values.analyzer is None
         and not values.analyzer_preset
         and values.facet_size is None
+        and not values.buckets
         and values.in_form
         and values.position == default_position
     )

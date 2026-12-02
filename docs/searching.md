@@ -126,6 +126,7 @@ Facets count values over the matching documents, e.g. for a filter sidebar.
 .facet(ArticleIndex.published_at.histogram(interval=sift.CalendarInterval.WEEK))
 .facet(ArticleIndex.price.ranges([(None, 50), (50, 100), (100, None)]))
 .facet(ArticleIndex.price.ranges([(None, 50), (50, None)], stats=True))  # plus min/max
+.facet(ArticleIndex.price.ranges([(None, 50), (50, 100)], multi=True).select((None, 50)))
 .facet(ArticleIndex.price.stats())  # min and max, e.g. for a slider
 ```
 
@@ -136,6 +137,7 @@ Facets count values over the matching documents, e.g. for a filter sidebar.
 | `terms().select(...)` | single-select: the selection narrows everything, its own counts included |
 | `histogram(interval=)` | counts per bucket: a number width, or a `CalendarInterval` (day, week starting Monday, month, year) for dates. Empty buckets are left out. |
 | `ranges([...])` | counts per `(lower, upper)` range: lower inclusive, upper exclusive, `None` open-ended. A bucket's `value` is its pair. |
+| `ranges([...], multi=True).select(...)` | picked ranges, like a multi-select terms facet: hits fall in any of them, and this facet keeps counting its other ranges. Works on every backend: while a multi-select range is picked, its own counts take one extra count-only query |
 | `stats()` | `FacetResult.stats`: `Stats(min, max)` over the matching documents |
 
 ```python

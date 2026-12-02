@@ -22,6 +22,38 @@
   .sift-fields .sift-handle { cursor: grab; color: var(--body-quiet-color); user-select: none; }
   .sift-fields tr.sift-dragging { opacity: 0.4; }
   .sift-fields .sift-default { color: var(--body-quiet-color); }
+  .sift-buckets-toggle { font: inherit; font-size: 0.85em; padding: 3px 8px; border: 1px dashed var(--border-color); border-radius: 4px; background: none; color: var(--link-fg); cursor: pointer; white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+  .sift-buckets-toggle.sift-has-buckets { border-style: solid; background: var(--darkened-bg); color: var(--body-fg); }
+  .sift-buckets-toggle[aria-expanded=true] { border-color: var(--link-fg); }
+  .sift-bucket-editor > td { background: var(--darkened-bg); padding: 0.75rem 1rem 1rem; border-left: 3px solid var(--link-fg); }
+  .sift-be-head { margin-bottom: 0.5rem; max-width: 62rem; }
+  .sift-be-head .help { display: inline; padding: 0; margin: 0; }
+  .sift-be-stats { display: block; margin-top: 0.2rem; font-size: 0.85em; color: var(--body-quiet-color); }
+  .sift-be-grid { width: auto; min-width: 40rem; background: var(--body-bg); border: 1px solid var(--hairline-color); }
+  .sift-be-grid th { font-size: 0.8em; text-transform: uppercase; color: var(--body-quiet-color); }
+  .sift-be-grid td { vertical-align: middle; padding: 4px 8px; }
+  .sift-be-grid input.sift-be-label { width: 14rem; }
+  .sift-be-grid input.sift-be-bound { width: 8rem; }
+  .sift-be-invalid { outline: 2px solid var(--error-fg); }
+  .sift-be-position { color: var(--body-quiet-color); width: 1.5rem; text-align: right; }
+  .sift-be-meter { white-space: nowrap; min-width: 11rem; }
+  .sift-be-track { display: inline-block; width: 7rem; height: 8px; border-radius: 4px; background: var(--hairline-color); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .sift-be-bar { display: block; height: 100%; width: 0; background: var(--link-fg); transition: width 0.25s ease; }
+  .sift-be-count { font-variant-numeric: tabular-nums; }
+  tr.sift-be-empty .sift-be-count { color: var(--body-quiet-color); }
+  .sift-be-icon { font: inherit; border: none; background: none; color: var(--body-quiet-color); cursor: pointer; padding: 2px 5px; border-radius: 3px; }
+  .sift-be-icon:hover, .sift-be-icon:focus-visible { color: var(--body-fg); background: var(--hairline-color); }
+  .sift-be-actions { margin-top: 0.6rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  .sift-be-actions .help { margin: 0 0 0 0.5rem; padding: 0; }
+  .sift-be-status { margin: 0.5rem 0 0; min-height: 1.2em; }
+  .sift-be-facet-note { margin: 0 0 0.6rem; padding: 0.5rem 0.75rem; border-radius: 4px; background: var(--message-warning-bg, #fff4d6); color: var(--body-fg); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .sift-be-facet-note .help { margin: 0; padding: 0; }
+  .sift-be-facet-note[hidden] { display: none; }
+  .sift-be-status.sift-be-warning { color: var(--message-warning-fg, #b26a00); }
+  .sift-be-status.sift-be-warning::before { content: "⚠ "; }
+  .sift-be-status.sift-be-info { color: var(--body-quiet-color); }
+  .sift-be-status.sift-be-ok { color: var(--message-success-fg, #2e7d32); }
+  .sift-be-status.sift-be-error { color: var(--error-fg); }
   .sift-banner { padding: 0.75rem 1rem; margin-bottom: 1rem; border-radius: 4px; background: var(--message-warning-bg); }
   .sift-banner form { display: inline; }
 </style>

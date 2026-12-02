@@ -1,11 +1,11 @@
 {% extends "admin/django_sift/searchindex/index_base.html" %}
-{% load i18n %}
+{% load i18n static %}
 
 {% block tab %}
 <form method="post" id="sift-fields-form">{% csrf_token %}
 <div class="module">
   <h2>{% translate "Fields" %}</h2>
-  <table class="sift-fields" style="width: 100%">
+  <table class="sift-fields" style="width: 100%" data-buckets-url="{{ buckets_url }}" data-can-edit="{{ can_edit|yesno:'true,false' }}">
     <thead>
       <tr>
         <th></th>
@@ -20,6 +20,7 @@
         <th title="{% translate 'How text becomes tokens, on engines with custom analysis' %}">{% translate "Analyzer" %} <a href="{% url 'admin:django_sift_analyzer_changelist' %}" title="{% translate 'Manage analyzers' %}">⚙</a></th>
         <th title="{% translate 'Shown in search forms built from this configuration' %}">{% translate "In forms" %}</th>
         <th>{% translate "Facet size" %}</th>
+        <th title="{% translate 'Named ranges, shown as checkboxes with counts instead of minimum and maximum inputs' %}">{% translate "Buckets" %}</th>
         <th></th>
       </tr>
     </thead>
@@ -42,11 +43,13 @@
         <td>{% if row.text %}{{ form.analyzer }}{% else %}<span class="sift-default">—</span>{% endif %}</td>
         <td>{{ form.in_form }}</td>
         <td>{{ form.facet_size }}</td>
+        <td>{% if row.ranged %}{{ form.buckets }}<button type="button" class="sift-buckets-toggle" data-field="{{ row.name }}" data-type="{{ row.type }}" aria-expanded="false" aria-controls="sift-buckets-{{ row.name }}"></button>{% else %}<span class="sift-default">—</span>{% endif %}</td>
         <td>
           {% if row.origin == "added" %}<label title="{% translate 'Remove this field' %}">{{ form.remove }} {% translate "Remove" %}</label>{% endif %}
           {% if row.advanced_url %}<div><a href="{{ row.advanced_url }}">{% translate "Advanced" %}</a></div>{% endif %}
         </td>
       </tr>
+      {% if row.ranged %}<tr class="sift-bucket-editor" id="sift-buckets-{{ row.name }}" data-for="{{ row.name }}" hidden><td colspan="14"></td></tr>{% endif %}
       {% endwith %}
     {% endfor %}
     </tbody>
@@ -90,6 +93,7 @@
 {% endif %}
 </form>
 
+<script src="{% static 'django_sift/bucket-editor.js' %}" defer></script>
 {% if can_edit %}
 <script>
   // Drag rows to reorder; positions follow the table's order when saving.
@@ -103,13 +107,20 @@
     body.addEventListener("dragend", () => dragged?.classList.remove("sift-dragging"));
     body.addEventListener("dragover", (event) => {
       event.preventDefault();
-      const over = event.target.closest("tr");
+      let over = event.target.closest("tr");
+      if (over?.classList.contains("sift-bucket-editor")) over = over.previousElementSibling;
       if (!dragged || !over || over === dragged) return;
+      const editor = dragged.nextElementSibling?.classList.contains("sift-bucket-editor")
+        ? dragged.nextElementSibling : null;
       const after = event.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
-      over.parentNode.insertBefore(dragged, after ? over.nextSibling : over);
+      const anchor = after
+        ? (over.nextElementSibling?.classList.contains("sift-bucket-editor") ? over.nextElementSibling : over).nextSibling
+        : over;
+      over.parentNode.insertBefore(dragged, anchor);
+      if (editor) dragged.after(editor);
     });
     document.getElementById("sift-fields-form").addEventListener("submit", () => {
-      body.querySelectorAll("tr").forEach((row, index) => {
+      body.querySelectorAll("tr[draggable]").forEach((row, index) => {
         row.querySelector("input[name$=position]").value = (index + 1) * 10;
       });
     });

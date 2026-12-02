@@ -10,7 +10,7 @@ there.
 
 import functools
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -60,6 +60,13 @@ EDIT_ANALYZERS = ("django_sift.add_analyzer", "django_sift.change_analyzer")
 RUN = "django_sift.add_indexjob"
 
 Tri = Literal["yes", "no", "default"]
+
+# "from" is a keyword, hence the functional form.
+BucketSpec = TypedDict(
+    "BucketSpec",
+    {"label": str, "from": float | str | None, "to": float | str | None},
+    total=False,
+)
 
 
 def _reported[F: Callable[..., Any]](fn: F) -> F:
@@ -128,6 +135,12 @@ def _field_info(
         info["boost"] = inner.boost
         info["language"] = inner.language
         info["analyzer"] = inner.analyzer.name if inner.analyzer else None
+    if configuration.can_have_buckets(declared):
+        entry = configuration.form_entries(index).get(name)
+        info["buckets"] = [
+            {"label": label, "from": lower, "to": upper}
+            for label, lower, upper in (entry.buckets if entry else ())
+        ]
     return info
 
 
@@ -369,12 +382,18 @@ def configure_field(
     facet_size: int | None = None,
     in_form: bool | None = None,
     position: int | None = None,
+    buckets: list[BucketSpec] | None = None,
 ) -> dict[str, Any]:
     """Change some of a field's settings; what isn't given stays. Flags take
     "yes", "no" or "default" (the code's). ``label``, ``language`` and
     ``analyzer`` take "" to go back to the code's; ``analyzer`` is a
-    built-in or your own analyzer's name. Returns the field and what now
-    needs a rebuild."""
+    built-in or your own analyzer's name. ``buckets`` gives a number or
+    date field named ranges, shown on configured search pages as
+    checkboxes with counts instead of min/max inputs: e.g. [{"label": "4★ &
+    up", "from": 4}, {"label": "Under 50", "to": 50}] ("from" included,
+    "to" not; dates as "2026-01-01"); [] removes them. Buckets apply at
+    once, without a rebuild. Returns the field and what now needs a
+    rebuild."""
     found = _index(index)
     values = changes.field_values(found, field)
     for flag, given in (
@@ -397,6 +416,8 @@ def configure_field(
             setattr(values, name, given)
     if analyzer is not None:
         values.analyzer, values.analyzer_preset = changes.resolve_analyzer(analyzer)
+    if buckets is not None:
+        values.buckets = [dict(bucket) for bucket in buckets]
     changes.save_field(found, field, values)
     configuration.loader.invalidate()
     return _changed(found, field)

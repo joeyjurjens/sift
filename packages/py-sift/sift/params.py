@@ -289,6 +289,10 @@ class Facet(Param[list[Any]]):
         facet = self.field.terms(size=self.size, multi=self.multi)
         return search.facet(facet.select(*(value or ())))
 
+    def key(self, value: Any) -> str:
+        """The string a choice sends for ``value``, e.g. a checkbox's value."""
+        return str(_element(self.field).to_json(value))
+
     def label(self, value: Any) -> str:
         if isinstance(self.labels, Mapping):
             return self.labels.get(value, str(value))
@@ -306,13 +310,16 @@ class Facet(Param[list[Any]]):
         inner = _element(self.field)
         return [
             {
-                "value": inner.to_json(bucket.value),
+                "value": self.json_value(inner, bucket.value),
                 "label": self.label(bucket.value),
                 "count": bucket.count,
                 "selected": bucket.selected,
             }
             for bucket in buckets
         ]
+
+    def json_value(self, inner: Field[Any], value: Any) -> Any:
+        return inner.to_json(value)
 
     def openapi(self) -> list[dict[str, Any]]:
         schema = {
@@ -434,6 +441,112 @@ class Range(Param[tuple[Any, Any]]):
             )
             for key, end in zip(self.keys(), ("minimum", "maximum"), strict=True)
         ]
+
+
+@dataclass(frozen=True)
+class Band:
+    """A named range for ``Buckets``: ``lower`` inclusive, ``upper``
+    exclusive, ``None`` for an open end, e.g. ``Band("4 stars & up", 4,
+    None)`` or ``Band("Under €50", None, 50)``."""
+
+    label: str
+    lower: Any = None
+    upper: Any = None
+
+    @property
+    def bounds(self) -> tuple[Any, Any]:
+        return self.lower, self.upper
+
+
+MAX_BANDS = 50
+
+
+class Buckets(Facet):
+    """Checkboxes for named ranges of a number or date field, each with
+    its count: "4 stars & up", "Under €50", "This year".
+
+    A choice's value is its bounds, ``4..`` or ``50..100`` or ``..50``
+    (dates as ``2026-01-01..``), so URLs stay readable and survive
+    relabelling. With ``multi=True`` (the default) several can be picked:
+    hits fall in any of them, and the counts don't narrow to the picks.
+    """
+
+    def __init__(
+        self,
+        field: Any,
+        bands: Sequence["Band | tuple[str, Any, Any]"],
+        *,
+        multi: bool = True,
+        name: str = "",
+        help: str = "",
+    ) -> None:
+        if getattr(field, "type_name", None) not in RANGED_TYPES or isinstance(
+            field, ListField
+        ):
+            raise TypeError(f"Buckets need a number or date field, not {field!r}.")
+        built = tuple(band if isinstance(band, Band) else Band(*band) for band in bands)
+        if not built or len(built) > MAX_BANDS:
+            raise ValueError(f"Give between 1 and {MAX_BANDS} bands.")
+        for band in built:
+            if (
+                band.lower is not None
+                and band.upper is not None
+                and band.lower >= band.upper
+            ):
+                raise ValueError(
+                    f"{band.label!r} is empty: {band.lower!r} to {band.upper!r}."
+                )
+        if len({band.bounds for band in built}) != len(built):
+            raise ValueError("Two bands have the same bounds.")
+        super().__init__(
+            field,
+            multi=multi,
+            size=len(built),
+            max_selected=len(built),
+            name=name,
+            help=help,
+        )
+        self.bands = built
+        self._by_key = {self.key(band.bounds): band for band in built}
+
+    def key(self, value: Any) -> str:
+        lower, upper = value
+        return "..".join(
+            "" if bound is None else str(self.field.to_json(bound))
+            for bound in (lower, upper)
+        )
+
+    def label(self, value: Any) -> str:
+        found = self._by_key.get(self.key(value))
+        return found.label if found is not None else self.key(value)
+
+    def convert(self, raw: Any) -> list[Any]:
+        values = [raw] if isinstance(raw, str) else list(raw)
+        unknown = [value for value in values if value not in self._by_key]
+        if unknown:
+            raise ParamError(
+                "invalid_choice",
+                "Select a valid choice: %(value)s.",
+                {"value": unknown},
+            )
+        return list(dict.fromkeys(self._by_key[value].bounds for value in values))
+
+    def apply(self, search: "Search[Any]", value: list[Any] | None) -> "Search[Any]":
+        facet = self.field.ranges(
+            [band.bounds for band in self.bands], multi=self.multi
+        )
+        return search.facet(facet.select(*(value or ())))
+
+    def json_value(self, inner: Field[Any], value: Any) -> Any:
+        return self.key(value)
+
+    def openapi(self) -> list[dict[str, Any]]:
+        schema = {
+            "type": "array",
+            "items": {"type": "string", "enum": list(self._by_key)},
+            "maxItems": len(self.bands),
+        }
+        return [self._parameter(self.name, schema, style="form", explode=True)]
 
 
 class Sort(Param[str]):
@@ -653,15 +766,22 @@ class SearchParams:
         ranges: Sequence[str] | None = None,
         sorts: Sequence[str] | None = None,
         page: Page | None = None,
+        buckets: Mapping[str, Sequence["Band | tuple[str, Any, Any]"]] | None = None,
     ) -> type[Self]:
         """Parameters generated from an index's fields.
 
         A ``q`` text parameter, a facet per facetable field, a range per
         filterable number or date field and a ``sort`` over the sortable
         fields; ``facets``, ``ranges`` and ``sorts`` limit them to the named
-        fields, and ``page`` adds paging.
+        fields, and ``page`` adds paging. ``buckets`` gives number or date
+        fields named ranges (``{"rating": [("4 stars & up", 4, None)]}``),
+        which replace that field's facet and range.
         """
         fields = index.get_fields()
+        banded = dict(buckets or {})
+        unknown = [name for name in banded if name not in fields]
+        if unknown:
+            raise ValueError(f"No field {', '.join(unknown)} on {index.__name__}.")
 
         def chosen(
             names: Sequence[str] | None, eligible: Callable[[Field[Any]], bool]
@@ -673,7 +793,14 @@ class SearchParams:
             )
 
         attrs: dict[str, Any] = {"q": Text()}
-        for name in chosen(facets, lambda f: f.facetable and hasattr(f, "terms")):
+        for name, bands in banded.items():
+            attrs[name] = Buckets(
+                fields[name], bands, name=name, help=label_of(fields[name])
+            )
+        for name in chosen(
+            facets,
+            lambda f: f.facetable and hasattr(f, "terms") and f.name not in banded,
+        ):
             attrs[name] = Facet(fields[name], help=label_of(fields[name]))
         for name in chosen(
             ranges,
@@ -681,6 +808,7 @@ class SearchParams:
                 f.filterable
                 and f.type_name in RANGED_TYPES
                 and not isinstance(f, ListField)
+                and f.name not in banded
             ),
         ):
             key = f"{name}_range" if name in attrs else name

@@ -246,3 +246,49 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
     page.get_by_label("long (2)").check()
     page.locator("form").evaluate("form => form.submit()")
     expect(page.get_by_text("2 results")).to_be_visible()
+
+
+def test_admin_buckets_with_live_counts_reach_the_configured_page(
+    page: Page, site: str
+) -> None:
+    from django_sift import configuration
+
+    configuration.record_applied(ArticleIndex, "default")
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    fields = "/admin/django_sift/searchindex/testapp.article/fields/"
+    page.goto(f"{site}/admin/login/?next={fields}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.locator(".sift-buckets-toggle[data-field=views]").click()
+    editor = page.locator("#sift-buckets-views")
+    # views isn't a facet in the code: the editor says so and offers to fix it.
+    expect(editor.get_by_text("has to be a facet")).to_be_visible()
+    editor.get_by_role("button", name="Make it a facet").click()
+    expect(page.locator("[name=f-views-facetable]")).to_have_value("yes")
+    editor.get_by_role("button", name="+ Add bucket").click()
+    editor.locator("input.sift-be-bound").nth(0).fill("100")
+    expect(editor.locator("input.sift-be-label")).to_have_attribute(
+        "placeholder", "100 & up"
+    )
+    page.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved the fields.")).to_be_visible()
+    configuration.loader.invalidate()  # this process's cache; others poll
+    page.reload()
+    toggle = page.locator(".sift-buckets-toggle[data-field=views]")
+    expect(toggle).to_have_text("100 & up")
+    toggle.click()
+    # Live counts from the engine, and the documents no bucket covers.
+    expect(editor.locator(".sift-be-count")).to_have_text("2")
+    # One "& up" bucket is a threshold: what's below it is left out on purpose.
+    expect(editor.get_by_text("2 of 4 documents are below every threshold")).to_be_visible()
+    editor.get_by_role("button", name="+ Add bucket").click()
+    editor.locator("input.sift-be-bound").nth(3).fill("100")
+    expect(editor.get_by_text("Every document with a value is in")).to_be_visible()
+    page.get_by_role("button", name="Save").click()
+    configuration.loader.invalidate()
+    page.goto(f"{site}/configured/")
+    page.get_by_label("100 & up (2)").check()
+    page.locator("form").evaluate("form => form.submit()")
+    expect(page.get_by_text("2 results")).to_be_visible()
+    expect(page.get_by_label("Under 100 (2)")).to_be_visible()

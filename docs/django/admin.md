@@ -35,6 +35,7 @@ Code defines an index: which objects, which fields, how values are read. An inde
 - **Label**: the name people see, e.g. a facet's heading.
 - **Boost** and **[Language](../indexes.md#labels-and-languages)**, for text fields.
 - **In forms** and **Facet size**, for [search forms built from the configuration](forms-and-views.md#forms-from-the-admin). Drag rows to set their order in those forms.
+- **Buckets**, for number and date fields: named ranges, [below](#buckets).
 - **Remove**, for added fields; **Advanced**, once a field has settings, for engine options.
 
 **Adding fields from attributes.** Below the table, the attributes the index's [attribute sources](../indexes.md#attributes-fields-added-without-code) have in its first 100 documents are listed with how many documents have each, example values and a guessed type. Tick the ones to add, adjust their name, label and type, and save with the rest: they become filterable facets (text fields: searched), adjustable in the table afterwards.
@@ -47,6 +48,17 @@ Code defines an index: which objects, which fields, how values are read. An inde
 - an added field no longer fits the code (its source was removed, or a code field took its name). It's left out of the index rather than breaking searches.
 
 Changing fields needs permission to change field settings and added fields; others see the tab read-only. Settings are cached per process and reloaded within a second of a change, in every process.
+
+### Buckets
+
+A number or date field's **Buckets** button opens an editor below its row, for named ranges shown on configured search pages as checkboxes with counts ("4★ & up (136)", "Under 200 (146)") instead of minimum and maximum inputs.
+
+- **Rows of label, from and to.** "From" is included and "to" isn't; leave either empty for an open end. A row without a label is named from its bounds ("Under 200", "200 – 400", "4 & up").
+- **Live counts.** As you type, each bucket shows how many documents fall in it, from the engine, with a bar. The editor also gives the field's range of values ("from 2.5 to 5 in 358 documents") and warns when documents fall in no bucket, so ticking buckets would never find them. For "& up" buckets, which nest, it says so as information instead.
+- **Suggest from the data.** Ratings (values within 0–5) get "4★ & up", "3★ & up" and "2★ & up". Dates get a bucket per year (or decade). Other numbers get round bands ("Under 200", "200 – 400", "400 & up") with empty ones merged into their neighbours. Adjust the result, or start over.
+- **Facets.** Buckets count values, so the field has to be a facet. The editor says so and turns Facet on with one click; that part needs a rebuild. The buckets themselves apply as soon as you save.
+
+The [MCP tools](mcp.md) set buckets too (`sift_configure_field(..., buckets=[...])`).
 
 ## Analyzers
 

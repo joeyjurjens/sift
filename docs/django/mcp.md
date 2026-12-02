@@ -29,7 +29,7 @@ The permissions are the ones the admin uses for the same pages, so a user's assi
 | `sift_try_analyzer` | text, and a search, through an analyzer on a real engine: the tokens after each step, whether the search finds the text, and which tokens are missing. Takes an analyzer's name, or steps to try without saving | view index jobs, and a backend with custom analysis |
 | `sift_sample_attributes` | the keys an index's attribute sources find on its documents, with examples, a guessed type, and whether a field already reads each | also "use sandbox" (it shows document data) |
 | `sift_search` | a search as the admin's sandbox runs it: text, form values (facets, ranges, sort) and filter lines; hits with their documents, and facets | also "use sandbox" |
-| `sift_configure_field` | change some of a field's settings, leaving the rest; `"default"` or `""` go back to the code's | also change field settings, and add, change and delete added fields |
+| `sift_configure_field` | change some of a field's settings, leaving the rest; `"default"` or `""` go back to the code's. Includes [buckets](admin.md#buckets) for number and date fields | also change field settings, and add, change and delete added fields |
 | `sift_add_field`, `sift_remove_added_field` | add a field read from an attribute source, or remove one | the same |
 | `sift_save_analyzer` | create or replace an analyzer of your own | also add and change analyzers |
 | `sift_run_index_job` | set up, update or rebuild an index on a backend, as the admin's buttons do, recorded as the user's job | also add index jobs |

@@ -239,7 +239,9 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
         for name, field in form.fields.items():
             if name in data["facets"] and isinstance(field, FacetField):
                 buckets = results.facets[name].buckets
+                element = getattr(field.index_field, "inner", field.index_field)
                 for item, bucket in zip(data["facets"][name], buckets, strict=True):
+                    item["value"] = field.param.json_value(element, bucket.value)
                     item["label"] = field.label_for(bucket)
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
         data["form"] = form.describe()

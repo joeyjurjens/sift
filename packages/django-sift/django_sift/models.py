@@ -489,6 +489,36 @@ def _step_choices() -> list[tuple[str, str]]:
     return [(name, kind.label) for name, kind in FILTERS.items()]
 
 
+MAX_BUCKETS = 20
+
+
+def validate_buckets(value: Any) -> None:
+    """The shape of a buckets list; whether bounds fit the field's type is
+    checked where the field is known (``django_sift.changes``)."""
+    if not isinstance(value, list):
+        raise ValidationError(_("Buckets are a list."))
+    if len(value) > MAX_BUCKETS:
+        raise ValidationError(
+            _("At most %(limit)d buckets."), params={"limit": MAX_BUCKETS}
+        )
+    for position, bucket in enumerate(value, start=1):
+        if not isinstance(bucket, dict) or not str(bucket.get("label", "")).strip():
+            raise ValidationError(
+                _("Bucket %(n)d needs a label."), params={"n": position}
+            )
+        if len(str(bucket["label"])) > 60:
+            raise ValidationError(
+                _("Bucket %(n)d's label is too long (60 characters at most)."),
+                params={"n": position},
+            )
+        unknown = set(bucket) - {"label", "from", "to"}
+        if unknown:
+            raise ValidationError(
+                _("Bucket %(n)d has unknown keys: %(keys)s."),
+                params={"n": position, "keys": ", ".join(sorted(unknown))},
+            )
+
+
 def _preset_choices() -> list[tuple[str, str]]:
     from sift.analysis import PRESETS
 
@@ -758,6 +788,19 @@ class FieldSetting(models.Model):
         blank=True,
         help_text=_("How many values the facet shows, most common first. Empty: 10."),
     )
+    buckets = models.JSONField(
+        _("buckets"),
+        default=list,
+        blank=True,
+        validators=[validate_buckets],
+        help_text=_(
+            "For number and date fields: named ranges shown as checkboxes with "
+            "counts, instead of minimum and maximum inputs, e.g. “4 stars & up” "
+            "from 4, or “Under €50” up to 50. Each is "
+            '{"label": …, "from": …, "to": …}; “from” is included, “to” is not, '
+            "and either may be left out for an open end. Applies at once."
+        ),
+    )
     in_form = models.BooleanField(
         _("show in search forms"),
         default=True,
@@ -946,6 +989,19 @@ class AddedField(models.Model):
         null=True,
         blank=True,
         help_text=_("How many values the facet shows, most common first. Empty: 10."),
+    )
+    buckets = models.JSONField(
+        _("buckets"),
+        default=list,
+        blank=True,
+        validators=[validate_buckets],
+        help_text=_(
+            "For number and date fields: named ranges shown as checkboxes with "
+            "counts, instead of minimum and maximum inputs, e.g. “4 stars & up” "
+            "from 4, or “Under €50” up to 50. Each is "
+            '{"label": …, "from": …, "to": …}; “from” is included, “to” is not, '
+            "and either may be left out for an open end. Applies at once."
+        ),
     )
     in_form = models.BooleanField(
         _("show in search forms"),

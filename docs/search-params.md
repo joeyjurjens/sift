@@ -47,13 +47,14 @@ data = parsed.to_json(results, fields=["title", "category"])
 | `Text(fields=..., max_length=200)` | `name` | `search.query(...)` |
 | `Facet(field, multi=True, size=10, max_selected=20, labels=...)` | `name`, repeated | a terms facet with those values selected |
 | `Range(field)` | `name_min`, `name_max` | `field.range(min, max)` |
+| `Buckets(field, [Band("Under 50", None, 50), ("4★ & up", 4, None)], multi=True)` | `name`, repeated: a bucket's bounds, `..50`, `50..100`, `4..`, `2026-01-01..` | a multi-select range facet with those ranges picked; checkboxes with counts for named ranges of a number or date field |
 | `Sort({key: (label, sort)})` | `name` | `order_by(...)`; the first option is the default |
 | `Page(size=20, size_param=None, max_size=100, max_results=10_000)` | `name`, plus `size_param` | `page(number, size=...)` |
 | `Cursor(size=20, snapshot=None)` | `name` | keyset pagination with `next_cursor`; `snapshot=60` pages over a [snapshot](searching.md#paging-and-cursors) kept open 60 seconds |
 
 Other useful methods:
 - `ArticleSearch.openapi()` returns OpenAPI parameter objects for every parameter.
-- `sift.SearchParams.for_index(ArticleIndex)` generates parameters from an index's fields.
+- `sift.SearchParams.for_index(ArticleIndex)` generates parameters from an index's fields; `buckets={"rating": [("4★ & up", 4, None)]}` gives fields named ranges in place of their facet and range.
 - `Facet.describe_buckets(search.facet_values(field, text))` gives the same labelled JSON as `to_json` facets, for a [search box over a facet's values](searching.md#searching-within-a-facets-values): build the search with `parsed.search(request=request)` so counts follow the page's parameters.
 
 Django forms are built on these parameters, so a Django page and, say, a FastAPI endpoint can share one definition.

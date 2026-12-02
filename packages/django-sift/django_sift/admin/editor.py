@@ -6,6 +6,7 @@ writes ``FieldSetting`` and ``AddedField`` rows in one transaction; a
 setting left with nothing but defaults is removed, so the code applies.
 """
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,6 +23,7 @@ from sift.attributes import Sample, sample
 from sift.fields import Field, ListField, TextField
 from sift.index import Index
 from sift.languages import LANGUAGES
+from sift.params import RANGED_TYPES
 
 FLAGS = changes.FLAGS
 DEFAULT, YES, NO = "", "yes", "no"
@@ -70,6 +72,18 @@ class FieldRowForm(forms.Form):
     position = forms.IntegerField(widget=forms.HiddenInput)
     facet_size = forms.IntegerField(required=False, min_value=1, max_value=1000)
     remove = forms.BooleanField(required=False)
+    buckets = forms.CharField(required=False, widget=forms.HiddenInput)
+    """JSON, kept in step by the bucket editor's script."""
+
+    def clean_buckets(self) -> list[dict[str, Any]]:
+        raw = self.cleaned_data.get("buckets") or "[]"
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            raise forms.ValidationError(_("The buckets aren't valid JSON.")) from None
+        if not isinstance(value, list):
+            raise forms.ValidationError(_("Buckets are a list."))
+        return value
 
     def __init__(
         self,
@@ -133,6 +147,8 @@ class Row:
     """``code`` or ``added``."""
     text: bool
     """Whether boost and language apply."""
+    ranged: bool = False
+    """Whether it can have buckets: one number or date value."""
     setting: FieldSetting | None = None
     added: AddedField | None = None
     source: str = ""
@@ -218,6 +234,7 @@ class FieldsEditor:
                     language=setting.language,
                     facet_size=setting.facet_size,
                     analyzer=_analyzer_choice(setting),
+                    buckets=json.dumps(setting.buckets or []),
                 )
             inner = declared.inner if isinstance(declared, ListField) else declared
             self.rows.append(
@@ -233,6 +250,7 @@ class FieldsEditor:
                     _type_of(declared),
                     "code",
                     isinstance(inner, TextField),
+                    ranged=configuration.can_have_buckets(declared),
                     setting=setting,
                 )
             )
@@ -246,6 +264,7 @@ class FieldsEditor:
                 "position": row.position,
                 "facet_size": row.facet_size,
                 "analyzer": _analyzer_choice(row),
+                "buckets": json.dumps(row.buckets or []),
             }
             self.rows.append(
                 Row(
@@ -260,6 +279,7 @@ class FieldsEditor:
                     row.type + ("[]" if row.many else ""),
                     "added",
                     row.type == AddedField.Type.TEXT,
+                    ranged=not row.many and row.type in RANGED_TYPES,
                     added=row,
                     source=f"{row.source}.{row.key}",
                 )
@@ -298,6 +318,26 @@ class FieldsEditor:
 
     def is_valid(self) -> bool:
         valid = all(row.form.is_valid() for row in self.rows)
+        effective = self.index.get_fields()
+        for row in self.rows:
+            if not row.form.is_valid() or not row.form.cleaned_data.get("buckets"):
+                continue
+            declared = effective.get(row.name)
+            try:
+                if declared is None:
+                    raise changes.ChangeError(_("Rebuild before adding buckets."))
+                chosen = row.form.cleaned_data.get("facetable") or ""
+                facetable = (
+                    chosen == YES
+                    if row.origin == "added" or chosen
+                    else self.index._fields[row.name].facetable
+                )
+                row.form.cleaned_data["buckets"] = changes.checked_buckets(
+                    declared, row.form.cleaned_data["buckets"], facetable=facetable
+                )
+            except changes.ChangeError as exc:
+                row.form.add_error(None, str(exc))
+                valid = False
         names = set(self.index._fields) | {
             row.name for row in self.rows if row.origin == "added"
         }
@@ -352,6 +392,7 @@ class FieldsEditor:
                     facet_size=data["facet_size"],
                     in_form=data["in_form"],
                     position=data["position"],
+                    buckets=data.get("buckets") or [],
                 ),
             )
         created = []

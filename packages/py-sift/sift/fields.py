@@ -273,10 +273,14 @@ class Numeric:
         return HistogramFacet(self.name, interval=interval)
 
     def ranges(
-        self, ranges: Iterable[tuple[Any, Any]], *, stats: bool = False
+        self,
+        ranges: Iterable[tuple[Any, Any]],
+        *,
+        stats: bool = False,
+        multi: bool = False,
     ) -> RangeFacet:
         """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
-        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats)
+        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats, multi=multi)
 
     def stats(self) -> StatsFacet:
         """Minimum and maximum over the matching documents."""
@@ -290,10 +294,14 @@ class Temporal:
         return HistogramFacet(self.name, interval=interval)
 
     def ranges(
-        self, ranges: Iterable[tuple[Any, Any]], *, stats: bool = False
+        self,
+        ranges: Iterable[tuple[Any, Any]],
+        *,
+        stats: bool = False,
+        multi: bool = False,
     ) -> RangeFacet:
         """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
-        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats)
+        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats, multi=multi)
 
     def stats(self) -> StatsFacet:
         """Earliest and latest value over the matching documents."""

@@ -16,6 +16,7 @@ failing searches.
 import asyncio
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -24,7 +25,7 @@ from django.core.cache import cache
 from django.core.exceptions import SynchronousOnlyOperation
 from django.db import DatabaseError, close_old_connections, transaction
 
-from sift import configuration
+from sift import configuration, params
 from sift.analysis import PRESETS
 from sift.configuration import FIELD_TYPES, AddedField, FieldSettings, IndexSettings
 from sift.fields import Field, ListField, TextField, VectorField
@@ -54,6 +55,8 @@ class FormEntry:
     position: int = 0
     facet_size: int | None = None
     in_form: bool = True
+    buckets: tuple[tuple[str, Any, Any], ...] = ()
+    """Named ranges as stored: ``(label, from, to)`` in JSON form."""
 
 
 @dataclass
@@ -149,7 +152,7 @@ def load() -> Loaded:
             options=row.options or {},
         )
         loaded.form.setdefault(row.index_name, {})[row.field_name] = FormEntry(
-            row.position, row.facet_size, row.in_form
+            row.position, row.facet_size, row.in_form, stored_buckets(row.buckets)
         )
     added: dict[str, list[AddedField]] = {}
     for row in AddedRow.objects.filter(enabled=True).select_related("analyzer"):
@@ -174,7 +177,7 @@ def load() -> Loaded:
             )
         )
         loaded.form.setdefault(row.index_name, {})[row.name] = FormEntry(
-            row.position, row.facet_size, row.in_form
+            row.position, row.facet_size, row.in_form, stored_buckets(row.buckets)
         )
     for name in {*fields, *added}:
         loaded.settings[name] = IndexSettings(
@@ -206,6 +209,38 @@ def provider(index: type["Index"]) -> IndexSettings | None:
 
 def form_entries(index: type["Index"]) -> dict[str, FormEntry]:
     return loader.get().form.get(index._meta.name, {})
+
+
+def stored_buckets(raw: Any) -> tuple[tuple[str, Any, Any], ...]:
+    return tuple(
+        (str(item.get("label", "")), item.get("from"), item.get("to"))
+        for item in raw or ()
+        if isinstance(item, dict)
+    )
+
+
+def can_have_buckets(declared: Field[Any]) -> bool:
+    """Number and date fields that hold one value: ranges need an order."""
+    return declared.type_name in params.RANGED_TYPES and not isinstance(
+        declared, ListField
+    )
+
+
+def bands(
+    declared: Field[Any], stored: Sequence[tuple[str, Any, Any]]
+) -> list[params.Band]:
+    """Stored buckets as typed bands; raises ``ValueError`` for bounds that
+    don't fit the field, so a broken setting is reported, not half-applied."""
+    found = []
+    for label, lower, upper in stored:
+        found.append(
+            params.Band(
+                label,
+                None if lower in (None, "") else declared.from_json(lower),
+                None if upper in (None, "") else declared.from_json(upper),
+            )
+        )
+    return found
 
 
 def editable(declared: Field[Any]) -> bool:

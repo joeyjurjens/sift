@@ -3,6 +3,7 @@ from enum import StrEnum
 from typing import Any, ClassVar, Self
 
 from sift.backends.features import Feature
+from sift.query.nodes import And, Compare, Comparison, Exists, Node, Or
 
 
 class CalendarInterval(StrEnum):
@@ -49,11 +50,41 @@ class RangeFacet(Facet):
     exclusive, ``None`` for open ends, e.g. ``[(None, 50), (50, 100), (100,
     None)]``. A bucket's value is its ``(lower, upper)`` pair. With
     ``stats=True`` the result also has the field's minimum and maximum.
+
+    ``select()`` picks ranges: hits must fall in one of them. With
+    ``multi=True`` the selection doesn't narrow the facet's own counts, so
+    users can pick several ranges, like a multi-select terms facet.
     """
 
     requires = Feature.FACET_RANGES
     ranges: tuple[tuple[Any, Any], ...] = ()
     stats: bool = False
+    multi: bool = False
+    selected: tuple[tuple[Any, Any], ...] = ()
+
+    def select(self, *ranges: tuple[Any, Any]) -> Self:
+        chosen = tuple((lower, upper) for lower, upper in ranges)
+        unknown = [bounds for bounds in chosen if bounds not in self.ranges]
+        if unknown:
+            raise ValueError(f"Not one of the facet's ranges: {unknown!r}.")
+        return replace(self, selected=chosen)
+
+    def selection(self) -> "Node | None":
+        """The filter the selected ranges make: in any one of them."""
+        if not self.selected:
+            return None
+        parts = []
+        for lower, upper in self.selected:
+            bounds: list[Node] = []
+            if lower is not None:
+                bounds.append(Compare(self.field, Comparison.GTE, lower))
+            if upper is not None:
+                bounds.append(Compare(self.field, Comparison.LT, upper))
+            if not bounds:  # open at both ends: any value
+                parts.append(Exists(self.field))
+            else:
+                parts.append(bounds[0] if len(bounds) == 1 else And(tuple(bounds)))
+        return parts[0] if len(parts) == 1 else Or(tuple(parts))
 
 
 @dataclass(frozen=True)

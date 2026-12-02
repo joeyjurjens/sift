@@ -1005,6 +1005,43 @@ class BackendConformance:
             dt.date(2026, 3, 1): 1,
         }
 
+    def test_selected_ranges(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Picked ranges narrow the hits and the other facets; a multi-select
+        range facet keeps counting its other ranges, so several can be picked."""
+        _requires(backend, Feature.FACET_RANGES)
+        _requires(backend, Feature.FACET_DISJUNCTIVE)
+        index = ConformancePlaceIndex
+        bands = [(None, 100), (100, 150), (150, None)]
+        prices = index.price.ranges(bands, multi=True)
+        picked = search.facet(
+            prices.select((None, 100), (150, None)),
+            index.kind.terms(multi=True),
+        )
+        results = picked.execute()
+        assert sorted(hit.id for hit in results) == ["2", "3", "4"]
+        assert [
+            (b.value, b.count, b.selected) for b in results.facets[index.price].buckets
+        ] == [((None, 100), 1, True), ((100, 150), 1, False), ((150, None), 2, True)]
+        kinds = {b.value: b.count for b in results.facets[index.kind].buckets}
+        assert kinds == {"apartment": 2, "cabin": 1}, "narrowed by the picked ranges"
+        both = search.facet(
+            prices.select((None, 100), (150, None)),
+            index.kind.terms(multi=True).select("apartment"),
+        )
+        results = asyncio.run(both.aexecute())
+        assert sorted(hit.id for hit in results) == ["2", "4"]
+        assert [b.count for b in results.facets[index.price].buckets] == [0, 0, 2], (
+            "the range counts follow the other facets' picks"
+        )
+        single = search.facet(index.price.ranges(bands).select((None, 100))).execute()
+        assert [(b.count, b.selected) for b in single.facets[index.price].buckets] == [
+            (1, True),
+            (0, False),
+            (0, False),
+        ], "not multi: its own pick narrows it"
+
     def test_range_facets(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

@@ -183,9 +183,8 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
 
     def update_from(self, results: Results[Any], value: Any) -> None:
         self.buckets = self.param.buckets(results)
-        element = _element(self.index_field)
         self.choices = [
-            (str(element.to_json(bucket.value)), self.label_for(bucket))
+            (self.param.key(bucket.value), self.label_for(bucket))
             for bucket in self.buckets
         ]
 
@@ -410,6 +409,7 @@ def searchform_factory(
     facets: Sequence[str] | None = None,
     ranges: Sequence[str] | None = None,
     sorts: Sequence[str] | None = None,
+    buckets: Mapping[str, Sequence[params.Band | tuple[str, Any, Any]]] | None = None,
     form: type[SearchForm] = SearchForm,
 ) -> type[SearchForm]:
     """A ``SearchForm`` for ``index`` generated from its fields, like ``modelform_factory``.
@@ -417,10 +417,12 @@ def searchform_factory(
     Includes a ``q`` text field, a ``FacetField`` per facetable field, a
     ``RangeField`` per filterable number or date field and a ``sort`` choice
     over the sortable fields (see ``SearchParams.for_index``). ``facets``,
-    ``ranges`` and ``sorts`` limit them to the named fields.
+    ``ranges`` and ``sorts`` limit them to the named fields. ``buckets``
+    turns number or date fields into checkboxes of named ranges, e.g.
+    ``{"rating": [("4 stars & up", 4, None), ("3 stars & up", 3, None)]}``.
     """
     definition = SearchParams.for_index(
-        index, facets=facets, ranges=ranges, sorts=sorts
+        index, facets=facets, ranges=ranges, sorts=sorts, buckets=buckets
     )
     generated = form_for(definition, form=form)
     generated.__name__ = f"{index.__name__}SearchForm"
@@ -436,7 +438,8 @@ def configured_form(index: type[Index]) -> type[SearchForm]:
     Like ``searchform_factory``, with the fields shown in forms (``in_form``),
     in their configured order, labelled as configured and with their facet
     sizes. Keyword, boolean and text fields become checkbox facets; number
-    and date fields become ranges. The form is rebuilt when the
+    and date fields become ranges, or checkboxes of named ranges when they
+    have buckets. The form is rebuilt when the
     configuration changes, so a facet turned on in the admin appears on
     pages using it without a deploy.
     """
@@ -471,15 +474,28 @@ def configured_form(index: type[Index]) -> type[SearchForm]:
         if fields[name].type_name in params.RANGED_TYPES
         and not isinstance(fields[name], ListField)
     }
+    banded = {}
+    for name in ordered:
+        stored = entry(name).buckets
+        if stored and admin_configuration.can_have_buckets(fields[name]):
+            try:
+                banded[name] = admin_configuration.bands(fields[name], stored)
+            except (TypeError, ValueError):
+                continue  # reported in the admin; the plain range still works
     definition = SearchParams.for_index(
         index,
         facets=[name for name in ordered if name not in ranged],
         ranges=[name for name in ordered if name in ranged],
         sorts=ordered,
+        buckets=banded,
     )
     for name, param in definition.params.items():
         size = entry(name).facet_size
-        if isinstance(param, params.Facet) and size:
+        if (
+            isinstance(param, params.Facet)
+            and not isinstance(param, params.Buckets)
+            and size
+        ):
             param.size = size
     form = form_for(definition)
     # Search box first, then facets and ranges as configured, then sorting.

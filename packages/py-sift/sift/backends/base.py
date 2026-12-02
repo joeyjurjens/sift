@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from sift.backends.cache import ResultCache
 from sift.backends.features import Feature, Features, WriteVisibility
 from sift.exceptions import UnsupportedFeature
-from sift.query import cursor, embedding, hybrid, similar, spelling
-from sift.query.facets import Bucket, TermsFacet, value_matches
+from sift.query import cursor, embedding, hybrid, range_selection, similar, spelling
+from sift.query.facets import Bucket, RangeFacet, TermsFacet, value_matches
 from sift.query.nodes import AnyOf
 from sift.query.sorting import SCORE
 
@@ -253,12 +253,12 @@ class BaseBackend:
         self.validate(spec, index)
         cache = self._cache_for(spec)
         if cache is None:
-            return self._execute(index, spec)
+            return self._run(index, spec)
         key = cache.key(self.alias, index, spec, cache.generation(self.alias, index))
         cached = cache.store.get(key)
         if cached is not None:
             return replace(cached, from_cache=True)
-        results = self._execute(index, spec)
+        results = self._run(index, spec)
         cache.store.set(key, cache.entry(results), cache.timeout_for(spec))
         return results
 
@@ -281,15 +281,25 @@ class BaseBackend:
         self.validate(spec, index)
         cache = self._cache_for(spec)
         if cache is None:
-            return await self._aexecute(index, spec)
+            return await self._arun(index, spec)
         generation = await cache.ageneration(self.alias, index)
         key = cache.key(self.alias, index, spec, generation)
         cached = await cache.store.aget(key)
         if cached is not None:
             return replace(cached, from_cache=True)
-        results = await self._aexecute(index, spec)
+        results = await self._arun(index, spec)
         await cache.store.aset(key, cache.entry(results), cache.timeout_for(spec))
         return results
+
+    def _run[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        return range_selection.execute(lambda one: self._execute(index, one), spec)
+
+    async def _arun[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> "Results[I]":
+        return await range_selection.aexecute(
+            lambda one: self._aexecute(index, one), spec
+        )
 
     def invalidate(self, index: type["Index"]) -> None:
         """Drop cached results of ``index``; writes do this themselves."""
@@ -405,6 +415,10 @@ class BaseBackend:
             AnyOf(f.field, f.selected)
             for f in spec.facets
             if isinstance(f, TermsFacet) and f.selected and f.field != field
+        ) + tuple(
+            selection
+            for f in spec.facets
+            if isinstance(f, RangeFacet) and (selection := f.selection()) is not None
         )
         narrowed = replace(
             spec,

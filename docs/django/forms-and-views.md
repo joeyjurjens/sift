@@ -31,6 +31,7 @@ class ArticleSearchForm(SearchForm):
 | `QueryField(fields=...)` | a search input | text search, optionally on given fields |
 | `FacetField(index_field, multi=True, size=10, labels=..., show_counts=True)` | checkboxes, choices from the results | a terms facet with the ticked values selected |
 | `RangeField(index_field)` | `<name>_min` / `<name>_max` inputs, typed from the field | `index_field.range(min, max)` |
+| `FacetField(param=params.Buckets(index_field, bands))` | checkboxes of named ranges, with counts | the ticked ranges; see [buckets](#buckets-named-ranges) |
 | `SortField({key: (label, sort)})` | a select; the first option is the default | `order_by(...)` |
 
 `FacetField` only accepts fields that can be faceted, and `RangeField` only numbers and dates, so the type checker catches e.g. a facet on a `TextField`. Choice values are converted to the index field's type, so an integer facet gets integers.
@@ -97,6 +98,28 @@ The views build on Django's own mixins, so the usual hooks apply: `FormMixin`'s 
 | `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors. Set `document_fields` to a list of fields, or `"__all__"`; with a list, only those fields are fetched ([`only()`](../searching.md#results)). |
 | `FacetValuesView` / `AsyncFacetValuesView` | JSON: one facet's values matching typed text, for a search box over a long facet. See [below](#searching-facet-values). |
 
+## Buckets: named ranges
+
+Number and date fields can show as checkboxes of named ranges with counts, "4★ & up (136)" or "Under €50 (12)", instead of minimum and maximum inputs:
+
+```python
+ProductSearchForm = searchform_factory(
+    ProductIndex,
+    buckets={
+        "rating": [("4★ & up", 4, None), ("3★ & up", 3, None)],
+        "price": [
+            ("Under €50", None, 50),
+            ("€50 – 100", 50, 100),
+            ("€100 & up", 100, None),
+        ],
+    },
+)
+```
+
+Each bucket is `(label, from, to)`: "from" included, "to" not, `None` for an open end. In URLs a bucket is its bounds (`?price=..50&price=100..`), so links stay readable and survive relabelling. Several can be ticked: hits fall in any of them, and the other buckets keep their counts. The field has to be a facet, since buckets count its values. In a hand-written form, use `FacetField(param=params.Buckets(ProductIndex.rating, [...]))`.
+
+Buckets can also be set per field in the [admin](admin.md#buckets), where forms built from the configuration pick them up.
+
 ## Forms from the admin
 
 A search view with an `index` and no `form_class` builds its form from the index's configuration, so it follows what's set in the [admin](admin.md#managing-fields):
@@ -107,7 +130,7 @@ class ProductSearchView(SearchView):
     template_name = "shop/search.html"
 ```
 
-- **Which fields:** a facet per facetable keyword, boolean or text field, a range per filterable number or date field, and a sort over the sortable fields. Fields set to not show in forms are left out.
+- **Which fields:** a facet per facetable keyword, boolean or text field, a range per filterable number or date field (or its [buckets](#buckets-named-ranges), when it has some), and a sort over the sortable fields. Fields set to not show in forms are left out.
 - **Order, labels, sizes:** as configured: by position, with each field's label (or its name, made readable) and facet size. Sort options read "Price, low to high", "Released, newest first", "Name, A–Z".
 - **Changes appear without a deploy:** the form is rebuilt when the configuration changes. A facet turned on, or a field added, shows up on the page.
 - The template should render the form's fields generically, e.g. by looping over `form.facet_fields` and the other fields. The demo's `shop/configured.html` does.

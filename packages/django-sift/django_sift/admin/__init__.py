@@ -6,6 +6,7 @@ running jobs needs ``django_sift.add_indexjob``; the search sandbox, which
 shows every stored field, needs ``django_sift.use_sandbox``.
 """
 
+import json
 from typing import Any
 
 from django.contrib import admin, messages
@@ -17,12 +18,14 @@ from django.http import (
     HttpResponse,
     HttpResponseNotAllowed,
     HttpResponseRedirect,
+    JsonResponse,
 )
 from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
 
-from django_sift import configuration
+from django_sift import changes, configuration
 from django_sift.admin import analyzers as analyzers_admin  # noqa: F401 - registers
+from django_sift.admin import buckets as bucket_editor
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
 from django_sift.admin.editor import FieldsEditor
@@ -32,6 +35,7 @@ from django_sift.jobs import start_job
 from django_sift.models import IndexJob, PendingChange, SearchIndex
 from sift.backends.features import Feature
 from sift.backends.handler import backends
+from sift.exceptions import SiftError
 from sift.index import Index
 from sift.registry import registry
 
@@ -80,6 +84,11 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/fields/",
                 view(self.fields_view),
                 name="django_sift_searchindex_fields",
+            ),
+            path(
+                "<str:name>/fields/buckets/",
+                view(self.buckets_view),
+                name="django_sift_searchindex_buckets",
             ),
             path(
                 "<str:name>/search/",
@@ -208,11 +217,53 @@ class SearchIndexAdmin(admin.ModelAdmin):
         else:
             editor = FieldsEditor(index)
         context = self._index_context(
-            request, index, "fields", editor=editor, can_edit=can_edit
+            request,
+            index,
+            "fields",
+            editor=editor,
+            can_edit=can_edit,
+            buckets_url=reverse("admin:django_sift_searchindex_buckets", args=[name]),
         )
         return TemplateResponse(
             request, "admin/django_sift/searchindex/fields.html", context
         )
+
+    def buckets_view(self, request: HttpRequest, name: str) -> HttpResponse:
+        """The bucket editor's live preview (``?field=&buckets=[...]``) and
+        suggestions (``&suggest=1``), as JSON."""
+        index = self._index(request, name)
+        field_name = request.GET.get("field", "")
+        declared = index.get_fields().get(field_name)
+        if declared is None or not configuration.can_have_buckets(declared):
+            return JsonResponse({"error": "Not a number or date field."}, status=400)
+        aliases = list(index._meta.backends)
+        backend = request.GET.get("backend") or aliases[0]
+        if backend not in aliases:
+            return JsonResponse({"error": f"{name} isn't on {backend}."}, status=400)
+        if not declared.facetable:
+            return JsonResponse(
+                {
+                    "error": f"{field_name} isn't a facet yet, and buckets count "
+                    "facet values: set Facet to Yes and save, then the counts "
+                    "show here.",
+                    "needs_facet": True,
+                },
+                status=409,
+            )
+        try:
+            if request.GET.get("suggest"):
+                return JsonResponse(
+                    {"buckets": bucket_editor.suggest(index, field_name, backend)}
+                )
+            raw = json.loads(request.GET.get("buckets") or "[]")
+            checked = changes.checked_buckets(declared, raw)
+            return JsonResponse(
+                bucket_editor.preview(index, field_name, checked, backend)
+            )
+        except (ValueError, TypeError) as exc:  # bad input, said in the editor
+            return JsonResponse({"error": str(exc)}, status=400)
+        except SiftError as exc:  # the engine: shown, the editor still works
+            return JsonResponse({"error": f"{type(exc).__name__}: {exc}"}, status=502)
 
     def search_view(self, request: HttpRequest, name: str) -> HttpResponse:
         index = self._index(request, name)
