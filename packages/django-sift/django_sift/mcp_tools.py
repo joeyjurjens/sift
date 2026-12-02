@@ -64,7 +64,7 @@ Tri = Literal["yes", "no", "default"]
 # "from" is a keyword, hence the functional form.
 BucketSpec = TypedDict(
     "BucketSpec",
-    {"label": str, "from": float | str | None, "to": float | str | None},
+    {"label": str, "from": int | float | str | None, "to": int | float | str | None},
     total=False,
 )
 

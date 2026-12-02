@@ -7,6 +7,7 @@ that needs a rebuild shows up as pending until one runs.
 """
 
 import re
+from decimal import Decimal
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -96,11 +97,20 @@ def checked_buckets(
     return [
         {
             "label": band.label.strip(),
-            "from": None if band.lower is None else declared.to_json(band.lower),
-            "to": None if band.upper is None else declared.to_json(band.upper),
+            "from": _bound_json(declared, band.lower),
+            "to": _bound_json(declared, band.upper),
         }
         for band in bands
     ]
+
+
+def _bound_json(declared: Field[Any], bound: Any) -> Any:
+    """A bound as stored: whole numbers as integers (``50``, not ``"50.0"``)."""
+    if bound is None:
+        return None
+    if isinstance(bound, float | Decimal) and bound == int(bound):
+        return int(bound)
+    return declared.to_json(bound)
 
 
 def resolve_analyzer(name: str | None) -> tuple[Analyzer | None, str]:

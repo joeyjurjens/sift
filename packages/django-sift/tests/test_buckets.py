@@ -208,3 +208,20 @@ def test_the_assistant_sets_buckets_too(articles):
         "testapp.article", "views", facetable="default", buckets=[]
     )
     assert not FieldSetting.objects.filter(field_name="views").exists()
+
+
+def test_whole_numbers_stay_whole_in_urls_and_storage():
+    from decimal import Decimal
+
+    from sift.fields import DecimalField, FloatField
+
+    rating, price = FloatField(), DecimalField()
+    rating.name, price.name = "rating", "price"
+    stars = params.Buckets(rating, [("4★ & up", 4.0, None)])
+    assert stars.key((4.0, None)) == "4.."
+    bands = params.Buckets(price, [("Mid", Decimal("50.0"), Decimal("200.5"))])
+    assert bands.key((Decimal("50.0"), Decimal("200.5"))) == "50..200.5"
+    price.facetable = True
+    assert changes.checked_buckets(
+        price, [{"label": "Mid", "from": 50.0, "to": "200.50"}]
+    ) == [{"label": "Mid", "from": 50, "to": "200.50"}]

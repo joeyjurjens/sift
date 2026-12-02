@@ -511,10 +511,15 @@ class Buckets(Facet):
 
     def key(self, value: Any) -> str:
         lower, upper = value
-        return "..".join(
-            "" if bound is None else str(self.field.to_json(bound))
-            for bound in (lower, upper)
-        )
+        return "..".join(self._bound_key(bound) for bound in (lower, upper))
+
+    def _bound_key(self, bound: Any) -> str:
+        """``4``, not ``4.0``: whole numbers stay whole, whatever the type."""
+        if bound is None:
+            return ""
+        if isinstance(bound, float | Decimal) and bound == int(bound):
+            return str(int(bound))
+        return str(self.field.to_json(bound))
 
     def label(self, value: Any) -> str:
         found = self._by_key.get(self.key(value))
