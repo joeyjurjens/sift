@@ -149,11 +149,15 @@ class NativeSynonymsBackend(MemoryBackend):
     received: ClassVar[dict[str, Any]] = {}
     features = replace(
         MemoryBackend.features,
-        supported=MemoryBackend.features.supported | {Feature.SYNONYMS},
+        supported=MemoryBackend.features.supported
+        | {Feature.SYNONYMS, Feature.STOPWORDS},
     )
 
     def set_synonyms(self, index, rules):
         type(self).received[index._meta.name] = rules
+
+    def set_stopwords(self, index, words):
+        type(self).received[f"stopwords:{index._meta.name}"] = words
 
 
 @pytest.mark.django_db
@@ -172,3 +176,36 @@ def test_rules_are_pushed_to_native_engines_not_expanded(
     assert pushed.mapping[("tv",)] == (("tv",), ("television",))
     rewritten = ArticleIndex.search("tv").rewritten()
     assert rewritten.query == sift.Match("tv")
+
+
+@pytest.mark.django_db
+def test_stopwords_are_left_out_or_pushed(settings, django_capture_on_commit_callbacks):
+    import sift
+    from django_sift.models import StopwordList
+
+    StopwordList.objects.create(words="the, of")
+    assert ArticleIndex.search("the guide").rewritten().query == sift.Match("guide")
+
+    settings.SEARCH_BACKENDS = {
+        "default": {"BACKEND": f"{__name__}.NativeSynonymsBackend"}
+    }
+    sift.search_backends.close_all()
+    with django_capture_on_commit_callbacks(execute=True):
+        StopwordList.objects.create(index_name="testapp.article", words="a")
+    assert NativeSynonymsBackend.received["stopwords:testapp.article"] == frozenset(
+        {"the", "of", "a"}
+    )
+    assert ArticleIndex.search("the guide").rewritten().query == sift.Match("the guide")
+
+
+@pytest.mark.django_db
+def test_stopword_admin(client):
+    from django.contrib.auth.models import User
+
+    client.force_login(User.objects.create_superuser("admin", "a@example.com", "x"))
+    from django_sift.models import StopwordList
+
+    words = StopwordList.objects.create(words="the, of")
+    page = client.get(f"/admin/django_sift/stopwordlist/{words.pk}/change/")
+    assert page.status_code == 200
+    assert "Left out of searches" in page.content.decode()

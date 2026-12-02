@@ -846,7 +846,7 @@ Permissions: viewing needs `django_sift.view_indexjob`, running jobs needs `djan
 
 ## Synonyms and curations
 
-Both are managed in the admin under **Sift** and apply to every search on every backend, with no reindexing. They work by rewriting the query before it reaches the backend.
+Synonyms, curations and stopwords are managed in the admin under **Sift** and apply to every search on every backend, with no reindexing. They work by rewriting the query before it reaches the backend.
 
 **Synonym rules** use the common Solr/Elasticsearch format, one rule per row:
 
@@ -863,6 +863,8 @@ A term can have up to four words (`new york, nyc`), and longer terms are matched
 A curation matches when the query is exactly its words ("Query is exactly"), or when the query contains them in order ("Query contains"). It can run for a limited time with "active from" and "active until". The change page lists each id together with the object it names, so typos show up early. It also has a **Try this search** link to the sandbox. The sandbox shows the rewritten query whenever synonyms or curations changed it. Curations match the words as typed, before synonyms expand them.
 
 On Meilisearch and Typesense, synonyms are native: the rules are pushed into the engine's own synonym settings, and queries aren't expanded. A push happens whenever rules change and whenever an index is set up or rebuilt. On the other backends, sift expands queries. Without Django, hand rules to a native engine with `backend.set_synonyms(index, sift.query.synonyms.parse([...]))`, or register a source with `sift.query.synonyms.set_source(...)`.
+
+**Stopword lists** name common words to leave out of searches ("the, a, of, and"), so they don't match nearly everything. A list applies to one index, or to all of them. Phrase searches keep every word, and a search made only of stopwords is kept as typed. On Meilisearch and Typesense the words are pushed into the engine's stopword settings; elsewhere sift removes them from queries. PostgreSQL's text search configuration (`config`) already drops its language's stopwords.
 
 Rules are loaded once per process and kept in memory. Saving or deleting one bumps a version key in Django's default cache, so other processes reload within a second. The result cache needs no extra invalidation, because the rewritten query is part of the cache key.
 
@@ -994,6 +996,7 @@ sift.search_backends["default"].features.as_dict()
 | Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ (always on) | ✓ |
 | Pinned results | ✓ | ✓ | ✓ | ✓ | ✓ (extra queries) | ✓ (`pinned_hits`) |
 | Synonyms | query expansion | query expansion | query expansion | query expansion | native | native (synonym sets) |
+| Stopwords | removed from queries | removed from queries (plus `config`'s own) | removed from queries | removed from queries | native | native (stopword sets) |
 | Filters, `startswith`, geo distance and bounding box | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
 | Range facets, stats (min/max) | ✓ | ✓ | ✓ | ✓ (`range`/`stats` aggregations) | ✓ (`facetStats` + count queries) | ✓ (range facets, stats) |

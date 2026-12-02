@@ -14,7 +14,7 @@ class SiftConfig(AppConfig):
         from django_sift.cache import result_cache
         from django_sift.checks import check_backends
         from sift.backends.handler import backends
-        from sift.query import cursor, synonyms
+        from sift.query import cursor, stopwords, synonyms
         from sift.query.rewrite import register_rewriter
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
@@ -27,3 +27,4 @@ class SiftConfig(AppConfig):
         rewrites.connect()
         register_rewriter(rewrites.apply)
         synonyms.set_source(rewrites.index_synonyms)
+        stopwords.set_source(rewrites.index_stopwords)

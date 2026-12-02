@@ -22,7 +22,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from sift.backends.features import Feature, Support
-from sift.query import curation
+from sift.query import curation, stopwords
 from sift.query.synonyms import InvalidRule, Synonyms, expand, parse
 
 if TYPE_CHECKING:
@@ -53,9 +53,10 @@ class ScheduledCuration:
 class Rules:
     synonyms: dict[str, Synonyms] = field(default_factory=dict)
     curations: dict[str, list[ScheduledCuration]] = field(default_factory=dict)
+    stopwords: dict[str, frozenset[str]] = field(default_factory=dict)
 
     def __bool__(self) -> bool:
-        return bool(self.synonyms or self.curations)
+        return bool(self.synonyms or self.curations or self.stopwords)
 
 
 class Loader:
@@ -83,7 +84,7 @@ class Loader:
 
 
 def load() -> Rules:
-    from django_sift.models import Curation, SynonymRule
+    from django_sift.models import Curation, StopwordList, SynonymRule
 
     rules_by_index: dict[str, list[str]] = defaultdict(list)
     for index_name, rule in SynonymRule.objects.filter(enabled=True).values_list(
@@ -115,7 +116,16 @@ def load() -> Rules:
                 row.active_until,
             )
         )
-    return Rules(synonyms, dict(curations))
+    lists: dict[str, set[str]] = defaultdict(set)
+    for index_name, words in StopwordList.objects.filter(enabled=True).values_list(
+        "index_name", "words"
+    ):
+        lists[index_name] |= stopwords.parse(words)
+    return Rules(
+        synonyms,
+        dict(curations),
+        {name: frozenset(words) for name, words in lists.items()},
+    )
 
 
 loader = Loader()
@@ -130,6 +140,16 @@ def synonyms_for(rules: Rules, index_name: str) -> Synonyms:
             merged[term] = tuple(dict.fromkeys((*merged.get(term, ()), *targets)))
         return Synonyms(merged)
     return own or shared or Synonyms()
+
+
+def stopwords_for(rules: Rules, index_name: str) -> frozenset[str]:
+    return rules.stopwords.get(ALL_INDEXES, frozenset()) | rules.stopwords.get(
+        index_name, frozenset()
+    )
+
+
+def native_stopwords(backend: "BaseBackend") -> bool:
+    return backend.features.support(Feature.STOPWORDS) is Support.NATIVE
 
 
 def native_synonyms(backend: "BaseBackend") -> bool:
@@ -152,6 +172,9 @@ def apply(
     if scheduled:
         now = timezone.now()
         spec = curation.apply(spec, [c.rule for c in scheduled if c.active(now)])
+    common = stopwords_for(rules, name)
+    if common and not native_stopwords(backend):
+        spec = replace(spec, query=stopwords.remove(spec.query, common))
     synonyms = synonyms_for(rules, name)
     if synonyms and not native_synonyms(backend):
         spec = replace(spec, query=expand(spec.query, synonyms))
@@ -163,25 +186,45 @@ def index_synonyms(index: type["Index"]) -> Synonyms:
     return synonyms_for(loader.rules(), index._meta.name)
 
 
+def index_stopwords(index: type["Index"]) -> frozenset[str]:
+    """The current stopwords for ``index``: what native-stopword engines are given."""
+    return stopwords_for(loader.rules(), index._meta.name)
+
+
+def push_stopwords() -> None:
+    """Give every native-stopword backend its indexes' current stopwords."""
+    _push(
+        native_stopwords,
+        lambda backend, index: backend.set_stopwords(index, index_stopwords(index)),
+    )
+
+
 def push_synonyms() -> None:
     """Give every native-synonym backend its indexes' current rules.
 
     Failures are logged, not raised: a saved rule shouldn't fail because an
     engine is down; the next setup or rebuild pushes the rules again.
     """
+    _push(
+        native_synonyms,
+        lambda backend, index: backend.set_synonyms(index, index_synonyms(index)),
+    )
+
+
+def _push(native: Any, push: Any) -> None:
     from sift.backends.handler import backends
     from sift.registry import registry
 
     for index in registry:
         for alias in index._meta.backends:
             backend = backends[alias]
-            if not native_synonyms(backend):
+            if not native(backend):
                 continue
             try:
-                backend.set_synonyms(index, index_synonyms(index))
+                push(backend, index)
             except Exception:  # noqa: BLE001 - logged; retried on setup/rebuild
                 logger.warning(
-                    "Couldn't push synonyms for %s to %s.",
+                    "Couldn't push rules for %s to %s.",
                     index._meta.name,
                     alias,
                     exc_info=True,
@@ -191,9 +234,9 @@ def push_synonyms() -> None:
 def connect() -> None:
     from django.db.models.signals import post_delete, post_save
 
-    from django_sift.models import Curation, SynonymRule
+    from django_sift.models import Curation, StopwordList, SynonymRule
 
-    for model in (SynonymRule, Curation):
+    for model in (SynonymRule, Curation, StopwordList):
         post_save.connect(
             _changed, sender=model, dispatch_uid=f"sift-rewrites-save-{model.__name__}"
         )
@@ -207,7 +250,9 @@ def connect() -> None:
 def _changed(sender: Any, **kwargs: Any) -> None:
     # After commit, so no process can reload the old rows under the new version.
     transaction.on_commit(loader.invalidate)
-    from django_sift.models import SynonymRule
+    from django_sift.models import StopwordList, SynonymRule
 
     if sender is SynonymRule:
         transaction.on_commit(push_synonyms)
+    if sender is StopwordList:
+        transaction.on_commit(push_stopwords)

@@ -78,3 +78,11 @@ class TestMeilisearchBackend(BackendConformance):
             assert [hit.id for hit in search.query(strict).execute()] == ["3"]
         finally:
             backend.set_synonyms(ConformancePlaceIndex, parse([]))
+
+    def test_native_stopwords(self, backend, search) -> None:
+        backend.set_stopwords(ConformancePlaceIndex, frozenset({"the", "in"}))
+        try:
+            found = [hit.id for hit in search.query("cabin in the").execute()]
+            assert found == ["3"]
+        finally:
+            backend.set_stopwords(ConformancePlaceIndex, frozenset())

@@ -308,6 +308,10 @@ class BaseBackend:
         """
         raise NotImplementedError
 
+    def set_stopwords(self, index: type["Index"], words: frozenset[str]) -> None:
+        """Store ``index``'s stopwords in the engine (``Feature.STOPWORDS``)."""
+        raise NotImplementedError(f"{type(self).__name__} keeps no stopwords itself.")
+
     def set_synonyms(self, index: type["Index"], rules: Any) -> None:
         """Store ``index``'s synonym rules in the engine (``Feature.SYNONYMS``)."""
         raise NotImplementedError(f"{type(self).__name__} applies no synonyms itself.")

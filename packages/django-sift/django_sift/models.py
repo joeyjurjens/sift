@@ -244,6 +244,55 @@ class SynonymRule(models.Model):
             raise ValidationError({"rule": str(exc)}) from exc
 
 
+class StopwordList(models.Model):
+    """Common words left out of searches, so they don't match nearly everything."""
+
+    index_name = models.CharField(
+        _("index"),
+        max_length=200,
+        blank=True,
+        help_text=_(
+            "The search index these stopwords apply to. Leave empty to apply them to "
+            "every index."
+        ),
+    )
+    words = models.TextField(
+        _("words"),
+        help_text=_(
+            "The words to leave out of searches, separated by spaces, commas or new "
+            "lines, e.g. “the, a, of, and”. Case is ignored. Phrase searches keep "
+            "every word, and a search made only of these words is kept as typed. "
+            "PostgreSQL's text search already leaves out its language's stopwords."
+        ),
+    )
+    enabled = models.BooleanField(
+        _("enabled"),
+        default=True,
+        help_text=_("Turn the list off without deleting it."),
+    )
+    note = models.CharField(
+        _("note"),
+        max_length=200,
+        blank=True,
+        help_text=_("Why these words are left out, for whoever edits the list next."),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["index_name"]
+        verbose_name = _("stopword list")
+        verbose_name_plural = _("stopword lists")
+
+    def __str__(self) -> str:
+        return self.index_name or str(_("All indexes"))
+
+    def clean(self) -> None:
+        from sift.query.stopwords import parse
+
+        if not parse(self.words):
+            raise ValidationError({"words": _("Enter at least one word.")})
+
+
 class Curation(models.Model):
     """Hand-picked results for a query: documents pinned to the top, or hidden."""
 

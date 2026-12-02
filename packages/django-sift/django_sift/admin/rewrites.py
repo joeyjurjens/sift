@@ -13,7 +13,8 @@ from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 
 from django_sift.admin.sandbox import FORM_PREFIX
-from django_sift.models import Curation, SynonymRule
+from django_sift.models import Curation, StopwordList, SynonymRule
+from sift.query import stopwords
 from sift.query.synonyms import InvalidRule, parse
 from sift.registry import registry
 
@@ -78,6 +79,40 @@ class SynonymRuleAdmin(admin.ModelAdmin):
                     for term, targets in synonyms.mapping.items()
                 ),
             ),
+        )
+
+
+@admin.register(StopwordList)
+class StopwordListAdmin(admin.ModelAdmin):
+    list_display = ["index_label", "word_count", "enabled", "note", "updated_at"]
+    list_editable = ["enabled"]
+    list_filter = ["enabled", "index_name"]
+    search_fields = ["words", "note"]
+    fields = ["index_name", "words", "enabled", "note", "left_out"]
+    readonly_fields = ["left_out"]
+
+    def formfield_for_dbfield(
+        self, db_field: ModelField, request: HttpRequest, **kwargs: Any
+    ) -> forms.Field | None:
+        if db_field.name == "index_name":
+            return index_field(db_field, allow_all=True)
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+    @admin.display(description="Index", ordering="index_name")
+    def index_label(self, stoplist: StopwordList) -> str:
+        return stoplist.index_name or "All indexes"
+
+    @admin.display(description="Words")
+    def word_count(self, stoplist: StopwordList) -> int:
+        return len(stopwords.parse(stoplist.words))
+
+    @admin.display(description="Left out of searches")
+    def left_out(self, stoplist: StopwordList) -> SafeString | str:
+        words = sorted(stopwords.parse(stoplist.words or ""))
+        if not words:
+            return "Save the list to see the words searches leave out."
+        return format_html_join(
+            " ", '<span class="sift-tag">{}</span>', ((w,) for w in words)
         )
 
 

@@ -77,7 +77,7 @@ from sift.backends.vectors import find_nearest
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, VectorField
 from sift.index import Document
-from sift.query import spelling, synonyms
+from sift.query import spelling, stopwords, synonyms
 from sift.query.facets import (
     Bucket,
     FacetResult,
@@ -669,6 +669,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.ATOMIC_REBUILD,
                 Feature.VECTOR_SEARCH,
                 Feature.SYNONYMS,
+                Feature.STOPWORDS,
                 Feature.CURSOR_PAGINATION,
                 Feature.COLLAPSE,
             }
@@ -745,6 +746,7 @@ class MeilisearchBackend(BaseBackend):
         settings = {
             **settings_for(index, self.ranking_rules()),
             "synonyms": synonyms.pairs(synonyms.rules_for(index)),
+            "stopWords": sorted(stopwords.words_for(index)),
             "pagination": {"maxTotalHits": self.max_total_hits},
             "faceting": {"maxValuesPerFacet": self.max_values_per_facet},
             **self.index_settings,
@@ -753,6 +755,11 @@ class MeilisearchBackend(BaseBackend):
 
     def setup(self, index: type["Index"]) -> None:
         self.create_index(index, self.index_uid(index))
+
+    def set_stopwords(self, index: type["Index"], words: frozenset[str]) -> None:
+        self.wait(
+            self.client.index(self.index_uid(index)).update_stop_words(sorted(words))
+        )
 
     def set_synonyms(self, index: type["Index"], rules: Any) -> None:
         self.wait(

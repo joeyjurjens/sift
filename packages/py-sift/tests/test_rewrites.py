@@ -102,3 +102,24 @@ class TestPipeline:
 
     def test_without_rewrites(self):
         assert PlaceIndex.search("hut").without_rewrites().execute().total == 0
+
+
+class TestStopwords:
+    words = frozenset({"the", "a", "of"})
+
+    def test_left_out_of_matches(self):
+        from sift.query.stopwords import remove
+
+        assert remove(Match("the house of a cat"), self.words) == Match("house cat")
+
+    def test_phrases_and_stopword_only_queries_are_kept(self):
+        from sift.query.stopwords import remove
+
+        assert remove(sift.Phrase("the house"), self.words) == sift.Phrase("the house")
+        only = Match("the a")
+        assert remove(only, self.words) is only
+
+    def test_parse(self):
+        from sift.query.stopwords import parse
+
+        assert parse("The, a\nof  and") == frozenset({"the", "a", "of", "and"})

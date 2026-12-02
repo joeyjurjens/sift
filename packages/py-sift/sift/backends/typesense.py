@@ -71,7 +71,7 @@ from sift.backends.hosted import (
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, ListField, VectorField
 from sift.index import Document
-from sift.query import spelling, synonyms
+from sift.query import spelling, stopwords, synonyms
 from sift.query.facets import (
     Bucket,
     FacetResult,
@@ -118,6 +118,7 @@ type Json = dict[str, Any]
 GEO_PREFIX = "sift_geo_"
 PRESENT_FIELD = "sift_present"
 MAX_PAGE_SIZE = 250
+NO_STOPWORDS = "siftnostopwordsplaceholder"
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 _SCHEMA_TYPES = {
     "text": "string",
@@ -482,6 +483,8 @@ def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) 
         return " && ".join(f"({clause})" for clause in clauses) or None
 
     common: Json = {"collection": collection, **text}
+    if text.get("q", "*") != "*":
+        common["stopwords"] = f"{collection}-stopwords"
     main: Json = {
         **common,
         "page": spec.page,
@@ -583,6 +586,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.ATOMIC_REBUILD,
                 Feature.VECTOR_SEARCH,
                 Feature.SYNONYMS,
+                Feature.STOPWORDS,
                 Feature.COLLAPSE,
             }
         ),
@@ -642,6 +646,17 @@ class TypesenseBackend(BaseBackend):
     def synonym_set(self, index: type["Index"]) -> str:
         return f"{self.alias_name(index)}-synonyms"
 
+    def stopword_set(self, index: type["Index"]) -> str:
+        return f"{self.alias_name(index)}-stopwords"
+
+    def set_stopwords(self, index: type["Index"], words: frozenset[str]) -> None:
+        # Typesense refuses empty sets, and every search names this one, so
+        # "no stopwords" is a placeholder no text contains.
+        listed = sorted(words) or [NO_STOPWORDS]
+        self.client.stopwords.upsert(
+            self.stopword_set(index), cast(Any, {"stopwords": listed})
+        )
+
     def set_synonyms(self, index: type["Index"], rules: Any) -> None:
         items = [
             {"id": str(n), "root": term, "synonyms": alternatives}
@@ -654,6 +669,7 @@ class TypesenseBackend(BaseBackend):
     def create_collection(self, index: type["Index"]) -> str:
         name = f"{self.alias_name(index)}__{uuid.uuid4().hex[:8]}"
         self.set_synonyms(index, synonyms.rules_for(index))
+        self.set_stopwords(index, stopwords.words_for(index))
         schema = {
             "name": name,
             "fields": schema_fields(index),
@@ -685,6 +701,7 @@ class TypesenseBackend(BaseBackend):
         if updates:
             changes["fields"] = updates
         self.set_synonyms(index, synonyms.rules_for(index))
+        self.set_stopwords(index, stopwords.words_for(index))
         if self.synonym_set(index) not in (current.get("synonym_sets") or []):
             changes["synonym_sets"] = [self.synonym_set(index)]
         if changes:

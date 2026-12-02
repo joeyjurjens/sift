@@ -15,6 +15,9 @@ class Feature(StrEnum):
     TEXT_FUZZY = "text.fuzzy"
     TEXT_AUTOCOMPLETE = "text.autocomplete"
     PINNED = "text.pinned"
+    STOPWORDS = "text.stopwords"
+    """The engine leaves stopwords out itself (``set_stopwords``); without
+    it, sift removes them from queries instead."""
     SYNONYMS = "text.synonyms"
     """The engine applies synonym rules itself (``set_synonyms``); without
     it, sift expands queries instead."""
