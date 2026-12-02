@@ -50,6 +50,7 @@ from sift.fields import (
 from sift.index import Document, Index
 from sift.objects import NestedField, Object, ObjectField
 from sift.params import InvalidParams, ParamError, SearchParams
+from sift.profiles import Matching, Profile, Searched
 from sift.query.facets import (
     Bucket,
     CalendarInterval,
@@ -87,6 +88,9 @@ from sift.registry import register, registry
 from sift.results import Highlights, Hit, Results
 
 __all__ = [
+    "Matching",
+    "Profile",
+    "Searched",
     "Autocomplete",
     "DocumentIds",
     "Hybrid",

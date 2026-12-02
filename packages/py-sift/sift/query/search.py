@@ -8,6 +8,7 @@ from sift.backends.features import Feature
 from sift.backends.highlight import Snippets
 from sift.exceptions import FieldError
 from sift.fields import Field, ListField
+from sift.profiles import MAIN, Profile
 from sift.query import cursor as cursor_tokens
 from sift.query.facets import Bucket, Facet
 from sift.query.lookups import Q
@@ -129,12 +130,23 @@ class Search[I: "Index"]:
         query: str | Node | None,
         *,
         fields: Sequence[Field[Any] | FieldBoost] | None = None,
+        profile: "Profile | str | None" = None,
     ) -> Self:
+        """Search for ``query``: text, or a query node. Text is read as a
+        profile says (``sift.profiles``): ``profile``, else the index's
+        ``main`` one; ``fields`` instead searches just those fields."""
         if query is None or query == "":
             return self._with(query=None)
         if isinstance(query, str):
-            query = Match(query, fields=self._boosts(fields))
-        elif fields is not None:
+            if fields is not None and profile is not None:
+                raise TypeError("Give fields= or profile=, not both.")
+            chosen = self._profile(profile)
+            if fields is not None or chosen is None:
+                # No profile of its own: the backend searches the searchable fields.
+                query = Match(query, fields=self._boosts(fields))
+            else:
+                query = chosen.node(query)
+        elif fields is not None or profile is not None:
             raise TypeError(
                 "fields= only applies to plain text; give query nodes their own "
                 "fields, e.g. Phrase(text, fields=(Index.title.boosted(2),))."
@@ -493,6 +505,13 @@ class Search[I: "Index"]:
         typed = query.text if isinstance(query, TextNode) else None
         results = replace(results, alias=alias, query_text=typed)
         return trimmed(results, self.spec.fields)
+
+    def _profile(self, profile: "Profile | str | None") -> "Profile | None":
+        if isinstance(profile, str):
+            return self.index.get_profile(profile)
+        if profile is not None:
+            return profile
+        return self.index._profiles.get(MAIN)
 
     def _resolve_autocomplete(self, node: Node) -> Node:
         """Give ``Autocomplete`` nodes without fields the index's autocomplete fields."""

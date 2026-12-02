@@ -56,3 +56,34 @@ def test_wrong_variants_fail_at_once(fields, message):
 def test_a_variant_has_no_source_of_its_own():
     with pytest.raises(ConfigurationError, match="no source"):
         KeywordField(variant_of="title", source="other")
+
+
+def test_profiles_read_what_they_name():
+    from sift.profiles import Matching, Profile, Searched
+
+    class Shop(Index):
+        title = TextField()
+        title_typed = TextField(variant_of="title", autocomplete=True)
+        typing = Profile(Searched(title_typed, match=Matching.PREFIX))
+
+        class Meta:
+            name = "profiles_shop"
+
+    assert set(Shop.get_profiles()) == {"main", "autocomplete", "typing"}
+    assert Shop.typing.name == "typing"
+    node = Shop.search().query("cop", profile="typing").spec.query
+    assert type(node).__name__ == "Autocomplete"
+    with pytest.raises(Exception, match="no search profile 'nope'"):
+        Shop.search().query("x", profile="nope")
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [("search", "can't be named like Index's own"), ("main", "isn't searchable")],
+)
+def test_wrong_profiles_fail_at_once(name, message):
+    from sift.profiles import Profile
+
+    code = KeywordField()
+    with pytest.raises(ConfigurationError, match=message):
+        type("Broken", (Index,), {"code": code, name: Profile(code)})

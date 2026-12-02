@@ -3,11 +3,12 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
-from sift import configuration
+from sift import configuration, profiles
 from sift.attributes import Attributes
 from sift.exceptions import ConfigurationError, FieldError
 from sift.fields import Field, ListField, Record, TextField, VectorField
 from sift.objects import Composite, NestedField, ObjectField, is_leaf
+from sift.profiles import Profile
 from sift.query.nodes import FieldBoost
 
 if TYPE_CHECKING:
@@ -82,6 +83,7 @@ class Index(Record):
     _fields: ClassVar[dict[str, Field[Any]]]
     _objects: ClassVar[dict[str, Composite[Any]]]
     _attributes: ClassVar[dict[str, Attributes]]
+    _profiles: ClassVar[dict[str, Profile]]
 
     def __init_subclass__(cls, *, abstract: bool = False, **kwargs: Any) -> None:
         """``class Base(Index, abstract=True)`` declares a reusable, unregistrable base."""
@@ -89,9 +91,17 @@ class Index(Record):
         fields: dict[str, Field[Any]] = {}
         objects: dict[str, Composite[Any]] = {}
         attributes: dict[str, Attributes] = {}
+        profiles: dict[str, Profile] = {}
         for klass in reversed(cls.__mro__):
             for attr, value in vars(klass).items():
-                if isinstance(value, Attributes):
+                if isinstance(value, Profile):
+                    if hasattr(Index, attr):
+                        raise ConfigurationError(
+                            f"{cls.__qualname__}.{attr}: a profile can't be named "
+                            f"like Index's own {attr!r}; call it something else."
+                        )
+                    profiles[attr] = value
+                elif isinstance(value, Attributes):
                     attributes[attr] = value
                 elif isinstance(value, Field):
                     fields[attr] = value
@@ -102,6 +112,9 @@ class Index(Record):
                     for leaf in value.leaves.values():
                         fields[leaf.name] = leaf
         check_variants(cls.__qualname__, fields)
+        for profile in profiles.values():
+            profile.check(cls.__qualname__, fields)
+        cls._profiles = profiles
         cls._fields = fields
         cls._objects = objects
         cls._attributes = attributes
@@ -169,8 +182,48 @@ class Index(Record):
         )
 
     @classmethod
+    def get_profiles(cls) -> Mapping[str, Profile]:
+        """The index's search profiles: its own, and ``main`` and
+        ``autocomplete`` made from its fields where it declares none."""
+        return {
+            **profiles.defaults(cls._default_searchable(), cls._marked_autocomplete()),
+            **cls._profiles,
+        }
+
+    @classmethod
+    def get_profile(cls, name: str) -> Profile:
+        found = cls.get_profiles()
+        try:
+            return found[name]
+        except KeyError:
+            raise FieldError(
+                f"{cls._meta.name or cls.__qualname__} has no search profile "
+                f"{name!r}. Profiles: {', '.join(found) or 'none'}."
+            ) from None
+
+    @classmethod
+    def _default_searchable(cls) -> tuple[FieldBoost, ...]:
+        return tuple(
+            FieldBoost(name, getattr(field, "boost", 1.0))
+            for name, field in cls.get_fields().items()
+            if field.searchable
+        )
+
+    @classmethod
+    def _marked_autocomplete(cls) -> tuple[FieldBoost, ...]:
+        return tuple(
+            FieldBoost(name, field.boost)
+            for name, field in cls.get_fields().items()
+            if isinstance(field, TextField) and field.autocomplete
+        )
+
+    @classmethod
     def autocomplete_fields(cls) -> tuple[FieldBoost, ...]:
-        """Fields ``Autocomplete`` uses by default: those declared ``autocomplete=True``."""
+        """Fields ``Autocomplete`` uses by default: the ``autocomplete``
+        profile's, else those declared ``autocomplete=True``."""
+        declared = cls._profiles.get(profiles.AUTOCOMPLETE)
+        if declared is not None:
+            return tuple(FieldBoost(e.name, e.boost) for e in declared.entries)
         marked = tuple(
             FieldBoost(name, field.boost)
             for name, field in cls.get_fields().items()

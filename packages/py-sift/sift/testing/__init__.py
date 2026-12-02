@@ -44,6 +44,7 @@ from sift.fields import (
 from sift.grouping import Grouping, ValueGroup
 from sift.index import Index
 from sift.objects import NestedField, Object, ObjectField
+from sift.profiles import Matching, Profile, Searched
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import CalendarInterval, Stats
 from sift.query.nodes import (
@@ -237,6 +238,10 @@ class ConformanceTitledIndex(Index):
     title_typed = TextField(variant_of="title", autocomplete=True)
     tags = ListField(KeywordField(), filterable=True)
     tag_words = ListField(TextField(), variant_of="tags", searchable=True)
+
+    main = Profile(Searched(title, 2), tag_words)
+    typing = Profile(Searched(title_typed, match=Matching.PREFIX))
+    either = Profile(title, Searched(title_typed, match=Matching.PREFIX))
 
     class Meta:
         name = "sift_conformance_titled"
@@ -1022,6 +1027,32 @@ class BackendConformance:
                 typed = Autocomplete("cop", fields=(index.title_typed.boosted(1),))
                 found = search.query(typed).execute()
                 assert sorted(hit.id for hit in found) == ["kettle", "pan"]
+        finally:
+            backend.clear(index).wait()
+
+    def test_profiles(self, backend: BaseBackend, alias: str) -> None:
+        """Profiles choose what a kind of search reads: the main one the
+        title and tag words, the typing one prefixes of the title."""
+        _requires(backend, Feature.TEXT_MATCH, Feature.TEXT_AUTOCOMPLETE)
+        index = ConformanceTitledIndex
+        backend.setup(index)
+        backend.clear(index).wait()
+        backend.upsert(index, index.prepare_many(TITLED)).wait()
+        try:
+            search = index.search().using(alias)
+            steel = search.query("steel").execute()
+            assert [hit.id for hit in steel] == ["kettle"], "main reads tag words"
+            assert not search.query("cop").execute().total, "main: whole words"
+            typed = search.query("cop", profile=index.typing).execute()
+            assert sorted(hit.id for hit in typed) == ["kettle", "pan"]
+            by_name = search.query("cop", profile="typing").execute()
+            assert by_name.total == 2
+            try:
+                either = search.query("kettle", profile=index.either).execute()
+            except UnsupportedFeature:
+                pass  # engines with one text query per search
+            else:
+                assert sorted(hit.id for hit in either) == ["kettle", "stand"]
         finally:
             backend.clear(index).wait()
 
