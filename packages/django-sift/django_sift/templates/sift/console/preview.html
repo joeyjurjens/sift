@@ -80,7 +80,7 @@
             {% for name, parts in card.highlights.items %}<p class="sift-result-snippet">{% for part in parts %}{{ part|safe }}{% if not forloop.last %} … {% endif %}{% endfor %}</p>{% endfor %}
             {% if card.facts %}<dl class="sift-result-facts">{% for label, value in card.facts %}<div><dt>{{ label }}</dt><dd title="{{ value }}">{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
             <details class="sift-result-more">
-              <summary>{% translate "Why here?" %}</summary>
+              <summary>{% blocktranslate with position=card.position %}Why it ranks #{{ position }}, and the full document{% endblocktranslate %}</summary>
               <ul>
                 {% if card.score is not None %}<li>{% blocktranslate with score=card.score|floatformat:3 %}Relevance score {{ score }}: how well the text matched, after boosts.{% endblocktranslate %}</li>{% else %}<li>{% translate "No relevance score: the order comes from sorting." %}</li>{% endif %}
                 {% for reason in card.why %}<li>{{ reason }}</li>{% endfor %}
