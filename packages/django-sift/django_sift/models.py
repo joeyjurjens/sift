@@ -404,3 +404,56 @@ class Curation(models.Model):
     @property
     def hidden(self) -> tuple[str, ...]:
         return self.split_ids(self.hidden_ids)
+
+
+class SearchQuery(models.Model):
+    """How often a query was searched, and how often it found nothing.
+
+    Recorded only with ``SEARCH_ANALYTICS = {"enabled": True}``. Queries are
+    normalised (lowercase words) and nothing identifies who searched.
+    """
+
+    index_name = models.CharField(
+        _("index"), max_length=200, help_text=_("The search index that was searched.")
+    )
+    query = models.CharField(
+        _("query"),
+        max_length=200,
+        help_text=_("The search text, lowercased with punctuation removed."),
+    )
+    searches = models.PositiveIntegerField(
+        _("searches"), default=0, help_text=_("How often this was searched.")
+    )
+    zero_results = models.PositiveIntegerField(
+        _("no results"),
+        default=0,
+        help_text=_(
+            "How often it found nothing: candidates for a synonym rule or a curation."
+        ),
+    )
+    first_seen = models.DateTimeField(
+        _("first searched"),
+        auto_now_add=True,
+        help_text=_("When it was first searched."),
+    )
+    last_seen = models.DateTimeField(
+        _("last searched"),
+        auto_now=True,
+        db_index=True,
+        help_text=_(
+            "When it was last searched; rows older than the retention period are pruned."
+        ),
+    )
+
+    class Meta:
+        ordering = ["-searches"]
+        verbose_name = _("search query")
+        verbose_name_plural = _("search queries")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "query"], name="django_sift_search_query_unique"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.query

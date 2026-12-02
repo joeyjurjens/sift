@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from django import forms
 from django.contrib import admin
 from django.core.exceptions import ValidationError
+from django.db.models import F
 from django.db.models import Field as ModelField
 from django.http import HttpRequest
 from django.urls import reverse
@@ -13,7 +14,7 @@ from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 
 from django_sift.admin.sandbox import FORM_PREFIX
-from django_sift.models import Curation, StopwordList, SynonymRule
+from django_sift.models import Curation, SearchQuery, StopwordList, SynonymRule
 from sift.query import stopwords
 from sift.query.synonyms import InvalidRule, parse
 from sift.registry import registry
@@ -207,4 +208,58 @@ class CurationAdmin(admin.ModelAdmin):
         )
         return format_html(
             "<ul style='margin: 0; padding-left: 1rem'>{}</ul>{}", rows, link
+        )
+
+
+class NoResultsFilter(admin.SimpleListFilter):
+    title = "results"
+    parameter_name = "results"
+
+    def lookups(self, request: HttpRequest, model_admin: Any) -> list[tuple[str, str]]:
+        return [("none", "Sometimes found nothing"), ("always", "Always found nothing")]
+
+    def queryset(self, request: HttpRequest, queryset: Any) -> Any:
+        if self.value() == "none":
+            return queryset.filter(zero_results__gt=0)
+        if self.value() == "always":
+            return queryset.filter(zero_results=F("searches"))
+        return queryset
+
+
+@admin.register(SearchQuery)
+class SearchQueryAdmin(admin.ModelAdmin):
+    """What visitors search for (``SEARCH_ANALYTICS``), most searched first.
+
+    Queries that find nothing are where synonyms and curations help most, so
+    each row links to a prefilled synonym rule and curation.
+    """
+
+    list_display = [
+        "query",
+        "index_name",
+        "searches",
+        "zero_results",
+        "last_seen",
+        "improve",
+    ]
+    list_filter = [NoResultsFilter, "index_name"]
+    search_fields = ["query"]
+    readonly_fields = [field.name for field in SearchQuery._meta.fields]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    @admin.display(description="Improve")
+    def improve(self, row: SearchQuery) -> SafeString:
+        synonym = reverse("admin:django_sift_synonymrule_add")
+        curation = reverse("admin:django_sift_curation_add")
+        return format_html(
+            '<a href="{}?{}">Add synonyms</a> · <a href="{}?{}">Curate</a>',
+            synonym,
+            urlencode({"rule": f"{row.query}, ", "index_name": row.index_name}),
+            curation,
+            urlencode({"query": row.query, "index_name": row.index_name}),
         )

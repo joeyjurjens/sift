@@ -890,6 +890,20 @@ The building blocks are framework-agnostic and live in `sift.query`:
 - `synonyms.parse()` and `synonyms.expand()`
 - `curation.Curation` and `curation.apply()`
 
+## Search analytics
+
+```python
+SEARCH_ANALYTICS = {"enabled": True, "retention_days": 90}
+```
+
+With analytics on, the admin's **Search queries** page lists what visitors search for, most searched first, with how often each query found nothing. Filter it to queries that found nothing: those are where a synonym rule or a curation helps most, and each row links to a prefilled one.
+
+- **What's counted:** first pages of text searches from the search, JSON and DRF views. Paging through results counts as one search, and autocomplete keystrokes aren't counted.
+- **What's stored:** queries are lowercased, punctuation is removed, and nothing about the visitor is kept.
+- **Retention:** `manage.py sift prune` (or the `prune_search_queries` task, e.g. daily) removes queries not searched for `retention_days`.
+
+It's off until enabled, because it writes to the database on each search and search text can be personal.
+
 ## Caching results
 
 Identical searches can be served from Django's cache, so bots hammering facet combinations hit the cache instead of the engine:

@@ -25,6 +25,9 @@ from django.views.generic import View
 from django.views.generic.base import TemplateResponseMixin
 from django.views.generic.edit import FormMixin
 
+from asgiref.sync import sync_to_async
+
+from django_sift import analytics
 from django_sift.forms import FacetField, SearchForm
 from django_sift.throttling import ThrottleMixin
 from sift.fields import Field
@@ -32,6 +35,7 @@ from sift.index import Index
 from sift.query.cursor import InvalidCursor
 from sift.query.nodes import Autocomplete
 from sift.query.search import Search
+from sift.query.spelling import Suggestion
 from sift.results import Results
 
 ALL_FIELDS = "__all__"
@@ -117,6 +121,18 @@ class SearchMixin(FormMixin):
         """A paginator over the total; the backend already returned the page itself."""
         return self.paginator_class(cast(Sequence[Any], range(count)), per_page)
 
+    suggestion: Suggestion | None = None
+
+    def after_search(self, results: Results[Any]) -> None:
+        """Record the search (``SEARCH_ANALYTICS``) and, when it found nothing,
+        look up a "did you mean" suggestion; both before rendering."""
+        analytics.record(results)
+        self.suggestion = results.suggest() if not results.total else None
+
+    async def aafter_search(self, results: Results[Any]) -> None:
+        await sync_to_async(analytics.record)(results)
+        self.suggestion = await results.asuggest() if not results.total else None
+
     def get_search_context(
         self, form: SearchForm, results: Results[Any], objects: list[Any] | None
     ) -> dict[str, Any]:
@@ -135,7 +151,7 @@ class SearchMixin(FormMixin):
             "paginator": paginator,
             "is_paginated": paginator.num_pages > 1,
             # "Did you mean": only when nothing was found (it's an extra query).
-            "suggestion": results.suggest() if not results.total else None,
+            "suggestion": self.suggestion,
         }
         if objects is not None:
             context["object_list"] = objects
@@ -149,6 +165,7 @@ class SearchView(ThrottleMixin, SearchMixin, TemplateResponseMixin, View):
         form = self.get_form()
         results = self.get_search(form).execute()
         self.check_page(results)
+        self.after_search(results)
         form.update_from(results)
         objects = results.objects() if self.load_objects else None
         return self.render_to_response(self.get_search_context(form, results, objects))
@@ -161,6 +178,7 @@ class AsyncSearchView(SearchView):
         form = self.get_form()
         results = await self.get_search(form).aexecute()
         self.check_page(results)
+        await self.aafter_search(results)
         form.update_from(results)
         objects = await results.aobjects() if self.load_objects else None
         return self.render_to_response(self.get_search_context(form, results, objects))
@@ -201,8 +219,7 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
     def get_json(self, form: SearchForm, results: Results[Any]) -> dict[str, Any]:
         data = results.to_json(self.get_document_fields())
         data["next_cursor"] = results.next_cursor
-        suggestion = results.suggest() if not results.total else None
-        data["suggestion"] = suggestion.text if suggestion is not None else None
+        data["suggestion"] = self.suggestion.text if self.suggestion else None
         for name, field in form.fields.items():
             if name in data["facets"] and isinstance(field, FacetField):
                 buckets = results.facets[name].buckets
@@ -217,6 +234,7 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
         form = self.get_form()
         results = self.get_search(form).execute()
         self.check_page(results)
+        self.after_search(results)
         form.update_from(results)
         return JsonResponse(self.get_json(form, results))
 
@@ -228,6 +246,7 @@ class AsyncSearchJsonView(SearchJsonView):
         form = self.get_form()
         results = await self.get_search(form).aexecute()
         self.check_page(results)
+        await self.aafter_search(results)
         form.update_from(results)
         return JsonResponse(self.get_json(form, results))
 

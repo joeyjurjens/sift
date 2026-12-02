@@ -42,6 +42,7 @@ from rest_framework.settings import api_settings
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.views import APIView
 
+from django_sift import analytics
 from django_sift.forms import FacetField, SearchForm
 from django_sift.throttling import SearchRateThrottle
 from sift.params import MAX_TEXT_LENGTH
@@ -305,6 +306,7 @@ class SearchAPIView(GenericAPIView):
         if self.using:
             search = search.using(self.using)
         results = search.execute()
+        analytics.record(results)
         pagination.check(results)
         form.update_from(results)
         pagination.bind(request, results, self.serialize_facets(form, results))

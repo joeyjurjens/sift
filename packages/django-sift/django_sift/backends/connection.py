@@ -122,5 +122,10 @@ class DjangoDatabase:
         # Django's connections belong to a thread; run on the one Django uses.
         return await sync_to_async(self._execute, thread_sensitive=True)(index, spec)
 
+    async def asuggest(self, index: Any, text: str, fields: Any) -> Any:
+        return await sync_to_async(self.suggest, thread_sensitive=True)(  # ty: ignore[missing-attribute]
+            index, text, fields
+        )
+
     def close(self) -> None:
         self._connection = None
