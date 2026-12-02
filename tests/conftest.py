@@ -35,6 +35,22 @@ def fresh_throttles() -> Iterator[None]:
     tracking._throttles.clear()
 
 
+@pytest.fixture(autouse=True)
+def fresh_rewrites(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Admin rewrites are read from the database; tests without one see none."""
+    from django_sift import rewrites
+
+    rewrites.loader._rules = None
+    uses_db = request.node.get_closest_marker("django_db") or {
+        "db",
+        "transactional_db",
+    } & set(request.fixturenames)
+    if not uses_db:
+        monkeypatch.setattr(rewrites, "load", rewrites.Rules)
+
+
 @pytest.fixture(scope="session")
 def services() -> Iterator[Services]:
     running = Services()

@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
@@ -19,6 +20,7 @@ from django_sift.core.query.nodes import (
     Pinned,
     TextNode,
 )
+from django_sift.core.query.rewrite import rewrite, rewriters
 from django_sift.core.query.sorting import SCORE, Sort
 
 if TYPE_CHECKING:
@@ -50,6 +52,7 @@ class SearchSpec:
         default=(), compare=False, repr=False
     )
     cache: bool = field(default=True, compare=False, repr=False)
+    rewrite: bool = field(default=True, compare=False, repr=False)
     cache_timeout: float | None = field(default=None, compare=False, repr=False)
 
 
@@ -154,11 +157,21 @@ class Search[I: "Index"]:
 
         return backends[self.backend_alias]
 
+    def without_rewrites(self) -> Self:
+        """Skip registered rewriters (synonyms, curations) for this search."""
+        return self._with(rewrite=False)
+
+    def rewritten(self) -> SearchSpec:
+        """The spec as the backend will see it, after rewriters."""
+        return rewrite(self.index, self.spec)
+
     def execute(self) -> "Results[I]":
-        return self.get_backend().execute(self.index, self.spec)
+        return self.get_backend().execute(self.index, self.rewritten())
 
     async def aexecute(self) -> "Results[I]":
-        return await self.get_backend().aexecute(self.index, self.spec)
+        # Rewriters may read rules from a database; keep that off the event loop.
+        spec = await asyncio.to_thread(self.rewritten) if rewriters else self.spec
+        return await self.get_backend().aexecute(self.index, spec)
 
     def _resolve_autocomplete(self, node: Node) -> Node:
         """Give ``Autocomplete`` nodes without fields the index's autocomplete fields."""

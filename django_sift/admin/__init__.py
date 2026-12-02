@@ -20,6 +20,7 @@ from django.http import (
 from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
 
+from django_sift.admin import rewrites as rewrites
 from django_sift.admin.sandbox import Sandbox
 from django_sift.admin.status import backend_status, field_rows
 from django_sift.core.backends.handler import backends

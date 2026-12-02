@@ -65,6 +65,7 @@ from django_sift.core.query.nodes import (
     Phrase,
     Pinned,
 )
+from django_sift.core.query.rewrite import register_rewriter
 from django_sift.core.query.search import Search, SearchSpec
 from django_sift.core.query.sorting import Sort, score
 from django_sift.core.registry import register, registry
@@ -126,6 +127,7 @@ __all__ = [
     "handles",
     "register",
     "register_lookup",
+    "register_rewriter",
     "registry",
     "score",
     "search_backends",

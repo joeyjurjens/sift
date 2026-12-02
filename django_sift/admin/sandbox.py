@@ -78,6 +78,7 @@ class Sandbox:
     milliseconds: float | None = None
     request: str = ""
     response: str = ""
+    rewritten: str = ""
 
     @classmethod
     def for_request(
@@ -100,6 +101,11 @@ class Sandbox:
             search = search.filter(*parse_filters(self.index, self.filters))
             search = search.page(1, size=self.size)
             backend = backends[self.backend]
+            spec = search.rewritten()
+            if spec != search.spec:
+                self.rewritten = pprint.pformat(
+                    {"query": spec.query, "filters": spec.filters}, width=100
+                )
             started = time.perf_counter()
             self.results = search.cache(False).execute()
             self.milliseconds = (time.perf_counter() - started) * 1000
@@ -107,7 +113,7 @@ class Sandbox:
             build_request = getattr(backend, "request", None)
             if callable(build_request):
                 self.request = json.dumps(
-                    build_request(self.index, search.spec), indent=2, default=str
+                    build_request(self.index, spec), indent=2, default=str
                 )
             self.response = pprint.pformat(self.results.raw, width=100, compact=True)
         except (SiftError, ValueError, TypeError) as exc:

@@ -151,6 +151,9 @@
           <h3 style="padding: 0 0.75rem">{{ name }}</h3>
           <p style="padding: 0 0.75rem">{% for bucket in facet.buckets %}<span class="sift-tag">{{ bucket.value }} ({{ bucket.count }})</span>{% empty %}{% translate "No values." %}{% endfor %}</p>
         {% endfor %}
+        {% if sandbox.rewritten %}
+          <details style="padding: 0 0.75rem" open><summary>{% translate "Rewritten by synonyms and curations" %}</summary><pre class="sift-code">{{ sandbox.rewritten }}</pre></details>
+        {% endif %}
         {% if sandbox.request %}
           <details style="padding: 0 0.75rem"><summary>{% translate "Engine request" %}</summary><pre class="sift-code">{{ sandbox.request }}</pre></details>
         {% endif %}

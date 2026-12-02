@@ -20,13 +20,14 @@ The goals:
 7. [Forms, views and REST framework](#forms-views-and-rest-framework)
 8. [Sync and async](#sync-and-async)
 9. [Admin](#admin)
-10. [Caching results](#caching-results)
-11. [Security and limits](#security-and-limits)
-12. [What backends support](#what-backends-support)
-13. [Escape hatches](#escape-hatches)
-14. [Writing a backend](#writing-a-backend)
-15. [Package layout](#package-layout)
-16. [Development](#development)
+10. [Synonyms and curations](#synonyms-and-curations)
+11. [Caching results](#caching-results)
+12. [Security and limits](#security-and-limits)
+13. [What backends support](#what-backends-support)
+14. [Escape hatches](#escape-hatches)
+15. [Writing a backend](#writing-a-backend)
+16. [Package layout](#package-layout)
+17. [Development](#development)
 
 ## Installation
 
@@ -617,6 +618,48 @@ Run `manage.py migrate` once for the job history table. The Django admin then ge
 Jobs run as Django tasks when the tasks framework is available (Django 6+, or the `django-tasks` backport), so a configured worker runs long rebuilds in the background. Otherwise they run during the request. From code, `django_sift.jobs.start_job(index, alias, "rebuild")` records and runs a job the same way.
 
 Permissions: viewing needs `django_sift.view_indexjob`; running jobs needs `django_sift.add_indexjob`. Superusers have both.
+
+## Synonyms and curations
+
+Both are managed in the admin under **Sift** and apply to every search on every backend, with no reindexing. They work by rewriting the query before it reaches the backend.
+
+**Synonym rules** use the common Solr/Elasticsearch format, one rule per row:
+
+- `tv, television, telly`: equivalents. Searching any of them finds all of them.
+- `i-pod, ipod touch => ipod`: one way. The terms on the left are searched as the terms on the right.
+
+A term can have up to four words (`new york, nyc`), and longer terms are matched first. Case and punctuation are ignored. A rule applies to one index, or to all of them when the index is left empty. The admin rejects invalid rules and shows what each rule does ("“telly” → “tv”, “television”, “telly”"). Only `Match` text is expanded. Phrases, fuzzy and autocomplete queries are searched as typed. When a `Match` uses `operator=AND`, every term is still required, through any of its synonyms.
+
+**Curations** change the results for one query:
+
+- **pinned documents** come first, in the order given, as long as they match the search's filters
+- **hidden documents** are left out
+
+A curation matches when the query is exactly its words ("Query is exactly"), or when the query contains them in order ("Query contains"). It can run for a limited time with "active from" and "active until". The change page lists each id together with the object it names, so typos show up early. It also has a **Try this search** link to the sandbox. The sandbox shows the rewritten query whenever synonyms or curations changed it. Curations match the words as typed, before synonyms expand them.
+
+Rules are loaded once per process and kept in memory. Saving or deleting one bumps a version key in Django's default cache, so other processes reload within a second. The result cache needs no extra invalidation, because the rewritten query is part of the cache key.
+
+To skip rewrites for one search, use `.without_rewrites()`. `.rewritten()` returns the spec the backend will receive. Rewriters are open to code as well:
+
+```python
+import dataclasses
+
+import django_sift as sift
+
+
+@sift.register_rewriter
+def hide_embargoed(index, spec):
+    """Every article search leaves out embargoed articles, however it was built."""
+    if index is ArticleIndex:
+        embargo = ~(ArticleIndex.category == "embargoed")
+        return dataclasses.replace(spec, filters=(*spec.filters, embargo))
+    return spec
+```
+
+The building blocks are framework-agnostic and live in `django_sift.core.query`:
+
+- `synonyms.parse()` and `synonyms.expand()`
+- `curation.Curation` and `curation.apply()`
 
 ## Caching results
 
