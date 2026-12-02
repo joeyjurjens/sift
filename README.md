@@ -406,6 +406,23 @@ You bring the embeddings, from any model or API, in a `prepare_<field>()` hook a
 | Meilisearch | a `userProvided` embedder per vector field; cosine only |
 | Typesense | `float[]` field with `num_dim`; cosine or inner product |
 
+**Hybrid search** combines text relevance and vector nearness:
+
+```python
+ArticleIndex.search().hybrid(
+    "quiet place by the sea",
+    ArticleIndex.embedding.nearest(query_vector, k=50),
+    semantic_ratio=0.5,  # 0 = text only, 1 = vector only
+).filter(ArticleIndex.category == "travel")
+```
+
+It works on every backend with both text and vector search. sift runs the text search and the vector search with the same filters, then fuses the two rankings with reciprocal rank fusion. RRF only looks at positions, so the incomparable scores of the two sides don't matter.
+
+- Hybrid searches always rank by relevance, so `order_by()` and cursors raise.
+- Facets and highlights come from the text side.
+- `total` counts the text matches plus the vector hits the text didn't find.
+- Synonyms expand the text side, and curations can pin results on top.
+
 ## Results
 
 ```python

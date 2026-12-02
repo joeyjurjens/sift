@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from django_sift.core.backends.cache import ResultCache
 from django_sift.core.backends.features import Feature, Features, WriteVisibility
 from django_sift.core.exceptions import UnsupportedFeature
-from django_sift.core.query import cursor
+from django_sift.core.query import cursor, hybrid
 from django_sift.core.query.facets import TermsFacet
 
 if TYPE_CHECKING:
@@ -179,6 +179,9 @@ class BaseBackend:
         return self.cache if spec.cache and not spec.native else None
 
     def execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        if hybrid.find_hybrid(spec) is not None:
+            self.require(Feature.HYBRID_SEARCH)
+            return hybrid.execute(self, index, spec)
         self.validate(spec)
         cache = self._cache_for(spec)
         if cache is None:
@@ -194,6 +197,9 @@ class BaseBackend:
     async def aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
+        if hybrid.find_hybrid(spec) is not None:
+            self.require(Feature.HYBRID_SEARCH)
+            return await hybrid.aexecute(self, index, spec)
         self.validate(spec)
         cache = self._cache_for(spec)
         if cache is None:

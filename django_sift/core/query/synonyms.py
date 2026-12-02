@@ -13,7 +13,16 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
-from django_sift.core.query.nodes import And, Match, Node, Not, Operator, Or, Pinned
+from django_sift.core.query.nodes import (
+    And,
+    Hybrid,
+    Match,
+    Node,
+    Not,
+    Operator,
+    Or,
+    Pinned,
+)
 
 _WORD = re.compile(r"\w+")
 MAX_TERM_WORDS = 4
@@ -120,4 +129,6 @@ def expand(node: Node | None, synonyms: Synonyms) -> Node | None:
         return Not(expand(node.child, synonyms) or node.child)
     if isinstance(node, Pinned):
         return Pinned(node.ids, expand(node.query, synonyms) or node.query)
+    if isinstance(node, Hybrid):
+        return replace(node, text=expand(node.text, synonyms) or node.text)
     return node

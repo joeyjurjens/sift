@@ -211,3 +211,21 @@ class Nearest(FieldNode):
     requires = Feature.VECTOR_SEARCH
     vector: tuple[float, ...]
     k: int = 10
+
+
+@dataclass(frozen=True)
+class Hybrid(Node):
+    """A text query and a vector query, their rankings fused into one.
+
+    ``semantic_ratio`` weighs the vector ranking: 0 is text only, 1 vector
+    only. Built with ``Search.hybrid()``.
+    """
+
+    text: Node
+    vector: Nearest
+    semantic_ratio: float = 0.5
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        yield from self.text.walk()
+        yield from self.vector.walk()

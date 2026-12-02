@@ -13,6 +13,7 @@ from django_sift.core.query.nodes import (
     Autocomplete,
     FieldBoost,
     FieldNode,
+    Hybrid,
     Match,
     Nearest,
     Node,
@@ -86,6 +87,24 @@ class Search[I: "Index"]:
                 "fields, e.g. Phrase(text, fields=(Index.title.boosted(2),))."
             )
         query = self._resolve_autocomplete(query)
+        self._check_nodes((query,))
+        return self._with(query=query)
+
+    def hybrid(
+        self, text: str | Node, vector: Nearest, *, semantic_ratio: float = 0.5
+    ) -> Self:
+        """Rank by text relevance and vector nearness together.
+
+        Both rankings are fused with reciprocal rank fusion, which needs no
+        score normalisation: ``semantic_ratio`` weighs the vector side (0 is
+        text only, 1 vector only). Filters apply to both.
+        """
+        if not 0 <= semantic_ratio <= 1:
+            raise ValueError("semantic_ratio is between 0 and 1.")
+        text_node = self.query(text).spec.query
+        if text_node is None:
+            return self.query(vector)
+        query = Hybrid(text_node, vector, semantic_ratio)
         self._check_nodes((query,))
         return self._with(query=query)
 

@@ -24,6 +24,7 @@ class Feature(StrEnum):
     ATOMIC_REBUILD = "indexing.atomic_rebuild"
     CURSOR_PAGINATION = "pagination.cursor"
     VECTOR_SEARCH = "vectors.nearest"
+    HYBRID_SEARCH = "vectors.hybrid"
 
 
 class Support(StrEnum):
@@ -63,6 +64,11 @@ class Features:
         if feature in self.supported:
             return Support.NATIVE
         if feature in self.emulated:
+            return Support.EMULATED
+        if feature is Feature.HYBRID_SEARCH and (
+            self.has(Feature.TEXT_MATCH) and self.has(Feature.VECTOR_SEARCH)
+        ):
+            # The core fuses a text and a vector search on any such backend.
             return Support.EMULATED
         return None
 

@@ -60,6 +60,7 @@ from django_sift.core.query.nodes import (
     DocumentIds,
     FieldBoost,
     Fuzzy,
+    Hybrid,
     Match,
     Nearest,
     Node,
@@ -77,6 +78,7 @@ from django_sift.core.results import Highlights, Hit, Results
 __all__ = [
     "Autocomplete",
     "DocumentIds",
+    "Hybrid",
     "Nearest",
     "Pinned",
     "Similarity",

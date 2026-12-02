@@ -233,6 +233,23 @@ class BackendConformance:
         nearest = search.query(index.embedding.nearest((1, 0, 0), k=2))
         assert ids(nearest.filter(index.kind == "apartment")) == ["4", "2"]
 
+    def test_hybrid_fuses_text_and_vector_rankings(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.HYBRID_SEARCH)
+        index = ConformancePlaceIndex
+        near_forest = index.embedding.nearest((0, 1, 0), k=4)
+        # "sea" finds 1, 2, 4; the vector ranks 3 (forest) first.
+        balanced = search.hybrid("sea", near_forest).execute()
+        assert sorted(hit.id for hit in balanced) == ["1", "2", "3", "4"]
+        assert balanced.total == 4
+        text_only = search.hybrid("sea", near_forest, semantic_ratio=0).execute()
+        assert [hit.id for hit in text_only][0] == "4"
+        vector_only = search.hybrid("sea", near_forest, semantic_ratio=1).execute()
+        assert [hit.id for hit in vector_only][0] == "3"
+        filtered = search.hybrid("sea", near_forest).filter(index.kind == "apartment")
+        assert sorted(ids(filtered)) == ["2", "4"]
+
     def test_fuzzy_matches_misspellings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
