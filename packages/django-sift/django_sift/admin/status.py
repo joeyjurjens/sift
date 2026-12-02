@@ -55,7 +55,10 @@ def field_rows(index: type[Index]) -> list[dict[str, Any]]:
             if getattr(declared, role)
         ]
         setting = settings.get(name)
-        if name in added:
+        if declared.grouped_from:
+            origin = "grouped"
+            edit_url = ""  # edited with the field it groups
+        elif name in added:
             origin = "added"
             edit_url = reverse(
                 "admin:django_sift_addedfield_change", args=[added[name].pk]

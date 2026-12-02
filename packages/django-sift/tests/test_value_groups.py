@@ -171,3 +171,14 @@ def test_the_assistant_lists_values_and_groups_them(articles):
     changed = mcp_tools.configure_field("testapp.article", "category", groups=COLOURS)
     assert changed["field"]["groups"] == COLOURS
     assert mcp_tools.list_values("testapp.article", "category")["ungrouped"] == 2
+
+
+def test_older_recorded_schemas_need_no_rebuild_for_new_signature_keys():
+    from django_sift.models import AppliedSchema
+
+    configuration.record_applied(ArticleIndex, "default")
+    applied = AppliedSchema.objects.get(index_name="testapp.article", backend="default")
+    for entry in applied.signature.values():
+        entry.pop("grouping")  # as recorded before groups existed
+    applied.save()
+    assert configuration.pending_changes(ArticleIndex, "default") == []

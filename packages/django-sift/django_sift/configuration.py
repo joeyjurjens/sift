@@ -393,10 +393,15 @@ def pending_changes(index: type["Index"], alias: str) -> list[str]:
     changes = [f"{name}: added" for name in now if name not in before]
     changes += [f"{name}: removed" for name in before if name not in now]
     for name in now:
-        if name in before and before[name] != now[name]:
-            changed = sorted(
-                key for key in now[name] if before[name].get(key) != now[name][key]
-            )
+        if name not in before:
+            continue
+        # Key by key: a key newer than the stored signature (missing there,
+        # None now) is no change, so new signature keys need no rebuild.
+        keys = {*before[name], *now[name]}
+        changed = sorted(
+            key for key in keys if before[name].get(key) != now[name].get(key)
+        )
+        if changed:
             changes.append(f"{name}: {', '.join(changed)} changed")
     return changes
 

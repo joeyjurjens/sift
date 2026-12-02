@@ -213,7 +213,9 @@ def describe_index(index: str) -> dict[str, Any]:
     fields = []
     for field_name, declared in found.get_fields().items():
         origin = (
-            "added"
+            "grouped"
+            if declared.grouped_from
+            else "added"
             if field_name in added
             else "configured"
             if field_name in configured

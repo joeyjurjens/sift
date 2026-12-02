@@ -30,3 +30,8 @@ mark { background: #fde68a; padding: 0 1px; }
 .pagination .current { background: var(--accent); color: white; border-color: var(--accent); }
 .range { display: flex; gap: 0.4rem; } .range input { width: 6rem; }
 button { background: var(--accent); color: white; border: 0; border-radius: 6px; padding: 0.45rem 0.9rem; cursor: pointer; }
+
+/* Value-group swatches (django-sift adds data-swatch and --sift-swatch): a coloured dot instead of a checkbox. */
+input[data-swatch] { appearance: none; width: 1.05em; height: 1.05em; margin: 0 0.15em 0 0; border-radius: 50%; background: var(--sift-swatch); border: 1px solid #0003; vertical-align: -0.15em; cursor: pointer; }
+input[data-swatch]:checked { outline: 2px solid currentColor; outline-offset: 2px; }
+input[data-swatch]:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
