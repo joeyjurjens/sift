@@ -719,13 +719,22 @@ def _histogram_key(element: Field[Any], facet: HistogramFacet, bucket: Json) -> 
 
 
 class ESFamilyRebuild(Rebuild):
-    """Fill a fresh physical index, then move the alias to it atomically."""
+    """Fill a fresh physical index, then move the alias to it atomically.
+
+    A second alias, ``<alias>--rebuilding``, marks the new index while the
+    rebuild runs, so every process's writes reach it too.
+    """
 
     def __init__(self, backend: "ESFamilyBackend", index: type["Index"]) -> None:
         self.backend = backend
         self.index = index
         self.alias = backend.alias_name(index)
+        self.marker = rebuild_marker(self.alias)
+        for stale in backend.alias_indices(self.marker):
+            backend.delete_index(stale)  # left by an interrupted rebuild
         self.target = backend.create_physical_index(index)
+        backend.put_alias(self.target, self.marker)
+        backend.note_rebuild(index, self.target)
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
         return self.backend.bulk_index(self.target, self.index, list(docs))
@@ -740,14 +749,21 @@ class ESFamilyRebuild(Rebuild):
                     {"remove": {"index": name, "alias": self.alias}}
                     for name in previous
                 ),
+                {"remove": {"index": self.target, "alias": self.marker}},
                 {"add": {"index": self.target, "alias": self.alias}},
             ]
         )
         for name in previous:
             backend.delete_index(name)
+        backend.note_rebuild(self.index, None)
 
     def abort(self) -> None:
         self.backend.delete_index(self.target)
+        self.backend.note_rebuild(self.index, None)
+
+
+def rebuild_marker(alias: str) -> str:
+    return f"{alias}--rebuilding"
 
 
 class ESFamilyBackend(BaseBackend):
@@ -851,14 +867,30 @@ class ESFamilyBackend(BaseBackend):
         return self.bulk_index(self.alias_name(index), index, docs)
 
     def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
-        alias = self.alias_name(index)
+        return self.delete_in(self.alias_name(index), ids)
+
+    def delete_in(self, target: str, ids: list[str]) -> WriteResult:
         deleted = self.bulk(
-            [{"_op_type": "delete", "_index": alias, "_id": doc_id} for doc_id in ids],
+            [{"_op_type": "delete", "_index": target, "_id": doc_id} for doc_id in ids],
             raise_on_error=False,
         )
         return WriteResult(
-            self.alias, deleted, waiter=lambda timeout: self.refresh(alias)
+            self.alias, deleted, waiter=lambda timeout: self.refresh(target)
         )
+
+    def _find_rebuild(self, index: type["Index"]) -> str | None:
+        targets = self.alias_indices(rebuild_marker(self.alias_name(index)))
+        return targets[0] if targets else None
+
+    def _upsert_into(
+        self, target: str, index: type["Index"], docs: list[Document]
+    ) -> WriteResult:
+        return self.bulk_index(target, index, docs)
+
+    def _delete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
+        return self.delete_in(target, ids)
 
     def _clear(self, index: type["Index"]) -> WriteResult:
         return WriteResult(self.alias, self.delete_all(self.alias_name(index)))

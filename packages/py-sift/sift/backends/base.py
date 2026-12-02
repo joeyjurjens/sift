@@ -1,4 +1,5 @@
 import asyncio
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -16,6 +17,10 @@ if TYPE_CHECKING:
     from sift.query.search import SearchSpec
     from sift.query.spelling import Suggestion
     from sift.results import Results
+
+
+REBUILD_CHECK_INTERVAL = 1.0
+"""Seconds a process trusts its last look for a running rebuild."""
 
 
 class Level(StrEnum):
@@ -51,9 +56,9 @@ class Rebuild:
     """Documents staged to replace all of an index's contents.
 
     With ``Feature.ATOMIC_REBUILD`` searches keep seeing the old documents
-    until ``promote()`` swaps the new set in at once. Changes made to the
-    live index while a rebuild runs are lost on promote, as with alias swaps
-    in search engines; re-sync them afterwards if that matters.
+    until ``promote()`` swaps the new set in at once. Writes to the live
+    index while a rebuild runs also go to the staged documents (see
+    ``BaseBackend.rebuilding``), so they survive the swap.
     """
 
     def upsert(self, docs: Iterable["Document"]) -> WriteResult:
@@ -121,6 +126,7 @@ class BaseBackend:
         self.params = params
         self.options: Mapping[str, Any] = params.get("OPTIONS", {})
         self.cache: ResultCache | None = None
+        self._rebuild_checks: dict[str, tuple[float, str | None]] = {}
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.alias!r}>"
@@ -269,10 +275,54 @@ class BaseBackend:
         """
 
     def upsert(self, index: type["Index"], docs: Iterable["Document"]) -> WriteResult:
-        return self._written(index, self._upsert(index, list(docs)))
+        docs = list(docs)
+        result = self._written(index, self._upsert(index, docs))
+        target = self.rebuilding(index)
+        if target is not None:
+            # A rebuild is filling another target; it must see this write too,
+            # or the write is lost when the rebuild is swapped in.
+            self._upsert_into(target, index, docs).wait()
+        return result
 
     def delete(self, index: type["Index"], ids: Sequence[str]) -> WriteResult:
-        return self._written(index, self._delete(index, list(ids)))
+        ids = list(ids)
+        result = self._written(index, self._delete(index, ids))
+        target = self.rebuilding(index)
+        if target is not None:
+            self._delete_from(target, index, ids).wait()
+        return result
+
+    def rebuilding(self, index: type["Index"]) -> str | None:
+        """Where a running rebuild of ``index`` writes, if one is running.
+
+        Looked up in the backend's own storage, so rebuilds in other
+        processes are seen too, at most ``REBUILD_CHECK_INTERVAL`` late.
+        """
+        name = index._meta.name
+        cached = self._rebuild_checks.get(name)
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < REBUILD_CHECK_INTERVAL:
+            return cached[1]
+        target = self._find_rebuild(index)
+        self._rebuild_checks[name] = (now, target)
+        return target
+
+    def note_rebuild(self, index: type["Index"], target: str | None) -> None:
+        """Called by rebuilds when they start (``target``) and end (``None``)."""
+        self._rebuild_checks[index._meta.name] = (time.monotonic(), target)
+
+    def _find_rebuild(self, index: type["Index"]) -> str | None:
+        return None
+
+    def _upsert_into(
+        self, target: str, index: type["Index"], docs: list["Document"]
+    ) -> WriteResult:
+        raise NotImplementedError
+
+    def _delete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
+        raise NotImplementedError
 
     def clear(self, index: type["Index"]) -> WriteResult:
         return self._written(index, self._clear(index))

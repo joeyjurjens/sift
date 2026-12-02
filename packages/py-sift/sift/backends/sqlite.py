@@ -38,7 +38,6 @@ from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateTable
 
 from sift.backends import highlight, vectors
-from sift.backends.base import WriteResult
 from sift.backends.compiler import Compiler, handles
 from sift.backends.features import Feature, Features
 from sift.backends.sql.base import (
@@ -497,13 +496,13 @@ class SQLiteBackend(SqlBackend):
                 )
             )
 
-    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+    def remove(self, name: str, ids: list[str]) -> int:
         table = self.table
         removed = 0
         with self.connection.atomic():
             for chunk in batched(ids, _DELETE_BATCH):
                 matching = sa.and_(
-                    table.c.index_name == index._meta.name, table.c.doc_id.in_(chunk)
+                    table.c.index_name == name, table.c.doc_id.in_(chunk)
                 )
                 row_ids = [
                     row[0] for row in self.run(sa.select(table.c.id).where(matching))
@@ -511,7 +510,7 @@ class SQLiteBackend(SqlBackend):
                 self._delete_text(row_ids)
                 self.run(sa.delete(table).where(matching))
                 removed += len(row_ids)
-        return WriteResult(self.alias, removed)
+        return removed
 
     def remove_all(self, name: str) -> int:
         with self.connection.atomic():

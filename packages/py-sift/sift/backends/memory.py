@@ -343,6 +343,8 @@ class MemoryRebuild(Rebuild):
         self.backend = backend
         self.index = index
         self.staged: dict[str, Data] = {}
+        backend.rebuilds[index._meta.name] = self
+        backend.note_rebuild(index, index._meta.name)
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
         docs = list(docs)
@@ -351,9 +353,15 @@ class MemoryRebuild(Rebuild):
 
     def promote(self) -> None:
         self.backend._store[self.index._meta.name] = self.staged
+        self._done()
 
     def abort(self) -> None:
         self.staged = {}
+        self._done()
+
+    def _done(self) -> None:
+        self.backend.rebuilds.pop(self.index._meta.name, None)
+        self.backend.note_rebuild(self.index, None)
 
 
 class MemoryBackend(BaseBackend):
@@ -387,6 +395,7 @@ class MemoryBackend(BaseBackend):
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
+        self.rebuilds: dict[str, MemoryRebuild] = {}
         self._store: dict[str, dict[str, Data]] = {}
 
     def documents(self, index: type["Index"]) -> dict[str, Data]:
@@ -432,6 +441,26 @@ class MemoryBackend(BaseBackend):
 
     def _start_rebuild(self, index: type["Index"]) -> Rebuild:
         return MemoryRebuild(self, index)
+
+    def _find_rebuild(self, index: type["Index"]) -> str | None:
+        return index._meta.name if index._meta.name in self.rebuilds else None
+
+    def _upsert_into(
+        self, target: str, index: type["Index"], docs: list[Document]
+    ) -> WriteResult:
+        rebuild = self.rebuilds.get(target)
+        if rebuild is not None:
+            rebuild.staged.update((doc.id, dict(doc.data)) for doc in docs)
+        return WriteResult(self.alias, len(docs))
+
+    def _delete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
+        rebuild = self.rebuilds.get(target)
+        if rebuild is not None:
+            for doc_id in ids:
+                rebuild.staged.pop(doc_id, None)
+        return WriteResult(self.alias, len(ids))
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         filters = FilterCompiler()

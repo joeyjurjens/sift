@@ -623,6 +623,24 @@ class BackendConformance:
         rebuild.promote()
         assert ids(search) == ["9"]
 
+    def test_writes_during_a_rebuild_survive_the_swap(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.ATOMIC_REBUILD)
+        index = ConformancePlaceIndex
+        rebuild = backend.start_rebuild(index)
+        rebuild.upsert([index.prepare(PLACES[0]), index.prepare(PLACES[1])]).wait()
+        # As another process would: find the rebuild in the backend's storage.
+        backend._rebuild_checks.clear()
+        backend.upsert(index, [index.prepare({**PLACES[2], "price": 95})]).wait()
+        backend._rebuild_checks.clear()
+        backend.delete(index, ["2"]).wait()
+        rebuild.promote()
+        assert sorted(ids(search)) == ["1", "3"]
+        assert ids(search.filter(ConformancePlaceIndex.price == 95)) == ["3"]
+        backend._rebuild_checks.clear()
+        assert backend.rebuilding(index) is None
+
     def test_aborted_rebuild_leaves_the_index_alone(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

@@ -39,7 +39,6 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.types import UserDefinedType
 
 from sift.backends import highlight
-from sift.backends.base import WriteResult
 from sift.backends.compiler import Compiler, handles
 from sift.backends.features import Feature, Features
 from sift.backends.sql.base import (
@@ -592,15 +591,15 @@ class PostgresBackend(SqlBackend):
         with self.connection.atomic():
             return self.connection.executemany(statement, rows)
 
-    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+    def remove(self, name: str, ids: list[str]) -> int:
         table = self.table
         executed = self.connection.execute(
             sa.delete(table).where(
-                table.c.index_name == index._meta.name,
+                table.c.index_name == name,
                 table.c.doc_id == sa.any_(sa.literal(ids, pg.ARRAY(sa.Text()))),
             )
         )
-        return WriteResult(self.alias, executed.rowcount)
+        return executed.rowcount
 
     def remove_all(self, name: str) -> int:
         table = self.table

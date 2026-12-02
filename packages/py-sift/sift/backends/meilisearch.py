@@ -622,14 +622,21 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
 
 
 class MeilisearchRebuild(Rebuild):
-    """Fill a staging index, then swap it with the live one in one task."""
+    """Fill a staging index, then swap it with the live one in one task.
+
+    The staging index has a fixed name, ``<uid>__rebuild``, so every
+    process can see that a rebuild is running and write to it too.
+    """
 
     def __init__(self, backend: "MeilisearchBackend", index: type["Index"]) -> None:
         self.backend = backend
         self.index = index
         self.live = backend.index_uid(index)
-        self.staging = f"{self.live}__rebuild_{uuid.uuid4().hex[:8]}"
+        self.staging = staging_uid(self.live)
+        if backend.index_exists(self.staging):
+            backend.wait(backend.client.delete_index(self.staging))  # interrupted
         backend.create_index(index, self.staging)
+        backend.note_rebuild(index, self.staging)
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
         return self.backend.add_documents(self.staging, self.index, list(docs))
@@ -647,9 +654,15 @@ class MeilisearchRebuild(Rebuild):
                     [{"indexes": [self.staging, self.live], "rename": True}]
                 )
             )
+        self.backend.note_rebuild(self.index, None)
 
     def abort(self) -> None:
         self.backend.wait(self.backend.client.delete_index(self.staging))
+        self.backend.note_rebuild(self.index, None)
+
+
+def staging_uid(uid: str) -> str:
+    return f"{uid}__rebuild"
 
 
 class MeilisearchBackend(BaseBackend):
@@ -784,10 +797,13 @@ class MeilisearchBackend(BaseBackend):
         return self.add_documents(self.index_uid(index), index, docs)
 
     def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        return self._delete_in(self.index_uid(index), index, ids)
+
+    def _delete_in(self, uid: str, index: type["Index"], ids: list[str]) -> WriteResult:
         if not ids:
             return WriteResult(self.alias, 0)
         # By filter: deleting by id list is deprecated in the client.
-        task = self.client.index(self.index_uid(index)).delete_documents(
+        task = self.client.index(uid).delete_documents(
             filter=FilterCompiler(index, self.alias).compile(DocumentIds(tuple(ids)))
         )
         return WriteResult(
@@ -802,6 +818,20 @@ class MeilisearchBackend(BaseBackend):
 
     def _start_rebuild(self, index: type["Index"]) -> Rebuild:
         return MeilisearchRebuild(self, index)
+
+    def _find_rebuild(self, index: type["Index"]) -> str | None:
+        staging = staging_uid(self.index_uid(index))
+        return staging if self.index_exists(staging) else None
+
+    def _upsert_into(
+        self, target: str, index: type["Index"], docs: list[Document]
+    ) -> WriteResult:
+        return self.add_documents(target, index, docs)
+
+    def _delete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
+        return self._delete_in(target, index, ids)
 
     def plan(self, index: type["Index"], spec: "SearchSpec") -> Plan:
         result = plan(index, spec, self.index_uid(index), self.alias)

@@ -263,25 +263,44 @@ class FilterCompiler(Compiler[Condition]):
         raise TypeError("Text queries belong in search(), not filter().")
 
 
+REBUILDING = "__sift_rebuilding__"
+"""Document id of the row that marks a running rebuild under its staging name."""
+
+
 class StagedRebuild(Rebuild):
-    """Rebuild into rows under a staging name, then swap them in one transaction."""
+    """Rebuild into rows under a staging name, then swap them in one transaction.
+
+    A marker row under the staging name tells every process a rebuild is
+    running, so their writes go to the staged rows too.
+    """
 
     def __init__(self, backend: "SqlBackend", index: type["Index"]) -> None:
         self.backend = backend
         self.index = index
-        self.staging = f"{index._meta.name}#rebuild"
+        self.staging = staging_name(index)
         backend.setup(index)
         backend.remove_all(self.staging)  # leftovers of an interrupted rebuild
+        backend.write(self.staging, index, [Document(REBUILDING, {})])
+        backend.note_rebuild(index, self.staging)
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
         count = self.backend.write(self.staging, self.index, list(docs))
         return WriteResult(self.backend.alias, count)
 
     def promote(self) -> None:
-        self.backend.replace(self.index._meta.name, self.staging)
+        backend = self.backend
+        with backend.connection.atomic():
+            backend.remove(self.staging, [REBUILDING])
+            backend.replace(self.index._meta.name, self.staging)
+        backend.note_rebuild(self.index, None)
 
     def abort(self) -> None:
         self.backend.remove_all(self.staging)
+        self.backend.note_rebuild(self.index, None)
+
+
+def staging_name(index: type["Index"]) -> str:
+    return f"{index._meta.name}#rebuild"
 
 
 class SqlBackend(BaseBackend):
@@ -402,6 +421,33 @@ class SqlBackend(BaseBackend):
 
     def remove_all(self, name: str) -> int:
         raise NotImplementedError
+
+    def remove(self, name: str, ids: list[str]) -> int:
+        """Delete documents ``ids`` stored under ``name`` (an index or its staging)."""
+        raise NotImplementedError
+
+    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        return WriteResult(self.alias, self.remove(index._meta.name, ids))
+
+    def _find_rebuild(self, index: type["Index"]) -> str | None:
+        staging = staging_name(index)
+        table = self.table
+        marker = self.run(
+            sa.select(table.c.doc_id).where(
+                table.c.index_name == staging, table.c.doc_id == REBUILDING
+            )
+        )
+        return staging if marker else None
+
+    def _upsert_into(
+        self, target: str, index: type["Index"], docs: list[Document]
+    ) -> WriteResult:
+        return WriteResult(self.alias, self.write(target, index, docs))
+
+    def _delete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
+        return WriteResult(self.alias, self.remove(target, ids))
 
     def replace(self, name: str, staging: str) -> None:
         """Drop ``name``'s rows and rename ``staging``'s to it, in one transaction."""

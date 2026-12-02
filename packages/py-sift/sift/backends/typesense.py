@@ -547,27 +547,44 @@ def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) 
 
 
 class TypesenseRebuild(Rebuild):
-    """Fill a fresh collection, then point the alias at it."""
+    """Fill a fresh collection, then point the alias at it.
+
+    A second alias, ``<alias>__rebuilding``, marks the new collection while
+    the rebuild runs, so every process's writes reach it too.
+    """
 
     def __init__(self, backend: "TypesenseBackend", index: type["Index"]) -> None:
         self.backend = backend
         self.index = index
         self.alias = backend.alias_name(index)
+        self.marker = rebuild_marker(self.alias)
+        stale = backend.alias_target(self.marker)
+        if stale is not None:  # left by an interrupted rebuild
+            backend.drop_collection(stale)
         self.collection = backend.create_collection(index)
+        backend.client.aliases.upsert(self.marker, {"collection_name": self.collection})
+        backend.note_rebuild(index, self.collection)
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
         return self.backend.import_documents(self.collection, self.index, list(docs))
 
     def promote(self) -> None:
-        previous = self.backend.alias_target(self.alias)
-        self.backend.client.aliases.upsert(
-            self.alias, {"collection_name": self.collection}
-        )
+        backend = self.backend
+        previous = backend.alias_target(self.alias)
+        backend.client.aliases.upsert(self.alias, {"collection_name": self.collection})
+        backend.client.aliases[self.marker].delete()
         if previous is not None and previous != self.collection:
-            self.backend.client.collections[previous].delete()
+            backend.drop_collection(previous)
+        backend.note_rebuild(self.index, None)
 
     def abort(self) -> None:
-        self.backend.client.collections[self.collection].delete()
+        self.backend.client.aliases[self.marker].delete()
+        self.backend.drop_collection(self.collection)
+        self.backend.note_rebuild(self.index, None)
+
+
+def rebuild_marker(alias: str) -> str:
+    return f"{alias}__rebuilding"
 
 
 class TypesenseBackend(BaseBackend):
@@ -729,13 +746,37 @@ class TypesenseBackend(BaseBackend):
         return self.import_documents(self.alias_name(index), index, docs)
 
     def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        return self._delete_in(self.alias_name(index), index, ids)
+
+    def _delete_in(
+        self, collection: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
         if not ids:
             return WriteResult(self.alias, 0)
         compiled = FilterCompiler(index, self.alias).compile(DocumentIds(tuple(ids)))
-        response = self.client.collections[self.alias_name(index)].documents.delete(
+        response = self.client.collections[collection].documents.delete(
             {"filter_by": compiled}
         )
         return WriteResult(self.alias, response.get("num_deleted", 0))
+
+    def drop_collection(self, name: str) -> None:
+        try:
+            self.client.collections[name].delete()
+        except ObjectNotFound:
+            pass
+
+    def _find_rebuild(self, index: type["Index"]) -> str | None:
+        return self.alias_target(rebuild_marker(self.alias_name(index)))
+
+    def _upsert_into(
+        self, target: str, index: type["Index"], docs: list[Document]
+    ) -> WriteResult:
+        return self.import_documents(target, index, docs)
+
+    def _delete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
+        return self._delete_in(target, index, ids)
 
     def _clear(self, index: type["Index"]) -> WriteResult:
         alias = self.alias_name(index)
