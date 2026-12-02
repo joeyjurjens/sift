@@ -68,6 +68,7 @@ from sift.backends.hosted import (
     numbers,
     stored_number,
 )
+from sift.backends.loops import PerLoop
 from sift.exceptions import (
     ConfigurationError,
     FieldError,
@@ -848,6 +849,11 @@ class TypesenseBackend(BaseBackend):
         self.model_timeout: float = float(self.options.get("model_timeout", 600))
         self._client: typesense.Client | None = None
         self._model_client: typesense.Client | None = None
+        self._async_clients: PerLoop[typesense.AsyncClient] = PerLoop(
+            lambda: typesense.AsyncClient(
+                cast(Any, {**self._client_config(), **self.client_options})
+            )
+        )
 
     @property
     def client(self) -> typesense.Client:
@@ -868,6 +874,10 @@ class TypesenseBackend(BaseBackend):
         return self._model_client
 
     def _new_client(self, **overrides: Any) -> typesense.Client:
+        config = {**self._client_config(), **self.client_options, **overrides}
+        return typesense.Client(cast(Any, config))
+
+    def _client_config(self) -> Json:
         nodes = []
         for url in self.nodes:
             parts = urlsplit(url)
@@ -880,13 +890,7 @@ class TypesenseBackend(BaseBackend):
                     "protocol": parts.scheme or "http",
                 }
             )
-        config = {
-            "api_key": self.api_key,
-            "nodes": nodes,
-            **self.client_options,
-            **overrides,
-        }
-        return typesense.Client(cast(Any, config))
+        return {"api_key": self.api_key, "nodes": nodes}
 
     def alias_name(self, index: type["Index"]) -> str:
         return _INVALID_NAME.sub("_", self.index_prefix + index._meta.name)
@@ -1208,6 +1212,30 @@ class TypesenseBackend(BaseBackend):
                 results.setdefault(facet.field, FacetResult(facet.field, ()))
         return results
 
+    @property
+    def async_client(self) -> typesense.AsyncClient:
+        """The native async client for the running event loop."""
+        return self._async_clients.get()
+
+    async def _aexecute[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> "Results[I]":
+        if any(
+            isinstance(facet, HistogramFacet | RangeFacet | StatsFacet)
+            for facet in spec.facets
+        ):
+            # Follow-up queries: run the sync path off the event loop.
+            return await super()._aexecute(index, spec)
+        search_plan = self.plan(index, spec)
+        response = await self.async_client.multi_search.perform(
+            cast(Any, {"searches": search_plan.queries()})
+        )
+        responses: list[Json] = list(cast(Any, response)["results"])
+        for result in responses:
+            if "error" in result:
+                raise SiftError(f"Typesense: {result['error']}")
+        return self._results(index, spec, search_plan, responses)
+
     def _search[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         search_plan = self.plan(index, spec)
         response = self.client.multi_search.perform(
@@ -1374,3 +1402,5 @@ class TypesenseBackend(BaseBackend):
 
     def close(self) -> None:
         self._client = None
+        self._model_client = None
+        self._async_clients.clear()

@@ -36,6 +36,7 @@ from sift.backends.esfamily.base import (
     expired_snapshot,
     has_vectors,
 )
+from sift.backends.loops import PerLoop
 from sift.exceptions import ConfigurationError
 from sift.query.cursor import Snapshot
 
@@ -50,7 +51,9 @@ class ElasticsearchBackend(ESFamilyBackend):
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
         self._client: Elasticsearch | None = None
-        self._async_client: AsyncElasticsearch | None = None
+        self._async_clients: PerLoop[AsyncElasticsearch] = PerLoop(
+            lambda: AsyncElasticsearch(self.hosts, **self.client_options)
+        )
 
     @property
     def client(self) -> Elasticsearch:
@@ -61,9 +64,7 @@ class ElasticsearchBackend(ESFamilyBackend):
 
     @property
     def async_client(self) -> AsyncElasticsearch:
-        if self._async_client is None:
-            self._async_client = AsyncElasticsearch(self.hosts, **self.client_options)
-        return self._async_client
+        return self._async_clients.get()
 
     def close(self) -> None:
         if self._client is not None:
@@ -71,7 +72,7 @@ class ElasticsearchBackend(ESFamilyBackend):
             self._client = None
         # The async client must be closed from its own event loop; drop it so
         # a new one binds to the next loop.
-        self._async_client = None
+        self._async_clients.clear()
 
     def settings_for(self, index: type["Index"]) -> Json:
         settings = super().settings_for(index)

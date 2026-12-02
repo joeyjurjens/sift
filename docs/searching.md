@@ -383,12 +383,14 @@ Everything that touches a backend has an async counterpart:
 |---|---|
 | `search.execute()` | `await search.aexecute()` |
 | `search.suggest(text)`, `results.suggest()` | `await search.asuggest(text)`, `await results.asuggest()` |
+| `search.facet_values(field, text)` | `await search.afacet_values(field, text)` |
+| `for hit in search.scan()` | `async for hit in search.ascan()` |
 | `results.objects()` | `await results.aobjects()`; model indexes use Django's async ORM |
 | `SearchView`, `SearchJsonView`, `AutocompleteView` | `AsyncSearchView`, `AsyncSearchJsonView`, `AsyncAutocompleteView` |
 
 How each backend runs async searches:
-- **Elasticsearch and OpenSearch:** their native async clients.
+- **Elasticsearch, OpenSearch, Typesense and Solr:** their native async clients, one per event loop (clients can't be shared between loops, e.g. across `asyncio.run()` calls). Typesense searches with range facets, stats or histograms, which take follow-up queries, run in a worker thread.
 - **Django's PostgreSQL and SQLite backends:** through `sync_to_async`, on the thread Django uses for database access.
-- **Everything else:** in a worker thread.
+- **Everything else** (Meilisearch, whose client is synchronous; SQLAlchemy engines; memory): in a worker thread.
 
 Indexing is synchronous. It runs after commit, in a task, or from a command, so it doesn't block requests. DRF views are synchronous, so `SearchAPIView` is too.

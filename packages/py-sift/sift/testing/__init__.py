@@ -916,6 +916,14 @@ class BackendConformance:
         _requires(backend, Feature.TEXT_MATCH)
         results = asyncio.run(search.query("loft").aexecute())
         assert [hit.id for hit in results] == ["2"]
+        # A second event loop: async clients mustn't outlive their loop.
+        index = ConformancePlaceIndex
+        faceted = search.query("sea").facet(index.kind.terms())
+        again = asyncio.run(faceted.filter(index.price >= 150).aexecute())
+        assert sorted(hit.id for hit in again) == ["2", "4"]
+        assert {b.value: b.count for b in again.facets[index.kind].buckets} == {
+            "apartment": 2
+        }
 
     def test_results_survive_pickling(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

@@ -30,6 +30,7 @@ from sift.backends.esfamily.base import (
     has_vectors,
     mapping_for,
 )
+from sift.backends.loops import PerLoop
 from sift.exceptions import ConfigurationError
 from sift.fields import VectorField
 from sift.index import Document
@@ -99,7 +100,9 @@ class OpenSearchBackend(ESFamilyBackend):
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
         self._client: OpenSearch | None = None
-        self._async_client: AsyncOpenSearch | None = None
+        self._async_clients: PerLoop[AsyncOpenSearch] = PerLoop(
+            lambda: AsyncOpenSearch(self.hosts, **self.client_options)
+        )
         self.model_timeout: float = float(self.options.get("model_timeout", 600))
         self._models: dict[tuple[str, str], str] = {}
 
@@ -268,9 +271,7 @@ class OpenSearchBackend(ESFamilyBackend):
 
     @property
     def async_client(self) -> AsyncOpenSearch:
-        if self._async_client is None:
-            self._async_client = AsyncOpenSearch(self.hosts, **self.client_options)
-        return self._async_client
+        return self._async_clients.get()
 
     def close(self) -> None:
         if self._client is not None:
@@ -278,7 +279,7 @@ class OpenSearchBackend(ESFamilyBackend):
             self._client = None
         # The async client must be closed from its own event loop; drop it so
         # a new one binds to the next loop.
-        self._async_client = None
+        self._async_clients.clear()
 
     def request_object(self, body: Json) -> Search:
         return Search.from_dict(body)

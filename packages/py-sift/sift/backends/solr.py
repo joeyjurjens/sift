@@ -32,6 +32,7 @@ from sift.backends import highlight
 from sift.backends.base import BaseBackend, Issue, Level, Rebuild, WriteResult
 from sift.backends.compiler import Compiler, handles
 from sift.backends.features import Feature, Features, WriteVisibility
+from sift.backends.loops import PerLoop
 from sift.exceptions import ConfigurationError, SiftError, UnsupportedFeature
 from sift.fields import Field, GeoPointField, ListField, TextField, VectorField
 from sift.index import Document
@@ -686,7 +687,9 @@ class SolrBackend(BaseBackend):
         self.client_options: Json = dict(self.options.get("client", {}))
         self.client_options.setdefault("timeout", 30)
         self._client: httpx.Client | None = None
-        self._async_client: httpx.AsyncClient | None = None
+        self._async_clients: PerLoop[httpx.AsyncClient] = PerLoop(
+            lambda: httpx.AsyncClient(base_url=self.url, **self.client_options)
+        )
 
     @property
     def client(self) -> httpx.Client:
@@ -697,18 +700,14 @@ class SolrBackend(BaseBackend):
 
     @property
     def async_client(self) -> httpx.AsyncClient:
-        if self._async_client is None:
-            self._async_client = httpx.AsyncClient(
-                base_url=self.url, **self.client_options
-            )
-        return self._async_client
+        return self._async_clients.get()
 
     def close(self) -> None:
         if self._client is not None:
             self._client.close()
             self._client = None
         # The async client belongs to its event loop; let the next one bind anew.
-        self._async_client = None
+        self._async_clients.clear()
 
     def _call(self, method: str, path: str, **kwargs: Any) -> Json:
         response = self.client.request(method, path, **kwargs)
