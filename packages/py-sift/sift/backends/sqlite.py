@@ -283,6 +283,8 @@ class SQLiteBackend(SqlBackend):
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
+                Feature.FACET_RANGES,
+                Feature.FACET_STATS,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,

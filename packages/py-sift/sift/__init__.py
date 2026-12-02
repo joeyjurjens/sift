@@ -53,6 +53,9 @@ from sift.query.facets import (
     CalendarInterval,
     FacetResult,
     HistogramFacet,
+    RangeFacet,
+    Stats,
+    StatsFacet,
     TermsFacet,
 )
 from sift.query.lookups import Q, register_lookup
@@ -107,6 +110,9 @@ __all__ = [
     "GeoPointField",
     "Highlights",
     "HistogramFacet",
+    "RangeFacet",
+    "Stats",
+    "StatsFacet",
     "Hit",
     "Index",
     "IntegerField",

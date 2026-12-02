@@ -44,6 +44,33 @@ class HistogramFacet(Facet):
 
 
 @dataclass(frozen=True)
+class RangeFacet(Facet):
+    """Counts per range, each ``(lower, upper)``: lower inclusive, upper
+    exclusive, ``None`` for open ends, e.g. ``[(None, 50), (50, 100), (100,
+    None)]``. A bucket's value is its ``(lower, upper)`` pair. With
+    ``stats=True`` the result also has the field's minimum and maximum.
+    """
+
+    requires = Feature.FACET_RANGES
+    ranges: tuple[tuple[Any, Any], ...] = ()
+    stats: bool = False
+
+
+@dataclass(frozen=True)
+class StatsFacet(Facet):
+    """The field's minimum and maximum over the matching documents (``FacetResult.stats``),
+    e.g. for a range slider."""
+
+    requires = Feature.FACET_STATS
+
+
+@dataclass(frozen=True)
+class Stats:
+    min: Any
+    max: Any
+
+
+@dataclass(frozen=True)
 class Bucket:
     value: Any
     count: int
@@ -54,3 +81,6 @@ class Bucket:
 class FacetResult:
     field: str
     buckets: tuple[Bucket, ...]
+    stats: Stats | None = None
+    """Minimum and maximum, for ``StatsFacet`` and ``RangeFacet(stats=True)``;
+    ``Stats(None, None)`` when no matching document has a value."""

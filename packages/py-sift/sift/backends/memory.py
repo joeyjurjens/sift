@@ -26,6 +26,9 @@ from sift.query.facets import (
     Facet,
     FacetResult,
     HistogramFacet,
+    RangeFacet,
+    Stats,
+    StatsFacet,
     TermsFacet,
 )
 from sift.query.nodes import (
@@ -88,6 +91,11 @@ def _values(value: Any) -> list[Any]:
     if value is None:
         return []
     return list(value) if isinstance(value, list | tuple) else [value]
+
+
+def _in_range(value: Any, bounds: tuple[Any, Any]) -> bool:
+    lower, upper = bounds
+    return (lower is None or value >= lower) and (upper is None or value < upper)
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -329,6 +337,8 @@ class MemoryBackend(BaseBackend):
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
+                Feature.FACET_RANGES,
+                Feature.FACET_STATS,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,
@@ -455,11 +465,19 @@ class MemoryBackend(BaseBackend):
             if not (own_excluded and field == facet.field)
         ]
         counts: Counter[Any] = Counter()
+        seen: list[Any] = []
         for _, data, _ in matched:
             if not all(select(data) for select in active):
                 continue
             values = _values(data.get(facet.field))
-            if isinstance(facet, HistogramFacet):
+            seen.extend(values)
+            if isinstance(facet, RangeFacet):
+                values = [
+                    bounds
+                    for bounds in facet.ranges
+                    if any(_in_range(value, bounds) for value in values)
+                ]
+            elif isinstance(facet, HistogramFacet):
                 values = [self._bucket(value, facet.interval) for value in values]
             counts.update(set(values))
 
@@ -474,6 +492,15 @@ class MemoryBackend(BaseBackend):
                 tuple(
                     Bucket(value, count, value in selected) for value, count in ordered
                 ),
+            )
+        stats = Stats(min(seen, default=None), max(seen, default=None))
+        if isinstance(facet, StatsFacet):
+            return FacetResult(facet.field, (), stats)
+        if isinstance(facet, RangeFacet):
+            return FacetResult(
+                facet.field,
+                tuple(Bucket(bounds, counts[bounds]) for bounds in facet.ranges),
+                stats if facet.stats else None,
             )
         return FacetResult(
             facet.field,

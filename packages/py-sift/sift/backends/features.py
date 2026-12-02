@@ -23,6 +23,8 @@ class Feature(StrEnum):
     FACET_TERMS = "facets.terms"
     FACET_DISJUNCTIVE = "facets.disjunctive"
     FACET_HISTOGRAM = "facets.histogram"
+    FACET_RANGES = "facets.ranges"
+    FACET_STATS = "facets.stats"
     HIGHLIGHT = "highlight"
     ATOMIC_REBUILD = "indexing.atomic_rebuild"
     CURSOR_PAGINATION = "pagination.cursor"

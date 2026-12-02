@@ -38,7 +38,7 @@ from sift.fields import (
 )
 from sift.index import Index
 from sift.query.cursor import InvalidCursor
-from sift.query.facets import CalendarInterval
+from sift.query.facets import CalendarInterval, Stats
 from sift.query.nodes import (
     Autocomplete,
     DocumentIds,
@@ -446,6 +446,34 @@ class BackendConformance:
             dt.date(2026, 3, 1): 1,
         }
 
+    def test_range_facets(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FACET_RANGES)
+        index = ConformancePlaceIndex
+        results = search.facet(
+            index.price.ranges([(None, 100), (100, 150), (150, None)], stats=True),
+            index.listed.ranges(
+                [(None, dt.date(2026, 2, 1)), (dt.date(2026, 2, 1), None)]
+            ),
+        ).execute()
+        prices = results.facets[index.price]
+        assert [(b.value, b.count) for b in prices.buckets] == [
+            ((None, 100), 1),
+            ((100, 150), 1),
+            ((150, None), 2),
+        ]
+        assert prices.stats == Stats(90, 200)
+        listed = [(b.value, b.count) for b in results.facets[index.listed].buckets]
+        assert listed == [
+            ((None, dt.date(2026, 2, 1)), 1),
+            ((dt.date(2026, 2, 1), None), 3),
+        ]
+        narrowed = search.filter(index.kind == "apartment").facet(index.price.stats())
+        assert narrowed.execute().facets[index.price].stats == Stats(150, 200)
+        dates = search.facet(index.listed.stats()).execute().facets[index.listed]
+        assert dates.stats == Stats(dt.date(2026, 1, 5), dt.date(2026, 3, 1))
+
     def test_highlight_marks_terms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
@@ -550,6 +578,8 @@ class BackendConformance:
             Feature.TEXT_PHRASE: search.query(Phrase("sea view")),
             Feature.FILTER_STARTSWITH: search.filter(index.kind.startswith("c")),
             Feature.FACET_HISTOGRAM: search.facet(index.price.histogram(interval=10)),
+            Feature.FACET_RANGES: search.facet(index.price.ranges([(None, 100)])),
+            Feature.FACET_STATS: search.facet(index.price.stats()),
             Feature.HIGHLIGHT: search.query("sea").highlight(index.title),
             Feature.VECTOR_SEARCH: search.query(index.embedding.nearest((1, 0, 0))),
         }

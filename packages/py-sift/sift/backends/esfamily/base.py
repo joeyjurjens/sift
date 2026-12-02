@@ -38,6 +38,9 @@ from sift.query.facets import (
     Facet,
     FacetResult,
     HistogramFacet,
+    RangeFacet,
+    Stats,
+    StatsFacet,
     TermsFacet,
 )
 from sift.query.nodes import (
@@ -88,6 +91,8 @@ _RANGE_KEYS = {
     Comparison.LT: "lt",
     Comparison.LTE: "lte",
 }
+# Stats of these types are read back from strings in these formats.
+_STAT_FORMATS = {"date": "yyyy-MM-dd", "datetime": "strict_date_time"}
 # Terms buckets of these types are read from key_as_string, not the raw key.
 _STRING_KEYS = {"boolean", "date", "datetime"}
 ID_FIELD = "sift_id"
@@ -495,6 +500,18 @@ def _aggregation(
                     }
                 }
             }
+    elif isinstance(facet, RangeFacet):
+        ranges = []
+        for n, (lower, upper) in enumerate(facet.ranges):
+            bounds: Json = {"key": f"r{n}"}
+            if lower is not None:
+                bounds["from"] = element.to_json(lower)
+            if upper is not None:
+                bounds["to"] = element.to_json(upper)
+            ranges.append(bounds)
+        inner["values"] = {
+            "range": {"field": facet.field, "ranges": ranges, "keyed": True}
+        }
     elif isinstance(facet, HistogramFacet):
         if isinstance(facet.interval, CalendarInterval):
             inner["values"] = {
@@ -513,6 +530,11 @@ def _aggregation(
                     "min_doc_count": 1,
                 }
             }
+    if isinstance(facet, StatsFacet) or (isinstance(facet, RangeFacet) and facet.stats):
+        stats: Json = {"field": facet.field}
+        if element.type_name in _STAT_FORMATS:
+            stats["format"] = _STAT_FORMATS[element.type_name]
+        inner["stats"] = {"stats": stats}
     return {"filter": _bool(filter=active), "aggs": inner}
 
 
@@ -555,8 +577,40 @@ def parse_response[I: "Index"](
     )
 
 
+def _stat(element: Field[Any], stats: Json, key: str) -> Any:
+    if stats.get(key) is None:
+        return None
+    if element.type_name in _STAT_FORMATS:
+        return element.from_json(stats[f"{key}_as_string"])
+    if element.type_name == "integer":
+        return int(stats[key])
+    return (
+        element.decode(str(stats[key]))
+        if element.type_name == "decimal"
+        else stats[key]
+    )
+
+
 def _facet_result(index: type["Index"], facet: Facet, aggregation: Json) -> FacetResult:
     element = _element(index.get_field(facet.field))
+    raw_stats = aggregation.get("stats")
+    stats = (
+        Stats(_stat(element, raw_stats, "min"), _stat(element, raw_stats, "max"))
+        if raw_stats is not None
+        else None
+    )
+    if isinstance(facet, StatsFacet):
+        return FacetResult(facet.field, (), stats)
+    if isinstance(facet, RangeFacet):
+        keyed = aggregation["values"]["buckets"]
+        return FacetResult(
+            facet.field,
+            tuple(
+                Bucket(bounds, keyed[f"r{n}"]["doc_count"])
+                for n, bounds in enumerate(facet.ranges)
+            ),
+            stats,
+        )
     raw_buckets = aggregation["values"]["buckets"]
     if isinstance(facet, HistogramFacet):
         return FacetResult(
@@ -657,6 +711,8 @@ class ESFamilyBackend(BaseBackend):
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
+                Feature.FACET_RANGES,
+                Feature.FACET_STATS,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,

@@ -29,7 +29,13 @@ from typing import (
     overload,
 )
 
-from sift.query.facets import CalendarInterval, HistogramFacet, TermsFacet
+from sift.query.facets import (
+    CalendarInterval,
+    HistogramFacet,
+    RangeFacet,
+    StatsFacet,
+    TermsFacet,
+)
 from sift.query.nodes import (
     AnyOf,
     Compare,
@@ -204,6 +210,16 @@ class Filterable[Q](Present):
         return TermsFacet(self.name, size=size, multi=multi)
 
 
+def _ranges(ranges: Iterable[tuple[Any, Any]]) -> tuple[tuple[Any, Any], ...]:
+    result = tuple((lower, upper) for lower, upper in ranges)
+    for lower, upper in result:
+        if lower is not None and upper is not None and lower >= upper:
+            raise ValueError(f"Empty range: {lower!r} to {upper!r}.")
+    if not result:
+        raise ValueError("Give at least one range.")
+    return result
+
+
 class Ordered[Q]:
     name: str
 
@@ -230,12 +246,32 @@ class Numeric:
     def histogram(self, *, interval: float) -> HistogramFacet:
         return HistogramFacet(self.name, interval=interval)
 
+    def ranges(
+        self, ranges: Iterable[tuple[Any, Any]], *, stats: bool = False
+    ) -> RangeFacet:
+        """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
+        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats)
+
+    def stats(self) -> StatsFacet:
+        """Minimum and maximum over the matching documents."""
+        return StatsFacet(self.name)
+
 
 class Temporal:
     name: str
 
     def histogram(self, *, interval: CalendarInterval) -> HistogramFacet:
         return HistogramFacet(self.name, interval=interval)
+
+    def ranges(
+        self, ranges: Iterable[tuple[Any, Any]], *, stats: bool = False
+    ) -> RangeFacet:
+        """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
+        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats)
+
+    def stats(self) -> StatsFacet:
+        """Earliest and latest value over the matching documents."""
+        return StatsFacet(self.name)
 
 
 _Str = TypeVar("_Str", default=str)

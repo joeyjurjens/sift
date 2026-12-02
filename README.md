@@ -356,9 +356,14 @@ Lookups: `exact` (the default), `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull
 .facet(ArticleIndex.category.terms(multi=True).select("news", "blog"))
 .facet(ArticleIndex.views.histogram(interval=1000))
 .facet(ArticleIndex.published_at.histogram(interval=CalendarInterval.WEEK))
+.facet(ArticleIndex.price.ranges([(None, 50), (50, 100), (100, None)]))  # custom buckets
+.facet(ArticleIndex.price.ranges([(None, 50), (50, None)], stats=True))  # ...plus min and max
+.facet(ArticleIndex.price.stats())                                  # min and max, for a slider
 ```
 
 `.select(...)` narrows the hits to the selected values. With `multi=True` the facet is *disjunctive*: its own counts ignore its own selection, so users can tick several values, as in a typical shop sidebar. Selections still narrow the counts of the other facets.
+
+Range bounds are `(lower, upper)` pairs: lower is inclusive, upper exclusive, and `None` means open-ended. A range bucket's `value` is its pair. Stats come back as `results.facets[ArticleIndex.price].stats`, a `Stats(min, max)` over the matching documents. Both work on numbers and dates.
 
 ### Sorting, highlighting, paging
 
@@ -929,6 +934,7 @@ sift.search_backends["default"].features.as_dict()
 | Synonyms | query expansion | query expansion | query expansion | query expansion | native | native (synonym sets) |
 | Filters, `startswith`, geo distance | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding by `startswith`/geo) |
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
+| Range facets, stats (min/max) | ✓ | ✓ | ✓ | ✓ (`range`/`stats` aggregations) | ✓ (`facetStats` + count queries) | ✓ (range facets, stats) |
 | Histogram facets | ✓ | ✓ | ✓ | ✓ | ✓ (stats + a count per bucket, up to 100 buckets) | ✓ (stats + range facets, up to 100 buckets) |
 | Highlighting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Cursor pagination | ✓ | ✓ (keyset) | ✓ (keyset) | ✓ (`search_after`) | ✓ (keyset filters; not by relevance) | |

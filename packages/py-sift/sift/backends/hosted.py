@@ -147,3 +147,24 @@ def histogram_buckets(
             f"than {MAX_BUCKETS} buckets here; use a larger interval."
         )
     return buckets
+
+
+def from_number(declared: Field[Any], value: Any) -> Any:
+    """A stored number (see ``number``) back as the field's value, e.g. for stats."""
+    if value is None:
+        return None
+    kind = declared.type_name
+    if kind == "date":
+        return _shadow_to_date(declared, value)
+    if kind == "datetime":
+        return dt.datetime.fromtimestamp(value / 1000, dt.UTC)
+    if kind == "integer":
+        return int(value)
+    if kind == "decimal":
+        return Decimal(str(value))
+    return float(value)
+
+
+def stored_number(declared: Field[Any], value: Any) -> float | int:
+    """A value as the number the hosted engines store for it."""
+    return number(declared, value) if declared.type_name in NUMERIC_SHADOW else value

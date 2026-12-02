@@ -62,15 +62,25 @@ from sift.backends.hosted import (
     NUMERIC_SHADOW,
     element,
     facet_value,
+    from_number,
     histogram_buckets,
     number,
     numbers,
+    stored_number,
 )
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, ListField, VectorField
 from sift.index import Document
 from sift.query import synonyms
-from sift.query.facets import Bucket, FacetResult, HistogramFacet, TermsFacet
+from sift.query.facets import (
+    Bucket,
+    FacetResult,
+    HistogramFacet,
+    RangeFacet,
+    Stats,
+    StatsFacet,
+    TermsFacet,
+)
 from sift.query.nodes import (
     And,
     AnyOf,
@@ -548,7 +558,14 @@ class TypesenseBackend(BaseBackend):
                 Feature.SYNONYMS,
             }
         ),
-        emulated=frozenset({Feature.FACET_DISJUNCTIVE, Feature.FACET_HISTOGRAM}),
+        emulated=frozenset(
+            {
+                Feature.FACET_DISJUNCTIVE,
+                Feature.FACET_HISTOGRAM,
+                Feature.FACET_RANGES,
+                Feature.FACET_STATS,
+            }
+        ),
         limits=Limits(max_page_size=MAX_PAGE_SIZE),
     )
 
@@ -712,8 +729,13 @@ class TypesenseBackend(BaseBackend):
     def _histograms(
         self, index: type["Index"], spec: "SearchSpec"
     ) -> dict[str, FacetResult]:
-        """Histograms in two steps: each field's min and max, then range facets."""
-        facets = [facet for facet in spec.facets if isinstance(facet, HistogramFacet)]
+        """Histogram, range and stats facets: min and max where needed, then
+        range facets counting each bucket or range."""
+        facets = [
+            facet
+            for facet in spec.facets
+            if isinstance(facet, HistogramFacet | RangeFacet | StatsFacet)
+        ]
         if not facets:
             return {}
         search_plan = plan(index, spec, self.alias_name(index), self.alias)
@@ -721,56 +743,95 @@ class TypesenseBackend(BaseBackend):
         base.pop("pinned_hits", None)
         if search_plan.narrowed:
             base["filter_by"] = search_plan.narrowed
-        names = [attribute(index, facet.field) for facet in facets]
-        stats = self._multi([{**base, "facet_by": name} for name in names])
-        searches, planned = [], []
-        for facet, name, response in zip(facets, names, stats, strict=True):
+        needs_stats = [
+            facet
+            for facet in facets
+            if not isinstance(facet, RangeFacet) or facet.stats
+        ]
+        responses = self._multi(
+            [{**base, "facet_by": attribute(index, f.field)} for f in needs_stats]
+        )
+        bounds: dict[str, dict[str, Any]] = {}
+        for facet, response in zip(needs_stats, responses, strict=True):
             entry = next(iter(response.get("facet_counts") or []), {})
-            bounds = entry.get("stats") or {}
-            if "min" not in bounds:
-                continue
+            bounds[facet.field] = entry.get("stats") or {}
+        searches, planned = [], []
+        for facet in facets:
             declared = element(index.get_field(facet.field))
-            try:
-                buckets = histogram_buckets(
-                    declared, facet, bounds["min"], bounds["max"]
-                )
-            except ValueError as exc:
-                raise UnsupportedFeature(str(exc), backend=self.alias) from exc
-            whole = declared.type_name != "decimal" and declared.type_name != "float"
+            whole = declared.type_name not in ("decimal", "float")
 
-            def bound(value: float, whole: bool = whole) -> str:
+            def bound(value: Any, whole: bool = whole) -> str:
+                if value is None:
+                    return ""
                 return str(int(value)) if whole else repr(float(value))
 
+            if isinstance(facet, HistogramFacet):
+                found = bounds.get(facet.field) or {}
+                if "min" not in found:
+                    continue
+                try:
+                    histogram = histogram_buckets(
+                        declared, facet, found["min"], found["max"]
+                    )
+                except ValueError as exc:
+                    raise UnsupportedFeature(str(exc), backend=self.alias) from exc
+                keyed = [(b.key, b.lower, b.upper) for b in histogram]
+            elif isinstance(facet, RangeFacet):
+                keyed = [
+                    (
+                        (lower, upper),
+                        None if lower is None else stored_number(declared, lower),
+                        None if upper is None else stored_number(declared, upper),
+                    )
+                    for lower, upper in facet.ranges
+                ]
+            else:
+                continue
             ranges = ", ".join(
-                f"b{n}:[{bound(bucket.lower)}, {bound(bucket.upper)}]"
-                for n, bucket in enumerate(buckets)
+                f"b{n}:[{bound(lower)}, {bound(upper)}]"
+                for n, (_, lower, upper) in enumerate(keyed)
             )
             searches.append(
                 {
                     **base,
-                    "facet_by": f"{name}({ranges})",
+                    "facet_by": f"{attribute(index, facet.field)}({ranges})",
                     # Also caps the distinct values a range facet counts.
                     "max_facet_values": 1_000_000,
                 }
             )
-            planned.append((facet.field, buckets))
-        found: dict[str, FacetResult] = {
-            facet.field: FacetResult(facet.field, ()) for facet in facets
-        }
-        for (name, buckets), response in zip(
-            planned, self._multi(searches), strict=True
+            planned.append((facet, keyed))
+        results: dict[str, FacetResult] = {}
+        for facet, response in zip(
+            [facet for facet, _ in planned], self._multi(searches), strict=True
         ):
+            keyed = dict(planned)[facet]
             entry = next(iter(response.get("facet_counts") or []), {})
             counts = {item["value"]: item["count"] for item in entry.get("counts", [])}
-            found[name] = FacetResult(
-                name,
-                tuple(
-                    Bucket(bucket.key, counts[f"b{n}"])
-                    for n, bucket in enumerate(buckets)
-                    if counts.get(f"b{n}")
-                ),
-            )
-        return found
+            buckets = [
+                Bucket(key, counts.get(f"b{n}", 0))
+                for n, (key, _, _) in enumerate(keyed)
+            ]
+            if isinstance(facet, HistogramFacet):
+                buckets = [bucket for bucket in buckets if bucket.count]
+            results[facet.field] = FacetResult(facet.field, tuple(buckets))
+        for facet in facets:
+            declared = element(index.get_field(facet.field))
+            stats = None
+            if facet.field in bounds:
+                found = bounds[facet.field]
+                stats = Stats(
+                    from_number(declared, found.get("min")),
+                    from_number(declared, found.get("max")),
+                )
+            if isinstance(facet, StatsFacet):
+                results[facet.field] = FacetResult(facet.field, (), stats)
+            elif isinstance(facet, RangeFacet):
+                results[facet.field] = replace(
+                    results.get(facet.field, FacetResult(facet.field, ())), stats=stats
+                )
+            else:
+                results.setdefault(facet.field, FacetResult(facet.field, ()))
+        return results
 
     def _search[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         search_plan = self.plan(index, spec)

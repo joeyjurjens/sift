@@ -130,14 +130,28 @@ class Results[I: "Index"]:
             "num_pages": self.num_pages,
             "hits": [hit.to_json(fields) for hit in self.hits],
             "facets": {name: self._facet_json(name) for name in self.facets},
+            "stats": {
+                name: {
+                    "min": self._json_value(name, result.stats.min),
+                    "max": self._json_value(name, result.stats.max),
+                }
+                for name, result in self.facets.items()
+                if result.stats is not None
+            },
         }
 
-    def _facet_json(self, name: str) -> list[dict[str, Any]]:
+    def _json_value(self, name: str, value: Any) -> Any:
+        """A facet value as JSON; range buckets' ``(lower, upper)`` become a pair."""
         field = self.index.get_field(name)
         element = getattr(field, "inner", field)
+        if isinstance(value, tuple):
+            return [element.to_json(bound) for bound in value]
+        return element.to_json(value)
+
+    def _facet_json(self, name: str) -> list[dict[str, Any]]:
         return [
             {
-                "value": element.to_json(bucket.value),
+                "value": self._json_value(name, bucket.value),
                 "count": bucket.count,
                 "selected": bucket.selected,
             }

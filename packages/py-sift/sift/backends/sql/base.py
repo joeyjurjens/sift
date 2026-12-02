@@ -28,6 +28,9 @@ from sift.query.facets import (
     Facet,
     FacetResult,
     HistogramFacet,
+    RangeFacet,
+    Stats,
+    StatsFacet,
     TermsFacet,
 )
 from sift.query.nodes import (
@@ -585,6 +588,9 @@ class SqlBackend(BaseBackend):
                 .subquery("facet_values")
             )
 
+        if isinstance(facet, RangeFacet | StatsFacet):
+            return self._range_facet(inner, facet, values)
+
         if isinstance(facet, HistogramFacet):
             bucket = self.histogram_bucket(inner, facet, values.c.v).label("b")
             rows = self.run(
@@ -625,6 +631,46 @@ class SqlBackend(BaseBackend):
             facet.field,
             tuple(Bucket(value, n, value in selected) for value, n in counts.items()),
         )
+
+    def _range_facet(
+        self, inner: Field[Any], facet: "RangeFacet | StatsFacet", values: Any
+    ) -> FacetResult:
+        """Range counts and min/max in one query over the facet's values."""
+        v = self.cast(values.c.v, inner)
+        columns: list[Any] = []
+        ranges = facet.ranges if isinstance(facet, RangeFacet) else ()
+        for lower, upper in ranges:
+            bounds = [
+                *([v >= self.value(inner, lower)] if lower is not None else []),
+                *([v < self.value(inner, upper)] if upper is not None else []),
+            ]
+            matched = sa.case((sa.and_(sa.true(), *bounds), values.c.doc_id))
+            columns.append(sa.func.count(sa.distinct(matched)))
+        want_stats = isinstance(facet, StatsFacet) or facet.stats
+        if want_stats:
+            columns += [sa.func.min(v), sa.func.max(v)]
+        row = self.run(sa.select(*columns).where(values.c.v.is_not(None)))[0]
+        stats = (
+            Stats(self.stat_value(inner, row[-2]), self.stat_value(inner, row[-1]))
+            if want_stats
+            else None
+        )
+        return FacetResult(
+            facet.field,
+            tuple(Bucket(bounds, n) for bounds, n in zip(ranges, row, strict=False)),
+            stats,
+        )
+
+    def stat_value(self, declared: Field[Any], value: Any) -> Any:
+        if value is None:
+            return None
+        if declared.type_name == "integer":
+            return int(value)
+        if declared.type_name == "float":
+            return float(value)
+        if declared.type_name == "decimal":
+            return Decimal(str(value))
+        return declared.from_json(value)
 
     def facet_key(self, declared: Field[Any], value: Any) -> Any:
         """A value as the facet query returns it, to look up selected values."""
