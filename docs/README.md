@@ -52,7 +52,6 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
 - **[Escape hatches](escape-hatches.md)**: reaching each engine's native API.
 - **[Writing a backend](writing-a-backend.md)**
 - **[Contributing](contributing.md)**: repository layout, running tests.
-- **[Design notes](design/plan.md)**: the architecture plan, and [research](design/research.md) on the engines.
 
 ## Concepts in one minute
 
