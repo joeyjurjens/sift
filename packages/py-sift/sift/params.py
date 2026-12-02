@@ -258,7 +258,12 @@ class Facet(Param[list[Any]]):
             )
         inner = _element(self.field)
         try:
-            return list(dict.fromkeys(inner.from_json(value) for value in values))
+            if any(len(value) > 1024 for value in values):
+                raise ValueError("too long")
+            converted = [inner.from_json(value) for value in values]
+            if inner.type_name in ("integer", "float", "decimal"):
+                converted = [check_number(inner, value) for value in converted]
+            return list(dict.fromkeys(converted))
         except (TypeError, ValueError, ArithmeticError) as exc:
             raise ParamError(
                 "invalid_choice", "Select a valid choice: %(value)s.", {"value": values}
@@ -299,20 +304,37 @@ class Facet(Param[list[Any]]):
         return [self._parameter(self.name, schema, style="form", explode=True)]
 
 
+# Request numbers stay within what every backend stores: 64-bit integers
+# and decimals of sane magnitude (huge exponents overflow PostgreSQL's
+# numeric and the engines' doubles).
+_INT_RANGE = (-(2**63), 2**63 - 1)
+_MAX_DECIMAL_EXPONENT = 38
+
+
+def check_number(declared: Field[Any], value: Any) -> Any:
+    """``value`` if it's a storable number for ``declared``; raises ``ValueError``."""
+    kind = declared.type_name
+    if kind == "integer" and not (_INT_RANGE[0] <= value <= _INT_RANGE[1]):
+        raise ValueError("integer out of range")
+    if kind == "float" and not math.isfinite(value):
+        raise ValueError("not a finite number")
+    if kind == "decimal" and (
+        not value.is_finite() or abs(value.adjusted()) > _MAX_DECIMAL_EXPONENT
+    ):
+        raise ValueError("decimal out of range")
+    return value
+
+
 def _convert_bound(declared: Field[Any], raw: str) -> Any:
     kind = declared.type_name
+    if len(raw) > 64:
+        raise ValueError("too long")
     if kind == "integer":
-        return int(raw)
+        return check_number(declared, int(raw))
     if kind == "float":
-        number = float(raw)
-        if not math.isfinite(number):
-            raise ValueError(raw)
-        return number
+        return check_number(declared, float(raw))
     if kind == "decimal":
-        number = Decimal(raw)
-        if not number.is_finite():
-            raise ValueError(raw)
-        return number
+        return check_number(declared, Decimal(raw))
     if kind == "date":
         return dt.date.fromisoformat(raw)
     if kind == "datetime":
@@ -650,7 +672,12 @@ class ParsedParams:
         applying, like a cursor from another sort.
         """
         search = search if search is not None else self.definition.index().search()
-        for name, param in self.definition.params.items():
+        # Paging last: a cursor is checked against the sort it continues.
+        ordered = sorted(
+            self.definition.params.items(),
+            key=lambda item: isinstance(item[1], Page | Cursor),
+        )
+        for name, param in ordered:
             if name not in self.errors:
                 search = param.apply(search, self.values.get(name))
         return search

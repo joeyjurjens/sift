@@ -162,3 +162,97 @@ def test_conflicting_keys_are_refused():
         class Broken(sift.SearchParams):
             price = Range(PlaceIndex.price)
             price_min = Text()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"price_min": "9" * 30},  # beyond 64-bit integers
+        {"price_min": "1" + "0" * 70},
+        {"kind": "x" * 2000},
+    ],
+)
+def test_values_engines_cant_store_are_refused(data):
+    parsed = PlaceSearch.parse(data)
+    assert parsed.errors
+    parsed.search().execute()
+
+
+def test_decimals_of_absurd_magnitude_are_refused():
+    from sift.params import check_number
+
+    field = sift.DecimalField()
+    assert check_number(field, __import__("decimal").Decimal("12.50"))
+    with pytest.raises(ValueError):
+        check_number(field, __import__("decimal").Decimal("1e999999999"))
+
+
+class TestSignedCursors:
+    @pytest.fixture(autouse=True)
+    def secret(self):
+        from sift.query import cursor
+
+        cursor.set_secret("test-secret")
+        yield
+        cursor.set_secret(None)
+
+    def feed(self):
+        class Feed(sift.SearchParams):
+            sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
+            cursor = Cursor(size=3)
+
+            class Meta:
+                index = PlaceIndex
+
+        return Feed
+
+    def test_issued_cursors_work(self):
+        feed = self.feed()
+        first = feed.parse({}).search().execute()
+        nxt = feed.parse({"cursor": first.next_cursor}).search().execute()
+        assert [hit.id for hit in nxt] == ["2"]
+
+    def test_tampered_cursors_are_refused(self):
+        import base64
+        import json
+
+        feed = self.feed()
+        issued = feed.parse({}).search().execute().next_cursor
+        assert issued is not None
+        payload = json.loads(
+            base64.urlsafe_b64decode(issued + "=" * (-len(issued) % 4))
+        )
+        for key in ([{"a": 1}, "x"], ["not a number", "3"], [10**6, "3"]):
+            forged = base64.urlsafe_b64encode(
+                json.dumps({**payload, "k": key}).encode()
+            ).decode()
+            with pytest.raises(sift.ParamError):
+                feed.parse({"cursor": forged}).search()
+
+
+def test_unsigned_cursors_with_wrong_types_are_refused():
+    import base64
+    import json
+
+    class Feed(sift.SearchParams):
+        sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
+        cursor = Cursor(size=3)
+
+        class Meta:
+            index = PlaceIndex
+
+    issued = Feed.parse({}).search().execute().next_cursor
+    assert issued is not None
+    payload = json.loads(base64.urlsafe_b64decode(issued + "=" * (-len(issued) % 4)))
+    forged = base64.urlsafe_b64encode(
+        json.dumps({**payload, "k": ["not a number", "3"]}).encode()
+    ).decode()
+    with pytest.raises(
+        sift.InvalidCursor if hasattr(sift, "InvalidCursor") else Exception
+    ):
+        Feed.parse({"cursor": forged}).search().execute()
+
+
+def test_highlight_markers_are_stripped_from_indexed_text():
+    doc = PlaceIndex.prepare({**PLACES[0], "title": "sea\ue000side\ue001"})
+    assert doc.data["title"] == "seaside"

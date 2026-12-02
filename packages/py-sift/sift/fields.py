@@ -254,6 +254,13 @@ class TextField(Field[_Str]):
 
     type_name = "text"
 
+    def normalize(self, value: Any) -> Any:
+        # Highlighting marks matches with these two private-use characters;
+        # indexed text must not contain them, or they'd become <mark> tags.
+        if isinstance(value, str):
+            return value.replace("\ue000", "").replace("\ue001", "")
+        return value
+
     @overload
     def __init__(
         self: "TextField[str]",

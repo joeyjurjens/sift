@@ -155,6 +155,14 @@ class Search[I: "Index"]:
         if not cursor:
             return self._with(after=None, after_sort="")
         key, fingerprint = cursor_tokens.decode(cursor)
+        if fingerprint == cursor_tokens.sort_fingerprint(
+            self.spec.sort, self.spec.query is not None
+        ):
+            # Checked here too, so callers handling InvalidCursor from
+            # after() see bad values at once; execute() checks again.
+            cursor_tokens.check_key(
+                self.index, self.spec.sort, self.spec.query is not None, key
+            )
         return self._with(after=key, after_sort=fingerprint)
 
     def using(self, alias: str) -> Self:

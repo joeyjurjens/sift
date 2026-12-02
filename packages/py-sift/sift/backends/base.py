@@ -130,7 +130,7 @@ class BaseBackend:
         if not self.features.has(feature):
             raise UnsupportedFeature(feature.value, backend=self.alias, hint=hint)
 
-    def validate(self, spec: "SearchSpec") -> None:
+    def validate(self, spec: "SearchSpec", index: type["Index"] | None = None) -> None:
         roots = [spec.query] if spec.query is not None else []
         for root in [*roots, *spec.filters]:
             for node in root.walk():
@@ -150,6 +150,8 @@ class BaseBackend:
             self.require(Feature.HIGHLIGHT)
         if spec.after is not None:
             self.require(Feature.CURSOR_PAGINATION)
+            if index is not None:
+                cursor.check_key(index, spec.sort, spec.query is not None, spec.after)
             if spec.page != 1:
                 raise ValueError(
                     "A cursor replaces the page number; use page(1, size=...)."
@@ -182,7 +184,7 @@ class BaseBackend:
         if hybrid.find_hybrid(spec) is not None:
             self.require(Feature.HYBRID_SEARCH)
             return hybrid.execute(self, index, spec)
-        self.validate(spec)
+        self.validate(spec, index)
         cache = self._cache_for(spec)
         if cache is None:
             return self._execute(index, spec)
@@ -200,7 +202,7 @@ class BaseBackend:
         if hybrid.find_hybrid(spec) is not None:
             self.require(Feature.HYBRID_SEARCH)
             return await hybrid.aexecute(self, index, spec)
-        self.validate(spec)
+        self.validate(spec, index)
         cache = self._cache_for(spec)
         if cache is None:
             return await self._aexecute(index, spec)

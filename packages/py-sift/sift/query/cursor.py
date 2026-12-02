@@ -8,7 +8,9 @@ skipping or repeating results.
 
 import base64
 import hashlib
+import hmac
 import json
+import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -24,8 +26,41 @@ def sort_fingerprint(sort: Sequence[Sort], has_text: bool) -> str:
     return hashlib.sha256(repr((tuple(sort), has_text)).encode()).hexdigest()[:16]
 
 
+_secret: bytes | None = None
+
+
+def set_secret(secret: str | bytes | None) -> None:
+    """Sign cursors, so only cursors this application issued are accepted.
+
+    Cursors reach the backend as sort values; signing means request input
+    can't put arbitrary values there. django-sift derives the key from
+    ``SECRET_KEY``; other applications should call this at startup.
+    """
+    global _secret
+    if secret is None:
+        _secret = None
+        return
+    raw = secret.encode() if isinstance(secret, str) else secret
+    _secret = hashlib.sha256(b"sift.cursor:" + raw).digest()
+
+
+def _signature(key: list[Any], fingerprint: str) -> str:
+    assert _secret is not None
+    message = json.dumps([key, fingerprint], separators=(",", ":")).encode()
+    return hmac.new(_secret, message, hashlib.sha256).hexdigest()[:32]
+
+
+def _scalar(value: Any) -> bool:
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return value is None or isinstance(value, str | int | bool)
+
+
 def encode(key: Sequence[Any], fingerprint: str) -> str:
-    payload = json.dumps({"k": list(key), "s": fingerprint}, separators=(",", ":"))
+    data: dict[str, Any] = {"k": list(key), "s": fingerprint}
+    if _secret is not None:
+        data["h"] = _signature(data["k"], fingerprint)
+    payload = json.dumps(data, separators=(",", ":"))
     return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
 
 
@@ -36,6 +71,51 @@ def decode(cursor: str) -> tuple[tuple[Any, ...], str]:
         key, fingerprint = payload["k"], payload["s"]
     except (ValueError, KeyError, TypeError) as exc:
         raise InvalidCursor("Malformed cursor.") from exc
-    if not isinstance(key, list) or not isinstance(fingerprint, str) or len(key) > 32:
+    if (
+        not isinstance(key, list)
+        or not isinstance(fingerprint, str)
+        or len(key) > 32
+        or not all(_scalar(value) for value in key)
+        or any(isinstance(value, str) and len(value) > 1024 for value in key)
+    ):
         raise InvalidCursor("Malformed cursor.")
+    if _secret is not None:
+        signature = payload.get("h")
+        if not isinstance(signature, str) or not hmac.compare_digest(
+            signature, _signature(key, fingerprint)
+        ):
+            raise InvalidCursor("This cursor wasn't issued by this application.")
     return tuple(key), fingerprint
+
+
+def check_key(
+    index: Any, sort: Sequence[Sort], has_text: bool, key: Sequence[Any]
+) -> None:
+    """Refuse cursor values that don't fit the sort's fields.
+
+    Signed cursors can't be altered; this also keeps unsigned ones from
+    sending, say, text where a number is sorted, which would make the
+    backend fail instead of returning a clean "invalid cursor".
+    """
+    from decimal import Decimal, InvalidOperation
+
+    from sift.query.sorting import SCORE
+
+    names = [item.field for item in sort] or ([SCORE] if has_text else [])
+    if len(key) != len(names) + 1 or not isinstance(key[-1], str):
+        raise InvalidCursor("This cursor doesn't match the search's sort.")
+    for name, value in zip(names, key, strict=False):
+        if value is None:
+            continue
+        kind = "float" if name == SCORE else index.get_field(name).type_name
+        if kind in ("integer", "float", "decimal"):
+            if isinstance(value, bool):
+                raise InvalidCursor("Malformed cursor.")
+            if isinstance(value, str):
+                try:
+                    if not Decimal(value).is_finite():
+                        raise InvalidOperation
+                except InvalidOperation as exc:
+                    raise InvalidCursor("Malformed cursor.") from exc
+        elif kind == "boolean" and not isinstance(value, bool | int):
+            raise InvalidCursor("Malformed cursor.")

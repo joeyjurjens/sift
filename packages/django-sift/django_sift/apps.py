@@ -14,9 +14,12 @@ class SiftConfig(AppConfig):
         from django_sift.cache import result_cache
         from django_sift.checks import check_backends
         from sift.backends.handler import backends
+        from sift.query import cursor
         from sift.query.rewrite import register_rewriter
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
+        # Only cursors this site issued are accepted (see sift.query.cursor).
+        cursor.set_secret(settings.SECRET_KEY)
         backends.cache_factory = result_cache
         checks.register(check_backends, "search")
         autodiscover_modules("search")

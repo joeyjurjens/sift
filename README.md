@@ -844,17 +844,19 @@ So the budget is *distinct searches × entry size*: a 50k-product shop whose vis
 
 ## Security and limits
 
-django-sift is designed so request input can only do what your index and forms allow.
+sift is designed so request input can only do what your index and your search parameters allow.
 
 **What untrusted input can reach**
-- **Forms, views and the DRF view** only read the fields you declare on the form; there's no generic `?field__lookup=` passthrough. Values are converted to each index field's type, and invalid values are form errors.
+- **`SearchParams`, forms, views and the DRF view** only read the parameters you declare; there's no generic `?field__lookup=` passthrough. Values are converted to each index field's type, and invalid values are errors. Numbers must also be storable everywhere: 64-bit integers, finite floats, and decimals within 10^±38. Values longer than 64 characters (ranges) or 1,024 (facets) are refused. So input can't make a backend fail with an overflow.
 - **Keyword lookups** (`.filter(**kwargs)`, `Q`) only accept fields declared on the index, and only for what they're declared for (`filterable=True` etc.). Don't feed them arbitrary request keys anyway: pick the parameters you support, as the forms do.
 - **Values never become query syntax.** The database backends pass every value as a SQL parameter; field names are identifiers checked against the index. The search engines get structured JSON, never query strings. Text is split into words before FTS5 or `tsquery` see it, so search syntax in user input is just text.
+
+**Cursors** are opaque to clients. Their sort values are type-checked against the sort they continue before any backend sees them. django-sift also signs them with a key derived from `SECRET_KEY`, so only cursors your site issued are accepted. Without Django, call `sift.query.cursor.set_secret(...)` at startup.
 
 **Code only, never request input:** `RawQuery`, `.native()` hooks, `Search.using()` with a user-chosen alias, and index or field names from the request. The admin sandbox is the one place that takes filter lines, and it requires the `view_indexjob` permission and types every value.
 
 **Output**
-- **Highlights are safe HTML.** Backends mark matches with private markers; the core HTML-escapes the fragment and only then adds `<mark>` tags. Render them with `|safe`: markup in indexed text comes out escaped, whatever the engine does.
+- **Highlights are safe HTML.** Backends mark matches with private markers, which text fields strip from indexed text. The core HTML-escapes the fragment and only then adds `<mark>` tags. Render them with `|safe`: markup in indexed text comes out escaped, whatever the engine does.
 - **JSON and DRF views publish only the fields you list** in `document_fields` (or `serializer_class`); there's no default that exposes everything.
 - **Scope searches per user** by overriding `get_base_search()` (views, DRF) to add filters, e.g. a tenant or visibility field. Facet counts are computed within that scope too.
 
@@ -862,12 +864,14 @@ django-sift is designed so request input can only do what your index and forms a
 
 | Limit | Default | Where |
 |---|---|---|
-| Query length | 200 characters | `QueryField(max_length=...)`, `SearchFilter` |
-| Selected values per facet | 20 | `FacetField(max_selected=...)` |
-| Paging depth (page × page size) | 10,000 | `max_results` on views and `SearchPagination` |
-| Page size | the view's | DRF: `max_page_size` |
+| Query length | 200 characters | `params.Text(max_length=...)` / `QueryField`, `SearchFilter` |
+| Selected values per facet | 20 | `params.Facet(max_selected=...)` / `FacetField` |
+| Paging depth (page × page size) | 10,000 | `params.Page(max_results=...)`, `max_results` on views and `SearchPagination` |
+| Page size | the view's | `params.Page(max_size=...)`; DRF: `max_page_size` |
 | Engine result window | 10,000 | Elasticsearch/OpenSearch `index_settings["max_result_window"]`; deeper pages raise `UnsupportedFeature` before the request is sent |
 | Hits considered by `SearchFilter` | 1,000 | `search_max_results` |
+
+**Not built in:** rate limiting. Search endpoints cost more than most pages, so throttle them with DRF's throttles, your proxy or middleware. Also keep the admin sandbox permission (`view_indexjob`) for trusted staff: it shows every stored field of every document.
 
 **Bulk writes** go in batches: 500 documents per batch when indexing (`batch_size=`), with Elasticsearch/OpenSearch bulk requests chunked by their client, and deletes chunked under SQLite's parameter limit. Tracked changes are flushed in batches of 500 as well.
 
