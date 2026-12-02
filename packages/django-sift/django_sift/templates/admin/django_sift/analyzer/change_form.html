@@ -36,7 +36,7 @@
 <div class="module sift-try" style="padding: 0.5rem 1rem">
   <h2>{% translate "Try it" %}</h2>
   {% if not analyzing_backends %}
-    <p class="help">{% translate "Trying analyzers needs a backend with custom analysis (Elasticsearch or OpenSearch) in SEARCH_BACKENDS." %}</p>
+    <p class="help">{% translate "Trying analyzers needs a backend with custom analysis (Elasticsearch, OpenSearch or Solr) in SEARCH_BACKENDS." %}</p>
   {% else %}
   <form method="get">
     <label for="sift-try-text">{% translate "Text as stored, e.g. a product name" %}</label>

@@ -57,11 +57,11 @@ When a document is indexed, and again when someone searches, text is cut into wo
 - **Steps**, in order, each explained on the page with an example: lowercase, ignore accents, leave out stopwords (per language), stemming (per language), prefixes for search as you type, split and join word parts (so "40W", "40 W" and "40-w" meet), leave out short or long words, remove repeats.
 - **Presets** to start from: standard, language (stopwords and stemming), search as you type, exact value ignoring case and accents, product codes.
 
-**Try it.** Below the steps, type text as it would be stored (a product name) and a search. The page shows the tokens after every step, for both, and highlights the stored tokens the search meets. It runs on a backend with custom analysis (Elasticsearch or OpenSearch), without needing an index, and uses the saved steps.
+**Try it.** Below the steps, type text as it would be stored (a product name) and a search. The page shows the tokens after every step, for both, and highlights the stored tokens the search meets. It runs on a backend with custom analysis (Elasticsearch, OpenSearch or Solr), without needing an index, and uses the saved steps.
 
 Steps for stored text only (prefixes) aren't applied to searches, so "lam" finds "lamp", while "lamp" doesn't also match everything that starts with "la".
 
-**Using one.** On an index's [Fields tab](#managing-fields), text fields have an **Analyzer** column. Choosing one, or editing an analyzer a field uses, needs a rebuild, which the index's page offers. Elasticsearch and OpenSearch get it as a custom analyzer named `sift_<name>` (plus `sift_<name>_search` when searches skip steps). Other engines have no custom analysis: there, use a field's [language](../indexes.md#labels-and-languages).
+**Using one.** On an index's [Fields tab](#managing-fields), text fields have an **Analyzer** column. Choosing one, or editing an analyzer a field uses, needs a rebuild, which the index's page offers. Elasticsearch and OpenSearch get it as a custom analyzer named `sift_<name>` (plus `sift_<name>_search` when searches skip steps); Solr as a field type named `sift_an_<name>_<digest>`, whose search side also reads the managed synonyms and stopwords. Other engines have no custom analysis: there, use a field's [language](../indexes.md#labels-and-languages).
 
 ## Permissions
 

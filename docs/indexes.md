@@ -136,7 +136,7 @@ title = sift.TextField(label="Headline", language="nl")
 
 - **`label`** names a field for people: facet headings, generated forms, the admin. Without one, the name is made readable (`in_stock` → "In stock").
 - **`language`** (`"en"`, `"nl"`, `"de"`, … see `sift.languages`) analyses a text field in that language: stemming and stopwords, so "fietsen" finds "fiets". Changing it needs a rebuild.
-- **`analyzer`** sets the whole analysis recipe, on engines with custom analysis (Elasticsearch, OpenSearch): `TextField(analyzer=sift.analysis.PRESETS["search_as_you_type"])`, or your own `sift.analysis.Analyzer(name, tokenizer=Step(...), filters=(Step(...), ...))`. Its steps are explained in `sift.analysis`, and `backend.explain(analyzer, text)` shows the tokens after each step. Django's admin edits them under [Analyzers](django/admin.md#analyzers).
+- **`analyzer`** sets the whole analysis recipe, on engines with custom analysis (Elasticsearch, OpenSearch, Solr): `TextField(analyzer=sift.analysis.PRESETS["search_as_you_type"])`, or your own `sift.analysis.Analyzer(name, tokenizer=Step(...), filters=(Step(...), ...))`. Its steps are explained in `sift.analysis`, and `backend.explain(analyzer, text)` shows the tokens after each step. Django's admin edits them under [Analyzers](django/admin.md#analyzers).
 
 | Backend | Per-field language |
 |---|---|

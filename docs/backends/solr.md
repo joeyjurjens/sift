@@ -73,6 +73,8 @@ Solr ranks with BM25. Text queries use `edismax` over the searched fields, combi
 
 **Synonyms and stopwords are native**: text fields use sift's `sift_text` type, whose query analyzer reads Solr's managed lists (`ManagedStopFilter`, `ManagedSynonymGraphFilter`, named `sift`). sift fills them on setup and rebuild, `set_synonyms()` and `set_stopwords()` (Django's admin rules call these) update them, and the collection is reloaded so they apply. A field given another `type` through its options doesn't use them.
 
+**Custom analyzers are field types.** A text field with an `analyzer` gets its own type, `sift_an_<name>_<digest>` (the digest changes with the steps, so an edited analyzer is a new type and a rebuild picks it up). The steps become Solr filters: lowercase, ASCII folding, the language's stopword file, Snowball stemming, edge n-grams for prefixes (stored side only), the word delimiter graph for word parts, length and duplicate removal. The search side puts the managed stopwords and synonyms before the first language-dependent step. `explain()`, and the admin's Try it panel, add a preview type to a small scratch collection, `<prefix>sift_analysis`, and ask its field analysis handler, so no index is touched.
+
 ## Facets, filters, sorting
 
 - **Facets** use JSON Facets: `terms`, `query` facets for ranges, `min()`/`max()` for stats. Multi-select facets are native: each selection is a tagged filter, and its own facet excludes the tag.

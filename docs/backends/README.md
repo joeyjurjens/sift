@@ -76,7 +76,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Text: match, phrase, field boosts | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Combined text queries (`a \| b`) | ✓ | ✓ | ✓ | ✓ | | | ✓ |
 | Autocomplete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Custom analyzers (`analyzer=`, admin Analyzers) | | | | ✓ | | | |
+| Custom analyzers (`analyzer=`, admin Analyzers) | | | | ✓ | | | ✓ field types |
 | Per-field language (`language=`) | | one per backend (`config`) | | ✓ analyzers | tokenization only | ✓ locale, stemming | ✓ `text_<lang>` |
 | Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ always on | ✓ | ✓ |
 | Filters, `startswith` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (no excluding by `startswith`) | ✓ |

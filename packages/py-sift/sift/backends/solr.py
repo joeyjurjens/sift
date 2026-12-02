@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from sift import languages
+from sift import analysis, languages
 from sift.backends import highlight
 from sift.backends.base import BaseBackend, Issue, Level, Rebuild, WriteResult
 from sift.backends.compiler import Compiler, handles
@@ -326,13 +326,20 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
             continue
         inner = element(declared)
         language = languages.get(inner.language) if inner.type_name == "text" else None
+        field_type = _TYPES[inner.type_name]
+        if inner.type_name == "text" and inner.analyzer is not None:
+            # A configured analyzer: a field type of its own, with sift's
+            # managed stopwords and synonyms applied to searches.
+            definition = analysis.solr_field_type(inner.analyzer, managed=MANAGED)
+            types[definition["name"]] = definition
+            field_type = definition["name"]
+        elif language and language.solr:
+            # The configset's type for the language (text_nl, ...): it
+            # stems, without sift's managed synonyms and stopwords.
+            field_type = language.solr
         spec: Json = {
             "name": solr_name(name),
-            # The configset's type for the language (text_nl, ...): it stems,
-            # without sift's managed synonyms and stopwords.
-            "type": language.solr
-            if language and language.solr
-            else _TYPES[inner.type_name],
+            "type": field_type,
             "stored": False,
             "multiValued": many,
         }
@@ -647,6 +654,7 @@ class SolrBackend(BaseBackend):
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
+                Feature.ANALYZERS,
                 Feature.USER_SYNTAX,
                 Feature.SYNONYMS,
                 Feature.STOPWORDS,
@@ -1117,6 +1125,39 @@ class SolrBackend(BaseBackend):
             }
             for word in words
         }
+
+    def _explain(self, analyzer: Any, text: str, searching: bool) -> list[Any]:
+        """The steps' tokens, from Solr's field analysis on a scratch
+        collection holding the analyzer as a field type."""
+        collection = self.analysis_collection()
+        definition = analysis.solr_field_type(analyzer)
+        definition["name"] = (
+            f"sift_preview_{definition['name'].removeprefix('sift_an_')}"
+        )
+        current = self._call("GET", f"/{collection}/schema/fieldtypes")["fieldTypes"]
+        if not any(spec["name"] == definition["name"] for spec in current):
+            self._call(
+                "POST", f"/{collection}/schema", json={"add-field-type": definition}
+            )
+        params = {"analysis.fieldtype": definition["name"], "wt": "json"}
+        params["analysis.query" if searching else "analysis.fieldvalue"] = text[:2000]
+        response = self._call("GET", f"/{collection}/analysis/field", params=params)
+        found = response["analysis"]["field_types"][definition["name"]]
+        stages = found["query" if searching else "index"]
+        return analysis.solr_stages(analyzer, stages, searching=searching)
+
+    def analysis_collection(self) -> str:
+        """A collection for analyzer previews, made on first use."""
+        name = f"{_INVALID_NAME.sub('_', self.index_prefix)}sift_analysis"
+        listed = self._collections(action="LIST").get("collections", [])
+        if name not in listed:
+            self._collections(
+                action="CREATE",
+                name=name,
+                numShards=1,
+                replicationFactor=1,
+            )
+        return name
 
     def check(self) -> list[Issue]:
         try:
