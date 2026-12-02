@@ -11,6 +11,7 @@ from typing import Any
 from django.db.models import F
 from django.utils import timezone
 
+from django_sift import configuration
 from django_sift.models import IndexJob
 from sift import indexing
 from sift.backends.handler import backends
@@ -55,10 +56,13 @@ def run_job(job_id: int) -> None:
         match job.action:
             case IndexJob.Action.SETUP:
                 backend.setup(index)
+                configuration.record_applied(index, job.backend, first_only=True)
             case IndexJob.Action.UPDATE:
                 indexing.update(index, using=[job.backend], progress=progress)
+                configuration.record_applied(index, job.backend)
             case IndexJob.Action.REBUILD:
                 indexing.rebuild(index, using=[job.backend], progress=progress)
+                configuration.record_applied(index, job.backend)
             case IndexJob.Action.CLEAR:
                 removed = backend.clear(index).wait().count
                 IndexJob.objects.filter(pk=job.pk).update(documents=removed)

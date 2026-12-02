@@ -1,0 +1,336 @@
+"""Index configuration from the admin: ``FieldSetting`` and ``AddedField`` rows.
+
+The rows become ``sift.configuration`` settings, so every index's
+effective fields follow the admin (see ``sift.configuration``). Like the
+search rules, they're cached per process; saving or deleting a row bumps a
+version key in Django's cache, so other processes reload within
+``CHECK_INTERVAL``.
+
+Code stays the default: a setting only overrides what it sets. When the
+code changes under an override, or an added field no longer fits the code
+(its source was removed, a code field took its name), ``notices()`` says
+so for the admin, and the provider leaves the broken parts out rather than
+failing searches.
+"""
+
+import asyncio
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from django.core.cache import cache
+from django.core.exceptions import SynchronousOnlyOperation
+from django.db import DatabaseError, close_old_connections, transaction
+
+from sift import configuration
+from sift.configuration import FIELD_TYPES, AddedField, FieldSettings, IndexSettings
+from sift.fields import Field, ListField, TextField
+
+if TYPE_CHECKING:
+    from sift.index import Index
+
+VERSION_KEY = "sift:configuration:version"
+CHECK_INTERVAL = 1.0
+"""Seconds between checks of the version key."""
+OVERRIDABLE = (
+    "searchable",
+    "filterable",
+    "facetable",
+    "sortable",
+    "boost",
+    "language",
+    "label",
+)
+
+
+@dataclass(frozen=True)
+class FormEntry:
+    """How a field appears in configured search forms."""
+
+    position: int = 0
+    facet_size: int | None = None
+    in_form: bool = True
+
+
+@dataclass
+class Loaded:
+    settings: dict[str, IndexSettings] = field(default_factory=dict)
+    form: dict[str, dict[str, FormEntry]] = field(default_factory=dict)
+
+
+class Loader:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._loaded: Loaded | None = None
+        self._version: Any = None
+        self._checked_at = 0.0
+
+    def invalidate(self) -> None:
+        cache.set(VERSION_KEY, time.time_ns(), None)
+        self._loaded = None
+
+    def get(self) -> Loaded:
+        now = time.monotonic()
+        if self._loaded is not None and now - self._checked_at < CHECK_INTERVAL:
+            return self._loaded
+        version = cache.get(VERSION_KEY)
+        with self._lock:
+            if self._loaded is None or version != self._version:
+                loaded = load_safely()
+                if loaded is None:
+                    # No database yet (before migrations, at import time):
+                    # the code's settings, and another try next time.
+                    return Loaded()
+                self._loaded = loaded
+                self._version = version
+            self._checked_at = now
+            return self._loaded
+
+
+loader = Loader()
+
+
+def load_safely() -> Loaded | None:
+    """``load()``, or ``None`` when the database can't be read now.
+
+    Fields are looked up everywhere, also inside event loops, where Django
+    refuses database access; there the rows are read in a worker thread.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        in_loop = False
+    else:
+        in_loop = True
+    try:
+        if in_loop:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(_load_closing).result()
+        return load()
+    except (DatabaseError, RuntimeError, SynchronousOnlyOperation):
+        # RuntimeError: e.g. test runners that block database access.
+        return None
+
+
+def _load_closing() -> Loaded:
+    try:
+        return load()
+    finally:
+        close_old_connections()
+
+
+def load() -> Loaded:
+    from django_sift.models import AddedField as AddedRow
+    from django_sift.models import FieldSetting
+
+    loaded = Loaded()
+    fields: dict[str, dict[str, FieldSettings]] = {}
+    for row in FieldSetting.objects.all():
+        fields.setdefault(row.index_name, {})[row.field_name] = FieldSettings(
+            searchable=row.searchable,
+            filterable=row.filterable,
+            facetable=row.facetable,
+            sortable=row.sortable,
+            boost=row.boost,
+            language=row.language or None,
+            label=row.label,
+            options=row.options or {},
+        )
+        loaded.form.setdefault(row.index_name, {})[row.field_name] = FormEntry(
+            row.position, row.facet_size, row.in_form
+        )
+    added: dict[str, list[AddedField]] = {}
+    for row in AddedRow.objects.filter(enabled=True):
+        added.setdefault(row.index_name, []).append(
+            AddedField(
+                name=row.name,
+                type=row.type,
+                source=row.source,
+                key=row.key,
+                many=row.many,
+                searchable=row.searchable,
+                filterable=row.filterable,
+                facetable=row.facetable,
+                sortable=row.sortable and not row.many,
+                boost=row.boost,
+                language=row.language or None,
+                label=row.label,
+                options=row.options or {},
+            )
+        )
+        loaded.form.setdefault(row.index_name, {})[row.name] = FormEntry(
+            row.position, row.facet_size, row.in_form
+        )
+    for name in {*fields, *added}:
+        loaded.settings[name] = IndexSettings(
+            fields=fields.get(name, {}), added=tuple(added.get(name, ()))
+        )
+    return loaded
+
+
+def provider(index: type["Index"]) -> IndexSettings | None:
+    """The admin's settings for ``index``, without parts that no longer fit."""
+    settings = loader.get().settings.get(index._meta.name)
+    if settings is None:
+        return None
+    fitting = tuple(
+        added for added in settings.added if not added_problem(index, added)
+    )
+    if len(fitting) == len(settings.added):
+        return settings
+    return IndexSettings(fields=settings.fields, added=fitting)
+
+
+def form_entries(index: type["Index"]) -> dict[str, FormEntry]:
+    return loader.get().form.get(index._meta.name, {})
+
+
+def added_problem(index: type["Index"], added: AddedField) -> str:
+    """Why an added field can't be used now, or ``""``."""
+    if added.name in index._fields:
+        return f"the code now has a field named {added.name!r}"
+    if added.source not in index._attributes:
+        return f"the code no longer has the attribute source {added.source!r}"
+    if added.type not in FIELD_TYPES:
+        return f"unknown type {added.type!r}"
+    return ""
+
+
+def code_defaults(declared: Field[Any]) -> dict[str, Any]:
+    """What the code says about a field, for the settings that override it."""
+    inner = declared.inner if isinstance(declared, ListField) else declared
+    return {
+        "searchable": declared.searchable,
+        "filterable": declared.filterable,
+        "facetable": declared.facetable,
+        "sortable": declared.sortable,
+        "boost": inner.boost if isinstance(inner, TextField) else None,
+        "language": getattr(inner, "language", None) or "",
+        "label": declared.label,
+    }
+
+
+@dataclass(frozen=True)
+class Notice:
+    """Something about an index's configuration that needs a look."""
+
+    kind: str
+    """``removed`` (setting for a field the code no longer has), ``changed``
+    (the code changed under an override), or ``broken`` (an added field that
+    no longer fits)."""
+    subject: str
+    message: str
+
+
+def notices(index: type["Index"]) -> list[Notice]:
+    """Where the admin's configuration and the code have drifted apart."""
+    from django_sift.models import AddedField as AddedRow
+    from django_sift.models import FieldSetting
+
+    found = []
+    name = index._meta.name
+    for row in FieldSetting.objects.filter(index_name=name):
+        declared = index._fields.get(row.field_name)
+        if declared is None:
+            found.append(
+                Notice(
+                    "removed",
+                    row.field_name,
+                    "The code no longer has this field; its settings do nothing.",
+                )
+            )
+            continue
+        now = code_defaults(declared)
+        for setting in OVERRIDABLE:
+            mine = getattr(row, setting)
+            if mine in (None, ""):
+                continue  # not overridden: the code's new value applies
+            before = (row.code_defaults or {}).get(setting)
+            if setting in (row.code_defaults or {}) and before != now[setting]:
+                found.append(
+                    Notice(
+                        "changed",
+                        row.field_name,
+                        f"The code changed {setting} from {before!r} to "
+                        f"{now[setting]!r}; this setting still says {mine!r}.",
+                    )
+                )
+    for row in AddedRow.objects.filter(index_name=name, enabled=True):
+        problem = added_problem(
+            index, AddedField(row.name, row.type, row.source, row.key)
+        )
+        if problem:
+            found.append(
+                Notice("broken", row.name, f"Left out of the index: {problem}.")
+            )
+    return found
+
+
+def record_applied(
+    index: type["Index"], alias: str, *, first_only: bool = False
+) -> None:
+    """Remember the configuration documents on ``alias`` were just built with.
+
+    ``first_only`` (after a setup, which doesn't rebuild documents) records
+    a starting point only where nothing was recorded yet.
+    """
+    from django_sift.models import AppliedSchema
+
+    if first_only:
+        AppliedSchema.objects.get_or_create(
+            index_name=index._meta.name,
+            backend=alias,
+            defaults={"signature": configuration.schema_signature(index)},
+        )
+        return
+    AppliedSchema.objects.update_or_create(
+        index_name=index._meta.name,
+        backend=alias,
+        defaults={"signature": configuration.schema_signature(index)},
+    )
+
+
+def pending_changes(index: type["Index"], alias: str) -> list[str]:
+    """How the configuration differs from what ``alias``'s documents were
+    built with: what a rebuild would apply. Empty when they match, or when
+    nothing was recorded yet."""
+    from django_sift.models import AppliedSchema
+
+    applied = AppliedSchema.objects.filter(
+        index_name=index._meta.name, backend=alias
+    ).first()
+    if applied is None:
+        return []
+    before, now = applied.signature, configuration.schema_signature(index)
+    changes = [f"{name}: added" for name in now if name not in before]
+    changes += [f"{name}: removed" for name in before if name not in now]
+    for name in now:
+        if name in before and before[name] != now[name]:
+            changed = sorted(
+                key for key in now[name] if before[name].get(key) != now[name][key]
+            )
+            changes.append(f"{name}: {', '.join(changed)} changed")
+    return changes
+
+
+def connect() -> None:
+    from django.db.models.signals import post_delete, post_save
+
+    from django_sift.models import AddedField as AddedRow
+    from django_sift.models import FieldSetting
+
+    for model in (FieldSetting, AddedRow):
+        post_save.connect(
+            _changed, sender=model, dispatch_uid=f"sift-config-save-{model.__name__}"
+        )
+        post_delete.connect(
+            _changed, sender=model, dispatch_uid=f"sift-config-delete-{model.__name__}"
+        )
+    configuration.use(provider)
+
+
+def _changed(sender: Any, **kwargs: Any) -> None:
+    # After commit, so no process reloads the old rows under the new version.
+    transaction.on_commit(loader.invalidate)

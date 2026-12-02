@@ -11,6 +11,13 @@ class ArticleIndex(sift.ModelIndex):
     views = sift.IntegerField(filterable=True, sortable=True)
     author_name = sift.KeywordField(null=True, source="author.name", filterable=True)
     topics = sift.ListField(sift.KeywordField(), filterable=True, facetable=True)
+    meta = sift.Attributes(
+        lambda article: {
+            "first_tag": article.tags.split(",")[0] if article.tags else None,
+            "size": "long" if article.views >= 100 else "short",
+        },
+        description="Computed from each article, for added fields.",
+    )
 
     class Meta:
         model = Article

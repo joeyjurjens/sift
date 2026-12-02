@@ -75,6 +75,29 @@ TAGS = [
     "premium",
     "travel",
 ]
+COLORS = ["black", "white", "green", "red", "blue", "natural"]
+SPECS = {
+    "Kitchen": lambda rng: {
+        "capacity_l": rng.choice([0.5, 1, 1.5, 1.7]),
+        "dishwasher_safe": rng.choice([True, False]),
+    },
+    "Outdoor": lambda rng: {
+        "weight_g": rng.randrange(300, 4000, 50),
+        "waterproof": rng.choice(["yes", "no"]),
+    },
+    "Home": lambda rng: {
+        "wattage": rng.choice([4, 6, 9, 12]),
+        "dimensions": rng.choice(["small", "medium", "large"]),
+    },
+    "Audio": lambda rng: {
+        "wireless": rng.choice([True, False]),
+        "battery_hours": rng.choice([8, 20, 30, 40]),
+    },
+    "Garden": lambda rng: {
+        "length_m": rng.choice([10, 15, 25]),
+        "frost_proof": rng.choice([True, False]),
+    },
+}
 CITIES = [
     (52.37, 4.90),
     (51.92, 4.48),
@@ -121,6 +144,11 @@ class Command(BaseCommand):
                     + dt.timedelta(days=rng.randrange(0, 1000)),
                     latitude=city[0] if city else None,
                     longitude=city[1] if city else None,
+                    specs={
+                        "color": rng.choice(COLORS),
+                        "material": material,
+                        **SPECS[category_name](rng),
+                    },
                 )
             )
         # bulk_create sends no signals, so indexing happens explicitly below.

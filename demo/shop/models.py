@@ -40,6 +40,11 @@ class Product(models.Model):
     )
     latitude = models.FloatField(null=True, blank=True)
     longitude = models.FloatField(null=True, blank=True)
+    specs = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Free-form specifications per product (color, material, wattage).",
+    )
 
     def __str__(self) -> str:
         return self.name

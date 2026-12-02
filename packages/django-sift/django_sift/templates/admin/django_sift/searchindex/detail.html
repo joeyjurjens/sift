@@ -9,6 +9,8 @@
   .sift-sandbox textarea { width: 100%; font-family: monospace; }
   .sift-code { max-height: 24rem; overflow: auto; white-space: pre-wrap; font-size: 0.85em; background: var(--darkened-bg); padding: 0.5rem; }
   .sift-actions form { display: inline; }
+  .sift-origin-configured, .sift-origin-added { font-weight: bold; }
+  .sift-pending { margin: 0; padding-left: 1rem; }
 </style>
 {% endblock %}
 
@@ -25,15 +27,25 @@
 <div id="content-main">
   {% if description %}<p>{{ description }}</p>{% endif %}
 
+  {% if notices %}
+  <ul class="messagelist">
+    {% for notice in notices %}
+    <li class="warning"><strong>{{ notice.subject }}</strong>: {{ notice.message }}
+      {% if notice.kind == "changed" %}{% translate "Edit the setting to keep your value or clear it to follow the code; saving records the code's current value." %}{% elif notice.kind == "removed" %}{% translate "Delete the setting, or restore the field in the code." %}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
   <div class="module">
     <h2>{% translate "Backends" %}</h2>
     <table style="width: 100%">
-      <thead><tr><th>{% translate "Alias" %}</th><th>{% translate "Documents" %}</th><th>{% translate "Supports" %}</th>{% if can_run %}<th>{% translate "Run" %}</th>{% endif %}</tr></thead>
+      <thead><tr><th>{% translate "Alias" %}</th><th>{% translate "Documents" %}</th><th>{% translate "Configuration" %}</th><th>{% translate "Supports" %}</th>{% if can_run %}<th>{% translate "Run" %}</th>{% endif %}</tr></thead>
       <tbody>
       {% for backend in backends %}
         <tr>
           <th scope="row">{{ backend.alias }}</th>
           <td>{% if backend.error %}<span class="errornote" style="display: inline; padding: 2px 6px">{{ backend.error }}</span>{% else %}{{ backend.documents }}{% endif %}</td>
+          <td>{% if backend.pending %}<strong>{% translate "Rebuild to apply:" %}</strong><ul class="sift-pending">{% for change in backend.pending %}<li>{{ change }}</li>{% endfor %}</ul>{% else %}<span class="help">{% translate "Up to date" %}</span>{% endif %}</td>
           <td>
             {% for group, values in backend.features.items %}{% if values.items %}{% for name, support in values.items %}{% if support %}<span class="sift-tag" title="{{ support }}">{{ group }}.{{ name }}</span>{% endif %}{% endfor %}{% endif %}{% endfor %}
           </td>
@@ -59,18 +71,47 @@
     <div class="module">
       <h2>{% translate "Fields" %}</h2>
       <table style="width: 100%">
-        <thead><tr><th>{% translate "Name" %}</th><th>{% translate "Type" %}</th><th>{% translate "Used for" %}</th></tr></thead>
+        <thead><tr><th>{% translate "Name" %}</th><th>{% translate "Type" %}</th><th>{% translate "Used for" %}</th><th>{% translate "From" %}</th></tr></thead>
         <tbody>
         {% for field in fields %}
           <tr>
-            <th scope="row">{{ field.name }}{% if field.description %}<div class="help">{{ field.description }}</div>{% endif %}</th>
-            <td>{{ field.type }}{% if field.null %}, {% translate "nullable" %}{% endif %}{% if field.boost and field.boost != 1 %}, boost {{ field.boost }}{% endif %}</td>
+            <th scope="row">{{ field.name }}{% if field.label %} <span class="help">“{{ field.label }}”</span>{% endif %}{% if field.description %}<div class="help">{{ field.description }}</div>{% endif %}</th>
+            <td>{{ field.type }}{% if field.null %}, {% translate "nullable" %}{% endif %}{% if field.boost and field.boost != 1 %}, boost {{ field.boost }}{% endif %}{% if field.language %}, {{ field.language }}{% endif %}</td>
             <td>{% for role in field.roles %}<span class="sift-tag">{{ role }}</span>{% empty %}<span class="help">{% translate "stored only" %}</span>{% endfor %}</td>
+            <td class="sift-origin-{{ field.origin }}">{% if field.origin == "code" %}{% translate "code" %}{% elif field.origin == "configured" %}{% translate "code + settings" %}{% else %}{% translate "added" %}{% endif %}
+              {% if field.configurable %}<div><a href="{{ field.edit_url }}">{% if field.origin == "code" %}{% translate "Customize" %}{% else %}{% translate "Edit" %}{% endif %}</a></div>{% endif %}</td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
+      <p class="help">{% blocktranslate %}Fields come from the index's code; settings made here override how they're used, and added fields read the index's attributes. Boosts, labels and which fields are searched apply at once; other changes apply to documents after a rebuild.{% endblocktranslate %} <a href="{{ add_field_url }}">{% translate "Add a field" %}</a></p>
     </div>
+
+    {% if attributes %}
+    <div class="module">
+      <h2>{% translate "Attributes" %}</h2>
+      {% for source in attributes %}
+        <h3 style="padding: 0.5rem 0.75rem 0">{{ source.name }}{% if source.description %} <span class="help">{{ source.description }}</span>{% endif %}</h3>
+        {% if source.error %}<p class="errornote">{{ source.error }}</p>{% endif %}
+        <table style="width: 100%">
+          <thead><tr><th>{% translate "Attribute" %}</th><th>{% translate "In documents" %}</th><th>{% translate "Examples" %}</th><th></th></tr></thead>
+          <tbody>
+          {% for found in source.keys %}
+            <tr>
+              <th scope="row">{{ found.sample.key }}<div class="help">{{ found.sample.type }}{% if found.sample.many %}, {% translate "several values" %}{% endif %}</div></th>
+              <td>{{ found.sample.count }}</td>
+              <td>{{ found.sample.examples|join:", "|truncatechars:80 }}</td>
+              <td style="white-space: nowrap">{% if found.used %}<span class="help">{% translate "a field" %}</span>{% else %}<a href="{{ found.add_url }}">{% translate "Add as field" %}</a>{% endif %}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4">{% translate "No attributes found in the first documents." %}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      {% endfor %}
+      <p class="help">{% translate "Attributes found in the first 100 documents. Adding one makes it a field: filterable, a facet, sortable, as you choose." %}</p>
+    </div>
+    {% endif %}
 
     <div class="module">
       <h2>{% translate "Recent jobs" %}</h2>

@@ -13,7 +13,7 @@ class SiftConfig(AppConfig):
         from django.core import checks
         from django.utils.module_loading import autodiscover_modules
 
-        from django_sift import rewrites, tracking
+        from django_sift import configuration, rewrites, tracking
         from django_sift.cache import result_cache
         from django_sift.checks import check_backends
         from sift.backends.handler import backends
@@ -29,6 +29,7 @@ class SiftConfig(AppConfig):
         autodiscover_modules(AUTODISCOVER_MODULE)
         tracking.connect()
         rewrites.connect()
+        configuration.connect()
         register_rewriter(rewrites.apply)
         synonyms.set_source(rewrites.index_synonyms)
         stopwords.set_source(rewrites.index_stopwords)

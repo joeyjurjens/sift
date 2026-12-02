@@ -21,9 +21,11 @@ from django.http import (
 from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
 
+from django_sift import configuration
+from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
 from django_sift.admin.sandbox import Sandbox
-from django_sift.admin.status import backend_status, field_rows
+from django_sift.admin.status import attribute_samples, backend_status, field_rows
 from django_sift.jobs import start_job
 from django_sift.models import IndexJob, PendingChange, SearchIndex
 from sift.backends.features import Feature
@@ -149,6 +151,10 @@ class SearchIndexAdmin(admin.ModelAdmin):
             description=index._meta.description,
             fields=field_rows(index),
             backends=[backend_status(index, alias) for alias in aliases],
+            notices=configuration.notices(index),
+            attributes=attribute_samples(index),
+            add_field_url=reverse("admin:django_sift_addedfield_add")
+            + f"?index_name={name}",
             jobs=IndexJob.objects.filter(index_name=name)[:10],
             actions=IndexJob.Action.choices,
             sandbox=sandbox,

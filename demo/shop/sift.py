@@ -19,6 +19,8 @@ class ProductIndex(sift.ModelIndex):
     in_stock = sift.BooleanField(filterable=True, facetable=True)
     released = sift.DateField(filterable=True, facetable=True, sortable=True)
     location = sift.GeoPointField(null=True, filterable=True)
+    # Which specs become fields (facets, filters) is chosen in the admin.
+    specs = sift.Attributes("specs", description="The product's specifications.")
 
     class Meta:
         model = Product
