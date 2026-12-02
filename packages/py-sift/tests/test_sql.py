@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from sift.backends.handler import backends
 from sift.backends.sql.base import SqlRequest
 from sift.exceptions import ConfigurationError
-from sift.testing import BackendConformance, ConformancePlaceIndex
+from sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
 
 
 class TestSQLiteEngine(BackendConformance):
@@ -64,6 +64,39 @@ class TestPostgresEngine(BackendConformance):
         }
         backends.close_all()
         yield "sql"
+
+    def test_ranking_and_vector_index_options(
+        self, search_backends: dict[str, Any], postgres_url: str
+    ) -> None:
+        url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
+        search_backends["tuned"] = {
+            "BACKEND": "sift.backends.postgres.PostgresBackend",
+            "OPTIONS": {
+                "url": url,
+                "vectors": True,
+                "table": "sift_tuned",
+                "rank_normalization": 1,
+                "vector_index": {"m": 8, "ef_construction": 32, "ef_search": 80},
+            },
+        }
+        backends.close_all()
+        backend = backends["tuned"]
+        index = ConformancePlaceIndex
+        backend.setup(index)
+        backend.upsert(index, [index.prepare(place) for place in PLACES]).wait()
+        definitions = [
+            row[0]
+            for row in backend.run(
+                sa.text(
+                    "SELECT indexdef FROM pg_indexes WHERE tablename = 'sift_tuned'"
+                )
+            )
+        ]
+        assert any("m='8'" in d and "ef_construction='32'" in d for d in definitions)
+        tuned = index.search().using("tuned")
+        assert sorted(hit.id for hit in tuned.query("sea").execute()) == ["1", "2", "4"]
+        nearest = tuned.query(index.embedding.nearest((0, 1, 0), k=1)).execute()
+        assert [hit.id for hit in nearest] == ["3"]
 
     def test_native_hook_adds_sqlalchemy_conditions(self, search) -> None:
         def only_cabins(request: SqlRequest) -> None:

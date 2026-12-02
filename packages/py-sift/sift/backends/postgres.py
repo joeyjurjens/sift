@@ -150,7 +150,9 @@ class TextCompiler(Compiler[TextPart]):
         rank = sum(
             (
                 boost.boost
-                * getattr(sa.func, self.backend.rank)(self._vector(boost.field), query)
+                * getattr(sa.func, self.backend.rank)(
+                    self._vector(boost.field), query, self.backend.rank_normalization
+                )
                 for boost in fields
             ),
             start=sa.literal(0.0),
@@ -335,6 +337,27 @@ class PostgresBackend(SqlBackend):
             raise ConfigurationError(
                 f"OPTIONS['rank'] is 'ts_rank' or 'ts_rank_cd', not {self.rank!r}."
             )
+        self.rank_normalization: int = int(self.options.get("rank_normalization", 0))
+        if not 0 <= self.rank_normalization <= 63:
+            raise ConfigurationError(
+                "OPTIONS['rank_normalization'] is a sum of PostgreSQL's "
+                "normalization flags (0 to 63)."
+            )
+        vector_index = dict(self.options.get("vector_index", {}))
+        unknown = set(vector_index) - {"m", "ef_construction", "ef_search"}
+        if unknown:
+            raise ConfigurationError(
+                f"OPTIONS['vector_index'] takes m, ef_construction and ef_search, "
+                f"not {', '.join(sorted(unknown))}."
+            )
+        self.hnsw_build: dict[str, int] = {
+            key: int(vector_index[key])
+            for key in ("m", "ef_construction")
+            if key in vector_index
+        }
+        self.ef_search: int | None = (
+            int(vector_index["ef_search"]) if "ef_search" in vector_index else None
+        )
         self.fuzzy: bool = self.options.get("fuzzy", False)
         self.vectors: bool = self.options.get("vectors", False)
         self._iterative: bool | None = None
@@ -463,8 +486,12 @@ class PostgresBackend(SqlBackend):
         # HNSW scans stop after ef_search candidates, so a filtered search
         # could return fewer than k hits. Iterative scans (pgvector 0.8+)
         # keep scanning until enough rows pass the filters.
-        if find_nearest(spec.query) is not None and self.iterative_scans():
+        if find_nearest(spec.query) is None:
+            return
+        if self.iterative_scans():
             self.run(sa.text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        if self.ef_search is not None:
+            self.run(sa.text(f"SET LOCAL hnsw.ef_search = {self.ef_search:d}"))
 
     def iterative_scans(self) -> bool:
         if self._iterative is None:
@@ -561,8 +588,18 @@ class PostgresBackend(SqlBackend):
         return sa.text(
             f'CREATE INDEX IF NOT EXISTS "{self._index_name(index, name)}" '
             f'ON "{self.table_name}" USING hnsw (({vector}) '
-            f"{_VECTOR_OPCLASSES[declared.similarity]}) WHERE {where}"
+            f"{_VECTOR_OPCLASSES[declared.similarity]}){self._hnsw_with()} "
+            f"WHERE {where}"
         )
+
+    def _hnsw_with(self) -> str:
+        """HNSW build parameters (``OPTIONS["vector_index"]``), as SQL."""
+        if not self.hnsw_build:
+            return ""
+        options = ", ".join(
+            f"{key} = {value:d}" for key, value in self.hnsw_build.items()
+        )
+        return f" WITH ({options})"
 
     @staticmethod
     def search_text(index: type["Index"], data: Mapping[str, Any]) -> str:

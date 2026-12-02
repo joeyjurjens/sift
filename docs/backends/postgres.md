@@ -27,8 +27,10 @@ SEARCH_BACKENDS = {
 | `table` | `"sift_documents"` | The table every index is stored in |
 | `config` | `"english"` | The [text search configuration](https://www.postgresql.org/docs/current/textsearch-configuration.html): stemming and stopwords, e.g. `"dutch"`, `"german"`, `"simple"` (no stemming) |
 | `rank` | `"ts_rank"` | The ranking function: `"ts_rank"` (how often the words occur) or `"ts_rank_cd"` (cover density: also how close together) |
+| `rank_normalization` | `0` | PostgreSQL's [normalization flags](https://www.postgresql.org/docs/current/textsearch-controls.html#TEXTSEARCH-RANKING), summed: `1` divides by 1 + the log of the document length, `2` by its length, `32` scales to 0–1, ... `0` ignores length, so long documents rank higher |
 | `fuzzy` | `False` | `True` enables `Fuzzy` queries and "did you mean", through the `pg_trgm` extension |
 | `vectors` | `False` | `True` enables vector search, through the `pgvector` extension |
+| `vector_index` | `{}` | HNSW tuning: `m` and `ef_construction` (when the index is built; rebuild to change them) and `ef_search` (per search), e.g. `{"m": 24, "ef_construction": 128, "ef_search": 100}`. pgvector's defaults otherwise |
 
 `setup` creates the extensions it needs, which takes the privilege to do so. Alternatively, have a superuser run `CREATE EXTENSION pg_trgm` / `vector` beforehand.
 
