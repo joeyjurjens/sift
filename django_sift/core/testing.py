@@ -33,6 +33,7 @@ from django_sift.core.fields import (
     KeywordField,
     ListField,
     TextField,
+    VectorField,
 )
 from django_sift.core.index import Index
 from django_sift.core.query.cursor import InvalidCursor
@@ -58,6 +59,7 @@ PLACES: list[dict[str, object]] = [
         "price": 120,
         "listed": dt.date(2026, 1, 5),
         "location": GeoPoint(52.37, 4.89),
+        "embedding": (0.9, 0.1, 0.0),
     },
     {
         "id": 2,
@@ -68,6 +70,7 @@ PLACES: list[dict[str, object]] = [
         "price": 200,
         "listed": dt.date(2026, 2, 10),
         "location": GeoPoint(51.92, 4.48),
+        "embedding": (0.6, 0.0, 0.8),
     },
     {
         "id": 3,
@@ -78,6 +81,7 @@ PLACES: list[dict[str, object]] = [
         "price": 90,
         "listed": dt.date(2026, 2, 20),
         "location": GeoPoint(52.09, 5.12),
+        "embedding": (0.0, 1.0, 0.1),
     },
     {
         "id": 4,
@@ -88,6 +92,7 @@ PLACES: list[dict[str, object]] = [
         "price": 150,
         "listed": dt.date(2026, 3, 1),
         "location": None,
+        "embedding": (0.8, 0.0, 0.3),
     },
 ]
 
@@ -100,6 +105,7 @@ class ConformancePlaceIndex(Index):
     price = IntegerField(filterable=True, facetable=True, sortable=True)
     listed = DateField(filterable=True, facetable=True, sortable=True)
     location = GeoPointField(null=True, filterable=True)
+    embedding = VectorField(dims=3)
 
     class Meta:
         name = "sift_conformance_places"
@@ -200,6 +206,32 @@ class BackendConformance:
         assert found[:2] == ["3", "2"], "pinned, in their order; 3 doesn't match 'sea'"
         assert sorted(found[2:]) == ["1", "4"]
         assert results.total == 4
+
+    def test_nearest_vectors(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.VECTOR_SEARCH)
+        embedding = ConformancePlaceIndex.embedding
+        assert ids(search.query(embedding.nearest((1, 0, 0), k=4))) == [
+            "1",
+            "4",
+            "2",
+            "3",
+        ]
+        results = search.query(embedding.nearest((1, 0, 0), k=2)).execute()
+        assert [hit.id for hit in results] == ["1", "4"]
+        assert results.total == 2
+        first, second = (hit.score for hit in results.hits)
+        assert first is not None and second is not None
+        assert first > second
+
+    def test_nearest_vectors_after_filters(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.VECTOR_SEARCH)
+        index = ConformancePlaceIndex
+        nearest = search.query(index.embedding.nearest((1, 0, 0), k=2))
+        assert ids(nearest.filter(index.kind == "apartment")) == ["4", "2"]
 
     def test_fuzzy_matches_misspellings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -339,6 +371,7 @@ class BackendConformance:
         assert doc.listed == dt.date(2026, 1, 5)
         assert doc.amenities == ["wifi", "garden"]
         assert doc.location == GeoPoint(52.37, 4.89)
+        assert doc.embedding == (0.9, 0.1, 0.0)
 
     def test_terms_facet(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -482,6 +515,7 @@ class BackendConformance:
             Feature.FILTER_STARTSWITH: search.filter(index.kind.startswith("c")),
             Feature.FACET_HISTOGRAM: search.facet(index.price.histogram(interval=10)),
             Feature.HIGHLIGHT: search.query("sea").highlight(index.title),
+            Feature.VECTOR_SEARCH: search.query(index.embedding.nearest((1, 0, 0))),
         }
         for feature, probe in probes.items():
             if not backend.features.has(feature):

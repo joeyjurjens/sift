@@ -189,3 +189,25 @@ class Pinned(Node):
     def walk(self) -> Iterator[Node]:
         yield self
         yield from self.query.walk()
+
+
+class Similarity(StrEnum):
+    """How vectors are compared; fixed per field, since engines index by it."""
+
+    COSINE = "cosine"
+    DOT_PRODUCT = "dot_product"
+    L2 = "l2"
+
+
+@dataclass(frozen=True)
+class Nearest(FieldNode):
+    """The ``k`` documents whose vectors are closest to ``vector``, closest first.
+
+    Filters narrow the candidates before the nearest are picked, so a
+    filtered search still finds up to ``k`` hits. Scores are the engine's
+    similarity: higher is closer, but the scale differs per backend.
+    """
+
+    requires = Feature.VECTOR_SEARCH
+    vector: tuple[float, ...]
+    k: int = 10

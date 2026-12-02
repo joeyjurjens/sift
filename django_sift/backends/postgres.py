@@ -48,7 +48,7 @@ from django_sift.core.backends.base import (
 )
 from django_sift.core.backends.compiler import Compiler, handles
 from django_sift.core.backends.features import Feature, Features
-from django_sift.core.fields import Field, ListField
+from django_sift.core.fields import Field, ListField, VectorField
 from django_sift.core.index import Document
 from django_sift.core.query.facets import (
     Bucket,
@@ -70,6 +70,7 @@ from django_sift.core.query.nodes import (
     Fuzzy,
     GeoDistance,
     Match,
+    Nearest,
     Node,
     Not,
     Operator,
@@ -77,6 +78,7 @@ from django_sift.core.query.nodes import (
     Phrase,
     Pinned,
     Range,
+    Similarity,
     StartsWith,
     TextNode,
 )
@@ -279,12 +281,67 @@ class TextSql:
     """The positive terms, for highlighting; None under a negation."""
 
 
+# pgvector operator and the score (higher is closer) it becomes.
+_VECTOR_OPERATORS = {
+    Similarity.COSINE: ("<=>", "1 - ({distance}) / 2"),
+    Similarity.DOT_PRODUCT: ("<#>", "(1 - ({distance})) / 2"),
+    Similarity.L2: ("<->", "1 / (1 + power({distance}, 2))"),
+}
+_VECTOR_OPCLASSES = {
+    Similarity.COSINE: "vector_cosine_ops",
+    Similarity.DOT_PRODUCT: "vector_ip_ops",
+    Similarity.L2: "vector_l2_ops",
+}
+
+
+def vector_expression(name: str, declared: VectorField) -> Sql:
+    # The field name is inlined (it's a declared, validated identifier) so
+    # the expression matches the index definition exactly.
+    if not re.fullmatch(r"\w+", name):
+        raise ValueError(f"Unexpected field name {name!r}.")
+    return Sql(f"((data -> '{name}')::text)::vector({declared.dims})")
+
+
 class TextCompiler(Compiler[TextSql]):
     """Compiles text nodes to a match condition, a rank and a headline query."""
 
-    def __init__(self, config: str, default_fields: tuple[FieldBoost, ...]) -> None:
+    def __init__(
+        self,
+        config: str,
+        default_fields: tuple[FieldBoost, ...],
+        index: type["Index"] | None = None,
+        candidates: Sql | None = None,
+        table: str = "",
+    ) -> None:
         self.config = config
         self.default_fields = default_fields
+        self.index = index
+        self.candidates = candidates
+        self.table = table
+
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> TextSql:
+        """The k closest among the filtered documents, via pgvector.
+
+        The vector is read from ``data`` with the same expression as the
+        per-index HNSW index, so the planner can use it.
+        """
+        assert self.index is not None and self.candidates is not None
+        declared = self.index.get_field(node.field)
+        assert isinstance(declared, VectorField)
+        vector = vector_expression(node.field, declared)
+        query = "[" + ",".join(repr(x) for x in node.vector) + "]"
+        operator, score = _VECTOR_OPERATORS[declared.similarity]
+        distance = Sql(
+            f"({vector.text}) {operator} %s::vector", (*vector.params, query)
+        )
+        condition = Sql(
+            f"doc_id IN (SELECT doc_id FROM {self.table} WHERE {self.candidates.text} "
+            f"AND data ? %s ORDER BY {distance.text} LIMIT %s)",
+            (*self.candidates.params, node.field, *distance.params, node.k),
+        )
+        rank = Sql(score.format(distance=distance.text), distance.params)
+        return TextSql(condition, rank, None)
 
     def _text(self, node: TextNode, tsquery: Sql) -> TextSql:
         fields = node.fields or self.default_fields
@@ -476,10 +533,14 @@ class PostgresBackend(BaseBackend):
         self.table: str = self.options.get("table", "sift_documents")
         self.config: str = self.options.get("config", "english")
         self.fuzzy: bool = self.options.get("fuzzy", False)
-        if self.fuzzy:
+        self.vectors: bool = self.options.get("vectors", False)
+        extra = {Feature.TEXT_FUZZY} if self.fuzzy else set()
+        if self.vectors:
+            extra.add(Feature.VECTOR_SEARCH)
+        if extra:
             self.features = replace(
                 type(self).features,
-                supported=type(self).features.supported | {Feature.TEXT_FUZZY},
+                supported=type(self).features.supported | extra,
             )
 
     @property
@@ -522,6 +583,8 @@ class PostgresBackend(BaseBackend):
             )
             if self.fuzzy:
                 cursor.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+            if self.vectors:
+                cursor.execute("CREATE EXTENSION IF NOT EXISTS vector")
             for statement in self._field_indexes(index):
                 cursor.execute(statement)
 
@@ -535,6 +598,10 @@ class PostgresBackend(BaseBackend):
         name = index._meta.name
         literal = name.replace("'", "''")
         for field_name, declared in index.get_fields().items():
+            if isinstance(declared, VectorField):
+                if self.vectors:
+                    statements.append(self._vector_index(name, field_name, declared))
+                continue
             ranged = declared.filterable and declared.type_name in _RANGED
             if isinstance(declared, ListField) or not (declared.sortable or ranged):
                 continue
@@ -546,6 +613,19 @@ class PostgresBackend(BaseBackend):
                 f"ON {self.quoted_table} (({expression})) WHERE index_name = '{literal}'"
             )
         return statements
+
+    def _vector_index(self, name: str, field_name: str, declared: VectorField) -> str:
+        """A partial HNSW index over one index's vectors in the shared table."""
+        digest = hashlib.sha1(f"{name}.{field_name}".encode()).hexdigest()[:12]
+        literal = name.replace("'", "''")
+        expression = vector_expression(field_name, declared).text
+        return (
+            f"CREATE INDEX IF NOT EXISTS "
+            f"{self.connection.ops.quote_name(f'{self.table}_{digest}')} "
+            f"ON {self.quoted_table} USING hnsw (({expression}) "
+            f"{_VECTOR_OPCLASSES[declared.similarity]}) "
+            f"WHERE index_name = '{literal}' AND data ? '{field_name}'"
+        )
 
     def _search_text(self, index: type["Index"], data: Mapping[str, Any]) -> str:
         values: list[str] = []
@@ -626,15 +706,25 @@ class PostgresBackend(BaseBackend):
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         filters = FilterCompiler(index)
+        scope = [
+            Sql("index_name = %s", (index._meta.name,)),
+            *(filters.compile(node) for node in spec.filters),
+        ]
         text = (
-            TextCompiler(self.config, index.searchable_fields()).compile(spec.query)
+            TextCompiler(
+                self.config,
+                index.searchable_fields(),
+                index,
+                join(scope, " AND "),
+                self.quoted_table,
+            ).compile(spec.query)
             if spec.query is not None
             else None
         )
-        base = [Sql("index_name = %s", (index._meta.name,))]
+        base = [scope[0]]
         if text is not None:
             base.append(text.condition)
-        base += [filters.compile(node) for node in spec.filters]
+        base += scope[1:]
         selections = {
             facet.field: filters.compile(AnyOf(facet.field, facet.selected))
             for facet in spec.facets

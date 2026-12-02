@@ -13,10 +13,11 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from django_sift.core.backends import highlight
+from django_sift.core.backends import highlight, vectors
 from django_sift.core.backends.base import BaseBackend, Rebuild, WriteResult
 from django_sift.core.backends.compiler import Compiler, handles
 from django_sift.core.backends.features import Feature, Features
+from django_sift.core.fields import VectorField
 from django_sift.core.index import Document
 from django_sift.core.query.cursor import InvalidCursor
 from django_sift.core.query.facets import (
@@ -38,6 +39,7 @@ from django_sift.core.query.nodes import (
     FieldBoost,
     GeoDistance,
     Match,
+    Nearest,
     Node,
     Not,
     Operator,
@@ -45,6 +47,7 @@ from django_sift.core.query.nodes import (
     Phrase,
     Pinned,
     Range,
+    Similarity,
     StartsWith,
     TextNode,
 )
@@ -188,8 +191,23 @@ class FilterCompiler(Compiler[Predicate]):
 class TextCompiler(Compiler[Scorer]):
     """Compiles text nodes to scorers; a score of 0 means no match."""
 
-    def __init__(self, default_fields: tuple[FieldBoost, ...]) -> None:
+    def __init__(
+        self,
+        default_fields: tuple[FieldBoost, ...],
+        similarities: Mapping[str, Similarity] | None = None,
+    ) -> None:
         self.default_fields = default_fields
+        self.similarities = similarities or {}
+
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> Scorer:
+        similarity = self.similarities[node.field]
+
+        def score(data: Data) -> float:
+            vector = data.get(node.field)
+            return vectors.score(similarity, node.vector, vector) if vector else 0.0
+
+        return score
 
     @handles(And)
     def and_(self, node: And) -> Scorer:
@@ -314,6 +332,7 @@ class MemoryBackend(BaseBackend):
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,
+                Feature.VECTOR_SEARCH,
             }
         )
     )
@@ -346,8 +365,13 @@ class MemoryBackend(BaseBackend):
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         filters = FilterCompiler()
+        similarities = {
+            name: field.similarity
+            for name, field in index.get_fields().items()
+            if isinstance(field, VectorField)
+        }
         scorer = (
-            TextCompiler(index.searchable_fields()).compile(spec.query)
+            TextCompiler(index.searchable_fields(), similarities).compile(spec.query)
             if spec.query is not None
             else None
         )
@@ -361,6 +385,12 @@ class MemoryBackend(BaseBackend):
                 continue
             if all(predicate(view) for predicate in predicates):
                 matched.append((doc_id, data, score))
+        nearest = vectors.find_nearest(spec.query)
+        if nearest is not None:
+            # Filters first, then the k closest (pinned documents come on top).
+            pins = spec.query.ids if isinstance(spec.query, Pinned) else ()
+            matched.sort(key=lambda row: -(row[2] or 0.0))
+            matched = matched[: nearest.k + len(pins)]
 
         selections = {
             facet.field: filters.compile(AnyOf(facet.field, facet.selected))

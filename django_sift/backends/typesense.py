@@ -66,7 +66,7 @@ from django_sift.core.backends.base import (
 from django_sift.core.backends.compiler import Compiler, handles
 from django_sift.core.backends.features import Feature, Features, Limits
 from django_sift.core.exceptions import SiftError, UnsupportedFeature
-from django_sift.core.fields import GeoPointField, ListField
+from django_sift.core.fields import GeoPointField, ListField, VectorField
 from django_sift.core.index import Document
 from django_sift.core.query.facets import Bucket, FacetResult, TermsFacet
 from django_sift.core.query.nodes import (
@@ -81,6 +81,7 @@ from django_sift.core.query.nodes import (
     Fuzzy,
     GeoDistance,
     Match,
+    Nearest,
     Node,
     Not,
     Operator,
@@ -88,6 +89,7 @@ from django_sift.core.query.nodes import (
     Phrase,
     Pinned,
     Range,
+    Similarity,
     StartsWith,
     TextNode,
 )
@@ -114,6 +116,7 @@ _SCHEMA_TYPES = {
     "date": "string",
     "datetime": "string",
 }
+_VECTOR_DISTANCES = {Similarity.COSINE: "cosine", Similarity.DOT_PRODUCT: "ip"}
 _OPPOSITE = {
     Comparison.EQ: Comparison.NE,
     Comparison.NE: Comparison.EQ,
@@ -153,6 +156,17 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         inner = element(declared)
         many = isinstance(declared, ListField)
         indexed = name in searchable or declared.filterable or declared.facetable
+        if isinstance(declared, VectorField):
+            fields.append(
+                {
+                    "name": name,
+                    "type": "float[]",
+                    "num_dim": declared.dims,
+                    "vec_dist": _VECTOR_DISTANCES.get(declared.similarity, "cosine"),
+                    "optional": True,
+                }
+            )
+            continue
         if isinstance(declared, GeoPointField):
             if declared.filterable:
                 fields.append(
@@ -345,6 +359,21 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
             "pinned_hits": pins,
             "filter_curated_hits": True,
         }
+    if isinstance(node, Nearest):
+        declared = index.get_field(node.field)
+        assert isinstance(declared, VectorField)
+        if declared.similarity not in _VECTOR_DISTANCES:
+            raise UnsupportedFeature(
+                f"{declared.similarity} vectors",
+                backend=alias,
+                hint="Typesense compares vectors by cosine or inner product.",
+            )
+        values = ",".join(repr(x) for x in node.vector)
+        return {
+            "q": "*",
+            "vector_query": f"{node.field}:([{values}], k:{node.k})",
+            "exclude_fields": node.field,
+        }
     if not isinstance(node, TextNode):
         raise UnsupportedFeature(
             f"{type(node).__qualname__} text queries",
@@ -509,6 +538,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.FACET_TERMS,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
+                Feature.VECTOR_SEARCH,
             }
         ),
         emulated=frozenset({Feature.FACET_DISJUNCTIVE}),
@@ -687,6 +717,9 @@ class TypesenseBackend(BaseBackend):
             if marked:
                 highlights[name] = marked
         score = raw.get("text_match") if spec.query is not None else None
+        if "vector_distance" in raw:
+            # Cosine/inner-product distance (lower is closer) as a similarity.
+            score = 1 - raw["vector_distance"] / 2
         return Hit(
             id=str(document["id"]),
             doc=index.from_document(

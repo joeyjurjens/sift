@@ -19,7 +19,7 @@ See ``esfamily`` for the behaviour shared with OpenSearch.
 """
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from elasticsearch import (
     AsyncElasticsearch,
@@ -30,8 +30,11 @@ from elasticsearch import (
 from elasticsearch import helpers as es_helpers
 from elasticsearch.dsl import Search
 
-from django_sift.backends.esfamily.base import ESFamilyBackend, Json
+from django_sift.backends.esfamily.base import ESFamilyBackend, Json, has_vectors
 from django_sift.core.exceptions import ConfigurationError
+
+if TYPE_CHECKING:
+    from django_sift.core.index import Index
 
 
 class ElasticsearchBackend(ESFamilyBackend):
@@ -63,6 +66,16 @@ class ElasticsearchBackend(ESFamilyBackend):
         # The async client must be closed from its own event loop; drop it so
         # a new one binds to the next loop.
         self._async_client = None
+
+    def settings_for(self, index: type["Index"]) -> Json:
+        # Elasticsearch 9 leaves vectors out of _source by default, which
+        # would drop them from hit.doc; keep them unless configured otherwise.
+        if has_vectors(index):
+            return {
+                "index.mapping.exclude_source_vectors": False,
+                **self.index_settings,
+            }
+        return self.index_settings
 
     def request_object(self, body: Json) -> Search:
         return Search.from_dict(body)

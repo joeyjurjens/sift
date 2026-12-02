@@ -14,6 +14,7 @@ from django_sift.core.query.nodes import (
     FieldBoost,
     FieldNode,
     Match,
+    Nearest,
     Node,
     Not,
     Or,
@@ -216,13 +217,23 @@ class Search[I: "Index"]:
                     "search() or use a KeywordField."
                 )
         result = nodes + ((Q(**lookups),) if lookups else ())
+        if any(isinstance(n, Nearest) for root in result for n in root.walk()):
+            raise TypeError(
+                f"nearest() is a query; pass it to query(), not {method}()."
+            )
         self._check_nodes(result)
         return result
 
     def _check_nodes(self, nodes: tuple[Node, ...]) -> None:
         for root in nodes:
             for node in root.walk():
-                if isinstance(node, FieldNode):
+                if isinstance(node, Nearest):
+                    if self.index.get_field(node.field).type_name != "vector":
+                        raise FieldError(
+                            f"{node.field!r} on {self.index._meta.name} isn't a "
+                            "VectorField, so it can't be searched by nearness."
+                        )
+                elif isinstance(node, FieldNode):
                     self._require_flag(node.field, "filterable")
                 elif isinstance(node, TextNode):
                     for boost in node.fields:

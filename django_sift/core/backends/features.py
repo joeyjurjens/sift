@@ -23,6 +23,7 @@ class Feature(StrEnum):
     HIGHLIGHT = "highlight"
     ATOMIC_REBUILD = "indexing.atomic_rebuild"
     CURSOR_PAGINATION = "pagination.cursor"
+    VECTOR_SEARCH = "vectors.nearest"
 
 
 class Support(StrEnum):

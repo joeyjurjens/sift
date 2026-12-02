@@ -127,6 +127,7 @@ MINIMAL: dict[str, object] = {
     "price": 1,
     "listed": dt.date(2026, 1, 1),
     "location": None,
+    "embedding": (1.0, 0.0, 0.0),
 }
 
 
@@ -140,3 +141,5 @@ def test_mapping_follows_field_declarations(family: str) -> None:
     assert properties["price"] == {"type": "long"}
     assert properties["location"] == {"type": "geo_point"}
     assert properties["sift_id"] == {"type": "keyword"}  # the cursor tiebreak
+    vector_type = "knn_vector" if family == "opensearch" else "dense_vector"
+    assert properties["embedding"]["type"] == vector_type

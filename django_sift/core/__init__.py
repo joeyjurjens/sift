@@ -43,6 +43,7 @@ from django_sift.core.fields import (
     KeywordField,
     ListField,
     TextField,
+    VectorField,
 )
 from django_sift.core.index import Document, Index
 from django_sift.core.query.facets import (
@@ -60,10 +61,12 @@ from django_sift.core.query.nodes import (
     FieldBoost,
     Fuzzy,
     Match,
+    Nearest,
     Node,
     Operator,
     Phrase,
     Pinned,
+    Similarity,
 )
 from django_sift.core.query.rewrite import register_rewriter
 from django_sift.core.query.search import Search, SearchSpec
@@ -74,7 +77,9 @@ from django_sift.core.results import Highlights, Hit, Results
 __all__ = [
     "Autocomplete",
     "DocumentIds",
+    "Nearest",
     "Pinned",
+    "Similarity",
     "BaseBackend",
     "BooleanField",
     "Bucket",
@@ -121,6 +126,7 @@ __all__ = [
     "Support",
     "TermsFacet",
     "TextField",
+    "VectorField",
     "UnsupportedFeature",
     "WriteResult",
     "WriteVisibility",

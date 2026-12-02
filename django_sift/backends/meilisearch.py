@@ -70,8 +70,9 @@ from django_sift.core.backends.features import (
     Limits,
     WriteVisibility,
 )
+from django_sift.core.backends.vectors import find_nearest
 from django_sift.core.exceptions import SiftError, UnsupportedFeature
-from django_sift.core.fields import GeoPointField
+from django_sift.core.fields import GeoPointField, VectorField
 from django_sift.core.index import Document
 from django_sift.core.query.facets import Bucket, FacetResult, TermsFacet
 from django_sift.core.query.nodes import (
@@ -86,6 +87,7 @@ from django_sift.core.query.nodes import (
     Fuzzy,
     GeoDistance,
     Match,
+    Nearest,
     Node,
     Not,
     Operator,
@@ -93,6 +95,7 @@ from django_sift.core.query.nodes import (
     Phrase,
     Pinned,
     Range,
+    Similarity,
     StartsWith,
     TextNode,
 )
@@ -156,7 +159,27 @@ def to_meili(index: type["Index"], doc: Document) -> Json:
         body[GEO_FIELD] = (
             None if point is None else {"lat": point.lat, "lng": point.lon}
         )
+    vector_fields = vectors_of(index)
+    if vector_fields:
+        body["_vectors"] = {
+            embedder(name): (
+                None if doc.data.get(name) is None else list(doc.data[name])
+            )
+            for name in vector_fields
+        }
     return body
+
+
+def embedder(name: str) -> str:
+    return f"sift_{name}"
+
+
+def vectors_of(index: type["Index"]) -> dict[str, VectorField]:
+    return {
+        name: declared
+        for name, declared in index.get_fields().items()
+        if isinstance(declared, VectorField)
+    }
 
 
 def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
@@ -175,12 +198,20 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     geo = geo_field(index)
     if geo is not None and fields[geo].filterable:
         filterable.add(GEO_FIELD)
-    return {
+    settings: Json = {
         "searchableAttributes": [boost.field for boost in searchable] or ["*"],
         "filterableAttributes": sorted(filterable),
         "sortableAttributes": sorted(sortable),
         "rankingRules": ["sort", *(rule for rule in ranking_rules if rule != "sort")],
     }
+    vector_fields = vectors_of(index)
+    if vector_fields:
+        # Vectors come with the documents; Meilisearch only stores them.
+        settings["embedders"] = {
+            embedder(name): {"source": "userProvided", "dimensions": declared.dims}
+            for name, declared in vector_fields.items()
+        }
+    return settings
 
 
 def quote(value: Any) -> str:
@@ -285,6 +316,8 @@ class TextQuery:
     q: str = ""
     params: Json = field(default_factory=dict)
     pinned: tuple[str, ...] = ()
+    k: int | None = None
+    """For nearest-vector searches: how many hits at most."""
 
 
 def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery:
@@ -293,7 +326,30 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
         return TextQuery()
     if isinstance(node, Pinned):
         inner = text_query(index, node.query, alias)
+        if inner.k is not None:
+            raise UnsupportedFeature(
+                "pinning nearest-vector results",
+                backend=alias,
+                hint="Filter by DocumentIds instead, or pin on a text search.",
+            )
         return replace(inner, pinned=node.ids)
+    if isinstance(node, Nearest):
+        declared = index.get_field(node.field)
+        assert isinstance(declared, VectorField)
+        if declared.similarity is not Similarity.COSINE:
+            raise UnsupportedFeature(
+                f"{declared.similarity} vectors",
+                backend=alias,
+                hint="Meilisearch compares vectors by cosine similarity only.",
+            )
+        return TextQuery(
+            "",
+            {
+                "vector": list(node.vector),
+                "hybrid": {"embedder": embedder(node.field), "semanticRatio": 1.0},
+            },
+            k=node.k,
+        )
     if not isinstance(node, TextNode):
         raise UnsupportedFeature(
             f"{type(node).__qualname__} text queries",
@@ -388,7 +444,7 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
     main: Json = {
         **common,
         "filter": narrowed,
-        "showRankingScore": text.q != "",
+        "showRankingScore": text.q != "" or text.k is not None,
     }
     sort = sort_for(index, spec, alias)
     if sort:
@@ -414,6 +470,12 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
             "hitsPerPage": 0,
         }
     start = (spec.page - 1) * spec.page_size
+    if text.k is not None:
+        # Only the k nearest count, so page within them.
+        main.update(offset=start, limit=max(0, min(spec.page_size, text.k - start)))
+        if plain_facets:
+            main["facets"] = plain_facets
+        return result
     if not text.pinned:
         main.update(page=spec.page, hitsPerPage=spec.page_size)
         if plain_facets:
@@ -495,6 +557,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.FACET_TERMS,
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
+                Feature.VECTOR_SEARCH,
             }
         ),
         emulated=frozenset({Feature.PINNED, Feature.FACET_DISJUNCTIVE}),
@@ -659,7 +722,12 @@ class MeilisearchBackend(BaseBackend):
             distribution.update(counts.get("facetDistribution") or {})
         else:
             facet_responses = rest
-            total = main["totalHits"]
+            nearest = find_nearest(spec.query)
+            total = (
+                min(nearest.k, main["estimatedTotalHits"])
+                if nearest is not None
+                else main["totalHits"]
+            )
         for name, response in zip(search_plan.facets, facet_responses, strict=True):
             distribution[name] = (response.get("facetDistribution") or {}).get(name, {})
         facets = {

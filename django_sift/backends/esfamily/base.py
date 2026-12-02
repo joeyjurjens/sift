@@ -30,7 +30,7 @@ from django_sift.core.backends.features import (
     Limits,
     WriteVisibility,
 )
-from django_sift.core.fields import Field, ListField, TextField
+from django_sift.core.fields import Field, ListField, TextField, VectorField
 from django_sift.core.index import Document
 from django_sift.core.query.facets import (
     Bucket,
@@ -52,11 +52,13 @@ from django_sift.core.query.nodes import (
     Fuzzy,
     GeoDistance,
     Match,
+    Nearest,
     Not,
     Or,
     Phrase,
     Pinned,
     Range,
+    Similarity,
     StartsWith,
     TextNode,
 )
@@ -105,6 +107,12 @@ def mapping_for(index: type["Index"], family: str) -> Json:
     """
     properties = {}
     for name, field in index.get_fields().items():
+        if isinstance(field, VectorField):
+            properties[name] = {
+                **_vector_mapping(field, family),
+                **field.options.get(family, {}),
+            }
+            continue
         mapping = dict(_MAPPING_TYPES[_element(field).type_name])
         if name in _autocomplete_names(index):
             # A text field plus prefix-friendly shingle subfields.
@@ -115,6 +123,37 @@ def mapping_for(index: type["Index"], family: str) -> Json:
     # pagination exact (Elasticsearch 9 can't sort on _id).
     properties[ID_FIELD] = {"type": "keyword"}
     return {"dynamic": False, "properties": properties}
+
+
+def _vector_mapping(field: VectorField, family: str) -> Json:
+    if family == "opensearch":
+        space = {
+            Similarity.COSINE: "cosinesimil",
+            Similarity.DOT_PRODUCT: "innerproduct",
+            Similarity.L2: "l2",
+        }[field.similarity]
+        return {
+            "type": "knn_vector",
+            "dimension": field.dims,
+            # Lucene's HNSW filters while searching, so filtered searches
+            # still find k neighbours.
+            "method": {"name": "hnsw", "engine": "lucene", "space_type": space},
+        }
+    similarity = {
+        Similarity.COSINE: "cosine",
+        Similarity.DOT_PRODUCT: "dot_product",
+        Similarity.L2: "l2_norm",
+    }[field.similarity]
+    return {
+        "type": "dense_vector",
+        "dims": field.dims,
+        "index": True,
+        "similarity": similarity,
+    }
+
+
+def has_vectors(index: type["Index"]) -> bool:
+    return any(isinstance(f, VectorField) for f in index.get_fields().values())
 
 
 def _autocomplete_names(index: type["Index"]) -> frozenset[str]:
@@ -210,10 +249,33 @@ class TextCompiler(Compiler[Json]):
         default_fields: tuple[FieldBoost, ...],
         shingled: frozenset[str] = frozenset(),
         native_pinned: bool = False,
+        family: str = "elasticsearch",
+        filters: list[Json] | None = None,
     ) -> None:
         self.default_fields = default_fields
         self.shingled = shingled
         self.native_pinned = native_pinned
+        self.family = family
+        self.filters = filters or []
+
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> Json:
+        # Filters go inside the kNN query too, so neighbours are picked among
+        # matching documents rather than filtered out afterwards.
+        if self.family == "opensearch":
+            clause: Json = {"vector": list(node.vector), "k": node.k}
+            if self.filters:
+                clause["filter"] = _bool(filter=self.filters)
+            return {"knn": {node.field: clause}}
+        return {
+            "knn": {
+                "field": node.field,
+                "query_vector": list(node.vector),
+                "k": node.k,
+                "num_candidates": min(10_000, max(100, node.k * 2)),
+                **({"filter": self.filters} if self.filters else {}),
+            }
+        }
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> Json:
@@ -315,13 +377,22 @@ class TextCompiler(Compiler[Json]):
 
 
 def build_body(
-    index: type["Index"], spec: "SearchSpec", *, native_pinned: bool = False
+    index: type["Index"],
+    spec: "SearchSpec",
+    *,
+    native_pinned: bool = False,
+    family: str = "elasticsearch",
 ) -> Json:
     """The search request body for a spec, before ``native()`` hooks."""
     filters = FilterCompiler(index)
+    compiled_filters = [filters.compile(node) for node in spec.filters]
     text = (
         TextCompiler(
-            index.searchable_fields(), _autocomplete_names(index), native_pinned
+            index.searchable_fields(),
+            _autocomplete_names(index),
+            native_pinned,
+            family,
+            compiled_filters,
         ).compile(spec.query)
         if spec.query is not None
         else None
@@ -329,7 +400,7 @@ def build_body(
     body: Json = {
         "query": _bool(
             must=[text] if text is not None else [],
-            filter=[filters.compile(node) for node in spec.filters],
+            filter=compiled_filters,
         ),
         "from": (spec.page - 1) * spec.page_size,
         "size": spec.page_size,
@@ -585,6 +656,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,
+                Feature.VECTOR_SEARCH,
             }
         ),
         write_visibility=WriteVisibility.REFRESH,
@@ -610,8 +682,14 @@ class ESFamilyBackend(BaseBackend):
 
     def create_physical_index(self, index: type["Index"]) -> str:
         name = f"{self.alias_name(index)}-{uuid.uuid4().hex[:8]}"
-        self.create_index(name, mapping_for(index, self.family), self.index_settings)
+        self.create_index(
+            name, mapping_for(index, self.family), self.settings_for(index)
+        )
         return name
+
+    def settings_for(self, index: type["Index"]) -> Json:
+        """Index settings: ``index_settings``, plus what the index's fields need."""
+        return self.index_settings
 
     def setup(self, index: type["Index"]) -> None:
         alias = self.alias_name(index)
@@ -659,7 +737,9 @@ class ESFamilyBackend(BaseBackend):
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
         """The final request body: ``build_body`` passed through ``native()`` hooks."""
-        body = build_body(index, spec, native_pinned=self.native_pinned)
+        body = build_body(
+            index, spec, native_pinned=self.native_pinned, family=self.family
+        )
         if not spec.native:
             return body
         request = self.request_object(body)

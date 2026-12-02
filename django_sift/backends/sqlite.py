@@ -41,7 +41,7 @@ from django_sift.backends.sql import (
     join,
     order_clause,
 )
-from django_sift.core.backends import highlight
+from django_sift.core.backends import highlight, vectors
 from django_sift.core.backends.base import (
     BaseBackend,
     Issue,
@@ -52,7 +52,7 @@ from django_sift.core.backends.base import (
 from django_sift.core.backends.compiler import Compiler, handles
 from django_sift.core.backends.features import Feature, Features
 from django_sift.core.exceptions import ConfigurationError
-from django_sift.core.fields import Field, ListField
+from django_sift.core.fields import Field, ListField, VectorField
 from django_sift.core.index import Document
 from django_sift.core.query.facets import (
     Bucket,
@@ -73,6 +73,7 @@ from django_sift.core.query.nodes import (
     FieldBoost,
     GeoDistance,
     Match,
+    Nearest,
     Node,
     Not,
     Operator,
@@ -80,6 +81,7 @@ from django_sift.core.query.nodes import (
     Phrase,
     Pinned,
     Range,
+    Similarity,
     StartsWith,
     TextNode,
 )
@@ -275,6 +277,12 @@ class FilterCompiler(Compiler[Sql]):
         raise TypeError("Text queries belong in search(), not filter().")
 
 
+def _vector_score(similarity: str, stored: str | None, query: str) -> float | None:
+    if stored is None:
+        return None
+    return vectors.score(Similarity(similarity), json.loads(stored), json.loads(query))
+
+
 @dataclass(frozen=True)
 class TextSql:
     condition: Sql
@@ -296,11 +304,36 @@ class TextCompiler(Compiler[TextSql]):
         index: type["Index"],
         fts_table: str,
         default_fields: tuple[FieldBoost, ...],
+        documents_table: str = "",
+        candidates: Sql | None = None,
     ) -> None:
         self.index = index
         self.fts_table = fts_table
         self.default_fields = default_fields
+        self.documents_table = documents_table
+        self.candidates = candidates
         self.joins: list[Sql] = []
+
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> TextSql:
+        """The k closest among the filtered documents, scored in Python.
+
+        A full scan: fine for the data sizes SQLite search is used for.
+        """
+        assert self.candidates is not None
+        declared = self.index.get_field(node.field)
+        assert isinstance(declared, VectorField)
+        score = Sql(
+            "sift_vector_score(%s, json_extract(d.data, %s), %s)",
+            (declared.similarity.value, f"$.{node.field}", json.dumps(node.vector)),
+        )
+        condition = Sql(
+            f"d.doc_id IN (SELECT d.doc_id FROM {self.documents_table} AS d "
+            f"WHERE {self.candidates.text} AND json_extract(d.data, %s) IS NOT NULL "
+            f"ORDER BY {score.text} DESC LIMIT %s)",
+            (*self.candidates.params, f"$.{node.field}", *score.params, node.k),
+        )
+        return TextSql(condition, score, None)
 
     def _subquery(self, node: TextNode, expression: str) -> TextSql:
         fields = node.fields or self.default_fields
@@ -439,6 +472,7 @@ class SQLiteBackend(BaseBackend):
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,
+                Feature.VECTOR_SEARCH,
             }
         )
     )
@@ -471,6 +505,7 @@ class SQLiteBackend(BaseBackend):
         raw = self.connection.connection
         raw.create_function("sift_distance_km", 4, _distance_km, deterministic=True)
         raw.create_function("sift_floor_bucket", 2, _floor_bucket, deterministic=True)
+        raw.create_function("sift_vector_score", 3, _vector_score, deterministic=True)
         return self.connection.cursor()
 
     def check(self) -> list[Issue]:
@@ -604,12 +639,22 @@ class SQLiteBackend(BaseBackend):
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         filters = FilterCompiler(index)
-        text_compiler = TextCompiler(index, self.fts_table, index.searchable_fields())
+        scope = [
+            Sql("d.index_name = %s", (index._meta.name,)),
+            *(filters.compile(node) for node in spec.filters),
+        ]
+        text_compiler = TextCompiler(
+            index,
+            self.fts_table,
+            index.searchable_fields(),
+            self.documents_table,
+            join(scope, " AND "),
+        )
         text = text_compiler.compile(spec.query) if spec.query is not None else None
-        base = [Sql("d.index_name = %s", (index._meta.name,))]
+        base = [scope[0]]
         if text is not None:
             base.append(text.condition)
-        base += [filters.compile(node) for node in spec.filters]
+        base += scope[1:]
         selections = {
             facet.field: filters.compile(AnyOf(facet.field, facet.selected))
             for facet in spec.facets

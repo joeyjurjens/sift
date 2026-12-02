@@ -37,7 +37,9 @@ from django_sift.core.query.nodes import (
     Exists,
     FieldBoost,
     GeoDistance,
+    Nearest,
     Range,
+    Similarity,
     StartsWith,
 )
 from django_sift.core.query.sorting import Sort
@@ -244,6 +246,7 @@ _Bool = TypeVar("_Bool", default=bool)
 _Date = TypeVar("_Date", default=dt.date)
 _DateTime = TypeVar("_DateTime", default=dt.datetime)
 _Geo = TypeVar("_Geo", default=GeoPoint)
+_Vector = TypeVar("_Vector", default=tuple[float, ...])
 
 
 class TextField(Field[_Str]):
@@ -504,6 +507,76 @@ class GeoPointField(Field[_Geo], Present):
 
     def within(self, point: GeoPoint, *, km: float) -> GeoDistance:
         return GeoDistance(self.name, lat=point.lat, lon=point.lon, km=km)
+
+
+class VectorField(Field[_Vector], Present):
+    """An embedding: a fixed number of floats, searched with ``nearest()``.
+
+    ``similarity`` is part of the field because engines build their vector
+    indexes for one metric. Values are supplied like any other field, e.g.
+    from a ``prepare_<name>()`` hook that calls your embedding model.
+    """
+
+    type_name = "vector"
+
+    @overload
+    def __init__(
+        self: "VectorField[tuple[float, ...]]",
+        *,
+        dims: int,
+        similarity: Similarity = Similarity.COSINE,
+        null: Literal[False] = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "VectorField[tuple[float, ...] | None]",
+        *,
+        dims: int,
+        similarity: Similarity = Similarity.COSINE,
+        null: Literal[True],
+        **kwargs: Unpack[FieldOptions],
+    ) -> None: ...
+    def __init__(
+        self,
+        *,
+        dims: int,
+        similarity: Similarity = Similarity.COSINE,
+        null: bool = False,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None:
+        super().__init__(null=null, **kwargs)
+        if dims < 1:
+            raise ValueError("A vector needs at least one dimension.")
+        self.dims = dims
+        self.similarity = similarity
+
+    def normalize(self, value: Any) -> Any:
+        if value is None:
+            return None
+        vector = tuple(float(x) for x in value)
+        if len(vector) != self.dims:
+            raise ValueError(
+                f"{self.name} has {self.dims} dimensions; got a vector of {len(vector)}."
+            )
+        return vector
+
+    def encode(self, value: Any) -> Any:
+        return list(value)
+
+    def decode(self, value: Any) -> Any:
+        return tuple(float(x) for x in value)
+
+    def nearest(self, vector: Iterable[float], *, k: int = 10) -> Nearest:
+        """The ``k`` documents closest to ``vector``; use as the search's query."""
+        query = tuple(float(x) for x in vector)
+        if len(query) != self.dims:
+            raise ValueError(
+                f"{self.name} has {self.dims} dimensions; got a vector of {len(query)}."
+            )
+        if k < 1:
+            raise ValueError("k must be at least 1.")
+        return Nearest(self.name, query, k)
 
 
 class ListField[T](Field[list[T]], Filterable[T]):

@@ -15,14 +15,17 @@ See ``esfamily`` for the behaviour shared with Elasticsearch.
 """
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from opensearchpy import AsyncOpenSearch, NotFoundError, OpenSearch, RequestError
 from opensearchpy import helpers as os_helpers
 from opensearchpy.helpers.search import Search
 
-from django_sift.backends.esfamily.base import ESFamilyBackend, Json
+from django_sift.backends.esfamily.base import ESFamilyBackend, Json, has_vectors
 from django_sift.core.exceptions import ConfigurationError
+
+if TYPE_CHECKING:
+    from django_sift.core.index import Index
 
 
 class OpenSearchBackend(ESFamilyBackend):
@@ -32,6 +35,12 @@ class OpenSearchBackend(ESFamilyBackend):
         super().__init__(alias, params)
         self._client: OpenSearch | None = None
         self._async_client: AsyncOpenSearch | None = None
+
+    def settings_for(self, index: type["Index"]) -> Json:
+        # Vector fields need the k-NN plugin enabled on the index.
+        if has_vectors(index):
+            return {**self.index_settings, "index.knn": True}
+        return self.index_settings
 
     @property
     def client(self) -> OpenSearch:

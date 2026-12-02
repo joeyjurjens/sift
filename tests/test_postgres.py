@@ -44,7 +44,11 @@ class TestPostgresBackend(BackendConformance):
             **settings.SEARCH_BACKENDS,
             "postgres": {
                 "BACKEND": "django_sift.backends.postgres.PostgresBackend",
-                "OPTIONS": {"database": postgres_database, "fuzzy": True},
+                "OPTIONS": {
+                    "database": postgres_database,
+                    "fuzzy": True,
+                    "vectors": True,
+                },
             },
         }
         backends.close_all()
