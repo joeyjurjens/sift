@@ -85,3 +85,17 @@ def test_wrong_database_is_refused(search_backends: dict[str, Any]) -> None:
     }
     with pytest.raises(ConfigurationError, match="postgresql"):
         backends["sql"].setup(ConformancePlaceIndex)
+
+
+@pytest.mark.containers
+def test_postgres_analyze_shows_stemming_and_stopwords(search_backends, postgres_url):
+    url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
+    search_backends["pg"] = {
+        "BACKEND": "sift.backends.postgres.PostgresBackend",
+        "OPTIONS": {"url": url, "table": "sift_engine"},
+    }
+    backends.close_all()
+    tokens = backends["pg"].analyze(
+        ConformancePlaceIndex, "title", "The running cottages"
+    )
+    assert tokens == ["run", "cottag"]

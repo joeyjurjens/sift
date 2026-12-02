@@ -5,7 +5,7 @@ Run `manage.py migrate` once. The Django admin then gets a **Sift** section:
 | Page | For |
 |---|---|
 | **Search indexes** | every registered index: backends, document counts, errors, last job, outbox backlog |
-| an index's page | its fields, what each backend supports, **Set up / Update / Rebuild / Clear**, recent jobs, and **Try a search** |
+| an index's page | its fields, what each backend supports, **Set up / Update / Rebuild / Clear**, recent jobs, **Try a search**, and **Analyze text** (the tokens a field's analysis makes of some text, on backends that can show it) |
 | **Index jobs** | the history of every run: status, documents written, duration, errors, who started it |
 | **Pending index changes** | task mode's outbox: changes waiting to sync, failures with their errors, "Retry now" |
 | **Synonym rules**, **Stopword lists**, **Curations** | [relevance tuning](../relevance.md) |

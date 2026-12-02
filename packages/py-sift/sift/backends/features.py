@@ -27,6 +27,8 @@ class Feature(StrEnum):
     RANKING_BOOST = "ranking.boost"
     COLLAPSE = "results.collapse"
     """One hit per value of a field (``Search.collapse()``)."""
+    ANALYZE = "text.analyze"
+    """``backend.analyze()``: the tokens the engine makes of some text."""
     SUGGEST = "text.suggest"
     """Spelling suggestions: ``Search.suggest()``."""
     FACET_TERMS = "facets.terms"

@@ -327,6 +327,19 @@ class BaseBackend:
     def clear(self, index: type["Index"]) -> WriteResult:
         return self._written(index, self._clear(index))
 
+    def analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
+        """The tokens ``field``'s text analysis makes of ``text`` (``Feature.ANALYZE``).
+
+        For checking why something matches or doesn't: stemming, stopwords,
+        tokenizing. Not for production searches.
+        """
+        self.require(Feature.ANALYZE)
+        index.get_field(field)  # unknown fields fail like everywhere else
+        return self._analyze(index, field, text)
+
+    def _analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
+        raise NotImplementedError
+
     def suggest(
         self, index: type["Index"], text: str, fields: Sequence[str]
     ) -> "Suggestion | None":

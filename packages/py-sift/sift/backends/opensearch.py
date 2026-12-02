@@ -38,9 +38,10 @@ class OpenSearchBackend(ESFamilyBackend):
 
     def settings_for(self, index: type["Index"]) -> Json:
         # Vector fields need the k-NN plugin enabled on the index.
+        settings = super().settings_for(index)
         if has_vectors(index):
-            return {**self.index_settings, "index.knn": True}
-        return self.index_settings
+            return {**settings, "index.knn": True}
+        return settings
 
     @property
     def client(self) -> OpenSearch:
@@ -120,6 +121,12 @@ class OpenSearchBackend(ESFamilyBackend):
             ignore_unavailable=True,
         )
         return response.get("deleted", 0)
+
+    def analyze_text(self, alias: str, field: str, text: str) -> list[str]:
+        response = self.client.indices.analyze(
+            index=alias, body={"field": field, "text": text}
+        )
+        return [token["token"] for token in response["tokens"]]
 
     def search(self, alias: str, body: Json) -> Json:
         return self.client.search(index=alias, body=body)

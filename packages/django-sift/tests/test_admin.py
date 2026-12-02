@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from django.contrib.auth.models import Permission, User
 from django.test import Client
 
@@ -5,6 +7,8 @@ import pytest
 
 from django_sift.models import IndexJob
 from sift import indexing
+from sift.backends.features import Feature
+from sift.backends.memory import MemoryBackend
 from tests.testapp.models import Article
 from tests.testapp.search import ArticleIndex
 
@@ -119,3 +123,26 @@ def test_permissions():
 def test_sandbox_ignores_a_bad_size(admin_client):
     response = admin_client.get(DETAIL, {"sandbox": "1", "size": "lots"})
     assert response.status_code == 200
+
+
+class AnalyzingBackend(MemoryBackend):
+    features = replace(
+        MemoryBackend.features,
+        supported=MemoryBackend.features.supported | {Feature.ANALYZE},
+    )
+
+    def _analyze(self, index, field, text):
+        return [word.lower() for word in text.split()]
+
+
+def test_analyze_text_shows_tokens(admin_client, settings):
+    import sift
+
+    settings.SEARCH_BACKENDS = {"default": {"BACKEND": f"{__name__}.AnalyzingBackend"}}
+    sift.search_backends.close_all()
+    page = admin_client.get(
+        DETAIL, {"analyze_field": "title", "analyze_text": "Big Houses"}
+    )
+    content = page.content.decode()
+    assert "Analyze text" in content
+    assert '<span class="sift-tag">big</span>' in content

@@ -58,6 +58,7 @@ One table holds every index: `index_name`, `doc_id`, `data` (the document as JSO
 - **Typo tolerance.** `Fuzzy` matches words with a trigram word similarity above `pg_trgm.word_similarity_threshold` (PostgreSQL's default is 0.6). Change it with `SET` or `ALTER DATABASE ... SET pg_trgm.word_similarity_threshold = 0.5`. `Fuzzy`'s `distance` has no trigram equivalent and is ignored.
 - **Matching uses the `search` column**, which the GIN index serves. With `fields=`, sift builds `to_tsvector` per field at query time; that's still exact, but not index-backed, so it's slower on big tables.
 - **Highlighting** uses `ts_headline` over the whole field; sift cuts snippets itself.
+- **Seeing the analysis:** `backend.analyze(index, field, text)` returns the lexemes `config` makes of some text (through `ts_debug`), e.g. `["run", "cottag"]` for "The running cottages" in English. The admin's **Analyze text** form shows the same.
 
 ## Filters, facets and sorting
 

@@ -165,5 +165,26 @@
     {% endif %}
     {% endif %}
   </div>
+
+  {% if analysis and analysis.available %}
+  <div class="module sift-sandbox">
+    <h2>{% translate "Analyze text" %}</h2>
+    <form method="get" style="padding: 0 0.75rem 0.75rem">
+      <input type="hidden" name="backend" value="{{ sandbox.backend }}">
+      <p class="help">{% translate "The tokens this backend's text analysis makes of some text, e.g. to see stemming, stopwords and accents at work. Text matches a document when their tokens meet." %}</p>
+      <label for="sift-analyze-field">{% translate "Field" %}</label>
+      <select id="sift-analyze-field" name="analyze_field">
+        {% for name in analysis.fields %}<option value="{{ name }}"{% if name == analysis.field %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+      <label for="sift-analyze-text">{% translate "Text" %}</label>
+      <input id="sift-analyze-text" type="text" name="analyze_text" value="{{ analysis.text }}" style="width: 100%">
+      <p><button type="submit" class="button">{% translate "Analyze" %}</button></p>
+      {% if analysis.error %}<p class="errornote">{{ analysis.error }}</p>{% endif %}
+      {% if analysis.tokens is not None %}
+        <p>{% for token in analysis.tokens %}<span class="sift-tag">{{ token }}</span>{% empty %}{% translate "No tokens: every word was dropped." %}{% endfor %}</p>
+      {% endif %}
+    </form>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

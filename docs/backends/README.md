@@ -81,6 +81,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Histograms | ✓ | ✓ | ✓ | ✓ | E (≤ 100 buckets) | E (≤ 100 buckets) |
 | Range facets, stats | ✓ | ✓ | ✓ | ✓ | E | E |
 | Highlighting, snippets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Analyze text (`analyze()`) | | ✓ | | ✓ | | |
 | Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ | | |
 | Pinned results | ✓ | ✓ | ✓ | ✓ (OpenSearch: E) | E | ✓ |
 | Synonyms | E (query expansion) | E | E | E | ✓ | ✓ |

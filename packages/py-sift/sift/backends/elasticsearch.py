@@ -68,14 +68,12 @@ class ElasticsearchBackend(ESFamilyBackend):
         self._async_client = None
 
     def settings_for(self, index: type["Index"]) -> Json:
+        settings = super().settings_for(index)
         # Elasticsearch 9 leaves vectors out of _source by default, which
         # would drop them from hit.doc; keep them unless configured otherwise.
         if has_vectors(index):
-            return {
-                "index.mapping.exclude_source_vectors": False,
-                **self.index_settings,
-            }
-        return self.index_settings
+            return {"index.mapping.exclude_source_vectors": False, **settings}
+        return settings
 
     def request_object(self, body: Json) -> Search:
         return Search.from_dict(body)
@@ -133,6 +131,10 @@ class ElasticsearchBackend(ESFamilyBackend):
             ignore_unavailable=True,
         )
         return response.get("deleted", 0)
+
+    def analyze_text(self, alias: str, field: str, text: str) -> list[str]:
+        response = self.client.indices.analyze(index=alias, field=field, text=text)
+        return [token["token"] for token in response["tokens"]]
 
     def search(self, alias: str, body: Json) -> Json:
         return self.client.search(index=alias, body=body).body

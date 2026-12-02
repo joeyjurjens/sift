@@ -310,6 +310,7 @@ class PostgresBackend(SqlBackend):
                 Feature.SORT_GEO,
                 Feature.RANKING_BOOST,
                 Feature.COLLAPSE,
+                Feature.ANALYZE,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -616,6 +617,16 @@ class PostgresBackend(SqlBackend):
                 .where(table.c.index_name == staging)
                 .values(index_name=name)
             )
+
+    def _analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
+        """The lexemes ``config`` makes of ``text``, in order (``ts_debug``)."""
+        rows = self.run(
+            sa.text(
+                "SELECT lexeme FROM ts_debug(CAST(:config AS regconfig), :text), "
+                "unnest(lexemes) AS lexeme WHERE lexemes IS NOT NULL"
+            ).bindparams(config=self.config, text=text)
+        )
+        return [row[0] for row in rows]
 
     def _spelling_candidates(
         self, index: type["Index"], words: list[str], fields: list[str]

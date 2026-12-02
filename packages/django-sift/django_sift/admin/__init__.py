@@ -26,6 +26,7 @@ from django_sift.admin.sandbox import Sandbox
 from django_sift.admin.status import backend_status, field_rows
 from django_sift.jobs import start_job
 from django_sift.models import IndexJob, PendingChange, SearchIndex
+from sift.backends.features import Feature
 from sift.backends.handler import backends
 from sift.index import Index
 from sift.registry import registry
@@ -143,6 +144,7 @@ class SearchIndexAdmin(admin.ModelAdmin):
         context = self._context(
             request,
             f"Search index {name}",
+            analysis=self._analysis(index, request, backend) if can_sandbox else None,
             index_name=name,
             description=index._meta.description,
             fields=field_rows(index),
@@ -158,6 +160,30 @@ class SearchIndexAdmin(admin.ModelAdmin):
         return TemplateResponse(
             request, "admin/django_sift/searchindex/detail.html", context
         )
+
+    @staticmethod
+    def _analysis(
+        index: type[Index], request: HttpRequest, alias: str
+    ) -> dict[str, Any]:
+        """The "Analyze text" form: how a field's text analysis tokenizes some text."""
+        engine = backends[alias]
+        fields = [boost.field for boost in index.searchable_fields()]
+        result: dict[str, Any] = {
+            "available": engine.features.has(Feature.ANALYZE),
+            "fields": fields,
+            "field": request.GET.get("analyze_field", fields[0] if fields else ""),
+            "text": request.GET.get("analyze_text", "")[:500],
+            "tokens": None,
+            "error": "",
+        }
+        if result["available"] and result["text"] and result["field"] in fields:
+            try:
+                result["tokens"] = engine.analyze(
+                    index, result["field"], result["text"]
+                )
+            except Exception as exc:  # noqa: BLE001 - shown in the admin
+                result["error"] = f"{type(exc).__name__}: {exc}"
+        return result
 
     def run_view(self, request: HttpRequest, name: str) -> HttpResponse:
         if request.method != "POST":

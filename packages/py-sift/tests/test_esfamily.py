@@ -140,3 +140,69 @@ def test_mapping_follows_field_declarations(family: str) -> None:
     assert properties["sift_id"] == {"type": "keyword"}  # the cursor tiebreak
     vector_type = "knn_vector" if family == "opensearch" else "dense_vector"
     assert properties["embedding"]["type"] == vector_type
+
+
+def _folding(family: str) -> Any:
+    if family == "elasticsearch":
+        from elasticsearch.dsl import analyzer
+    else:
+        from opensearchpy.helpers.analysis import analyzer
+    return analyzer(
+        "sift_folding", tokenizer="standard", filter=["lowercase", "asciifolding"]
+    )
+
+
+class CafeIndex(sift.Index):
+    name = sift.TextField(
+        options={
+            "elasticsearch": {"analyzer": _folding("elasticsearch")},
+            "opensearch": {"analyzer": _folding("opensearch")},
+        }
+    )
+
+    class Meta:
+        name = "sift_test_cafes"
+
+
+@pytest.mark.parametrize("family", ["elasticsearch", "opensearch"])
+def test_dsl_analyzers_define_their_own_settings(family: str) -> None:
+    from sift.backends.esfamily.base import analysis_for
+
+    assert (
+        mapping_for(CafeIndex, family)["properties"]["name"]["analyzer"]
+        == "sift_folding"
+    )
+    assert analysis_for(CafeIndex, family)["analyzer"]["sift_folding"]["filter"] == [
+        "lowercase",
+        "asciifolding",
+    ]
+
+
+class TestDSLAnalyzersOnTheEngine:
+    @pytest.fixture(params=["elasticsearch", "opensearch"])
+    def engine(self, request, search_backends):
+        url = request.getfixturevalue(f"{request.param}_url")
+        path = (
+            "sift.backends.elasticsearch.ElasticsearchBackend"
+            if request.param == "elasticsearch"
+            else "sift.backends.opensearch.OpenSearchBackend"
+        )
+        search_backends["engine"] = {
+            "BACKEND": path,
+            "OPTIONS": {"hosts": [url], "index_prefix": "sift-test-"},
+        }
+        backends.close_all()
+        backend = backends["engine"]
+        rebuild = backend.start_rebuild(CafeIndex)
+        rebuild.upsert([CafeIndex.prepare({"id": 1, "name": "Café Américain"})]).wait()
+        rebuild.promote()
+        yield backend
+        backend.clear(CafeIndex).wait()
+
+    def test_folding_matches_and_analyze_shows_it(self, engine) -> None:
+        hits = CafeIndex.search("cafe americain").using("engine").execute()
+        assert [hit.id for hit in hits] == ["1"]
+        assert engine.analyze(CafeIndex, "name", "Café Américain") == [
+            "cafe",
+            "americain",
+        ]

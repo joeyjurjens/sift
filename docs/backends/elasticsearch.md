@@ -63,23 +63,43 @@ class ArticleIndex(sift.ModelIndex):
     )
 ```
 
-Define custom analyzers in `index_settings`:
+The easiest way to define a custom analyzer is with the client's own analysis helpers: `elasticsearch.dsl.analyzer()`, `tokenizer()`, `token_filter()`, `char_filter()` and `normalizer()`, or their equivalents in `opensearchpy.helpers.analysis`. Put the object in `options`: sift uses its name in the mapping and adds its definition to the index's `analysis` settings itself.
+
+```python
+from elasticsearch.dsl import analyzer, token_filter
+
+dutch_text = analyzer(
+    "dutch_text",
+    tokenizer="standard",
+    filter=[
+        "lowercase",
+        "asciifolding",
+        token_filter("nl_stem", "stemmer", language="dutch"),
+    ],
+)
+
+
+class ArticleIndex(sift.ModelIndex):
+    body = sift.TextField(options={"elasticsearch": {"analyzer": dutch_text}})
+```
+
+This works for `analyzer`, `search_analyzer`, `search_quote_analyzer` and `normalizer`, including in multi-fields (`fields={...}`).
+
+You can also write the definitions as plain JSON in `index_settings["analysis"]` and refer to them by name. Definitions there win when both define the same name.
 
 ```python
 "OPTIONS": {
     "index_settings": {
         "analysis": {
-            "analyzer": {
-                "my_text": {
-                    "tokenizer": "standard",
-                    "filter": ["lowercase", "asciifolding", "dutch_stem"],
-                }
-            },
-            "filter": {"dutch_stem": {"type": "stemmer", "language": "dutch"}},
+            "analyzer": {"my_text": {"tokenizer": "standard", "filter": ["lowercase", "asciifolding"]}},
         }
     }
 }
 ```
+
+**Seeing what an analyzer does:** `backend.analyze(ArticleIndex, "body", "De huizen")` returns the tokens Elasticsearch makes of the text, through its analyze API. The admin index page has an **Analyze text** form for the same.
+
+**Changing an analyzer** needs a rebuild: engines can't change it on an existing index, and `setup` says so.
 
 Anything a mapping allows works in `options`: `analyzer`, `search_analyzer`, `similarity`, `copy_to`, `fields` (multi-fields), `index_options`, `norms` and so on. The keys are `"elasticsearch"` and `"opensearch"`, so one index can carry settings for both engines.
 

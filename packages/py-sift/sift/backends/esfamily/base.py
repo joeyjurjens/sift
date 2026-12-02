@@ -110,7 +110,9 @@ def mapping_for(index: type["Index"], family: str) -> Json:
     """The mapping for an index's fields.
 
     A field's ``options[family]`` (e.g. ``options={"elasticsearch":
-    {"analyzer": "dutch"}}``) is merged into its mapping.
+    {"analyzer": "dutch"}}``) is merged into its mapping. Analyzers and
+    normalizers may be DSL objects (``elasticsearch.dsl.analyzer(...)``);
+    the mapping gets their names and ``analysis_for()`` their definitions.
     """
     properties = {}
     for name, field in index.get_fields().items():
@@ -125,11 +127,56 @@ def mapping_for(index: type["Index"], family: str) -> Json:
             # A text field plus prefix-friendly shingle subfields.
             mapping = {"type": "search_as_you_type"}
         mapping.update(field.options.get(family, {}))
-        properties[name] = mapping
+        properties[name] = _named(mapping)
     # The document id as a sortable keyword: the tiebreak that makes cursor
     # pagination exact (Elasticsearch 9 can't sort on _id).
     properties[ID_FIELD] = {"type": "keyword"}
     return {"dynamic": False, "properties": properties}
+
+
+def _is_analysis(value: Any) -> bool:
+    return callable(getattr(value, "get_analysis_definition", None))
+
+
+def _named(mapping: Json) -> Json:
+    """``mapping`` with DSL analysis objects replaced by their names."""
+    named: Json = {}
+    for key, value in mapping.items():
+        if _is_analysis(value):
+            named[key] = value.to_dict()
+        elif key == "fields" and isinstance(value, dict):
+            named[key] = {sub: _named(spec) for sub, spec in value.items()}
+        else:
+            named[key] = value
+    return named
+
+
+def _analysis_objects(mapping: Json) -> Iterable[Any]:
+    for key, value in mapping.items():
+        if _is_analysis(value):
+            yield value
+        elif key == "fields" and isinstance(value, dict):
+            for spec in value.values():
+                yield from _analysis_objects(spec)
+
+
+def _merge(base: Json, extra: Json) -> Json:
+    merged = dict(base)
+    for key, value in extra.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def analysis_for(index: type["Index"], family: str) -> Json:
+    """The ``analysis`` settings the fields' DSL analyzers and normalizers need."""
+    analysis: Json = {}
+    for field in index.get_fields().values():
+        for item in _analysis_objects(dict(field.options.get(family, {}))):
+            analysis = _merge(analysis, item.get_analysis_definition())
+    return analysis
 
 
 def _vector_mapping(field: VectorField, family: str) -> Json:
@@ -794,6 +841,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.RANKING_BOOST,
                 Feature.COLLAPSE,
                 Feature.SUGGEST,
+                Feature.ANALYZE,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
@@ -835,8 +883,16 @@ class ESFamilyBackend(BaseBackend):
         return name
 
     def settings_for(self, index: type["Index"]) -> Json:
-        """Index settings: ``index_settings``, plus what the index's fields need."""
-        return self.index_settings
+        """Index settings: ``index_settings``, plus what the index's fields need.
+
+        Analysis the fields define with DSL objects is merged in; settings
+        written in ``index_settings["analysis"]`` win on conflicts.
+        """
+        settings = dict(self.index_settings)
+        analysis = analysis_for(index, self.family)
+        if analysis:
+            settings["analysis"] = _merge(analysis, settings.get("analysis", {}))
+        return settings
 
     def setup(self, index: type["Index"]) -> None:
         alias = self.alias_name(index)
@@ -897,6 +953,12 @@ class ESFamilyBackend(BaseBackend):
 
     def _start_rebuild(self, index: type["Index"]) -> Rebuild:
         return ESFamilyRebuild(self, index)
+
+    def _analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
+        return self.analyze_text(self.alias_name(index), field, text)
+
+    def analyze_text(self, alias: str, field: str, text: str) -> list[str]:
+        raise NotImplementedError
 
     def _spelling_candidates(
         self, index: type["Index"], words: list[str], fields: list[str]
