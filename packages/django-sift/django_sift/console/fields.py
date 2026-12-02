@@ -1,0 +1,558 @@
+"""Fields: what an index stores and how. A list of every field, a page per
+field, and adding fields from what the documents' attributes hold.
+
+Everything saves through ``django_sift.changes``, as the MCP tools do, so
+a change looks the same wherever it was made.
+"""
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from django import forms
+from django.contrib import messages
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.urls import NoReverseMatch, reverse
+from django.utils.translation import gettext_lazy as _
+
+from django_sift import changes, configuration
+from django_sift.admin.status import suggested_name
+from django_sift.console import access
+from django_sift.console.base import IndexPage, pending_fields
+from django_sift.models import AddedField, Analyzer, FieldSetting
+from sift import configuration as sift_configuration
+from sift.analysis import PRESETS
+from sift.attributes import sample
+from sift.configuration import AddedField as CoreAddedField
+from sift.fields import Field, ListField, TextField
+from sift.languages import LANGUAGES
+
+FLAGS = {
+    "searchable": (_("Searched"), _("Text searches look in it.")),
+    "filterable": (_("Filter"), _("Searches can be narrowed to its values.")),
+    "facetable": (
+        _("Facet"),
+        _("Its values are counted, for checkboxes and buckets on search pages."),
+    ),
+    "sortable": (_("Sort"), _("Results can be put in its order.")),
+}
+DEFAULT, YES, NO = "", "yes", "no"
+
+
+def _inner(declared: Field[Any]) -> Field[Any]:
+    return declared.inner if isinstance(declared, ListField) else declared
+
+
+def type_label(declared: Field[Any]) -> str:
+    kind = _inner(declared).type_name
+    return f"{kind}, several" if isinstance(declared, ListField) else kind
+
+
+@dataclass
+class FieldSummary:
+    name: str
+    label: str
+    type: str
+    origin: str
+    """``code``, ``customized`` (the admin changed it) or ``added``."""
+    uses: list[dict[str, Any]] = field(default_factory=list)
+    detail: str = ""
+    pending: bool = False
+    problem: str = ""
+    url: str = ""
+
+    @property
+    def used(self) -> bool:
+        return any(use["on"] for use in self.uses)
+
+
+class FieldList(IndexPage):
+    tab = "fields"
+    template_name = "sift/console/fields/list.html"
+
+    def get(self, request: HttpRequest, name: str) -> HttpResponse:
+        index_name = self.index._meta.name
+        customized = {
+            row.field_name: row
+            for row in FieldSetting.objects.filter(index_name=index_name)
+        }
+        added = {
+            row.name: row for row in AddedField.objects.filter(index_name=index_name)
+        }
+        effective = self.index.get_fields()
+        summaries = []
+        for field_name, declared in self.index._fields.items():
+            if not configuration.editable(declared):
+                continue
+            current = effective.get(field_name, declared)
+            setting = customized.get(field_name)
+            summaries.append(
+                self._summary(
+                    field_name,
+                    current,
+                    "customized" if setting else "code",
+                    changed={
+                        f for f in FLAGS if setting and getattr(setting, f) is not None
+                    },
+                )
+            )
+        for field_name, row in added.items():
+            current = effective.get(field_name)
+            summary = self._summary(
+                field_name, current, "added", changed=set(), row=row
+            )
+            if current is None:
+                summary.problem = configuration.added_problem(
+                    self.index, CoreAddedField(row.name, row.type, row.source, row.key)
+                ) or str(_("Not in the index."))
+            summaries.append(summary)
+        context = self.context(request)
+        pending = pending_fields(context)
+        for summary in summaries:
+            summary.pending = (
+                summary.name in pending or f"{summary.name}_grouped" in pending
+            )
+        context.update(
+            fields=summaries,
+            can_edit=access.has_perm(request, *access.EDIT_FIELDS),
+            add_url=self.host.url("add_field", name),
+        )
+        return self.respond(request, context)
+
+    def _summary(
+        self,
+        field_name: str,
+        current: Field[Any] | None,
+        origin: str,
+        *,
+        changed: set[str],
+        row: AddedField | None = None,
+    ) -> FieldSummary:
+        url = self.host.url("field", self.index._meta.name, field_name)
+        if current is None:  # an added field the index can't take right now
+            assert row is not None
+            return FieldSummary(field_name, row.label, row.type, origin, url=url)
+        uses = [
+            {
+                "label": label,
+                "on": bool(getattr(current, flag)),
+                "changed": flag in changed,
+            }
+            for flag, (label, _help) in FLAGS.items()
+        ]
+        inner = _inner(current)
+        detail = []
+        if isinstance(inner, TextField):
+            if inner.analyzer is not None:
+                detail.append(
+                    str(_("analyzer: %(name)s"))
+                    % {"name": inner.analyzer.label or inner.analyzer.name}
+                )
+            if inner.language:
+                detail.append(
+                    LANGUAGES[inner.language].name
+                    if inner.language in LANGUAGES
+                    else inner.language
+                )
+            if inner.boost not in (None, 1, 1.0):
+                detail.append(str(_("boost %(value)g")) % {"value": inner.boost})
+        grouped = self.index.get_fields().get(f"{field_name}_grouped")
+        if grouped is not None and grouped.grouped_from == field_name:
+            count = len(grouped.grouping.groups)
+            detail.append(str(_("%(count)d value groups")) % {"count": count})
+        if row is not None:
+            detail.append(
+                str(_("from %(source)s.%(key)s"))
+                % {"source": row.source, "key": row.key}
+            )
+        return FieldSummary(
+            field_name,
+            current.label,
+            type_label(current),
+            origin,
+            uses=uses,
+            detail=" · ".join(detail),
+            url=url,
+        )
+
+
+class FieldForm(forms.Form):
+    """One field's settings. For a code field, "Default" keeps the code's."""
+
+    label = forms.CharField(required=False, max_length=100)
+    boost = forms.FloatField(required=False, min_value=0)
+    language = forms.ChoiceField(required=False)
+    analyzer = forms.ChoiceField(required=False)
+    groups = forms.CharField(required=False, widget=forms.HiddenInput)
+    options = forms.CharField(
+        required=False, widget=forms.Textarea(attrs={"rows": 6, "spellcheck": "false"})
+    )
+
+    def __init__(
+        self,
+        *args: Any,
+        code: dict[str, Any] | None,
+        declared: Field[Any],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.code = code
+        for flag in FLAGS:
+            if code is None:  # an added field: its own value, no code to fall back on
+                choices = [(YES, _("Yes")), (NO, _("No"))]
+            else:
+                choices = [
+                    (
+                        DEFAULT,
+                        _("Default (%(value)s)")
+                        % {"value": _("yes") if code[flag] else _("no")},
+                    ),
+                    (YES, _("Yes")),
+                    (NO, _("No")),
+                ]
+            self.fields[flag] = forms.ChoiceField(
+                required=False, choices=choices, widget=forms.RadioSelect
+            )
+        if isinstance(declared, ListField):
+            self.fields["sortable"].disabled = True
+            self.fields["sortable"].help_text = _(
+                "A list of values can't be sorted by."
+            )
+        language_default = (
+            _("Default (%(value)s)")
+            % {
+                "value": LANGUAGES[code["language"]].name
+                if code["language"] in LANGUAGES
+                else _("the backend's")
+            }
+            if code is not None
+            else _("The backend's")
+        )
+        self._choices("language").choices = [
+            ("", language_default),
+            *((key, language.name) for key, language in LANGUAGES.items()),
+        ]
+        yours = [(a.name, str(a)) for a in Analyzer.objects.all()]
+        self._choices("analyzer").choices = [
+            ("", _("Default") if code is not None else _("None")),
+            (_("Built in"), [(key, preset.label) for key, preset in PRESETS.items()]),
+            *([(_("Yours"), yours)] if yours else []),
+        ]
+        if code is not None:
+            if code.get("label"):
+                self.fields["label"].widget.attrs["placeholder"] = code["label"]
+            if code.get("boost") is not None:
+                self.fields["boost"].widget.attrs["placeholder"] = f"{code['boost']:g}"
+
+    def _choices(self, name: str) -> forms.ChoiceField:
+        field = self.fields[name]
+        assert isinstance(field, forms.ChoiceField)
+        return field
+
+    def clean_groups(self) -> list[dict[str, Any]]:
+        try:
+            value = json.loads(self.cleaned_data.get("groups") or "[]")
+        except ValueError:
+            raise forms.ValidationError(
+                _("The value groups aren't valid JSON.")
+            ) from None
+        if not isinstance(value, list):
+            raise forms.ValidationError(_("Value groups are a list."))
+        return value
+
+    def clean_options(self) -> dict[str, Any]:
+        raw = (self.cleaned_data.get("options") or "").strip()
+        if not raw:
+            return {}
+        try:
+            value = json.loads(raw)
+        except ValueError as exc:
+            raise forms.ValidationError(
+                _("Not valid JSON: %(error)s") % {"error": exc}
+            ) from None
+        if not isinstance(value, dict) or not all(
+            isinstance(v, dict) for v in value.values()
+        ):
+            raise forms.ValidationError(
+                _('Options are per engine: {"elasticsearch": {...}, "solr": {...}}.')
+            )
+        return value
+
+    def flag_rows(self) -> list[dict[str, Any]]:
+        return [
+            {"field": self[flag], "label": label, "help": help_text}
+            for flag, (label, help_text) in FLAGS.items()
+        ]
+
+
+def _tri(value: bool | None, *, added: bool) -> str:
+    if value is None:
+        return NO if added else DEFAULT
+    return YES if value else NO
+
+
+class FieldPage(IndexPage):
+    tab = "fields"
+    template_name = "sift/console/fields/field.html"
+
+    def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
+        super().setup(request, *args, **kwargs)
+        self.field_name = kwargs["field"]
+
+    def _load(self) -> tuple[Field[Any], dict[str, Any] | None, AddedField | None]:
+        index_name = self.index._meta.name
+        added = AddedField.objects.filter(
+            index_name=index_name, name=self.field_name
+        ).first()
+        if added is not None:
+            declared = self.index.get_fields().get(self.field_name)
+            if declared is None:
+                declared = sift_configuration.build(
+                    self.index,
+                    CoreAddedField(
+                        added.name, added.type, added.source, added.key, many=added.many
+                    ),
+                )
+            return declared, None, added
+        declared = self.index._fields.get(self.field_name)
+        if declared is None or not configuration.editable(declared):
+            raise Http404(f"{index_name} has no field {self.field_name!r}.")
+        return declared, configuration.code_defaults(declared), None
+
+    def _form(self, data: Any = None) -> FieldForm:
+        declared, code, added = self._load()
+        values = changes.field_values(self.index, self.field_name)
+        initial = {
+            **{
+                flag: _tri(getattr(values, flag), added=added is not None)
+                for flag in FLAGS
+            },
+            "label": values.label,
+            "boost": values.boost,
+            "language": values.language,
+            "analyzer": values.analyzer.name
+            if values.analyzer
+            else values.analyzer_preset,
+            "groups": json.dumps(values.groups or []),
+            "options": json.dumps(values.options, indent=2) if values.options else "",
+        }
+        return FieldForm(data, initial=initial, code=code, declared=declared)
+
+    def get(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
+        return self._page(request, self._form())
+
+    def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
+        if not access.has_perm(request, *access.EDIT_FIELDS):
+            raise PermissionDenied
+        action = request.POST.get("action", "save")
+        here = self.host.url("field", name, field)
+        if action == "reset":
+            FieldSetting.objects.filter(index_name=name, field_name=field).delete()
+            configuration.loader.invalidate()
+            messages.success(
+                request, _("%(field)s follows the code again.") % {"field": field}
+            )
+            return HttpResponseRedirect(here)
+        if action == "remove":
+            changes.remove_added_field(self.index, field)
+            configuration.loader.invalidate()
+            messages.success(
+                request,
+                _("Removed %(field)s. A rebuild drops it from the documents.")
+                % {"field": field},
+            )
+            return HttpResponseRedirect(self.host.url("fields", name))
+        form = self._form(request.POST)
+        if form.is_valid():
+            try:
+                self._save(form)
+            except changes.ChangeError as exc:
+                form.add_error(None, str(exc))
+            else:
+                configuration.loader.invalidate()
+                messages.success(request, _("Saved %(field)s.") % {"field": field})
+                return HttpResponseRedirect(here)
+        return self._page(request, form)
+
+    def _save(self, form: FieldForm) -> None:
+        declared, code, added = self._load()
+        data = form.cleaned_data
+        values = changes.field_values(self.index, self.field_name)
+        for flag in FLAGS:
+            if form.fields[flag].disabled:
+                continue
+            choice = data.get(flag) or ""
+            setattr(
+                values,
+                flag,
+                None if choice == DEFAULT and code is not None else choice == YES,
+            )
+        values.label = data["label"]
+        values.boost = data["boost"]
+        values.language = data["language"] or ""
+        values.analyzer, values.analyzer_preset = changes.resolve_analyzer(
+            data["analyzer"] or None
+        )
+        values.groups = data["groups"]
+        values.options = data["options"]
+        changes.save_field(self.index, self.field_name, values)
+
+    def _page(self, request: HttpRequest, form: FieldForm) -> HttpResponse:
+        declared, code, added = self._load()
+        inner = _inner(declared)
+        data = self.context(request)
+        setting = FieldSetting.objects.filter(
+            index_name=self.index._meta.name, field_name=self.field_name
+        ).first()
+        pending = pending_fields(data)
+        data["crumbs"][-1]["url"] = self.host.url("fields", self.index._meta.name)
+        data["crumbs"].append({"label": self.field_name, "url": ""})
+        data.update(
+            {
+                "title": f"{self.field_name} · {self.index._meta.name}",
+                "field_name": self.field_name,
+                "declared": declared,
+                "type_label": type_label(declared),
+                "added": added,
+                "customized": setting is not None,
+                "form": form,
+                "is_text": isinstance(inner, TextField),
+                "groupable": changes.can_have_groups(declared),
+                "pending": self.field_name in pending
+                or f"{self.field_name}_grouped" in pending,
+                "field_notices": [
+                    n for n in data["notices"] if n.subject == self.field_name
+                ],
+                "can_edit": access.has_perm(request, *access.EDIT_FIELDS),
+                "groups_url": self.host.url("groups", self.index._meta.name),
+                "fields_url": self.host.url("fields", self.index._meta.name),
+                "analyzers_url": _analyzers_url(),
+            }
+        )
+        return self.respond(request, data)
+
+
+def _analyzers_url() -> str:
+    """Analyzers are still edited in the admin; no admin, no link."""
+    try:
+        return reverse("admin:django_sift_analyzer_changelist")
+    except NoReverseMatch:
+        return ""
+
+
+class NewFieldForm(forms.Form):
+    add = forms.BooleanField(required=False)
+    name = forms.CharField(max_length=63)
+    label = forms.CharField(required=False, max_length=100)
+    type = forms.ChoiceField(
+        choices=[
+            (value, label.split(":")[0]) for value, label in AddedField.Type.choices
+        ]
+    )
+    many = forms.BooleanField(required=False)
+
+
+class AddFieldPage(IndexPage):
+    """Fields from what the documents hold: each attribute the index's
+    sources find, with how many documents have it and example values."""
+
+    tab = "fields"
+    template_name = "sift/console/fields/add.html"
+    permissions = (access.VIEW, *access.EDIT_FIELDS)
+
+    def _candidates(self, data: Any = None) -> tuple[list[dict[str, Any]], list[str]]:
+        used = {
+            (row.source, row.key)
+            for row in AddedField.objects.filter(index_name=self.index._meta.name)
+        }
+        found, errors = [], []
+        for source_name, source in self.index._attributes.items():
+            try:
+                entries = sample(source, self.index.get_documents(), limit=100)
+            except Exception as exc:  # noqa: BLE001 - shown on the page
+                errors.append(f"{source_name}: {type(exc).__name__}: {exc}")
+                continue
+            for entry in entries:
+                if (source_name, entry.key) in used:
+                    continue
+                form = NewFieldForm(
+                    data,
+                    prefix=f"n-{source_name}-{entry.key}",
+                    initial={
+                        "name": suggested_name(entry.key),
+                        "label": entry.key.replace("_", " ").capitalize(),
+                        "type": entry.type,
+                        "many": entry.many,
+                    },
+                )
+                for name, what in (
+                    ("name", _("Field name for %(key)s")),
+                    ("label", _("Label for %(key)s")),
+                    ("type", _("Type of %(key)s")),
+                    ("many", _("%(key)s has several values")),
+                ):
+                    form.fields[name].widget.attrs["aria-label"] = what % {
+                        "key": entry.key
+                    }
+                found.append({"source": source_name, "entry": entry, "form": form})
+        return found, errors
+
+    def get(self, request: HttpRequest, name: str) -> HttpResponse:
+        found, errors = self._candidates()
+        return self._page(request, found, errors)
+
+    def post(self, request: HttpRequest, name: str) -> HttpResponse:
+        found, errors = self._candidates(request.POST)
+        chosen = [
+            item
+            for item in found
+            if item["form"].is_valid() and item["form"].cleaned_data["add"]
+        ]
+        created = []
+        for item in chosen:
+            data = item["form"].cleaned_data
+            try:
+                changes.add_field(
+                    self.index,
+                    source=item["source"],
+                    key=item["entry"].key,
+                    name=data["name"],
+                    type=data["type"],
+                    many=data["many"],
+                    label=data["label"],
+                )
+            except changes.ChangeError as exc:
+                item["form"].add_error("name", str(exc))
+            else:
+                created.append(data["name"])
+        if created and len(created) == len(chosen):
+            configuration.loader.invalidate()
+            messages.success(
+                request,
+                _("Added %(names)s. A rebuild fills them in.")
+                % {"names": ", ".join(created)},
+            )
+            target = (
+                self.host.url("field", name, created[0])
+                if len(created) == 1
+                else self.host.url("fields", name)
+            )
+            return HttpResponseRedirect(target)
+        if not chosen:
+            messages.info(request, _("Tick the attributes to add."))
+        return self._page(request, found, errors)
+
+    def _page(
+        self, request: HttpRequest, found: list[dict[str, Any]], errors: list[str]
+    ) -> HttpResponse:
+        context = self.context(request)
+        context["crumbs"][-1]["url"] = self.host.url("fields", self.index._meta.name)
+        context["crumbs"].append({"label": "Add a field", "url": ""})
+        context.update(
+            title=f"Add a field · {self.index._meta.name}",
+            candidates=found,
+            sample_errors=errors,
+            fields_url=self.host.url("fields", self.index._meta.name),
+        )
+        return self.respond(request, context)

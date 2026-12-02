@@ -1,0 +1,579 @@
+/* The search console: its own components, on the host's colours.
+ *
+ * Tokens fall back from the Django admin's variables to Wagtail's to plain
+ * defaults, so the console looks at home in either and follows its light
+ * and dark mode without code of its own. Components use only the tokens.
+ */
+
+.sift-console {
+  --sift-bg: var(--body-bg, var(--w-color-surface-page, #fff));
+  --sift-surface: var(--darkened-bg, var(--w-color-surface-field-inactive, #f8f8f8));
+  --sift-text: var(--body-fg, var(--w-color-text-context, #333));
+  --sift-loud: var(--body-loud-color, var(--w-color-text-label, #000));
+  --sift-quiet: var(--body-quiet-color, var(--w-color-text-meta, #666));
+  --sift-border: var(--border-color, var(--w-color-border-field-default, #ccc));
+  --sift-hairline: var(--hairline-color, var(--w-color-border-furniture, #e8e8e8));
+  /* The admin's darker brand colour: white text on it stays readable. */
+  --sift-accent: var(--secondary, var(--w-color-primary, #417690));
+  --sift-accent-fg: var(--primary-fg, var(--w-color-white, #fff));
+  --sift-link: var(--link-fg, var(--w-color-text-link-default, #417893));
+  --sift-selected: var(--selected-bg, var(--w-color-surface-menu-item-active, #e4e4e4));
+  --sift-danger: var(--delete-button-bg, var(--w-color-critical-200, #ba2121));
+  --sift-danger-fg: var(--error-fg, var(--w-color-critical-200, #ba2121));
+  --sift-ok-bg: var(--message-success-bg, var(--w-color-positive-50, #dfd));
+  --sift-warn-bg: var(--message-warning-bg, var(--w-color-warning-50, #ffc));
+  --sift-info-bg: var(--message-info-bg, var(--w-color-info-50, #ddf1ff));
+  --sift-mono: var(--font-family-monospace, ui-monospace, monospace);
+  --sift-radius: 8px;
+  --sift-gap: 1rem;
+
+  color: var(--sift-text);
+  max-width: 78rem;
+  line-height: 1.45;
+}
+
+.sift-console *,
+.sift-console *::before,
+.sift-console *::after {
+  box-sizing: border-box;
+}
+
+.sift-console :focus-visible {
+  outline: 2px solid var(--sift-accent);
+  outline-offset: 2px;
+}
+
+.sift-visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Page header: what this is, and where you are. */
+.sift-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0 0 1rem;
+}
+.sift-page-header h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-page-header p {
+  margin: 0.2rem 0 0;
+  color: var(--sift-quiet);
+}
+.sift-eyebrow {
+  margin: 0 0 0.2rem;
+  font-size: 0.8rem;
+  color: var(--sift-quiet);
+}
+.sift-eyebrow a {
+  color: var(--sift-link);
+}
+
+/* Index navigation: tabs that are links. */
+.sift-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  border-bottom: 1px solid var(--sift-hairline);
+  list-style: none;
+}
+.sift-nav li {
+  margin: 0;
+  list-style: none;
+}
+/* The admin underlines links with an id-strength selector; components
+   that aren't text links opt out, here and below. */
+.sift-console .sift-nav a,
+.sift-console .sift-row-link,
+.sift-console a.sift-btn {
+  text-decoration: none !important;
+}
+.sift-nav a {
+  display: block;
+  padding: 0.55rem 0.9rem;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--sift-quiet);
+  text-decoration: none;
+  font-weight: 500;
+}
+.sift-nav a:hover {
+  color: var(--sift-text);
+}
+.sift-nav a[aria-current="page"] {
+  color: var(--sift-loud);
+  border-bottom-color: var(--sift-accent);
+}
+
+/* Cards: one section of a page, with a title and what it's for. */
+.sift-card {
+  background: var(--sift-bg);
+  border: 1px solid var(--sift-hairline);
+  border-radius: var(--sift-radius);
+  margin: 0 0 var(--sift-gap);
+}
+.sift-card > header {
+  padding: 0.9rem 1.1rem 0.6rem;
+}
+.sift-card > header h2 {
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: var(--sift-loud);
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sift-card > header p {
+  margin: 0.2rem 0 0;
+  color: var(--sift-quiet);
+  font-size: 0.9rem;
+}
+.sift-card-body {
+  padding: 0.4rem 1.1rem 1.1rem;
+}
+.sift-card-body.sift-flush {
+  padding: 0;
+}
+
+/* Settings: label and explanation on the left, the control on the right. */
+.sift-setting {
+  display: grid;
+  grid-template-columns: minmax(12rem, 18rem) 1fr;
+  gap: 0.4rem 1.5rem;
+  align-items: start;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--sift-hairline);
+}
+.sift-setting:first-child {
+  border-top: 0;
+}
+.sift-setting > .sift-setting-label {
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-setting > .sift-setting-label small {
+  display: block;
+  margin-top: 0.15rem;
+  font-weight: 400;
+  color: var(--sift-quiet);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+.sift-setting input[type="text"],
+.sift-setting input[type="number"],
+.sift-setting select,
+.sift-setting textarea {
+  max-width: 24rem;
+  width: 100%;
+}
+.sift-setting textarea {
+  max-width: 40rem;
+  font-family: var(--sift-mono);
+  font-size: 0.85rem;
+}
+.sift-setting .errorlist {
+  margin: 0.3rem 0 0;
+}
+@media (max-width: 900px) {
+  .sift-setting {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Segmented choices: radios that read as one control. */
+.sift-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--sift-border);
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+}
+.sift-segmented legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.sift-segmented label {
+  position: relative;
+  margin: 0;
+  padding: 0.35rem 0.8rem;
+  cursor: pointer;
+  border-left: 1px solid var(--sift-border);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sift-segmented label:first-of-type {
+  border-left: 0;
+}
+.sift-segmented input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.sift-segmented label:has(input:checked) {
+  background: var(--sift-accent);
+  color: var(--sift-accent-fg);
+}
+.sift-segmented label:has(input:focus-visible) {
+  outline: 2px solid var(--sift-accent);
+  outline-offset: -4px;
+}
+.sift-segmented label:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.sift-segmented .sift-default-note {
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+/* Buttons. */
+.sift-console .sift-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.95rem;
+  border: 1px solid var(--sift-border);
+  border-radius: 6px;
+  background: var(--sift-bg);
+  color: var(--sift-text);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+.sift-console .sift-btn:hover {
+  background: var(--sift-surface);
+}
+.sift-console .sift-btn-primary {
+  background: var(--sift-accent);
+  border-color: var(--sift-accent);
+  color: var(--sift-accent-fg);
+}
+.sift-console .sift-btn-primary:hover {
+  background: var(--sift-accent);
+  filter: brightness(1.08);
+}
+.sift-console .sift-btn-danger {
+  color: var(--sift-danger-fg);
+  border-color: currentColor;
+}
+.sift-console .sift-btn-danger:hover {
+  background: var(--sift-danger);
+  border-color: var(--sift-danger);
+  color: #fff;
+}
+.sift-console .sift-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.sift-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* Save bar: stays in reach on long pages, says when there's something to save. */
+.sift-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0 0;
+  padding: 0.75rem 1.1rem;
+  background: var(--sift-bg);
+  border: 1px solid var(--sift-hairline);
+  border-radius: var(--sift-radius);
+  box-shadow: 0 -4px 16px rgb(0 0 0 / 0.06);
+}
+.sift-savebar-status {
+  color: var(--sift-quiet);
+}
+.sift-savebar[data-dirty="true"] .sift-savebar-status {
+  color: var(--sift-loud);
+  font-weight: 600;
+}
+
+/* Lists of things: a table whose rows lead somewhere. */
+.sift-list {
+  width: 100%;
+  border-collapse: collapse;
+}
+.sift-list th,
+.sift-list td {
+  padding: 0.65rem 1.1rem;
+  text-align: left;
+  vertical-align: middle;
+  border-top: 1px solid var(--sift-hairline);
+  background: none;
+}
+.sift-list thead th {
+  border-top: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--sift-quiet);
+}
+.sift-list tbody tr {
+  position: relative;
+}
+.sift-list tbody tr:hover {
+  background: var(--sift-surface);
+}
+.sift-list .sift-row-link {
+  font-weight: 600;
+  color: var(--sift-loud);
+  text-decoration: none;
+}
+/* The whole row is the link's target; other links in it stay on top. */
+.sift-list .sift-row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.sift-list tbody a:not(.sift-row-link) {
+  position: relative;
+  z-index: 1;
+}
+.sift-list .sift-sub {
+  display: block;
+  font-weight: 400;
+  color: var(--sift-quiet);
+  font-size: 0.85rem;
+}
+
+/* Small labels. */
+.sift-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.sift-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  background: var(--sift-surface);
+  border: 1px solid var(--sift-hairline);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.sift-chip-strong {
+  background: var(--sift-selected);
+  font-weight: 600;
+}
+.sift-chip-off {
+  color: var(--sift-quiet);
+  background: none;
+  text-decoration: line-through;
+}
+.sift-badge {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--sift-surface);
+  color: var(--sift-quiet);
+  border: 1px solid var(--sift-hairline);
+  vertical-align: middle;
+}
+.sift-badge-accent {
+  /* Link colour: made to read on the page's background, light or dark. */
+  color: var(--sift-link);
+  border-color: currentColor;
+  background: none;
+}
+.sift-dot-pending {
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #d97706;
+  vertical-align: middle;
+}
+
+/* Banners: what needs attention, with what to do about it. */
+.sift-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0 0 var(--sift-gap);
+  padding: 0.75rem 1.1rem;
+  border-radius: var(--sift-radius);
+  background: var(--sift-info-bg);
+  color: var(--sift-text);
+}
+.sift-banner-warn {
+  background: var(--sift-warn-bg);
+}
+.sift-banner p {
+  margin: 0;
+}
+.sift-banner ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.sift-empty {
+  padding: 1.5rem 1.1rem;
+  color: var(--sift-quiet);
+  text-align: center;
+}
+
+/* Disclosure for rarely needed settings. */
+.sift-console details.sift-more > summary {
+  cursor: pointer;
+  padding: 0.9rem 1.1rem;
+  font-weight: 600;
+  color: var(--sift-loud);
+  list-style-position: inside;
+}
+.sift-console details.sift-more > summary small {
+  font-weight: 400;
+  color: var(--sift-quiet);
+  margin-left: 0.4rem;
+}
+
+.sift-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.3rem 1.25rem;
+  margin: 0;
+}
+.sift-kv dt {
+  color: var(--sift-quiet);
+}
+.sift-kv dd {
+  margin: 0;
+}
+.sift-console code {
+  font-family: var(--sift-mono);
+  font-size: 0.88em;
+}
+
+/* Pages and editors not yet redesigned: the overview, search forms,
+   sandbox, and the bucket and value-group editors. */
+  .sift-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+  .sift-tag { display: inline-block; padding: 0 6px; margin: 1px 2px; border-radius: 4px; background: var(--darkened-bg); font-size: 0.85em; }
+  .sift-sandbox label { display: block; font-weight: bold; margin-top: 0.5rem; }
+  .sift-sandbox textarea { width: 100%; font-family: monospace; }
+  .sift-code { max-height: 24rem; overflow: auto; white-space: pre-wrap; font-size: 0.85em; background: var(--darkened-bg); padding: 0.5rem; }
+  .sift-actions form { display: inline; }
+  .sift-origin-configured, .sift-origin-added { font-weight: bold; }
+  .sift-pending { margin: 0; padding-left: 1rem; }
+  .sift-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--hairline-color); margin: 0 0 1rem; padding: 0; list-style: none; }
+  .sift-tabs li { margin: 0; list-style: none; }
+  .sift-tabs a { display: block; padding: 0.5rem 1rem; border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; text-decoration: none; }
+  .sift-tabs a.active { border-color: var(--hairline-color); background: var(--body-bg); color: var(--body-fg); font-weight: bold; margin-bottom: -1px; }
+  .sift-fields td, .sift-fields th { vertical-align: middle; }
+  .sift-fields select, .sift-fields input[type=number] { max-width: 9rem; }
+  .sift-fields input[type=text] { width: 8rem; }
+  .sift-fields input[name$=boost], .sift-fields input[name$=facet_size] { width: 4rem; }
+  .sift-fields .sift-handle { cursor: grab; color: var(--body-quiet-color); user-select: none; }
+  .sift-fields tr.sift-dragging { opacity: 0.4; }
+  .sift-fields .sift-default { color: var(--body-quiet-color); }
+  .sift-values-toggle { font: inherit; font-size: 0.85em; padding: 3px 8px; border: 1px dashed var(--border-color); border-radius: 4px; background: none; color: var(--link-fg); cursor: pointer; white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+  .sift-values-toggle.sift-has-values { border-style: solid; background: var(--darkened-bg); color: var(--body-fg); }
+  .sift-values-toggle[aria-expanded=true] { border-color: var(--link-fg); }
+  .sift-row-editor > td { background: var(--darkened-bg); padding: 0.75rem 1rem 1rem; border-left: 3px solid var(--link-fg); }
+  .sift-be-head { margin-bottom: 0.5rem; max-width: 62rem; }
+  .sift-form-switch { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0 0 1rem; }
+  .sift-form-switch a, .sift-form-switch a * { text-decoration: none !important; }
+  .sift-form-switch a { display: flex; flex-direction: column; padding: 0.4rem 0.8rem; border: 1px solid var(--hairline-color); border-radius: 6px; color: var(--body-fg); }
+  .sift-form-switch a[aria-current=page] { border-color: var(--link-fg); background: var(--darkened-bg); }
+  .sift-form-switch .help { margin: 0; padding: 0; }
+  .sift-entries tr.sift-locked th, .sift-entries tr.sift-locked td { color: var(--body-quiet-color); }
+  .sift-add-entry { display: flex; gap: 1rem; flex-wrap: wrap; padding: 0.75rem; align-items: center; }
+  .sift-be-head .help { display: inline; padding: 0; margin: 0; }
+  .sift-be-stats { display: block; margin-top: 0.2rem; font-size: 0.85em; color: var(--body-quiet-color); }
+  .sift-be-grid { width: auto; min-width: 40rem; background: var(--body-bg); border: 1px solid var(--hairline-color); }
+  .sift-be-grid th { font-size: 0.8em; text-transform: uppercase; color: var(--body-quiet-color); }
+  .sift-be-grid td { vertical-align: middle; padding: 4px 8px; }
+  .sift-be-grid input.sift-be-label { width: 14rem; }
+  .sift-be-grid input.sift-be-bound { width: 8rem; }
+  .sift-be-invalid { outline: 2px solid var(--error-fg); }
+  .sift-be-position { color: var(--body-quiet-color); width: 1.5rem; text-align: right; }
+  .sift-be-meter { white-space: nowrap; min-width: 11rem; }
+  .sift-be-track { display: inline-block; width: 7rem; height: 8px; border-radius: 4px; background: var(--hairline-color); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .sift-be-bar { display: block; height: 100%; width: 0; background: var(--link-fg); transition: width 0.25s ease; }
+  .sift-be-count { font-variant-numeric: tabular-nums; }
+  tr.sift-be-empty .sift-be-count { color: var(--body-quiet-color); }
+  .sift-be-icon { font: inherit; border: none; background: none; color: var(--body-quiet-color); cursor: pointer; padding: 2px 5px; border-radius: 3px; }
+  .sift-be-icon:hover, .sift-be-icon:focus-visible { color: var(--body-fg); background: var(--hairline-color); }
+  .sift-be-actions { margin-top: 0.6rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  .sift-be-actions .help { margin: 0 0 0 0.5rem; padding: 0; }
+  .sift-be-status { margin: 0.5rem 0 0; min-height: 1.2em; }
+  .sift-be-facet-note { margin: 0 0 0.6rem; padding: 0.5rem 0.75rem; border-radius: 4px; background: var(--message-warning-bg, #fff4d6); color: var(--body-fg); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .sift-be-facet-note .help { margin: 0; padding: 0; }
+  .sift-be-facet-note[hidden] { display: none; }
+  .sift-vg-columns { display: grid; grid-template-columns: minmax(22rem, 1.3fr) minmax(16rem, 1fr) minmax(12rem, 0.7fr); gap: 1rem; max-width: min(80rem, calc(100vw - 22rem)); align-items: start; }
+  .sift-vg-panel { background: var(--body-bg); border: 1px solid var(--hairline-color); border-radius: 6px; padding: 0.6rem 0.75rem; min-width: 0; }
+  .sift-vg-panel h3 { margin: 0 0 0.5rem; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.03em; color: var(--body-quiet-color); background: none; padding: 0; }
+  .sift-vg-card { border: 1px solid var(--hairline-color); border-radius: 6px; padding: 0.5rem 0.6rem; margin-bottom: 0.5rem; }
+  .sift-vg-card-head { display: flex; align-items: center; gap: 0.4rem; }
+  .sift-vg-card-head .sift-vg-label { flex: 1; min-width: 6rem; font-weight: 600; }
+  .sift-vg-card-stats { color: var(--body-quiet-color); font-size: 0.85em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sift-vg-colour { width: 1.8rem; height: 1.8rem; padding: 0; border: 1px solid var(--border-color); border-radius: 50%; overflow: hidden; cursor: pointer; background: none; }
+  .sift-vg-colour::-webkit-color-swatch-wrapper { padding: 0; }
+  .sift-vg-colour::-webkit-color-swatch { border: none; border-radius: 50%; }
+  .sift-vg-colour-none { opacity: 0.35; }
+  .sift-vg-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin-top: 0.4rem; }
+  .sift-vg-chips-title { color: var(--body-quiet-color); font-size: 0.85em; margin-right: 0.2rem; }
+  .sift-vg-chip { display: inline-flex; align-items: center; gap: 0.15rem; padding: 1px 4px 1px 8px; border-radius: 999px; background: var(--darkened-bg); border: 1px solid var(--hairline-color); font-size: 0.9em; }
+  .sift-vg-chip button { border: none; background: none; color: var(--body-quiet-color); cursor: pointer; padding: 0 3px; font: inherit; }
+  .sift-vg-chip button:hover { color: var(--error-fg); }
+  .sift-vg-chip-input { width: 8rem !important; font-size: 0.9em; }
+  .sift-vg-tools { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 0.4rem; flex-wrap: wrap; }
+  .sift-vg-search { flex: 1; min-width: 8rem; }
+  .sift-vg-values, .sift-vg-facet { list-style: none; margin: 0; padding: 0; max-height: 22rem; overflow-y: auto; }
+  .sift-vg-values li { display: grid; grid-template-columns: 1fr auto auto; gap: 0.5rem; align-items: center; padding: 3px 2px; border-bottom: 1px solid var(--hairline-color); list-style: none; }
+  .sift-vg-values li.help { display: block; }
+  .sift-vg-ungrouped .sift-vg-value { font-weight: 600; }
+  .sift-vg-count { color: var(--body-quiet-color); font-variant-numeric: tabular-nums; text-align: right; }
+  .sift-vg-pill { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0 8px; border-radius: 999px; background: var(--darkened-bg); font-size: 0.85em; white-space: nowrap; }
+  .sift-vg-pill-none { color: var(--body-quiet-color); }
+  .sift-vg-pick { font-size: 0.85em; max-width: 9rem; }
+  .sift-vg-facet li { padding: 3px 0; list-style: none; display: flex; align-items: center; gap: 0.3rem; }
+  .sift-vg-facet li.sift-vg-is-group { font-weight: 600; }
+  .sift-vg-dot { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--sift-swatch); border: 1px solid var(--border-color); flex: none; vertical-align: middle; }
+  .sift-vg-dot-none { background: repeating-linear-gradient(45deg, var(--hairline-color) 0 2px, transparent 2px 4px); }
+  .sift-values-toggle .sift-vg-dot { width: 0.7rem; height: 0.7rem; margin-right: -2px; }
+  .sift-be-status.sift-be-warning { color: var(--message-warning-fg, #b26a00); }
+  .sift-be-status.sift-be-warning::before { content: "⚠ "; }
+  .sift-be-status.sift-be-info { color: var(--body-quiet-color); }
+  .sift-be-status.sift-be-ok { color: var(--message-success-fg, #2e7d32); }
+  .sift-be-status.sift-be-error { color: var(--error-fg); }
+  .sift-banner { padding: 0.75rem 1rem; margin-bottom: 1rem; border-radius: 4px; background: var(--message-warning-bg); }
+  .sift-banner form { display: inline; }

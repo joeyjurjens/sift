@@ -1,14 +1,11 @@
-// The Fields tab's value-group editor: raw values ("navy", "marine blue")
-// shown to visitors as one facet value ("Blue"). It keeps each keyword
-// field's hidden "groups" input in step; the server does the matching, so
-// the preview is what the index will hold.
+// The value-group editor on a keyword field's page: raw values ("navy",
+// "marine blue") shown to visitors as one facet value ("Blue"). It builds
+// into each .sift-value-groups element and keeps the hidden "groups" input
+// inside it in step; the server does the matching, so the preview is what
+// the index will hold.
 (() => {
   "use strict";
 
-  const table = document.querySelector("table.sift-fields[data-groups-url]");
-  if (!table) return;
-  const url = table.dataset.groupsUrl;
-  const canEdit = table.dataset.canEdit === "true";
   const numbers = new Intl.NumberFormat();
   const NEW_GROUP = "\u0000new";
 
@@ -30,20 +27,20 @@
     });
 
   class GroupEditor {
-    constructor(toggle) {
-      this.toggle = toggle;
-      this.field = toggle.dataset.field;
-      this.input = toggle.previousElementSibling;
-      this.row = document.getElementById(`sift-groups-${this.field}`);
+    constructor(container) {
+      this.container = container;
+      this.field = container.dataset.field;
+      this.url = container.dataset.url;
+      this.canEdit = container.dataset.canEdit === "true";
+      this.input = container.querySelector("input[type=hidden]");
       this.groups = this.read();
       this.result = null;
-      this.built = false;
       this.timer = null;
       this.request = 0;
       this.filter = "";
       this.onlyUngrouped = false;
-      this.summarize();
-      toggle.addEventListener("click", () => this.open(this.row.hidden));
+      this.build();
+      this.refresh();
     }
 
     read() {
@@ -68,49 +65,16 @@
         }));
     }
 
-    summarize() {
-      const labels = this.saved().map((group) => group.label);
-      this.toggle.replaceChildren();
-      if (!labels.length) {
-        this.toggle.textContent = canEdit ? "+ Group values" : "—";
-      } else {
-        for (const group of this.saved().slice(0, 4)) this.toggle.append(swatchDot(group.swatch));
-        this.toggle.append(` ${labels.length} group${labels.length > 1 ? "s" : ""}`);
-      }
-      this.toggle.title = labels.length ? `Groups: ${labels.join(", ")}` : "Show several values as one, like navy and marine blue as Blue";
-      this.toggle.classList.toggle("sift-has-values", labels.length > 0);
-    }
-
-    open(show) {
-      this.row.hidden = !show;
-      this.toggle.setAttribute("aria-expanded", String(show));
-      if (show && !this.built) this.build();
-      // The column sits far right in a wide table: bring the editor's start into view.
-      if (show) {
-        requestAnimationFrame(() => {
-          this.row.scrollIntoView({ block: "nearest" });
-          window.scrollTo({ left: 0, top: window.scrollY });
-        });
-      }
-      if (show) this.refresh();
-    }
-
     build() {
-      this.built = true;
-      const cell = this.row.firstElementChild;
-      this.source = element("span", { className: "sift-be-stats" });
+      const cell = this.container;
+      this.source = element("p", { className: "sift-be-stats" });
       cell.append(
-        element(
-          "div",
-          { className: "sift-be-head" },
-          element("strong", { textContent: `Value groups for ${this.field}` }),
-          element("span", {
-            className: "help",
-            textContent:
-              " Visitors see one checkbox per group: “navy” and “marine blue” as Blue. Values in no group stay as they are. A value goes to the group that lists it exactly, else to the first whose words it contains (“blue” catches “navy blue”, not “blueberry”).",
-          }),
-          this.source,
-        ),
+        element("p", {
+          className: "help",
+          textContent:
+            "Values in no group stay as they are. A value goes to the group that lists it exactly, else to the first whose words it contains (“blue” catches “navy blue”, not “blueberry”).",
+        }),
+        this.source,
       );
       this.groupList = element("div", { className: "sift-vg-groups" });
       this.valueList = element("ul", { className: "sift-vg-values" });
@@ -118,8 +82,8 @@
       this.status = element("p", { className: "sift-be-status", role: "status" });
 
       const left = element("section", { className: "sift-vg-panel" }, element("h3", { textContent: "Groups" }), this.groupList);
-      if (canEdit) {
-        const add = element("button", { type: "button", className: "button", textContent: "+ Add group" });
+      if (this.canEdit) {
+        const add = element("button", { type: "button", className: "sift-btn", textContent: "+ Add group" });
         add.addEventListener("click", () => {
           this.groups.push({ label: "", values: [], contains: [], swatch: "" });
           this.changed();
@@ -127,12 +91,12 @@
         });
         const suggest = element("button", {
           type: "button",
-          className: "button",
+          className: "sift-btn",
           textContent: "✨ Suggest groups",
           title: "Colour families with swatches when the values are colours; spelling variants (XL, xl, X-L) of one value",
         });
         suggest.addEventListener("click", () => this.suggest());
-        const clear = element("button", { type: "button", className: "button", textContent: "Remove all" });
+        const clear = element("button", { type: "button", className: "sift-btn sift-btn-danger", textContent: "Remove all" });
         clear.addEventListener("click", () => {
           this.groups = [];
           this.changed();
@@ -140,7 +104,7 @@
         left.append(element("div", { className: "sift-be-actions" }, add, suggest, clear));
       }
 
-      const search = element("input", { type: "search", placeholder: "Filter values…", className: "sift-vg-search" });
+      const search = element("input", { type: "search", placeholder: "Filter values…", ariaLabel: "Filter values", className: "sift-vg-search" });
       search.addEventListener("input", () => {
         this.filter = search.value;
         this.renderValues();
@@ -183,7 +147,7 @@
         this.groupList.append(
           element("p", {
             className: "help",
-            textContent: canEdit ? "No groups yet. Add one, pick values on the right, or let the values suggest some." : "No groups.",
+            textContent: this.canEdit ? "No groups yet. Add one, pick values on the right, or let the values suggest some." : "No groups.",
           }),
         );
       }
@@ -195,9 +159,10 @@
         type: "text",
         value: group.label,
         placeholder: "Group label, e.g. Blue",
+        ariaLabel: "Group label",
         maxLength: 100,
         className: "sift-vg-label",
-        disabled: !canEdit,
+        disabled: !this.canEdit,
       });
       label.addEventListener("input", () => {
         group.label = label.value;
@@ -207,8 +172,9 @@
         type: "color",
         value: group.swatch || "#888888",
         title: "Swatch shown with the group, e.g. for colour filters",
+        ariaLabel: `Swatch for ${group.label || "this group"}`,
         className: `sift-vg-colour${group.swatch ? "" : " sift-vg-colour-none"}`,
-        disabled: !canEdit,
+        disabled: !this.canEdit,
       });
       colour.addEventListener("input", () => {
         group.swatch = colour.value;
@@ -227,7 +193,7 @@
           title: "Values in this group, and how many documents they have",
         }),
       );
-      if (canEdit) {
+      if (this.canEdit) {
         const icon = (text, title, act) => {
           const node = element("button", { type: "button", textContent: text, title, className: "sift-be-icon" });
           node.addEventListener("click", act);
@@ -260,7 +226,7 @@
       const box = element("div", { className: "sift-vg-chips" }, element("span", { className: "sift-vg-chips-title", textContent: `${title}:` }));
       for (const [index, item] of group[key].entries()) {
         const chip = element("span", { className: "sift-vg-chip" }, item);
-        if (canEdit) {
+        if (this.canEdit) {
           const remove = element("button", { type: "button", textContent: "×", title: `Remove “${item}”` });
           remove.addEventListener("click", () => {
             group[key].splice(index, 1);
@@ -270,8 +236,8 @@
         }
         box.append(chip);
       }
-      if (canEdit) {
-        const input = element("input", { type: "text", placeholder, className: "sift-vg-chip-input" });
+      if (this.canEdit) {
+        const input = element("input", { type: "text", placeholder, ariaLabel: placeholder, className: "sift-vg-chip-input" });
         const commit = () => {
           for (const part of input.value.split(",")) {
             const text = part.trim();
@@ -327,10 +293,10 @@
           );
           if (row.group) {
             item.append(element("span", { className: "sift-vg-pill" }, swatchDot(swatches[row.group]), ` ${row.group}`));
-          } else if (canEdit) {
+          } else if (this.canEdit) {
             const pick = element(
               "select",
-              { className: "sift-vg-pick", title: `Put “${row.value}” in a group` },
+              { className: "sift-vg-pick", title: `Put “${row.value}” in a group`, ariaLabel: `Put “${row.value}” in a group` },
               element("option", { value: "", textContent: "Add to…" }),
               ...labels.map((label) => element("option", { value: label, textContent: label })),
               element("option", { value: NEW_GROUP, textContent: "New group" }),
@@ -376,14 +342,13 @@
     changed({ rerender = true } = {}) {
       this.input.value = JSON.stringify(this.saved());
       this.input.dispatchEvent(new Event("change", { bubbles: true }));
-      this.summarize();
       if (rerender) this.renderGroups();
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.refresh(), 300);
     }
 
     async fetchJson(params) {
-      const response = await fetch(`${url}?${new URLSearchParams({ field: this.field, ...params })}`, {
+      const response = await fetch(`${this.url}?${new URLSearchParams({ field: this.field, ...params })}`, {
         headers: { Accept: "application/json" },
         credentials: "same-origin",
       });
@@ -393,7 +358,6 @@
     }
 
     async refresh() {
-      if (!this.built) return;
       const ticket = ++this.request; // only the latest answer is shown
       try {
         const data = await this.fetchJson({ groups: JSON.stringify(this.saved()) });
@@ -443,8 +407,7 @@
     }
   }
 
-  const editors = [...table.querySelectorAll(".sift-groups-toggle")].map((toggle) => new GroupEditor(toggle));
-  for (const editor of editors) {
-    if (editor.toggle.closest("tr")?.querySelector(".errornote")) editor.open(true);
+  for (const container of document.querySelectorAll(".sift-value-groups")) {
+    new GroupEditor(container);
   }
 })();

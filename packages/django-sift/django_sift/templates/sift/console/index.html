@@ -1,0 +1,50 @@
+{% extends console_frame %}
+{% load i18n %}
+{% comment %}Every page of an index: its header, navigation, and what needs attention.{% endcomment %}
+
+{% block console %}
+<header class="sift-page-header">
+  <div>
+    <p class="sift-eyebrow">{% translate "Search index" %}</p>
+    <h1>{{ index_name }}</h1>
+    {% if description %}<p>{{ description }}</p>{% endif %}
+  </div>
+</header>
+
+<nav aria-label="{% translate 'Index' %}">
+  <ul class="sift-nav">
+    {% for item in nav %}<li><a href="{{ item.url }}"{% if item.key == tab %} aria-current="page"{% endif %}>{{ item.label }}</a></li>{% endfor %}
+  </ul>
+</nav>
+
+{% if pending_any %}
+<section class="sift-banner sift-banner-warn" aria-label="{% translate 'Changes waiting for a rebuild' %}">
+  <div>
+    <p><strong>{% translate "Changes waiting for a rebuild" %}</strong> — {% translate "they change what the documents store, so they apply once the index is rebuilt." %}</p>
+    <ul>
+      {% for backend in backends %}{% if backend.pending %}<li>{{ backend.alias }}: {{ backend.pending|join:", " }}</li>{% endif %}{% endfor %}
+    </ul>
+  </div>
+  {% if can_run %}
+  <div class="sift-actions-row">
+    {% for backend in backends %}{% if backend.pending %}
+    <form method="post" action="{{ run_url }}">{% csrf_token %}
+      <input type="hidden" name="backend" value="{{ backend.alias }}">
+      <input type="hidden" name="action" value="rebuild">
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button type="submit" class="sift-btn sift-btn-primary">{% blocktranslate with alias=backend.alias %}Rebuild {{ alias }}{% endblocktranslate %}</button>
+    </form>
+    {% endif %}{% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+{% for notice in notices %}
+<section class="sift-banner sift-banner-warn">
+  <p><strong>{{ notice.subject }}</strong>: {{ notice.message }}</p>
+</section>
+{% endfor %}
+
+{% block page %}{% endblock %}
+{% endblock %}

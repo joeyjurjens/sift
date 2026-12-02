@@ -13,7 +13,7 @@ from django_sift.forms import FacetField
 from django_sift.managed_forms import default_form
 from django_sift.models import FieldSetting
 from sift import indexing
-from tests.test_field_configuration import FIELDS, page_data, reload
+from tests.test_field_configuration import API, FIELDS, field_data, reload
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
@@ -98,16 +98,18 @@ def test_groups_are_checked():
         changes.checked_groups(ArticleIndex, ArticleIndex.get_field("views"), COLOURS)
 
 
-def test_the_fields_tab_saves_groups_and_a_rebuild_is_due(admin_client: Client):
+def test_the_field_page_saves_groups_and_a_rebuild_is_due(admin_client: Client):
     configuration.record_applied(ArticleIndex, "default")
-    admin_client.post(FIELDS, page_data(**{"f-category-groups": json.dumps(COLOURS)}))
+    admin_client.post(
+        FIELDS + "category/", field_data("category", groups=json.dumps(COLOURS))
+    )
     assert FieldSetting.objects.get(field_name="category").groups == COLOURS
     reload()
     assert "category_grouped: added" in configuration.pending_changes(
         ArticleIndex, "default"
     )
-    page = admin_client.get(FIELDS).content.decode()
-    assert "sift-groups-toggle" in page and "value-groups.js" in page
+    page = admin_client.get(FIELDS + "category/").content.decode()
+    assert 'class="sift-value-groups"' in page and "value-groups.js" in page
 
 
 def test_the_editor_shows_each_value_its_group_and_the_facet(
@@ -115,7 +117,7 @@ def test_the_editor_shows_each_value_its_group_and_the_facet(
 ):
     indexing.update(ArticleIndex)
     data = admin_client.get(
-        FIELDS + "groups/", {"field": "category", "groups": json.dumps(COLOURS)}
+        API + "groups/", {"field": "category", "groups": json.dumps(COLOURS)}
     ).json()
     landed = {row["value"]: row["group"] for row in data["values"]}
     assert landed == {
@@ -136,7 +138,7 @@ def test_the_editor_shows_each_value_its_group_and_the_facet(
 def test_suggestions_find_colour_families_and_spellings(articles, admin_client: Client):
     indexing.update(ArticleIndex)
     groups = admin_client.get(
-        FIELDS + "groups/", {"field": "category", "suggest": "1"}
+        API + "groups/", {"field": "category", "suggest": "1"}
     ).json()["groups"]
     by_label = {item["label"]: item for item in groups}
     assert by_label["Blue"]["contains"] == ["blue", "navy"]
@@ -152,7 +154,7 @@ def test_spelling_variants_group_under_the_commonest(settings, admin_client: Cli
         Article.objects.create(title=category, category=category, views=1)
     indexing.update(ArticleIndex)
     groups = admin_client.get(
-        FIELDS + "groups/", {"field": "category", "suggest": "1"}
+        API + "groups/", {"field": "category", "suggest": "1"}
     ).json()["groups"]
     assert groups == [
         {"label": "xl", "values": ["xl", "X-L", "XL"], "contains": [], "swatch": ""}

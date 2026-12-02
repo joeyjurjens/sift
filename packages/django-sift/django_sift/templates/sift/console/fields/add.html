@@ -1,0 +1,54 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block page %}
+<div class="sift-page-header">
+  <div>
+    <p class="sift-eyebrow"><a href="{{ fields_url }}">← {% translate "All fields" %}</a></p>
+    <h2 style="margin: 0; font-size: 1.3rem; color: var(--sift-loud)">{% translate "Add a field" %}</h2>
+    <p>{% translate "Attributes the documents have that no field uses yet, found in the first 100 documents. Tick the ones to add: they become facets you can filter by (text: searched). A rebuild fills them in." %}</p>
+  </div>
+</div>
+
+{% for error in sample_errors %}<div class="sift-banner sift-banner-warn" role="alert"><p>{{ error }}</p></div>{% endfor %}
+
+<form method="post">{% csrf_token %}
+<section class="sift-card">
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead>
+        <tr>
+          <th scope="col">{% translate "Add" %}</th>
+          <th scope="col">{% translate "Attribute" %}</th>
+          <th scope="col">{% translate "In documents" %}</th>
+          <th scope="col">{% translate "Examples" %}</th>
+          <th scope="col">{% translate "Field name" %}</th>
+          <th scope="col">{% translate "Label" %}</th>
+          <th scope="col">{% translate "Type" %}</th>
+          <th scope="col">{% translate "Several values" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for item in candidates %}{% with form=item.form %}
+        <tr>
+          <td>{{ form.add }}</td>
+          <td><label for="{{ form.add.id_for_label }}"><strong>{{ item.entry.key }}</strong></label><span class="sift-sub">{{ item.source }}</span>{% if form.errors %}<div class="errornote">{{ form.errors }}</div>{% endif %}</td>
+          <td>{{ item.entry.count }}</td>
+          <td><span class="sift-sub">{{ item.entry.examples|join:", "|truncatechars:60 }}</span></td>
+          <td>{{ form.name }}</td>
+          <td>{{ form.label }}</td>
+          <td>{{ form.type }}</td>
+          <td>{{ form.many }}</td>
+        </tr>
+      {% endwith %}{% empty %}
+        <tr><td colspan="8" class="sift-empty">{% translate "Every attribute the documents have is already a field." %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% if candidates %}
+<div class="sift-savebar"><span class="sift-savebar-status"></span><div class="sift-actions-row"><a class="sift-btn" href="{{ fields_url }}">{% translate "Cancel" %}</a><button type="submit" class="sift-btn sift-btn-primary">{% translate "Add the ticked attributes" %}</button></div></div>
+{% endif %}
+</form>
+{% endblock %}

@@ -29,10 +29,12 @@ from django_sift.admin import buckets as bucket_editor
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
 from django_sift.admin import value_groups
-from django_sift.admin.editor import FieldsEditor
 from django_sift.admin.form_editor import FormEditor
 from django_sift.admin.sandbox import Sandbox
 from django_sift.admin.status import backend_status, field_rows
+from django_sift.console.base import index_context
+from django_sift.console.fields import AddFieldPage, FieldList, FieldPage
+from django_sift.console.hosts import Host, admin_host
 from django_sift.jobs import start_job
 from django_sift.models import IndexJob, PendingChange, SearchIndex
 from sift.backends.features import Feature
@@ -84,8 +86,18 @@ class SearchIndexAdmin(admin.ModelAdmin):
             ),
             path(
                 "<str:name>/fields/",
-                view(self.fields_view),
+                view(FieldList.as_view(host=self.host)),
                 name="django_sift_searchindex_fields",
+            ),
+            path(
+                "<str:name>/fields/<str:field>/",
+                view(FieldPage.as_view(host=self.host)),
+                name="django_sift_searchindex_field",
+            ),
+            path(
+                "<str:name>/add-field/",
+                view(AddFieldPage.as_view(host=self.host)),
+                name="django_sift_searchindex_add_field",
             ),
             path(
                 "<str:name>/forms/",
@@ -98,12 +110,12 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 name="django_sift_searchindex_form",
             ),
             path(
-                "<str:name>/fields/groups/",
+                "<str:name>/api/groups/",
                 view(self.groups_view),
                 name="django_sift_searchindex_groups",
             ),
             path(
-                "<str:name>/fields/buckets/",
+                "<str:name>/api/buckets/",
                 view(self.buckets_view),
                 name="django_sift_searchindex_buckets",
             ),
@@ -170,32 +182,18 @@ class SearchIndexAdmin(admin.ModelAdmin):
             self._context(request, "Search indexes", rows=rows),
         )
 
+    @property
+    def host(self) -> Host:
+        return admin_host(self.admin_site)
+
     def _index_context(
         self, request: HttpRequest, index: type[Index], tab: str, **extra: Any
     ) -> dict[str, Any]:
-        """What every tab of an index's page shows: the tabs, and pending
-        rebuilds and configuration notices, so they're never missed."""
-        name = index._meta.name
-        statuses = [backend_status(index, alias) for alias in index._meta.backends]
+        """What every page of an index shows, as the console's pages do."""
         return self._context(
             request,
-            f"Search index {name}",
-            tab=tab,
-            tabs={
-                key: reverse(f"admin:django_sift_searchindex_{view}", args=[name])
-                for key, view in (
-                    ("overview", "detail"),
-                    ("fields", "fields"),
-                    ("forms", "forms"),
-                    ("search", "search"),
-                )
-            },
-            index_name=name,
-            description=index._meta.description,
-            backends=statuses,
-            pending_any=any(status.pending for status in statuses),
-            notices=configuration.notices(index),
-            run_url=reverse("admin:django_sift_searchindex_run", args=[name]),
+            index._meta.name,
+            **index_context(request, index, self.host, tab),
             **extra,
         )
 
@@ -211,40 +209,6 @@ class SearchIndexAdmin(admin.ModelAdmin):
         )
         return TemplateResponse(
             request, "admin/django_sift/searchindex/detail.html", context
-        )
-
-    def fields_view(self, request: HttpRequest, name: str) -> HttpResponse:
-        index = self._index(request, name)
-        can_edit = has_perm(request, "django_sift.change_fieldsetting") and has_perm(
-            request, "django_sift.change_addedfield"
-        )
-        if request.method == "POST":
-            if not can_edit:
-                raise PermissionDenied
-            editor = FieldsEditor(index, request.POST)
-            if editor.is_valid():
-                added = editor.save()
-                configuration.loader.invalidate()
-                messages.success(
-                    request,
-                    "Saved the fields."
-                    + (f" Added: {', '.join(added)}." if added else ""),
-                )
-                return HttpResponseRedirect(request.path)
-            messages.error(request, "Some fields need a look; nothing was saved.")
-        else:
-            editor = FieldsEditor(index)
-        context = self._index_context(
-            request,
-            index,
-            "fields",
-            editor=editor,
-            can_edit=can_edit,
-            buckets_url=reverse("admin:django_sift_searchindex_buckets", args=[name]),
-            groups_url=reverse("admin:django_sift_searchindex_groups", args=[name]),
-        )
-        return TemplateResponse(
-            request, "admin/django_sift/searchindex/fields.html", context
         )
 
     def buckets_view(self, request: HttpRequest, name: str) -> HttpResponse:

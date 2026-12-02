@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django.urls import reverse
-from django.utils.http import urlencode
 
 from sift.backends.handler import backends
 from sift.fields import ListField, TextField
@@ -57,24 +56,21 @@ def field_rows(index: type[Index]) -> list[dict[str, Any]]:
         setting = settings.get(name)
         if declared.grouped_from:
             origin = "grouped"
-            edit_url = ""  # edited with the field it groups
         elif name in added:
             origin = "added"
-            edit_url = reverse(
-                "admin:django_sift_addedfield_change", args=[added[name].pk]
-            )
         elif setting is not None:
             origin = "configured"
-            edit_url = reverse(
-                "admin:django_sift_fieldsetting_change", args=[setting.pk]
-            )
         else:
             origin = "code"
-            edit_url = (
-                reverse("admin:django_sift_fieldsetting_add")
-                + "?"
-                + urlencode({"index_name": index._meta.name, "field_name": name})
+        # Grouped values are edited on the page of the field they group.
+        page = declared.grouped_from or name
+        edit_url = (
+            reverse(
+                "admin:django_sift_searchindex_field", args=[index._meta.name, page]
             )
+            if declared.parent is None or name in added
+            else ""
+        )
         rows.append(
             {
                 "name": name,

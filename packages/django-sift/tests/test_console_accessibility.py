@@ -1,0 +1,77 @@
+"""The search console's pages pass axe's automated accessibility checks, in
+light and dark mode. Automated checks catch only part of what matters; the
+browser tests cover keyboard use of the flows."""
+
+import os
+
+from django.contrib.auth.models import User
+
+import pytest
+from axe_playwright_python.sync_playwright import Axe
+from playwright.sync_api import Page
+
+from django_sift import configuration
+from django_sift.models import AddedField
+from sift import indexing
+from tests.testapp.models import Article
+from tests.testapp.sift import ArticleIndex
+
+pytestmark = pytest.mark.browser
+os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+
+INDEX = "/admin/django_sift/searchindex/testapp.article/"
+PAGES = [
+    "fields/",
+    "fields/title/",
+    "fields/category/",
+    "fields/size/",
+    "add-field/",
+]
+
+
+@pytest.fixture
+def site(live_server, transactional_db, settings) -> str:
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Django search", category="dev", views=500)
+    Article.objects.create(title="Gardening", category="home", views=10)
+    AddedField.objects.create(
+        index_name="testapp.article",
+        name="size",
+        source="meta",
+        key="size",
+        facetable=True,
+    )
+    configuration.loader.invalidate()
+    indexing.update(ArticleIndex)
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    return live_server.url
+
+
+def log_in(page: Page, site: str) -> None:
+    page.goto(f"{site}/admin/login/?next={INDEX}fields/")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.wait_for_url(f"**{INDEX}fields/")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_console_pages_have_no_axe_violations(browser, site: str, scheme: str) -> None:
+    context = browser.new_context(color_scheme=scheme)
+    page = context.new_page()
+    log_in(page, site)
+    axe = Axe()
+    found = {}
+    for path in PAGES:
+        page.goto(f"{site}{INDEX}{path}")
+        page.wait_for_load_state("networkidle")
+        # Only the console's own content: the admin's frame isn't ours to fix.
+        results = axe.run(page, context=".sift-console")
+        violations = results.response["violations"]
+        if violations:
+            found[path] = [
+                f"{v['id']}: {v['help']} ({len(v['nodes'])}) e.g. {v['nodes'][0]['html'][:120]}"
+                for v in violations
+            ]
+    context.close()
+    assert not found, "\n".join(f"{path}: {issues}" for path, issues in found.items())

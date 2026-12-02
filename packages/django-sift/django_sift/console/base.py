@@ -1,0 +1,105 @@
+"""What every console page of an index shares: finding the index, checking
+access, and the header, navigation and "apply changes" banner."""
+
+from typing import Any, ClassVar
+
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpRequest
+from django.template.response import TemplateResponse
+from django.views import View
+
+from django_sift import configuration
+from django_sift.admin.status import backend_status
+from django_sift.console import access
+from django_sift.console.hosts import Host
+from sift.index import Index
+from sift.registry import registry
+
+NAV = (
+    ("overview", "detail", "Overview"),
+    ("fields", "fields", "Fields"),
+    ("forms", "forms", "Search forms"),
+    ("search", "search", "Try a search"),
+)
+
+
+def find_index(name: str) -> type[Index]:
+    if name not in registry:
+        raise Http404(f"No search index {name!r}.")
+    return registry.get(name)
+
+
+def index_context(
+    request: HttpRequest, index: type[Index], host: Host, tab: str
+) -> dict[str, Any]:
+    """The header every page of an index shows: navigation, what a rebuild
+    would apply on each backend, and where settings drifted from the code."""
+    name = index._meta.name
+    statuses = [backend_status(index, alias) for alias in index._meta.backends]
+    labels = {key: label for key, _, label in NAV}
+    crumbs = [
+        {"label": "Search indexes", "url": host.url("changelist")},
+        {"label": name, "url": host.url("detail", name) if tab != "overview" else ""},
+    ]
+    if tab != "overview":
+        crumbs.append({"label": labels.get(tab, tab), "url": ""})
+    return {
+        "crumbs": crumbs,
+        "console_frame": host.frame,
+        "index": index,
+        "index_name": name,
+        "description": index._meta.description,
+        "tab": tab,
+        "nav": [
+            {"key": key, "label": label, "url": host.url(page, name)}
+            for key, page, label in NAV
+        ],
+        # Kept for the pages not yet moved to the console layout.
+        "tabs": {key: host.url(page, name) for key, page, _ in NAV},
+        "backends": statuses,
+        "pending_any": any(status.pending for status in statuses),
+        "notices": configuration.notices(index),
+        "run_url": host.url("run", name),
+        "indexes_url": host.url("changelist"),
+        "can_run": access.has_perm(request, access.RUN),
+    }
+
+
+def pending_fields(context: dict[str, Any]) -> set[str]:
+    """Fields with changes a rebuild would apply, on any backend."""
+    return {
+        change.split(":", 1)[0]
+        for status in context["backends"]
+        for change in status.pending
+    }
+
+
+class IndexPage(View):
+    """A console page of one index. Subclasses set ``tab`` and
+    ``template_name`` and add to ``get_context``."""
+
+    host: Host = None  # ty: ignore[invalid-assignment] - given to as_view()
+    tab: ClassVar[str] = ""
+    template_name: ClassVar[str] = ""
+    permissions: ClassVar[tuple[str, ...]] = (access.VIEW,)
+    index: type[Index]
+
+    def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
+        assert self.host is not None, "give the page a host: as_view(host=...)"
+        if not access.has_perm(request, *self.permissions):
+            raise PermissionDenied
+        self.index = find_index(kwargs["name"])
+        return super().dispatch(request, *args, **kwargs)
+
+    def context(self, request: HttpRequest) -> dict[str, Any]:
+        """The frame's and the index header's context, for ``respond``."""
+        return {
+            **self.host.context(request),
+            **index_context(request, self.index, self.host, self.tab),
+            "title": self.index._meta.name,
+        }
+
+    def respond(
+        self, request: HttpRequest, context: dict[str, Any]
+    ) -> TemplateResponse:
+        return TemplateResponse(request, self.template_name, context)

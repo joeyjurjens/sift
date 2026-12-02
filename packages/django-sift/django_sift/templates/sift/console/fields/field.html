@@ -1,0 +1,134 @@
+{% extends "sift/console/index.html" %}
+{% load i18n static %}
+
+{% block console_scripts %}{% if groupable %}<script src="{% static 'django_sift/value-groups.js' %}" defer></script>{% endif %}{% endblock %}
+
+{% block page %}
+<div class="sift-page-header">
+  <div>
+    <p class="sift-eyebrow"><a href="{{ fields_url }}">← {% translate "All fields" %}</a></p>
+    <h2 style="margin: 0; font-size: 1.3rem; color: var(--sift-loud)">{{ field_name }}
+      <span class="sift-badge">{{ type_label }}</span>
+      {% if added %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% elif customized %}<span class="sift-badge">{% translate "customized" %}</span>{% endif %}
+      {% if pending %}<span class="sift-badge" style="color: #b45309">{% translate "waiting for a rebuild" %}</span>{% endif %}
+    </h2>
+    <p>{% if added %}{% blocktranslate with source=added.source key=added.key %}Added here, read from <code>{{ source }}.{{ key }}</code> of each document.{% endblocktranslate %}{% else %}{% translate "Defined in code. “Default” keeps what the code says." %}{% endif %}</p>
+  </div>
+</div>
+
+<form method="post" id="sift-field-form" data-sift-dirty>{% csrf_token %}
+  {% if form.non_field_errors %}
+  <div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>
+  {% endif %}
+
+  <section class="sift-card" aria-labelledby="sift-basics">
+    <header><h2 id="sift-basics">{% translate "How it's shown" %}</h2></header>
+    <div class="sift-card-body">
+      <div class="sift-setting">
+        <label class="sift-setting-label" for="{{ form.label.id_for_label }}">{% translate "Label" %}
+          <small>{% translate "What visitors see, e.g. a facet's heading. Empty keeps the field's name, made readable." %}</small></label>
+        <div>{{ form.label }}{{ form.label.errors }}</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sift-card" aria-labelledby="sift-uses">
+    <header>
+      <h2 id="sift-uses">{% translate "How it's used" %}</h2>
+      <p>{% translate "Changing these changes what's stored, so most apply after a rebuild." %}</p>
+    </header>
+    <div class="sift-card-body">
+      {% for row in form.flag_rows %}
+      <div class="sift-setting">
+        <div class="sift-setting-label" id="{{ row.field.auto_id }}-label">{{ row.label }}<small>{{ row.help }}{% if row.field.help_text %} {{ row.field.help_text }}{% endif %}</small></div>
+        <div>
+          <fieldset class="sift-segmented" aria-labelledby="{{ row.field.auto_id }}-label"{% if row.field.field.disabled or not can_edit %} disabled{% endif %}>
+            {% for choice in row.field %}<label>{{ choice.tag }}{{ choice.choice_label }}</label>{% endfor %}
+          </fieldset>
+          {{ row.field.errors }}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if is_text %}
+  <section class="sift-card" aria-labelledby="sift-text">
+    <header>
+      <h2 id="sift-text">{% translate "Text" %}</h2>
+      <p>{% translate "How its words are matched. The boost and analyzer only matter if it's searched." %}</p>
+    </header>
+    <div class="sift-card-body">
+      <div class="sift-setting">
+        <label class="sift-setting-label" for="{{ form.boost.id_for_label }}">{% translate "Boost" %}
+          <small>{% translate "How much a match here counts against other fields: 3 makes a title match count three times a description match. Applies at once." %}</small></label>
+        <div>{{ form.boost }}{{ form.boost.errors }}</div>
+      </div>
+      <div class="sift-setting">
+        <label class="sift-setting-label" for="{{ form.language.id_for_label }}">{% translate "Language" %}
+          <small>{% translate "Its stemming and stopwords, so “lamps” finds “lamp”." %}</small></label>
+        <div>{{ form.language }}{{ form.language.errors }}</div>
+      </div>
+      <div class="sift-setting">
+        <label class="sift-setting-label" for="{{ form.analyzer.id_for_label }}">{% translate "Analyzer" %}
+          <small>{% translate "The whole recipe for turning text into searchable words, on engines that support it." %}{% if analyzers_url %} <a href="{{ analyzers_url }}">{% translate "See and try analyzers" %}</a>{% endif %}</small></label>
+        <div>{{ form.analyzer }}{{ form.analyzer.errors }}</div>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if groupable %}
+  <section class="sift-card" aria-labelledby="sift-groups">
+    <header>
+      <h2 id="sift-groups">{% translate "Value groups" %}</h2>
+      <p>{% translate "Show several values as one, like “navy” and “sky blue” as Blue. Stored with the documents, so they apply after a rebuild." %}</p>
+    </header>
+    <div class="sift-card-body">
+      <div class="sift-value-groups" data-url="{{ groups_url }}" data-field="{{ field_name }}" data-can-edit="{{ can_edit|yesno:'true,false' }}">{{ form.groups }}</div>
+      {{ form.groups.errors }}
+    </div>
+  </section>
+  {% else %}{{ form.groups }}{% endif %}
+
+  {% if added %}
+  <section class="sift-card" aria-labelledby="sift-source">
+    <header><h2 id="sift-source">{% translate "Where its values come from" %}</h2></header>
+    <div class="sift-card-body">
+      <dl class="sift-kv">
+        <dt>{% translate "Attribute" %}</dt><dd><code>{{ added.source }}.{{ added.key }}</code></dd>
+        <dt>{% translate "Type" %}</dt><dd>{{ added.get_type_display }}</dd>
+        <dt>{% translate "Values per document" %}</dt><dd>{% if added.many %}{% translate "several" %}{% else %}{% translate "one" %}{% endif %}</dd>
+      </dl>
+    </div>
+  </section>
+  {% endif %}
+
+  <details class="sift-card sift-more"{% if form.options.errors or form.options.value %} open{% endif %}>
+    <summary>{% translate "Engine options" %}<small>{% translate "for experts" %}</small></summary>
+    <div class="sift-card-body">
+      <div class="sift-setting">
+        <label class="sift-setting-label" for="{{ form.options.id_for_label }}">{% translate "Options per engine" %}
+          <small>{% translate "Merged into what sift sends each engine for this field, e.g." %} <code>{"elasticsearch": {"analyzer": "my_analyzer"}}</code>. {% translate "Needs a rebuild." %}</small></label>
+        <div>{{ form.options }}{{ form.options.errors }}</div>
+      </div>
+    </div>
+  </details>
+
+  {% if can_edit %}
+  <div class="sift-savebar" data-sift-savebar>
+    <span class="sift-savebar-status" data-clean="{% translate 'No unsaved changes' %}" data-dirty="{% translate 'Unsaved changes' %}" aria-live="polite">{% translate "No unsaved changes" %}</span>
+    <div class="sift-actions-row">
+      {% if added %}
+        <button type="submit" name="action" value="remove" class="sift-btn sift-btn-danger" formnovalidate data-confirm="{% blocktranslate %}Remove the field {{ field_name }}? Searches stop using it now; a rebuild drops it from the documents.{% endblocktranslate %}">{% translate "Remove field" %}</button>
+      {% elif customized %}
+        <button type="submit" name="action" value="reset" class="sift-btn" formnovalidate data-confirm="{% translate 'Forget every setting made here, so the field follows the code again?' %}">{% translate "Reset to code" %}</button>
+      {% endif %}
+      <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
+    </div>
+  </div>
+  {% else %}
+  <p class="sift-sub">{% translate "You can view this field; changing it needs permission to change field settings and added fields." %}</p>
+  {% endif %}
+</form>
+{% endblock %}

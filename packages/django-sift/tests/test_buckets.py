@@ -13,7 +13,7 @@ from django_sift.forms import FacetField, searchform_factory
 from django_sift.managed_forms import default_form
 from django_sift.models import FieldSetting, FormSetting
 from sift import indexing, params
-from tests.test_field_configuration import FIELDS, reload
+from tests.test_field_configuration import API, reload
 from tests.test_managed_forms import form_page_data
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
@@ -153,7 +153,7 @@ def test_the_forms_tab_saves_buckets_and_refuses_bad_ones(admin_client: Client):
 def test_the_editor_previews_counts_and_documents_in_no_bucket(
     articles, faceted_views, admin_client: Client
 ):
-    url = FIELDS + "buckets/"
+    url = API + "buckets/"
     partial = [{"label": "Big", "from": 100, "to": 200}]
     data = admin_client.get(
         url, {"field": "views", "buckets": json.dumps(partial)}
@@ -175,15 +175,13 @@ def test_the_editor_previews_counts_and_documents_in_no_bucket(
 def test_suggestions_are_round_and_skip_empty_bands(
     articles, faceted_views, admin_client: Client
 ):
-    data = admin_client.get(
-        FIELDS + "buckets/", {"field": "views", "suggest": "1"}
-    ).json()
+    data = admin_client.get(API + "buckets/", {"field": "views", "suggest": "1"}).json()
     suggested = data["buckets"]
     assert suggested[0]["from"] is None and suggested[-1]["to"] is None
     edges = [bucket["from"] for bucket in suggested[1:]]
     assert all(edge % 50 == 0 for edge in edges), edges
     counts = admin_client.get(
-        FIELDS + "buckets/", {"field": "views", "buckets": json.dumps(suggested)}
+        API + "buckets/", {"field": "views", "buckets": json.dumps(suggested)}
     ).json()
     assert 0 not in counts["counts"] and counts["uncovered"] == 0
 

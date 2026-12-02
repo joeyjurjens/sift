@@ -1,0 +1,55 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block page %}
+<section class="sift-card">
+  <header style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap">
+    <div>
+      <h2>{% translate "Fields" %}</h2>
+      <p>{% translate "What the index stores for each document, and what searches can do with it. Open a field to change it." %}</p>
+    </div>
+    {% if can_edit %}<a class="sift-btn" href="{{ add_url }}">{% translate "Add a field" %}</a>{% endif %}
+  </header>
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead>
+        <tr>
+          <th scope="col">{% translate "Field" %}</th>
+          <th scope="col">{% translate "Type" %}</th>
+          <th scope="col">{% translate "Used for" %}</th>
+          <th scope="col">{% translate "Details" %}</th>
+          <th scope="col"><span class="sift-visually-hidden">{% translate "Status" %}</span></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for field in fields %}
+        <tr>
+          <td>
+            <a class="sift-row-link" href="{{ field.url }}">{{ field.name }}</a>
+            {% if field.label and field.label|lower != field.name|lower %}<span class="sift-sub">{{ field.label }}</span>{% endif %}
+          </td>
+          <td>{{ field.type }}</td>
+          <td>
+            {% if field.problem %}
+              <span class="sift-badge" style="color: var(--sift-danger-fg)">{{ field.problem }}</span>
+            {% else %}
+            <div class="sift-chips">
+              {% for use in field.uses %}{% if use.on %}<span class="sift-chip{% if use.changed %} sift-chip-strong{% endif %}"{% if use.changed %} title="{% translate 'Set here, not in the code' %}"{% endif %}>{{ use.label }}</span>{% endif %}{% endfor %}
+              {% if not field.used %}<span class="sift-sub">{% translate "Stored only" %}</span>{% endif %}
+            </div>
+            {% endif %}
+          </td>
+          <td>
+            {% if field.origin == "added" %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% elif field.origin == "customized" %}<span class="sift-badge">{% translate "customized" %}</span>{% endif %}
+            <span class="sift-sub" style="display: inline">{{ field.detail }}</span>
+          </td>
+          <td>{% if field.pending %}<span class="sift-dot-pending" title="{% translate 'Waiting for a rebuild' %}"></span><span class="sift-visually-hidden">{% translate "Waiting for a rebuild" %}</span>{% endif %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="sift-empty">{% translate "This index has no fields to configure." %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

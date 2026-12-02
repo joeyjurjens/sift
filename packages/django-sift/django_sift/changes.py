@@ -59,6 +59,8 @@ class FieldValues:
     analyzer: Analyzer | None = None
     analyzer_preset: str = ""
     groups: list[dict[str, Any]] = field(default_factory=list)
+    options: dict[str, Any] = field(default_factory=dict)
+    """Per-engine options, for experts: ``{"elasticsearch": {...}}``."""
     """Value groups, ``{"label", "values", "contains", "swatch"}``, for keyword fields."""
 
     @classmethod
@@ -191,8 +193,7 @@ def save_field(index: type[Index], name: str, values: FieldValues) -> None:
         values.analyzer, values.analyzer_preset = None, ""
     values.groups = checked_groups(index, declared, values.groups)
     existing = FieldSetting.objects.filter(index_name=index_name, field_name=name)
-    options = existing.values_list("options", flat=True).first()
-    if not options and _all_defaults(values):
+    if _all_defaults(values):
         existing.delete()
         return
     FieldSetting.objects.update_or_create(
@@ -230,6 +231,7 @@ def _save_added(row: AddedField, values: FieldValues, index: type[Index]) -> Non
     row.language = values.language if text else ""
     row.analyzer = values.analyzer if text else None
     row.analyzer_preset = values.analyzer_preset if text else ""
+    row.options = values.options
     row.save()
 
 
@@ -242,6 +244,7 @@ def _all_defaults(values: FieldValues) -> bool:
         and values.analyzer is None
         and not values.analyzer_preset
         and not values.groups
+        and not values.options
     )
 
 

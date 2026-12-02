@@ -1,4 +1,5 @@
-from django import forms as django_forms
+import json
+
 from django.test import Client
 
 import pytest
@@ -140,13 +141,13 @@ def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
     )
     reload()
     overview = admin_client.get(DETAIL).content.decode()
-    assert (
-        "Rebuild to apply the field changes" in overview and "size: added" in overview
+    assert "Changes waiting for a rebuild" in overview and "size: added" in overview
+    fields = admin_client.get(FIELDS).content.decode()
+    assert "from meta.size" in fields, "added fields listed with the code's"
+    assert f'href="{FIELDS}category/"' in fields, "each field has its page"
+    assert "first_tag" in admin_client.get(ADD_FIELD).content.decode(), (
+        "unused attributes offered"
     )
-    fields = admin_client.get(DETAIL + "fields/").content.decode()
-    assert "Default (yes)" in fields, "code values shown"
-    assert "first_tag" in fields, "unused attributes offered"
-    assert "from meta.size" in fields, "added fields in the same table"
 
 
 def test_rebuilding_from_the_admin_applies_the_configuration(admin_client: Client):
@@ -280,36 +281,41 @@ def test_views_with_only_an_index_use_the_default_form(client: Client):
 
 
 FIELDS = DETAIL + "fields/"
+ADD_FIELD = DETAIL + "add-field/"
+API = DETAIL + "api/"
 
 
-def page_data(**changes):
-    """The Fields tab's form as the page submits it, with ``changes`` applied
-    (prefixed names: ``f-category-facetable``, ``n-meta-size-add``)."""
-    from django_sift.admin.editor import FieldsEditor
+def field_data(name, **changed):
+    """A field page's form as the browser submits it, with ``changed`` applied."""
+    from django_sift import changes
 
-    editor = FieldsEditor(ArticleIndex)
-    data = {}
-    forms = [row.form for row in editor.rows] + [new.form for new in editor.new_rows]
-    for form in forms:
-        for bound in form:
-            value = bound.value()
-            if isinstance(bound.field, django_forms.BooleanField):
-                if value:
-                    data[bound.html_name] = "on"
-            elif value is not None:
-                data[bound.html_name] = value
-    for key, value in changes.items():
+    values = changes.field_values(ArticleIndex, name)
+    added = AddedField.objects.filter(name=name).exists()
+
+    def tri(value):
         if value is None:
-            data.pop(key, None)
-        else:
-            data[key] = value
+            return "no" if added else ""
+        return "yes" if value else "no"
+
+    data = {
+        **{
+            flag: tri(getattr(values, flag))
+            for flag in ("searchable", "filterable", "facetable", "sortable")
+        },
+        "label": values.label,
+        "boost": "" if values.boost is None else values.boost,
+        "language": values.language,
+        "analyzer": values.analyzer.name if values.analyzer else values.analyzer_preset,
+        "groups": json.dumps(values.groups),
+        "options": json.dumps(values.options) if values.options else "",
+    }
+    data.update(changed)
     return data
 
 
-def test_editing_fields_saves_only_what_changed(admin_client: Client):
+def test_editing_a_field_saves_only_what_changed(admin_client: Client):
     response = admin_client.post(
-        FIELDS,
-        page_data(**{"f-category-facetable": "no", "f-category-label": "Section"}),
+        FIELDS + "category/", field_data("category", facetable="no", label="Section")
     )
     assert response.status_code == 302
     setting = FieldSetting.objects.get()
@@ -322,37 +328,64 @@ def test_editing_fields_saves_only_what_changed(admin_client: Client):
     assert ArticleIndex.get_field("category").facetable is False
 
 
-def test_back_to_defaults_removes_the_setting(admin_client: Client):
-    admin_client.post(FIELDS, page_data(**{"f-category-facetable": "no"}))
-    admin_client.post(FIELDS, page_data(**{"f-category-facetable": ""}))
+def test_back_to_defaults_or_reset_removes_the_setting(admin_client: Client):
+    admin_client.post(FIELDS + "category/", field_data("category", facetable="no"))
+    admin_client.post(FIELDS + "category/", field_data("category", facetable=""))
+    assert not FieldSetting.objects.exists(), "nothing left but the code's values"
+    admin_client.post(FIELDS + "category/", field_data("category", label="Section"))
+    admin_client.post(FIELDS + "category/", {"action": "reset"})
     assert not FieldSetting.objects.exists()
 
 
-def test_adding_and_removing_attribute_fields(admin_client: Client):
-    admin_client.post(
-        FIELDS, page_data(**{"n-meta-size-add": "on", "n-meta-size-label": "Length"})
+def test_engine_options_are_checked_and_saved(admin_client: Client):
+    response = admin_client.post(
+        FIELDS + "title/", field_data("title", options='{"elasticsearch": 1}')
     )
+    assert "Options are per engine" in response.content.decode()
+    assert not FieldSetting.objects.exists()
+    admin_client.post(
+        FIELDS + "title/",
+        field_data("title", options='{"elasticsearch": {"index_options": "offsets"}}'),
+    )
+    assert FieldSetting.objects.get().options == {
+        "elasticsearch": {"index_options": "offsets"}
+    }
+
+
+def test_adding_and_removing_attribute_fields(admin_client: Client):
+    response = admin_client.post(
+        ADD_FIELD,
+        {
+            "n-meta-size-add": "on",
+            "n-meta-size-name": "size",
+            "n-meta-size-label": "Length",
+            "n-meta-size-type": "keyword",
+            "n-meta-first_tag-name": "first_tag",
+            "n-meta-first_tag-type": "keyword",
+        },
+    )
+    assert response["Location"] == FIELDS + "size/", "on to the new field's page"
     added = AddedField.objects.get()
     assert (added.name, added.label, added.facetable) == ("size", "Length", True)
     assert ArticleIndex.field("size").facetable
-    admin_client.post(FIELDS, page_data(**{"a-size-remove": "on"}))
+    admin_client.post(FIELDS + "size/", {"action": "remove"})
     assert not AddedField.objects.exists()
 
 
-def test_invalid_input_saves_nothing(admin_client: Client):
+def test_a_taken_name_adds_nothing(admin_client: Client):
     response = admin_client.post(
-        FIELDS,
-        page_data(
-            **{
-                "f-category-facetable": "no",
-                "n-meta-size-add": "on",
-                "n-meta-size-name": "title",
-            }
-        ),
+        ADD_FIELD,
+        {
+            "n-meta-size-add": "on",
+            "n-meta-size-name": "title",
+            "n-meta-size-type": "keyword",
+            "n-meta-first_tag-name": "first_tag",
+            "n-meta-first_tag-type": "keyword",
+        },
     )
     assert response.status_code == 200
-    assert "A field with this name exists" in response.content.decode()
-    assert not FieldSetting.objects.exists() and not AddedField.objects.exists()
+    assert "already has a field" in response.content.decode()
+    assert not AddedField.objects.exists()
 
 
 def test_viewers_cant_change_fields():
@@ -362,5 +395,8 @@ def test_viewers_cant_change_fields():
     viewer.user_permissions.set(Permission.objects.filter(codename="view_indexjob"))
     client = Client()
     client.force_login(viewer)
-    assert "changing them needs permission" in client.get(FIELDS).content.decode()
-    assert client.post(FIELDS, page_data()).status_code == 403
+    page = client.get(FIELDS + "category/").content.decode()
+    assert "changing it needs permission" in page
+    assert client.post(FIELDS + "category/", field_data("category")).status_code == 403
+    assert client.get(ADD_FIELD).status_code == 403
+    assert "Add a field" not in client.get(FIELDS).content.decode()

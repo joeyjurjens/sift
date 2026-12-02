@@ -12,6 +12,7 @@ django-mcp-tools = { workspace = true }
 [dependency-groups]
 # Everything the test suites need; tox installs this next to the packages.
 test = [
+    "axe-playwright-python>=0.1.10",
     "django-filter>=25",
     "djangorestframework>=3.16",
     "elasticsearch[async]>=9.0,<10",

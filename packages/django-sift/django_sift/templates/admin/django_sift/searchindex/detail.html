@@ -44,7 +44,7 @@
         <tbody>
         {% for field in fields %}
           <tr>
-            <th scope="row">{{ field.name }}{% if field.label %} <span class="help">“{{ field.label }}”</span>{% endif %}{% if field.origin != "code" %} <span class="sift-tag">{% if field.origin == "added" %}{% translate "added" %}{% elif field.origin == "grouped" %}{% translate "grouped values" %}{% else %}{% translate "customized" %}{% endif %}</span>{% endif %}</th>
+            <th scope="row">{% if field.edit_url %}<a href="{{ field.edit_url }}">{{ field.name }}</a>{% else %}{{ field.name }}{% endif %}{% if field.label %} <span class="help">“{{ field.label }}”</span>{% endif %}{% if field.origin != "code" %} <span class="sift-tag">{% if field.origin == "added" %}{% translate "added" %}{% elif field.origin == "grouped" %}{% translate "grouped values" %}{% else %}{% translate "customized" %}{% endif %}</span>{% endif %}</th>
             <td>{{ field.type }}</td>
             <td>{% for role in field.roles %}<span class="sift-tag">{{ role }}</span>{% empty %}<span class="help">{% translate "stored only" %}</span>{% endfor %}</td>
           </tr>
