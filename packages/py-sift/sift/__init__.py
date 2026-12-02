@@ -1,0 +1,142 @@
+"""The framework-agnostic core.
+
+Nothing under this package may import Django (enforced by a ruff rule and
+a test), so it can later be extracted into its own distribution.
+"""
+
+from sift.backends import (
+    BaseBackend,
+    Compiler,
+    Issue,
+    Level,
+    WriteResult,
+    handles,
+)
+from sift.backends import (
+    backends as search_backends,
+)
+from sift.backends.features import (
+    Feature,
+    Features,
+    Limits,
+    Support,
+    WriteVisibility,
+)
+from sift.exceptions import (
+    ConfigurationError,
+    FieldError,
+    InvalidBackend,
+    RegistryError,
+    SiftError,
+    UnsupportedFeature,
+)
+from sift.fields import (
+    BooleanField,
+    DateField,
+    DateTimeField,
+    DecimalField,
+    Field,
+    FloatField,
+    GeoPoint,
+    GeoPointField,
+    IntegerField,
+    KeywordField,
+    ListField,
+    TextField,
+    VectorField,
+)
+from sift.index import Document, Index
+from sift.query.facets import (
+    Bucket,
+    CalendarInterval,
+    FacetResult,
+    HistogramFacet,
+    TermsFacet,
+)
+from sift.query.lookups import Q, register_lookup
+from sift.query.nodes import (
+    Autocomplete,
+    Comparison,
+    DocumentIds,
+    FieldBoost,
+    Fuzzy,
+    Hybrid,
+    Match,
+    Nearest,
+    Node,
+    Operator,
+    Phrase,
+    Pinned,
+    Similarity,
+)
+from sift.query.rewrite import register_rewriter
+from sift.query.search import Search, SearchSpec
+from sift.query.sorting import Sort, score
+from sift.registry import register, registry
+from sift.results import Highlights, Hit, Results
+
+__all__ = [
+    "Autocomplete",
+    "DocumentIds",
+    "Hybrid",
+    "Nearest",
+    "Pinned",
+    "Similarity",
+    "BaseBackend",
+    "BooleanField",
+    "Bucket",
+    "CalendarInterval",
+    "Comparison",
+    "Compiler",
+    "ConfigurationError",
+    "DateField",
+    "DateTimeField",
+    "DecimalField",
+    "Document",
+    "FacetResult",
+    "Feature",
+    "Features",
+    "Field",
+    "FieldBoost",
+    "FieldError",
+    "FloatField",
+    "Fuzzy",
+    "GeoPoint",
+    "GeoPointField",
+    "Highlights",
+    "HistogramFacet",
+    "Hit",
+    "Index",
+    "IntegerField",
+    "InvalidBackend",
+    "Issue",
+    "KeywordField",
+    "Level",
+    "Limits",
+    "ListField",
+    "Match",
+    "Node",
+    "Operator",
+    "Phrase",
+    "Q",
+    "RegistryError",
+    "Results",
+    "Search",
+    "SearchSpec",
+    "SiftError",
+    "Sort",
+    "Support",
+    "TermsFacet",
+    "TextField",
+    "VectorField",
+    "UnsupportedFeature",
+    "WriteResult",
+    "WriteVisibility",
+    "handles",
+    "register",
+    "register_lookup",
+    "register_rewriter",
+    "registry",
+    "score",
+    "search_backends",
+]

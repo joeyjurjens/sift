@@ -1,0 +1,294 @@
+import asyncio
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, ClassVar, Self
+
+from sift.backends.cache import ResultCache
+from sift.backends.features import Feature, Features, WriteVisibility
+from sift.exceptions import UnsupportedFeature
+from sift.query import cursor, hybrid
+from sift.query.facets import TermsFacet
+
+if TYPE_CHECKING:
+    from sift.index import Document, Index
+    from sift.query.search import SearchSpec
+    from sift.results import Results
+
+
+class Level(StrEnum):
+    WARNING = "warning"
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class Issue:
+    """A framework-neutral health finding; integrations map it to their own checks."""
+
+    level: Level
+    message: str
+    hint: str = ""
+    id: str = ""
+
+
+@dataclass(frozen=True)
+class WriteResult:
+    """Outcome of a write. ``wait()`` blocks until the write is searchable."""
+
+    backend: str
+    count: int
+    waiter: Callable[[float | None], None] | None = None
+
+    def wait(self, timeout: float | None = None) -> Self:
+        if self.waiter is not None:
+            self.waiter(timeout)
+        return self
+
+
+class Rebuild:
+    """Documents staged to replace all of an index's contents.
+
+    With ``Feature.ATOMIC_REBUILD`` searches keep seeing the old documents
+    until ``promote()`` swaps the new set in at once. Changes made to the
+    live index while a rebuild runs are lost on promote, as with alias swaps
+    in search engines; re-sync them afterwards if that matters.
+    """
+
+    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
+        raise NotImplementedError
+
+    def promote(self) -> None:
+        raise NotImplementedError
+
+    def abort(self) -> None:
+        raise NotImplementedError
+
+
+class DirectRebuild(Rebuild):
+    """Fallback for backends without atomic rebuilds: clear, then write live."""
+
+    def __init__(self, backend: "BaseBackend", index: type["Index"]) -> None:
+        self.backend = backend
+        self.index = index
+        backend.setup(index)
+        backend.clear(index).wait()
+
+    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
+        return self.backend.upsert(self.index, docs)
+
+    def promote(self) -> None:
+        pass
+
+    def abort(self) -> None:
+        pass
+
+
+class InvalidatingRebuild(Rebuild):
+    """Wraps a rebuild so cached results are dropped once the new documents are live."""
+
+    def __init__(self, rebuild: Rebuild, invalidate: Callable[[], None]) -> None:
+        self.rebuild = rebuild
+        self.invalidate = invalidate
+
+    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
+        return self.rebuild.upsert(docs)
+
+    def promote(self) -> None:
+        self.rebuild.promote()
+        self.invalidate()
+
+    def abort(self) -> None:
+        self.rebuild.abort()
+
+
+class BaseBackend:
+    """One configured search engine.
+
+    Subclasses declare ``features`` and ``family`` and implement the
+    underscore methods; the public methods add validation so unsupported
+    features fail loudly before anything is sent.
+    """
+
+    family: ClassVar[str] = ""
+    node_families: ClassVar[frozenset[str]] = frozenset()
+    """Node families accepted besides ``family``, e.g. ones shared with a sibling engine."""
+    features: Features = Features()
+
+    def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
+        self.alias = alias
+        self.params = params
+        self.options: Mapping[str, Any] = params.get("OPTIONS", {})
+        self.cache: ResultCache | None = None
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {self.alias!r}>"
+
+    def accepts(self, family: str) -> bool:
+        return family == self.family or family in self.node_families
+
+    def require(self, feature: Feature, hint: str = "") -> None:
+        if not self.features.has(feature):
+            raise UnsupportedFeature(feature.value, backend=self.alias, hint=hint)
+
+    def validate(self, spec: "SearchSpec") -> None:
+        roots = [spec.query] if spec.query is not None else []
+        for root in [*roots, *spec.filters]:
+            for node in root.walk():
+                if node.family is not None and not self.accepts(node.family):
+                    raise UnsupportedFeature(
+                        type(node).__qualname__,
+                        backend=self.alias,
+                        hint=f"It only works on {node.family} backends.",
+                    )
+                if node.requires is not None:
+                    self.require(node.requires)
+        for facet in spec.facets:
+            self.require(facet.requires)
+            if isinstance(facet, TermsFacet) and facet.multi:
+                self.require(Feature.FACET_DISJUNCTIVE)
+        if spec.highlight:
+            self.require(Feature.HIGHLIGHT)
+        if spec.after is not None:
+            self.require(Feature.CURSOR_PAGINATION)
+            if spec.page != 1:
+                raise ValueError(
+                    "A cursor replaces the page number; use page(1, size=...)."
+                )
+            expected = cursor.sort_fingerprint(spec.sort, spec.query is not None)
+            if spec.after_sort != expected:
+                raise cursor.InvalidCursor(
+                    "This cursor came from a search with another sort."
+                )
+        limits = self.features.limits
+        depth = spec.page * spec.page_size
+        if limits.max_total_hits is not None and depth > limits.max_total_hits:
+            raise UnsupportedFeature(
+                f"results beyond {limits.max_total_hits}",
+                backend=self.alias,
+                hint="Narrow the search instead of paging this deep.",
+            )
+        if limits.max_page_size is not None and spec.page_size > limits.max_page_size:
+            raise UnsupportedFeature(
+                f"page size {spec.page_size}",
+                backend=self.alias,
+                hint=f"The maximum is {limits.max_page_size}.",
+            )
+
+    def _cache_for(self, spec: "SearchSpec") -> "ResultCache | None":
+        # Native hooks are code, which can't be part of a cache key.
+        return self.cache if spec.cache and not spec.native else None
+
+    def execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        if hybrid.find_hybrid(spec) is not None:
+            self.require(Feature.HYBRID_SEARCH)
+            return hybrid.execute(self, index, spec)
+        self.validate(spec)
+        cache = self._cache_for(spec)
+        if cache is None:
+            return self._execute(index, spec)
+        key = cache.key(self.alias, index, spec, cache.generation(self.alias, index))
+        cached = cache.store.get(key)
+        if cached is not None:
+            return replace(cached, from_cache=True)
+        results = self._execute(index, spec)
+        cache.store.set(key, cache.entry(results), cache.timeout_for(spec))
+        return results
+
+    async def aexecute[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> "Results[I]":
+        if hybrid.find_hybrid(spec) is not None:
+            self.require(Feature.HYBRID_SEARCH)
+            return await hybrid.aexecute(self, index, spec)
+        self.validate(spec)
+        cache = self._cache_for(spec)
+        if cache is None:
+            return await self._aexecute(index, spec)
+        generation = await cache.ageneration(self.alias, index)
+        key = cache.key(self.alias, index, spec, generation)
+        cached = await cache.store.aget(key)
+        if cached is not None:
+            return replace(cached, from_cache=True)
+        results = await self._aexecute(index, spec)
+        await cache.store.aset(key, cache.entry(results), cache.timeout_for(spec))
+        return results
+
+    def invalidate(self, index: type["Index"]) -> None:
+        """Drop cached results of ``index``; writes do this themselves."""
+        if self.cache is not None:
+            self.cache.invalidate(self.alias, index)
+
+    def _written(self, index: type["Index"], result: WriteResult) -> WriteResult:
+        """Invalidate after a write, and again once it's visible to searches.
+
+        On refresh-based engines a search between the write and the refresh
+        would otherwise cache the old documents under the new generation.
+        """
+        self.invalidate(index)
+        if (
+            self.cache is None
+            or self.features.write_visibility is WriteVisibility.IMMEDIATE
+        ):
+            return result
+        waiter = result.waiter
+
+        def wait(timeout: float | None) -> None:
+            if waiter is not None:
+                waiter(timeout)
+            self.invalidate(index)
+
+        return replace(result, waiter=wait)
+
+    def setup(self, index: type["Index"]) -> None:
+        """Create whatever storage ``index`` needs (tables, mappings, settings).
+
+        Must be idempotent: it runs before every indexing pass.
+        """
+
+    def upsert(self, index: type["Index"], docs: Iterable["Document"]) -> WriteResult:
+        return self._written(index, self._upsert(index, list(docs)))
+
+    def delete(self, index: type["Index"], ids: Sequence[str]) -> WriteResult:
+        return self._written(index, self._delete(index, list(ids)))
+
+    def clear(self, index: type["Index"]) -> WriteResult:
+        return self._written(index, self._clear(index))
+
+    def start_rebuild(self, index: type["Index"]) -> Rebuild:
+        """Begin replacing every document of ``index``; see ``Rebuild``.
+
+        Creates whatever storage the rebuild needs, so callers don't run
+        ``setup()`` first.
+        """
+        rebuild = (
+            self._start_rebuild(index)
+            if self.features.has(Feature.ATOMIC_REBUILD)
+            else DirectRebuild(self, index)
+        )
+        return InvalidatingRebuild(rebuild, lambda: self.invalidate(index))
+
+    def check(self) -> list[Issue]:
+        return []
+
+    def close(self) -> None:
+        pass
+
+    def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        raise NotImplementedError
+
+    async def _aexecute[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> "Results[I]":
+        return await asyncio.to_thread(self._execute, index, spec)
+
+    def _upsert(self, index: type["Index"], docs: list["Document"]) -> WriteResult:
+        raise NotImplementedError
+
+    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        raise NotImplementedError
+
+    def _clear(self, index: type["Index"]) -> WriteResult:
+        raise NotImplementedError
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+        raise NotImplementedError

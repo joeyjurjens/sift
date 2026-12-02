@@ -1,0 +1,804 @@
+"""Shared implementation of the Elasticsearch-family backends.
+
+Elasticsearch and OpenSearch share their query language (they forked at
+Elasticsearch 7.10), so the compilers here produce plain query JSON and the
+backend logic — mappings, facets, alias-based rebuilds, response parsing —
+lives in ``ESFamilyBackend``. Subclasses only provide client calls and the
+DSL object that ``Search.native()`` hooks receive, so neither backend needs
+the other's client installed.
+
+Each sift index is an *alias* pointing at a physical index named
+``<alias>-<random suffix>``. Rebuilds fill a fresh physical index and move
+the alias in one atomic call, which is also how mapping changes are applied:
+``setup()`` only adds fields, and refuses incompatible changes with a hint
+to rebuild.
+"""
+
+import datetime as dt
+import re
+import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from sift.backends import highlight
+from sift.backends.base import BaseBackend, Rebuild, WriteResult
+from sift.backends.compiler import Compiler, handles
+from sift.backends.features import (
+    Feature,
+    Features,
+    Limits,
+    WriteVisibility,
+)
+from sift.fields import Field, ListField, TextField, VectorField
+from sift.index import Document
+from sift.query.facets import (
+    Bucket,
+    CalendarInterval,
+    Facet,
+    FacetResult,
+    HistogramFacet,
+    TermsFacet,
+)
+from sift.query.nodes import (
+    And,
+    AnyOf,
+    Autocomplete,
+    Compare,
+    Comparison,
+    DocumentIds,
+    Exists,
+    FieldBoost,
+    Fuzzy,
+    GeoDistance,
+    Match,
+    Nearest,
+    Not,
+    Or,
+    Phrase,
+    Pinned,
+    Range,
+    Similarity,
+    StartsWith,
+    TextNode,
+)
+from sift.query.sorting import SCORE
+from sift.results import FacetResults, Hit, Results
+
+if TYPE_CHECKING:
+    from sift.index import Index
+    from sift.query.search import SearchSpec
+
+type Json = dict[str, Any]
+
+_MAPPING_TYPES: dict[str, Json] = {
+    "text": {"type": "text"},
+    "keyword": {"type": "keyword"},
+    "integer": {"type": "long"},
+    "float": {"type": "double"},
+    "decimal": {"type": "double"},
+    "boolean": {"type": "boolean"},
+    "date": {"type": "date"},
+    "datetime": {"type": "date"},
+    "geo_point": {"type": "geo_point"},
+}
+_RANGE_KEYS = {
+    Comparison.GT: "gt",
+    Comparison.GTE: "gte",
+    Comparison.LT: "lt",
+    Comparison.LTE: "lte",
+}
+# Terms buckets of these types are read from key_as_string, not the raw key.
+_STRING_KEYS = {"boolean", "date", "datetime"}
+ID_FIELD = "sift_id"
+PINNED_SCORE = 1e6
+_INVALID_NAME = re.compile(r'[\\/*?"<>| ,#:]')
+
+
+def _element(field: Field[Any]) -> Field[Any]:
+    return field.inner if isinstance(field, ListField) else field
+
+
+def mapping_for(index: type["Index"], family: str) -> Json:
+    """The mapping for an index's fields.
+
+    A field's ``options[family]`` (e.g. ``options={"elasticsearch":
+    {"analyzer": "dutch"}}``) is merged into its mapping.
+    """
+    properties = {}
+    for name, field in index.get_fields().items():
+        if isinstance(field, VectorField):
+            properties[name] = {
+                **_vector_mapping(field, family),
+                **field.options.get(family, {}),
+            }
+            continue
+        mapping = dict(_MAPPING_TYPES[_element(field).type_name])
+        if name in _autocomplete_names(index):
+            # A text field plus prefix-friendly shingle subfields.
+            mapping = {"type": "search_as_you_type"}
+        mapping.update(field.options.get(family, {}))
+        properties[name] = mapping
+    # The document id as a sortable keyword: the tiebreak that makes cursor
+    # pagination exact (Elasticsearch 9 can't sort on _id).
+    properties[ID_FIELD] = {"type": "keyword"}
+    return {"dynamic": False, "properties": properties}
+
+
+def _vector_mapping(field: VectorField, family: str) -> Json:
+    if family == "opensearch":
+        space = {
+            Similarity.COSINE: "cosinesimil",
+            Similarity.DOT_PRODUCT: "innerproduct",
+            Similarity.L2: "l2",
+        }[field.similarity]
+        return {
+            "type": "knn_vector",
+            "dimension": field.dims,
+            # Lucene's HNSW filters while searching, so filtered searches
+            # still find k neighbours.
+            "method": {"name": "hnsw", "engine": "lucene", "space_type": space},
+        }
+    similarity = {
+        Similarity.COSINE: "cosine",
+        Similarity.DOT_PRODUCT: "dot_product",
+        Similarity.L2: "l2_norm",
+    }[field.similarity]
+    return {
+        "type": "dense_vector",
+        "dims": field.dims,
+        "index": True,
+        "similarity": similarity,
+    }
+
+
+def has_vectors(index: type["Index"]) -> bool:
+    return any(isinstance(f, VectorField) for f in index.get_fields().values())
+
+
+def _autocomplete_names(index: type["Index"]) -> frozenset[str]:
+    return frozenset(
+        name
+        for name, field in index.get_fields().items()
+        if isinstance(field, TextField) and field.autocomplete
+    )
+
+
+def _bool(**clauses: list[Json]) -> Json:
+    return {"bool": clauses}
+
+
+class FilterCompiler(Compiler[Json]):
+    def __init__(self, index: type["Index"]) -> None:
+        self.index = index
+
+    def _value(self, name: str, value: Any) -> Any:
+        return _element(self.index.get_field(name)).to_json(value)
+
+    @handles(And)
+    def and_(self, node: And) -> Json:
+        return _bool(filter=[self.compile(child) for child in node.children])
+
+    @handles(Or)
+    def or_(self, node: Or) -> Json:
+        return {
+            "bool": {
+                "should": [self.compile(child) for child in node.children],
+                "minimum_should_match": 1,
+            }
+        }
+
+    @handles(Not)
+    def not_(self, node: Not) -> Json:
+        return _bool(must_not=[self.compile(node.child)])
+
+    @handles(Compare)
+    def compare(self, node: Compare) -> Json:
+        value = self._value(node.field, node.value)
+        if node.op is Comparison.EQ:
+            return {"term": {node.field: value}}
+        if node.op is Comparison.NE:
+            # must_not keeps documents without the field, like the other backends.
+            return _bool(must_not=[{"term": {node.field: value}}])
+        return {"range": {node.field: {_RANGE_KEYS[node.op]: value}}}
+
+    @handles(AnyOf)
+    def any_of(self, node: AnyOf) -> Json:
+        return {
+            "terms": {node.field: [self._value(node.field, v) for v in node.values]}
+        }
+
+    @handles(Range)
+    def range(self, node: Range) -> Json:
+        bounds = {
+            key: self._value(node.field, value)
+            for key, value in (("gte", node.gte), ("lte", node.lte))
+            if value is not None
+        }
+        return {"range": {node.field: bounds}} if bounds else {"match_all": {}}
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> Json:
+        return {"exists": {"field": node.field}}
+
+    @handles(StartsWith)
+    def startswith(self, node: StartsWith) -> Json:
+        return {"prefix": {node.field: node.value}}
+
+    @handles(GeoDistance)
+    def geo_distance(self, node: GeoDistance) -> Json:
+        return {
+            "geo_distance": {
+                "distance": f"{node.km}km",
+                node.field: {"lat": node.lat, "lon": node.lon},
+            }
+        }
+
+    @handles(DocumentIds)
+    def document_ids(self, node: DocumentIds) -> Json:
+        return {"ids": {"values": list(node.ids)}}
+
+    @handles(TextNode)
+    def text(self, node: TextNode) -> Json:
+        raise TypeError("Text queries belong in search(), not filter().")
+
+
+class TextCompiler(Compiler[Json]):
+    def __init__(
+        self,
+        default_fields: tuple[FieldBoost, ...],
+        shingled: frozenset[str] = frozenset(),
+        native_pinned: bool = False,
+        family: str = "elasticsearch",
+        filters: list[Json] | None = None,
+    ) -> None:
+        self.default_fields = default_fields
+        self.shingled = shingled
+        self.native_pinned = native_pinned
+        self.family = family
+        self.filters = filters or []
+
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> Json:
+        # Filters go inside the kNN query too, so neighbours are picked among
+        # matching documents rather than filtered out afterwards.
+        if self.family == "opensearch":
+            clause: Json = {"vector": list(node.vector), "k": node.k}
+            if self.filters:
+                clause["filter"] = _bool(filter=self.filters)
+            return {"knn": {node.field: clause}}
+        return {
+            "knn": {
+                "field": node.field,
+                "query_vector": list(node.vector),
+                "k": node.k,
+                "num_candidates": min(10_000, max(100, node.k * 2)),
+                **({"filter": self.filters} if self.filters else {}),
+            }
+        }
+
+    @handles(Pinned)
+    def pinned(self, node: Pinned) -> Json:
+        organic = self.compile(node.query)
+        if self.native_pinned:
+            return {"pinned": {"ids": list(node.ids), "organic": organic}}
+        # Emulated: each pinned id matches on its own with a score above any
+        # real relevance score, decreasing in pin order.
+        return {
+            "bool": {
+                "should": [
+                    organic,
+                    *(
+                        {
+                            "constant_score": {
+                                "filter": {"ids": {"values": [doc_id]}},
+                                "boost": PINNED_SCORE - position,
+                            }
+                        }
+                        for position, doc_id in enumerate(node.ids)
+                    ),
+                ],
+                "minimum_should_match": 1,
+            }
+        }
+
+    def _fields(self, node: TextNode) -> list[str]:
+        return [
+            f"{boost.field}^{boost.boost}"
+            for boost in node.fields or self.default_fields
+        ]
+
+    @handles(Match)
+    def match(self, node: Match) -> Json:
+        # most_fields sums the per-field scores, like the database backends.
+        return {
+            "multi_match": {
+                "query": node.text,
+                "fields": self._fields(node),
+                "type": "most_fields",
+                "operator": node.operator.value,
+            }
+        }
+
+    @handles(Autocomplete)
+    def autocomplete(self, node: Autocomplete) -> Json:
+        fields = []
+        for boost in node.fields or self.default_fields:
+            names = [boost.field]
+            if boost.field in self.shingled:
+                names += [f"{boost.field}._2gram", f"{boost.field}._3gram"]
+            fields += [f"{name}^{boost.boost}" for name in names]
+        return {
+            "multi_match": {
+                "query": node.text,
+                "fields": fields,
+                "type": "bool_prefix",
+                "operator": "and",
+            }
+        }
+
+    @handles(Phrase)
+    def phrase(self, node: Phrase) -> Json:
+        return {
+            "multi_match": {
+                "query": node.text,
+                "fields": self._fields(node),
+                "type": "phrase",
+            }
+        }
+
+    @handles(Fuzzy)
+    def fuzzy(self, node: Fuzzy) -> Json:
+        return {
+            "multi_match": {
+                "query": node.text,
+                "fields": self._fields(node),
+                "type": "most_fields",
+                "fuzziness": "AUTO" if node.distance is None else node.distance,
+            }
+        }
+
+    @handles(And)
+    def and_(self, node: And) -> Json:
+        return _bool(must=[self.compile(child) for child in node.children])
+
+    @handles(Or)
+    def or_(self, node: Or) -> Json:
+        return {
+            "bool": {
+                "should": [self.compile(child) for child in node.children],
+                "minimum_should_match": 1,
+            }
+        }
+
+    @handles(Not)
+    def not_(self, node: Not) -> Json:
+        return _bool(must_not=[self.compile(node.child)])
+
+
+def build_body(
+    index: type["Index"],
+    spec: "SearchSpec",
+    *,
+    native_pinned: bool = False,
+    family: str = "elasticsearch",
+) -> Json:
+    """The search request body for a spec, before ``native()`` hooks."""
+    filters = FilterCompiler(index)
+    compiled_filters = [filters.compile(node) for node in spec.filters]
+    text = (
+        TextCompiler(
+            index.searchable_fields(),
+            _autocomplete_names(index),
+            native_pinned,
+            family,
+            compiled_filters,
+        ).compile(spec.query)
+        if spec.query is not None
+        else None
+    )
+    body: Json = {
+        "query": _bool(
+            must=[text] if text is not None else [],
+            filter=compiled_filters,
+        ),
+        "from": (spec.page - 1) * spec.page_size,
+        "size": spec.page_size,
+        "track_total_hits": True,
+        "track_scores": text is not None,
+    }
+    selections = {
+        facet.field: filters.compile(AnyOf(facet.field, facet.selected))
+        for facet in spec.facets
+        if isinstance(facet, TermsFacet) and facet.selected
+    }
+    if selections:
+        # post_filter narrows hits without narrowing the aggregations, which
+        # each apply the selections they should see themselves.
+        body["post_filter"] = _bool(filter=list(selections.values()))
+    if spec.facets:
+        body["aggs"] = {
+            f"facet_{facet.field}": _aggregation(index, facet, selections)
+            for facet in spec.facets
+        }
+    sort = [
+        {"_score": {"order": "desc" if item.descending else "asc"}}
+        if item.field == SCORE
+        else {
+            item.field: {
+                "order": "desc" if item.descending else "asc",
+                "missing": "_last",
+            }
+        }
+        for item in spec.sort
+    ]
+    if not sort and text is not None:
+        sort = [{"_score": {"order": "desc"}}]
+    body["sort"] = [*sort, {ID_FIELD: {"order": "asc"}}]
+    if spec.after is not None:
+        body["search_after"] = list(spec.after)
+        body["from"] = 0
+    if spec.highlight:
+        body["highlight"] = {
+            "pre_tags": [highlight.START],
+            "post_tags": [highlight.END],
+            "number_of_fragments": 0,
+            "fields": {
+                name: _highlight_field(index, spec, name) for name in spec.highlight
+            },
+        }
+    return body
+
+
+def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Json:
+    """Per-field highlight settings.
+
+    Autocomplete's prefixes are matched on a search_as_you_type field's hidden
+    ``_index_prefix`` subfield, so highlighting must consider it too. Only for
+    autocomplete searches: for normal ones it would mark words that merely
+    start with a search term.
+    """
+    autocompleting = spec.query is not None and any(
+        isinstance(node, Autocomplete) for node in spec.query.walk()
+    )
+    if autocompleting and name in _autocomplete_names(index):
+        return {"matched_fields": [name, f"{name}._index_prefix"]}
+    return {}
+
+
+def _aggregation(
+    index: type["Index"], facet: Facet, selections: dict[str, Json]
+) -> Json:
+    element = _element(index.get_field(facet.field))
+    own_excluded = isinstance(facet, TermsFacet) and facet.multi
+    active = [
+        selection
+        for name, selection in selections.items()
+        if not (own_excluded and name == facet.field)
+    ]
+    inner: Json = {}
+    if isinstance(facet, TermsFacet):
+        terms: Json = {
+            "field": facet.field,
+            "size": facet.size,
+            "order": [{"_count": "desc"}, {"_key": "asc"}],
+        }
+        if element.type_name == "date":
+            terms["format"] = "yyyy-MM-dd"
+        inner["values"] = {"terms": terms}
+        if facet.selected:
+            inner["selected"] = {
+                "filters": {
+                    "filters": {
+                        str(position): {"term": {facet.field: element.to_json(value)}}
+                        for position, value in enumerate(facet.selected)
+                    }
+                }
+            }
+    elif isinstance(facet, HistogramFacet):
+        if isinstance(facet.interval, CalendarInterval):
+            inner["values"] = {
+                "date_histogram": {
+                    "field": facet.field,
+                    "calendar_interval": facet.interval.value,
+                    "min_doc_count": 1,
+                    "format": "yyyy-MM-dd",
+                }
+            }
+        else:
+            inner["values"] = {
+                "histogram": {
+                    "field": facet.field,
+                    "interval": facet.interval,
+                    "min_doc_count": 1,
+                }
+            }
+    return {"filter": _bool(filter=active), "aggs": inner}
+
+
+def parse_response[I: "Index"](
+    index: type[I], spec: "SearchSpec", body: Json
+) -> "Results[I]":
+    hits = tuple(
+        Hit(
+            id=hit["_id"],
+            doc=index.from_document(
+                Document(hit["_id"], index.from_json(hit["_source"]))
+            ),
+            score=hit.get("_score") if spec.query is not None else None,
+            sort_key=tuple(hit["sort"]) if "sort" in hit else None,
+            highlights={
+                name: tuple(highlight.render(fragment) for fragment in fragments)
+                for name, fragments in hit.get("highlight", {}).items()
+            },
+        )
+        for hit in body["hits"]["hits"]
+    )
+    total = body["hits"]["total"]
+    aggregations = body.get("aggregations", {})
+    facets = {
+        facet.field: _facet_result(index, facet, aggregations[f"facet_{facet.field}"])
+        for facet in spec.facets
+    }
+    return Results(
+        index=index,
+        spec=spec,
+        hits=hits,
+        total=total["value"],
+        total_is_exact=total["relation"] == "eq",
+        facets=FacetResults(facets),
+        raw=body,
+    )
+
+
+def _facet_result(index: type["Index"], facet: Facet, aggregation: Json) -> FacetResult:
+    element = _element(index.get_field(facet.field))
+    raw_buckets = aggregation["values"]["buckets"]
+    if isinstance(facet, HistogramFacet):
+        return FacetResult(
+            facet.field,
+            tuple(
+                Bucket(_histogram_key(element, facet, bucket), bucket["doc_count"])
+                for bucket in raw_buckets
+            ),
+        )
+    assert isinstance(facet, TermsFacet)
+    counts: dict[Any, int] = {}
+    for bucket in raw_buckets:
+        key = (
+            bucket["key_as_string"]
+            if element.type_name in _STRING_KEYS
+            else bucket["key"]
+        )
+        counts[element.from_json(key)] = bucket["doc_count"]
+    selected_counts = aggregation.get("selected", {}).get("buckets", {})
+    for position, value in enumerate(facet.selected):
+        counts.setdefault(
+            value, selected_counts.get(str(position), {}).get("doc_count", 0)
+        )
+    selected = set(facet.selected)
+    return FacetResult(
+        facet.field,
+        tuple(
+            Bucket(value, count, value in selected) for value, count in counts.items()
+        ),
+    )
+
+
+def _histogram_key(element: Field[Any], facet: HistogramFacet, bucket: Json) -> Any:
+    if isinstance(facet.interval, CalendarInterval):
+        return dt.date.fromisoformat(bucket["key_as_string"])
+    key = bucket["key"]
+    if element.type_name == "integer" and float(facet.interval).is_integer():
+        return int(key)
+    return element.decode(key) if element.type_name == "decimal" else float(key)
+
+
+class ESFamilyRebuild(Rebuild):
+    """Fill a fresh physical index, then move the alias to it atomically."""
+
+    def __init__(self, backend: "ESFamilyBackend", index: type["Index"]) -> None:
+        self.backend = backend
+        self.index = index
+        self.alias = backend.alias_name(index)
+        self.target = backend.create_physical_index(index)
+
+    def upsert(self, docs: Iterable[Document]) -> WriteResult:
+        return self.backend.bulk_index(self.target, self.index, list(docs))
+
+    def promote(self) -> None:
+        backend = self.backend
+        backend.refresh(self.target)
+        previous = backend.alias_indices(self.alias)
+        backend.update_aliases(
+            [
+                *(
+                    {"remove": {"index": name, "alias": self.alias}}
+                    for name in previous
+                ),
+                {"add": {"index": self.target, "alias": self.alias}},
+            ]
+        )
+        for name in previous:
+            backend.delete_index(name)
+
+    def abort(self) -> None:
+        self.backend.delete_index(self.target)
+
+
+class ESFamilyBackend(BaseBackend):
+    """Backend logic shared by Elasticsearch and OpenSearch.
+
+    Subclasses implement the client calls (the methods raising
+    ``NotImplementedError`` below) and ``request_object``/``request_body``,
+    which convert between the body and the DSL object native hooks receive.
+
+    ``OPTIONS``: ``hosts`` (default ``["http://localhost:9200"]``),
+    ``index_prefix``, ``index_settings`` (e.g. ``{"number_of_replicas": 1}``)
+    and ``client``: extra keyword arguments for the client (auth, TLS, ...).
+    """
+
+    node_families = frozenset({"esfamily"})
+    native_pinned: ClassVar[bool] = False
+    features = Features(
+        supported=frozenset(
+            {
+                Feature.TEXT_MATCH,
+                Feature.TEXT_PHRASE,
+                Feature.TEXT_AUTOCOMPLETE,
+                Feature.PINNED,
+                Feature.TEXT_FUZZY,
+                Feature.FILTER_STARTSWITH,
+                Feature.FILTER_GEO,
+                Feature.FACET_TERMS,
+                Feature.FACET_DISJUNCTIVE,
+                Feature.FACET_HISTOGRAM,
+                Feature.HIGHLIGHT,
+                Feature.ATOMIC_REBUILD,
+                Feature.CURSOR_PAGINATION,
+                Feature.VECTOR_SEARCH,
+            }
+        ),
+        write_visibility=WriteVisibility.REFRESH,
+    )
+
+    def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
+        super().__init__(alias, params)
+        hosts = self.options.get("hosts", ["http://localhost:9200"])
+        self.hosts: list[str] = [hosts] if isinstance(hosts, str) else list(hosts)
+        self.client_options: dict[str, Any] = dict(self.options.get("client", {}))
+        self.index_prefix: str = self.options.get("index_prefix", "")
+        self.index_settings: Json = dict(self.options.get("index_settings", {}))
+        # Engines refuse from + size beyond index.max_result_window (10,000
+        # unless raised in index_settings); fail early with a clear error.
+        window = self.index_settings.get("max_result_window", 10_000)
+        self.features = replace(
+            type(self).features, limits=Limits(max_total_hits=int(window))
+        )
+
+    def alias_name(self, index: type["Index"]) -> str:
+        name = (self.index_prefix + index._meta.name).lower()
+        return _INVALID_NAME.sub("_", name).lstrip("-_+")
+
+    def create_physical_index(self, index: type["Index"]) -> str:
+        name = f"{self.alias_name(index)}-{uuid.uuid4().hex[:8]}"
+        self.create_index(
+            name, mapping_for(index, self.family), self.settings_for(index)
+        )
+        return name
+
+    def settings_for(self, index: type["Index"]) -> Json:
+        """Index settings: ``index_settings``, plus what the index's fields need."""
+        return self.index_settings
+
+    def setup(self, index: type["Index"]) -> None:
+        alias = self.alias_name(index)
+        if not self.alias_exists(alias):
+            self.put_alias(self.create_physical_index(index), alias)
+        else:
+            self.put_mapping(alias, mapping_for(index, self.family))
+
+    def bulk_index(
+        self, target: str, index: type["Index"], docs: list[Document]
+    ) -> WriteResult:
+        self.bulk(
+            [
+                {
+                    "_index": target,
+                    "_id": doc.id,
+                    "_source": {**index.to_json(doc.data), ID_FIELD: doc.id},
+                }
+                for doc in docs
+            ],
+            raise_on_error=True,
+        )
+        return WriteResult(
+            self.alias, len(docs), waiter=lambda timeout: self.refresh(target)
+        )
+
+    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
+        return self.bulk_index(self.alias_name(index), index, docs)
+
+    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        alias = self.alias_name(index)
+        deleted = self.bulk(
+            [{"_op_type": "delete", "_index": alias, "_id": doc_id} for doc_id in ids],
+            raise_on_error=False,
+        )
+        return WriteResult(
+            self.alias, deleted, waiter=lambda timeout: self.refresh(alias)
+        )
+
+    def _clear(self, index: type["Index"]) -> WriteResult:
+        return WriteResult(self.alias, self.delete_all(self.alias_name(index)))
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+        return ESFamilyRebuild(self, index)
+
+    def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
+        """The final request body: ``build_body`` passed through ``native()`` hooks."""
+        body = build_body(
+            index, spec, native_pinned=self.native_pinned, family=self.family
+        )
+        if not spec.native:
+            return body
+        request = self.request_object(body)
+        for hook in spec.native:
+            request = hook(request) or request
+        return self.request_body(request)
+
+    def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
+        body = self.search(self.alias_name(index), self.request(index, spec))
+        return parse_response(index, spec, body)
+
+    async def _aexecute[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> "Results[I]":
+        body = await self.asearch(self.alias_name(index), self.request(index, spec))
+        return parse_response(index, spec, body)
+
+    def request_object(self, body: Json) -> Any:
+        raise NotImplementedError
+
+    def request_body(self, request: Any) -> Json:
+        raise NotImplementedError
+
+    def create_index(self, name: str, mapping: Json, settings: Json) -> None:
+        raise NotImplementedError
+
+    def alias_exists(self, alias: str) -> bool:
+        raise NotImplementedError
+
+    def alias_indices(self, alias: str) -> list[str]:
+        """Physical indexes behind ``alias``; empty if it doesn't exist."""
+        raise NotImplementedError
+
+    def put_alias(self, index: str, alias: str) -> None:
+        raise NotImplementedError
+
+    def put_mapping(self, alias: str, mapping: Json) -> None:
+        """Add fields; raise ``ConfigurationError`` for incompatible changes."""
+        raise NotImplementedError
+
+    def update_aliases(self, actions: list[Json]) -> None:
+        raise NotImplementedError
+
+    def delete_index(self, name: str) -> None:
+        raise NotImplementedError
+
+    def refresh(self, name: str) -> None:
+        raise NotImplementedError
+
+    def bulk(self, actions: list[Json], *, raise_on_error: bool) -> int:
+        """Run bulk actions; return how many succeeded."""
+        raise NotImplementedError
+
+    def delete_all(self, alias: str) -> int:
+        """Delete every document (refreshing); return how many were deleted."""
+        raise NotImplementedError
+
+    def search(self, alias: str, body: Json) -> Json:
+        raise NotImplementedError
+
+    async def asearch(self, alias: str, body: Json) -> Json:
+        raise NotImplementedError

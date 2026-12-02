@@ -1,0 +1,138 @@
+import pytest
+
+from django_sift.models import Curation as DjangoCuration
+from django_sift.models import SynonymRule
+from sift import indexing
+from tests.testapp.search import ArticleIndex
+
+
+@pytest.mark.django_db
+class TestAdminManagedRewrites:
+    @pytest.fixture(autouse=True)
+    def articles(self, settings):
+        from tests.testapp.models import Article
+
+        settings.SEARCH_INDEXING = {"mode": "off"}
+        self.tv = Article.objects.create(title="Television guide", category="dev")
+        self.radio = Article.objects.create(title="Radio guide", category="dev")
+        self.old = Article.objects.create(title="Old television", category="home")
+        indexing.update(ArticleIndex)
+
+    def ids(self, query: str) -> list[str]:
+        return [hit.id for hit in ArticleIndex.search(query).execute()]
+
+    def test_synonyms_for_one_index_or_all(self):
+        SynonymRule.objects.create(index_name="testapp.article", rule="tv, television")
+        SynonymRule.objects.create(rule="wireless => radio")
+        assert set(self.ids("tv")) == {str(self.tv.pk), str(self.old.pk)}
+        assert self.ids("wireless") == [str(self.radio.pk)]
+
+    def test_disabled_and_other_index_rules_are_ignored(self):
+        SynonymRule.objects.create(rule="tv, television", enabled=False)
+        SynonymRule.objects.create(index_name="elsewhere", rule="tv, television")
+        assert self.ids("tv") == []
+
+    def test_curation_pins_and_hides(self):
+        DjangoCuration.objects.create(
+            index_name="testapp.article",
+            query="guide",
+            pinned_ids=f"{self.radio.pk}\n",
+            hidden_ids=f"{self.tv.pk}",
+        )
+        assert self.ids("guide") == [str(self.radio.pk)]
+        assert str(self.tv.pk) in self.ids("television guide")
+
+    def test_curation_schedule(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        DjangoCuration.objects.create(
+            index_name="testapp.article",
+            query="guide",
+            hidden_ids=f"{self.tv.pk}",
+            active_from=timezone.now() + timedelta(days=1),
+        )
+        assert str(self.tv.pk) in self.ids("guide")
+
+    def test_saving_reloads_rules(self, django_capture_on_commit_callbacks):
+        assert self.ids("tv") == []
+        with django_capture_on_commit_callbacks(execute=True):
+            SynonymRule.objects.create(rule="tv, television")
+        assert len(self.ids("tv")) == 2
+        with django_capture_on_commit_callbacks(execute=True):
+            SynonymRule.objects.all().delete()
+        assert self.ids("tv") == []
+
+    def test_validation(self):
+        from django.core.exceptions import ValidationError
+
+        with pytest.raises(ValidationError):
+            SynonymRule(rule="=> tv").full_clean()
+        with pytest.raises(ValidationError) as caught:
+            DjangoCuration(
+                index_name="testapp.article", query="?", pinned_ids="1", hidden_ids="1"
+            ).full_clean()
+        assert {"query", "hidden_ids"} <= caught.value.message_dict.keys()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_async_search_uses_admin_rewrites(settings):
+    import asyncio
+
+    from tests.testapp.models import Article
+
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Television guide", category="dev")
+    indexing.update(ArticleIndex)
+    SynonymRule.objects.create(rule="tv, television")
+
+    async def run():
+        return await ArticleIndex.search("tv").aexecute()
+
+    assert asyncio.run(run()).total == 1
+
+
+@pytest.mark.django_db
+class TestRewriteAdmin:
+    @pytest.fixture
+    def client(self):
+        from django.contrib.auth.models import User
+        from django.test import Client
+
+        client = Client()
+        client.force_login(User.objects.create_superuser("admin", "a@example.com", "x"))
+        return client
+
+    def test_synonym_form_offers_indexes_and_previews(self, client):
+        content = client.get("/admin/django_sift/synonymrule/add/").content.decode()
+        assert "testapp.article" in content and "All indexes" in content
+        rule = SynonymRule.objects.create(rule="tv, telly")
+        content = client.get(
+            f"/admin/django_sift/synonymrule/{rule.pk}/change/"
+        ).content.decode()
+        assert "“telly” → “tv”, “telly”" in content
+
+    def test_curation_preview_names_documents(self, client, settings):
+        from tests.testapp.models import Article
+
+        settings.SEARCH_INDEXING = {"mode": "off"}
+        article = Article.objects.create(title="Pinned piece", category="dev")
+        curation = DjangoCuration.objects.create(
+            index_name="testapp.article",
+            query="news",
+            pinned_ids=f"{article.pk}\n999",
+        )
+        content = client.get(
+            f"/admin/django_sift/curation/{curation.pk}/change/"
+        ).content.decode()
+        assert "Pinned piece" in content and "not found" in content
+        assert "sandbox=1&amp;f-q=news" in content
+
+    def test_sandbox_shows_rewritten_query(self, client):
+        SynonymRule.objects.create(rule="tv, television")
+        content = client.get(
+            "/admin/django_sift/searchindex/testapp.article/?sandbox=1&f-q=tv"
+        ).content.decode()
+        assert "Rewritten by synonyms and curations" in content
+        assert "tv television" in content

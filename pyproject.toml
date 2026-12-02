@@ -1,83 +1,18 @@
-[project]
-name = "django-sift"
-version = "0.1.0"
-description = "Backend-agnostic search for Django with pluggable adapters"
-readme = "README.md"
-authors = [
-    { name = "Joey Jurjens", email = "joeyjurjens@gmail.com" }
-]
-requires-python = ">=3.12"
-license = "MIT"
-dependencies = [
-    "django>=5.2",
-]
-classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
-    "Environment :: Web Environment",
-    "Framework :: Django",
-    "Framework :: Django :: 5.2",
-    "Framework :: Django :: 6.0",
-    "Framework :: Django :: 6.1",
-    "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
-    "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
-]
+# The workspace root: development tooling only. The published packages live
+# in packages/ (py-sift, django-sift) and are released together.
 
-[project.urls]
-Repository = "https://github.com/joeyjurjens/django-sift"
+[tool.uv.workspace]
+members = ["packages/*"]
 
-[project.optional-dependencies]
-elasticsearch = [
-    "elasticsearch[async]>=9.0,<10",
-]
-opensearch = [
-    "opensearch-py[async]>=3.0,<4",
-]
-meilisearch = [
-    "meilisearch>=0.43,<1",
-]
-typesense = [
-    "typesense>=2.2,<3",
-]
-drf = [
-    "djangorestframework>=3.16",
-]
-filters = [
-    "django-filter>=25",
-]
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["django_sift"]
-
-[tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "tests.settings"
-pythonpath = ["."]
-testpaths = ["tests"]
-# Browser tests run separately (`pytest -m browser`): Playwright's sync API
-# leaves an event loop running that breaks asyncio.run() in later tests.
-addopts = "--strict-markers -m 'not browser'"
-markers = [
-    "containers: needs a service from tests/services.py (Docker/Podman, or SIFT_TEST_<NAME>_URL)",
-    "browser: drives a real browser with Playwright (run `playwright install chromium` once)",
-]
-# The typesense client builds its deprecated v29 helpers on every client.
-filterwarnings = ["ignore:.*is deprecated on v30:DeprecationWarning:typesense"]
+[tool.uv.sources]
+py-sift = { workspace = true }
+django-sift = { workspace = true }
 
 [dependency-groups]
-dev = [
+# Everything the test suites need; tox installs this next to the packages.
+test = [
     "django-filter>=25",
-    "django-stubs>=6.1.2",
     "djangorestframework>=3.16",
-    "djangorestframework-stubs>=3.16",
     "elasticsearch[async]>=9.0,<10",
     "inflection>=0.5.1",
     "meilisearch>=0.43,<1",
@@ -87,42 +22,57 @@ dev = [
     "pytest-django>=4.14.0",
     "pytest-playwright>=0.7",
     "pyyaml>=6.0.4",
-    "ruff>=0.17.6",
     "testcontainers[postgres]>=4.15.0",
     "typesense>=2.2,<3",
+    "uritemplate>=4.2.0",
+]
+dev = [
+    { include-group = "test" },
+    "django-sift",
+    "django-stubs>=6.1.2",
+    "djangorestframework-stubs>=3.16",
+    "py-sift[testing]",
+    "ruff>=0.17.6",
     "tox>=4.67.17",
     "tox-uv>=1.37.10",
     "ty>=1.0.0",
-    "uritemplate>=4.2.0",
 ]
 
 [tool.tox]
-env_list = ["django52", "django60", "django61"]
+env_list = ["core", "django52", "django60", "django61"]
 
 [tool.tox.env_run_base]
 runner = "uv-venv-runner"
-package = "wheel"
-wheel_build_env = ".pkg"
-dependency_groups = ["dev"]
+package = "skip"
+dependency_groups = ["test"]
+change_dir = "packages/django-sift"
+pass_env = ["SIFT_TEST_*", "SIFT_CONTAINER_RUNTIME", "DOCKER_HOST", "TESTCONTAINERS_*", "CI"]
+deps = ["-e packages/py-sift[testing]", "-e packages/django-sift"]
 commands = [
-    ["pytest", "tests/", "{posargs}"],
-    ["pytest", "tests/", "-m", "browser", "{posargs}"],
+    ["pytest", { replace = "posargs", extend = true }],
+    ["pytest", "-m", "browser", { replace = "posargs", extend = true }],
 ]
 
+[tool.tox.env.core]
+description = "py-sift, without Django"
+change_dir = "packages/py-sift"
+deps = ["-e packages/py-sift[testing]"]
+commands = [["pytest", { replace = "posargs", extend = true }]]
+
 [tool.tox.env.django52]
-description = "Django 5.2 LTS"
-deps = ["django>=5.2,<5.3"]
+description = "django-sift on Django 5.2 LTS"
+deps = ["-e packages/py-sift[testing]", "-e packages/django-sift", "django>=5.2,<5.3"]
 
 [tool.tox.env.django60]
-description = "Django 6.0"
-deps = ["django>=6.0,<6.1"]
+description = "django-sift on Django 6.0"
+deps = ["-e packages/py-sift[testing]", "-e packages/django-sift", "django>=6.0,<6.1"]
 
 [tool.tox.env.django61]
-description = "Django 6.1 (current)"
-deps = ["django>=6.1,<6.2"]
+description = "django-sift on Django 6.1 (current)"
+deps = ["-e packages/py-sift[testing]", "-e packages/django-sift", "django>=6.1,<6.2"]
 
 [tool.ty.src]
-exclude = ["migrations"]
+exclude = ["**/migrations"]
 
 [tool.ruff]
 line-length = 88
@@ -134,7 +84,7 @@ select = ["E", "F", "I", "T20", "BLE", "C4", "B006", "B904"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["django_sift"]
+known-first-party = ["sift", "django_sift"]
 section-order = [
     "future",
     "standard-library",

@@ -1,6 +1,15 @@
 # django-sift
 
-Backend-agnostic search for Django. You describe what to index once, search it through one typed API, and choose the engine per index: Elasticsearch, OpenSearch, PostgreSQL, SQLite or an in-memory backend today, with Meilisearch, Typesense and Solr planned.
+Backend-agnostic search for Python, with first-class Django integration. You describe what to index once, search it through one typed API, and choose the engine per index: Elasticsearch, OpenSearch, Meilisearch, Typesense, PostgreSQL, SQLite or an in-memory backend.
+
+This repository is a uv workspace with two packages, released together with the same version:
+
+| Package | Import | What |
+|---|---|---|
+| [`py-sift`](packages/py-sift) | `sift` | The framework-agnostic core: fields, indexes, the query API, rewrites, vectors, result caching, and the engine backends (memory, Elasticsearch, OpenSearch, Meilisearch, Typesense). No Django needed. |
+| [`django-sift`](packages/django-sift) | `django_sift` | Django integration: `ModelIndex`, change tracking, admin, forms, views, DRF, django-filter, and the PostgreSQL/SQLite backends. `import django_sift as sift` gives you everything from `sift` as well. |
+
+Integrations for Wagtail, FastAPI and Flask are planned as further packages.
 
 > **Status:** early development. The API is not stable yet.
 
@@ -32,8 +41,22 @@ The goals:
 ## Installation
 
 ```bash
-pip install django-sift
+pip install django-sift                    # Django
+pip install django-sift[elasticsearch]     # plus an engine client: elasticsearch, opensearch, meilisearch, typesense
+pip install py-sift[meilisearch]           # without Django
 ```
+
+Without Django, configure backends on `sift.search_backends` directly:
+
+```python
+import sift
+
+sift.search_backends.configure(
+    {"default": {"BACKEND": "sift.backends.memory.MemoryBackend"}}
+)
+```
+
+With Django, add the app:
 
 ```python
 INSTALLED_APPS = [
@@ -59,11 +82,11 @@ SEARCH_BACKENDS = {
 |---|---|---|
 | PostgreSQL | `django_sift.backends.postgres.PostgresBackend` | `database`: Django database alias (default `"default"`); `table` (default `"sift_documents"`); `config`: text search configuration, e.g. `"english"`, `"dutch"`, `"simple"` (default `"english"`); `fuzzy`: `True` enables typo tolerance via `pg_trgm`; `vectors`: `True` enables vector search via `pgvector` (creating either extension needs privileges) |
 | SQLite (FTS5) | `django_sift.backends.sqlite.SQLiteBackend` | `database`; `table`; `tokenize`: FTS5 tokenizer (default `"unicode61 remove_diacritics 2"`, use `"porter unicode61"` for English stemming) |
-| Elasticsearch 9 | `django_sift.backends.elasticsearch.ElasticsearchBackend` | `hosts` (default `["http://localhost:9200"]`); `index_prefix`; `index_settings`, e.g. `{"number_of_replicas": 1}`; `client`: extra client arguments such as `api_key` or TLS settings. Install with `django-sift[elasticsearch]`. |
-| OpenSearch 2/3 | `django_sift.backends.opensearch.OpenSearchBackend` | Same as Elasticsearch; pass AWS SigV4 auth through `client`. Install with `django-sift[opensearch]`. |
-| Meilisearch 1.x | `django_sift.backends.meilisearch.MeilisearchBackend` | `url` (default `"http://localhost:7700"`); `api_key`; `index_prefix`; `max_total_hits`: how deep paging can go (default 1000); `max_values_per_facet` (default 100); `index_settings`: extra index settings, e.g. `{"typoTolerance": {...}}`; `task_timeout`: seconds `wait()` blocks per write (default 30). Install with `django-sift[meilisearch]`. |
-| Typesense | `django_sift.backends.typesense.TypesenseBackend` | `nodes` (default `["http://localhost:8108"]`); `api_key`; `index_prefix`; `collection_settings`: extra collection schema options, e.g. `{"token_separators": ["-"]}`; `client`: extra client configuration, e.g. `{"connection_timeout_seconds": 5}`. Install with `django-sift[typesense]`. |
-| In-memory | `django_sift.backends.memory.MemoryBackend` | none. For tests and as the reference implementation. |
+| Elasticsearch 9 | `sift.backends.elasticsearch.ElasticsearchBackend` | `hosts` (default `["http://localhost:9200"]`); `index_prefix`; `index_settings`, e.g. `{"number_of_replicas": 1}`; `client`: extra client arguments such as `api_key` or TLS settings. Install with `django-sift[elasticsearch]`. |
+| OpenSearch 2/3 | `sift.backends.opensearch.OpenSearchBackend` | Same as Elasticsearch; pass AWS SigV4 auth through `client`. Install with `django-sift[opensearch]`. |
+| Meilisearch 1.x | `sift.backends.meilisearch.MeilisearchBackend` | `url` (default `"http://localhost:7700"`); `api_key`; `index_prefix`; `max_total_hits`: how deep paging can go (default 1000); `max_values_per_facet` (default 100); `index_settings`: extra index settings, e.g. `{"typoTolerance": {...}}`; `task_timeout`: seconds `wait()` blocks per write (default 30). Install with `django-sift[meilisearch]`. |
+| Typesense | `sift.backends.typesense.TypesenseBackend` | `nodes` (default `["http://localhost:8108"]`); `api_key`; `index_prefix`; `collection_settings`: extra collection schema options, e.g. `{"token_separators": ["-"]}`; `client`: extra client configuration, e.g. `{"connection_timeout_seconds": 5}`. Install with `django-sift[typesense]`. |
+| In-memory | `sift.backends.memory.MemoryBackend` | none. For tests and as the reference implementation. |
 
 The database backends store every index in one shared table that they create themselves, so your indexes never need migrations. The search engines get one index per sift index, behind an alias. Run `manage.py sift setup` once, or let `rebuild`/`update` do it.
 
@@ -229,7 +252,7 @@ SEARCH_INDEXING = {"mode": "on_commit", "batch_window": 0.5}
 `QuerySet.update()`, `bulk_create()` and raw SQL send no Django signals, so re-index those objects yourself:
 
 ```python
-from django_sift.core import indexing
+from sift import indexing
 
 indexing.update(ArticleIndex, Article.objects.filter(pk__in=changed_ids))
 ```
@@ -712,7 +735,7 @@ def hide_embargoed(index, spec):
     return spec
 ```
 
-The building blocks are framework-agnostic and live in `django_sift.core.query`:
+The building blocks are framework-agnostic and live in `sift.query`:
 
 - `synonyms.parse()` and `synonyms.expand()`
 - `curation.Curation` and `curation.apply()`
@@ -864,7 +887,7 @@ ArticleIndex.search("climate").native(recent_and_relevant).execute()
 **Engine query nodes** bring engine features into the same expression tree as the common API. They compile only on their engine and raise `UnsupportedFeature` everywhere else:
 
 ```python
-from django_sift.backends.esfamily import query as es
+from sift.backends.esfamily import query as es
 
 ArticleIndex.search(
     es.FunctionScore(
@@ -883,7 +906,7 @@ ArticleIndex.search().filter(es.RawQuery({"match_phrase_prefix": {"title": "clim
 
 ## Writing a backend
 
-A backend subclasses `django_sift.core.BaseBackend` and implements a small contract:
+A backend subclasses `sift.BaseBackend` and implements a small contract:
 
 | Method | Purpose |
 |---|---|
@@ -899,7 +922,7 @@ Query nodes are turned into the engine's format by `Compiler` subclasses, whose 
 Every backend should pass the shared test suite:
 
 ```python
-from django_sift.core.testing import BackendConformance
+from sift.testing import BackendConformance
 
 
 class TestMyBackend(BackendConformance):
@@ -911,57 +934,55 @@ class TestMyBackend(BackendConformance):
 ## Package layout
 
 ```
-django_sift/
-├── core/                  the engine-neutral API; no Django imports
+packages/
+├── py-sift/sift/          the framework-agnostic core; must not import Django
 │   ├── fields.py          field types: typed query references and document values
 │   ├── index.py           Index: what gets indexed, from what source
 │   ├── registry.py        registered indexes
 │   ├── query/             building searches
 │   │   ├── search.py      Search, the immutable builder, and SearchSpec
-│   │   ├── nodes.py       the query tree: text, filters, boolean logic
+│   │   ├── nodes.py       the query tree: text, filters, boolean logic, vectors
 │   │   ├── lookups.py     Q() and keyword lookups (field__gte=...)
 │   │   ├── facets.py      terms and histogram facets, buckets
-│   │   └── sorting.py     Sort and score
+│   │   ├── sorting.py     Sort and score
+│   │   ├── rewrite.py     the query rewrite pipeline
+│   │   ├── synonyms.py, curation.py   rewrites for synonyms and pinned/hidden results
+│   │   └── hybrid.py      hybrid search by reciprocal rank fusion
 │   ├── results.py         Results, Hit, facet results
-│   ├── backends/          the backend contract
-│   │   ├── base.py        BaseBackend, Rebuild, WriteResult, Issue
-│   │   ├── cache.py       result caching: keys, generations, the store protocol
-│   │   ├── compiler.py    Compiler and @handles
-│   │   ├── features.py    Feature, Features, Limits
-│   │   ├── handler.py     search_backends: configured backends by alias
-│   │   └── highlight.py   safe highlight markup
 │   ├── indexing.py        update, rebuild, delete, clear
-│   └── testing.py         the shared backend test suite
-├── backends/              every backend, by engine
-│   ├── memory.py
-│   ├── postgres.py, sqlite.py, sql.py       database backends and their shared SQL helpers
-│   ├── elasticsearch.py, opensearch.py
-│   └── esfamily/          shared by Elasticsearch and OpenSearch: base.py, query.py (engine nodes)
-├── indexes.py             ModelIndex
-├── tracking.py            keeping model indexes in sync on save/delete
-├── throttle.py            coalescing bursts of index updates
-├── cache.py               result caching on Django's cache framework
-├── tasks.py, jobs.py      background tasks and recorded index jobs
-├── outbox.py              task mode's outbox: pending changes, retries
-├── forms.py, views.py     search forms and views
-├── admin/                 the admin: registrations, sandbox.py, status.py
-├── contrib/drf.py         Django REST Framework integration
-├── contrib/filters.py     django-filter integration
-└── apps.py, checks.py, models.py, management/, templates/, migrations/
+│   ├── backends/
+│   │   ├── base.py, compiler.py, features.py, handler.py   the backend contract
+│   │   ├── cache.py, highlight.py, vectors.py              shared machinery
+│   │   ├── memory.py, elasticsearch.py, opensearch.py, meilisearch.py, typesense.py
+│   │   ├── esfamily/      shared by Elasticsearch and OpenSearch
+│   │   └── hosted.py      value helpers shared by Meilisearch and Typesense
+│   └── testing/           the shared backend test suite, container services, pytest fixtures
+└── django-sift/django_sift/
+    ├── indexes.py         ModelIndex
+    ├── backends/          postgres.py, sqlite.py, sql.py: database backends on Django's connections
+    ├── tracking.py, throttle.py, outbox.py, tasks.py, jobs.py   keeping indexes in sync
+    ├── cache.py           result caching on Django's cache framework
+    ├── rewrites.py        admin-managed synonyms and curations
+    ├── forms.py, views.py search forms and views
+    ├── admin/             the admin: index pages, sandbox, synonyms, curations
+    ├── contrib/           drf.py, filters.py
+    └── apps.py, checks.py, models.py, management/, templates/, migrations/, static/
 ```
 
-`core` and the engine backends (memory, Elasticsearch, OpenSearch) don't import Django, which a test enforces, so they could become a separate framework-agnostic package.
+A ruff rule bans Django imports anywhere in py-sift, and a test imports every py-sift module with Django blocked.
 
 ## Development
 
 ```bash
-uv sync
-uv run pytest            # starts containers as needed (Docker or Podman)
-uv run pytest -m browser # sift.js in headless Chromium (once: uv run playwright install chromium)
+uv sync                                   # the whole workspace, editable
+(cd packages/py-sift && uv run pytest)    # the core; starts containers as needed (Docker or Podman)
+(cd packages/django-sift && uv run pytest)
+(cd packages/django-sift && uv run pytest -m browser)  # sift.js in headless Chromium (once: uv run playwright install chromium)
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
-uv run tox               # full Django version matrix
+uv run tox                                # core, plus django-sift on every supported Django version
+uv build --all-packages                   # both wheels
 ```
 
 Integration tests start their services (e.g. PostgreSQL) with testcontainers, once per run. Docker and Podman both work; `SIFT_CONTAINER_RUNTIME=docker|podman` forces one. For a faster loop, start the services once and point the tests at them:

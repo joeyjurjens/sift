@@ -17,13 +17,14 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
 
-      - name: Build package
-        run: uv build
+      # py-sift and django-sift are released together, with the same version.
+      - name: Build packages
+        run: uv build --all-packages
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

@@ -1,0 +1,104 @@
+import pytest
+
+import sift
+from sift import indexing
+from sift.query import curation, rewrite
+from sift.query.curation import Curation, MatchType
+from sift.query.nodes import (
+    And,
+    DocumentIds,
+    Match,
+    Not,
+    Operator,
+    Or,
+    Pinned,
+)
+from sift.query.synonyms import InvalidRule, expand, parse
+from sift.testing import PLACES, ConformancePlaceIndex
+
+PlaceIndex = ConformancePlaceIndex
+
+
+class TestSynonyms:
+    rules = parse(["tv, television, telly", "ipod, i-pod => ipod", "new york, nyc"])
+
+    def test_equivalents_expand_both_ways(self):
+        assert expand(Match("telly"), self.rules) == Match("tv television telly")
+        assert expand(Match("cheap tv"), self.rules) == Match(
+            "cheap tv television telly"
+        )
+
+    def test_one_way_rules_replace(self):
+        assert expand(Match("i-pod"), self.rules) == Match("ipod")
+        assert expand(Match("ipod"), self.rules) == Match("ipod")
+
+    def test_multi_word_terms(self):
+        assert expand(Match("hotels nyc"), self.rules) == Match("hotels new york nyc")
+        assert expand(Match("new york"), self.rules) == Match("new york nyc")
+
+    def test_and_queries_keep_every_term_required(self):
+        node = expand(Match("cheap tv", operator=Operator.AND), self.rules)
+        assert node == And(
+            (
+                Match("cheap", operator=Operator.AND),
+                Or(
+                    tuple(
+                        Match(term, operator=Operator.AND)
+                        for term in ("tv", "television", "telly")
+                    )
+                ),
+            )
+        )
+
+    def test_other_text_queries_are_left_alone(self):
+        assert expand(sift.Phrase("tv stand"), self.rules) == sift.Phrase("tv stand")
+        unchanged = Match("radio")
+        assert expand(unchanged, self.rules) is unchanged
+
+    def test_bad_rules(self):
+        with pytest.raises(InvalidRule):
+            parse(["=> tv"])
+
+
+class TestCurations:
+    def test_exact_and_contains(self):
+        pin = Curation("cheap tv", pinned=("7",))
+        assert pin.matches(("cheap", "tv")) and not pin.matches(
+            ("cheap", "tv", "stand")
+        )
+        contains = Curation("tv", MatchType.CONTAINS, hidden=("9",))
+        assert contains.matches(("cheap", "tv", "stand"))
+
+    def test_apply_pins_and_hides(self):
+        spec = PlaceIndex.search("sea").spec
+        assert spec.query is not None
+        applied = curation.apply(spec, [Curation("sea", pinned=("3",), hidden=("1",))])
+        assert applied.query == Pinned(("3",), spec.query)
+        assert applied.filters[-1] == Not(DocumentIds(("1",)))
+
+
+class TestPipeline:
+    @pytest.fixture(autouse=True)
+    def rules(self):
+        synonyms = parse(["cabin, hut"])
+        curations = [Curation("seaside", pinned=("3",), hidden=("2",))]
+
+        def apply(index, spec):
+            spec = curation.apply(spec, curations)
+            from dataclasses import replace
+
+            return replace(spec, query=expand(spec.query, synonyms))
+
+        sift.register_rewriter(apply)
+        indexing.update(PlaceIndex, PLACES)
+        yield
+        rewrite.rewriters.remove(apply)
+
+    def test_rewriters_apply_on_every_search(self):
+        assert [hit.id for hit in PlaceIndex.search("hut").execute()] == ["3"]
+        results = PlaceIndex.search("seaside").execute()
+        assert [hit.id for hit in results][:2] == ["3", "1"]
+        assert "2" not in [hit.id for hit in results]
+
+    def test_without_rewrites(self):
+        assert PlaceIndex.search("hut").without_rewrites().execute().total == 0

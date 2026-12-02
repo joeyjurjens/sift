@@ -1,0 +1,28 @@
+import subprocess
+import sys
+
+FRAMEWORK_AGNOSTIC = [
+    "sift",
+    "sift.indexing",
+    "sift.testing",
+    "sift.testing.fixtures",
+    "sift.backends.memory",
+    "sift.backends.esfamily.base",
+    "sift.backends.esfamily.query",
+    "sift.backends.elasticsearch",
+    "sift.backends.opensearch",
+    "sift.backends.meilisearch",
+    "sift.backends.typesense",
+    "sift.backends.hosted",
+]
+
+
+def test_framework_agnostic_modules_import_without_django():
+    """py-sift must work without Django installed (see docs/plan.md)."""
+    code = "import sys; sys.modules['django'] = None\n" + "".join(
+        f"import {module}\n" for module in FRAMEWORK_AGNOSTIC
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr

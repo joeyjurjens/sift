@@ -5,9 +5,9 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from django_sift.core import indexing
 from shop.models import Brand, Category, Product, Tag
 from shop.search import ProductIndex
+from sift import indexing
 
 BRANDS = [
     "Northwind",

@@ -1,0 +1,251 @@
+"""Admin pages for search: index overview and detail, a search sandbox, job history.
+
+Indexes live in code, so "Search indexes" is backed by the registry and the
+backends rather than a table. Viewing needs ``django_sift.view_indexjob``;
+running jobs needs ``django_sift.add_indexjob``.
+"""
+
+from typing import Any
+
+from django.contrib import admin, messages
+from django.contrib.auth.models import AnonymousUser, PermissionsMixin
+from django.core.exceptions import PermissionDenied
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponseNotAllowed,
+    HttpResponseRedirect,
+)
+from django.template.response import TemplateResponse
+from django.urls import URLPattern, path, reverse
+
+from django_sift.admin import rewrites as rewrites
+from django_sift.admin.sandbox import Sandbox
+from django_sift.admin.status import backend_status, field_rows
+from django_sift.jobs import start_job
+from django_sift.models import IndexJob, PendingChange, SearchIndex
+from sift.backends.handler import backends
+from sift.index import Index
+from sift.registry import registry
+
+VIEW_PERMISSION = "django_sift.view_indexjob"
+RUN_PERMISSION = "django_sift.add_indexjob"
+
+
+def has_perm(request: HttpRequest, permission: str) -> bool:
+    user = request.user
+    return isinstance(user, PermissionsMixin | AnonymousUser) and user.has_perm(
+        permission
+    )
+
+
+@admin.register(SearchIndex)
+class SearchIndexAdmin(admin.ModelAdmin):
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        return has_perm(request, VIEW_PERMISSION)
+
+    def has_view_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return has_perm(request, VIEW_PERMISSION)
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    def get_urls(self) -> list[URLPattern]:
+        view = self.admin_site.admin_view
+        return [
+            path(
+                "", view(self.overview_view), name="django_sift_searchindex_changelist"
+            ),
+            path(
+                "<str:name>/",
+                view(self.detail_view),
+                name="django_sift_searchindex_detail",
+            ),
+            path(
+                "<str:name>/run/",
+                view(self.run_view),
+                name="django_sift_searchindex_run",
+            ),
+        ]
+
+    def _context(
+        self, request: HttpRequest, title: str, **extra: Any
+    ) -> dict[str, Any]:
+        return {
+            **self.admin_site.each_context(request),
+            "opts": self.model._meta,
+            "title": title,
+            "can_run": has_perm(request, RUN_PERMISSION),
+            **extra,
+        }
+
+    def _index(self, request: HttpRequest, name: str) -> type[Index]:
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        if name not in registry:
+            raise Http404(f"No search index {name!r}.")
+        return registry.get(name)
+
+    @staticmethod
+    def _source_label(index: type[Index]) -> str:
+        get_model = getattr(index, "get_model", None)
+        return get_model()._meta.label if callable(get_model) else ""
+
+    def overview_view(self, request: HttpRequest) -> HttpResponse:
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        rows = []
+        for index in sorted(registry, key=lambda index: index._meta.name):
+            name = index._meta.name
+            rows.append(
+                {
+                    "name": name,
+                    "description": index._meta.description,
+                    "source": self._source_label(index),
+                    "backends": [
+                        backend_status(index, alias) for alias in index._meta.backends
+                    ],
+                    "last_job": IndexJob.objects.filter(index_name=name).first(),
+                    "pending": PendingChange.objects.filter(index_name=name).count(),
+                    "failing": PendingChange.objects.filter(
+                        index_name=name, attempts__gt=0
+                    ).count(),
+                    "url": reverse("admin:django_sift_searchindex_detail", args=[name]),
+                }
+            )
+        return TemplateResponse(
+            request,
+            "admin/django_sift/searchindex/overview.html",
+            self._context(request, "Search indexes", rows=rows),
+        )
+
+    def detail_view(self, request: HttpRequest, name: str) -> HttpResponse:
+        index = self._index(request, name)
+        aliases = list(index._meta.backends)
+        backend = request.GET.get("backend", aliases[0])
+        if backend not in backends:
+            backend = aliases[0]
+        ran = "sandbox" in request.GET
+        sandbox = Sandbox.for_request(index, request.GET if ran else None, backend)
+        if ran:
+            sandbox.run()
+        context = self._context(
+            request,
+            f"Search index {name}",
+            index_name=name,
+            description=index._meta.description,
+            fields=field_rows(index),
+            backends=[backend_status(index, alias) for alias in aliases],
+            jobs=IndexJob.objects.filter(index_name=name)[:10],
+            actions=IndexJob.Action.choices,
+            sandbox=sandbox,
+            sandbox_ran=ran,
+            sandbox_backends=list(backends),
+            run_url=reverse("admin:django_sift_searchindex_run", args=[name]),
+        )
+        return TemplateResponse(
+            request, "admin/django_sift/searchindex/detail.html", context
+        )
+
+    def run_view(self, request: HttpRequest, name: str) -> HttpResponse:
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        index = self._index(request, name)
+        if not has_perm(request, RUN_PERMISSION):
+            raise PermissionDenied
+        action = request.POST.get("action", "")
+        backend = request.POST.get("backend", "")
+        if action not in IndexJob.Action.values or backend not in index._meta.backends:
+            messages.error(request, "Unknown action or backend.")
+        else:
+            job = start_job(index, backend, action, user=request.user)
+            level = (
+                messages.ERROR
+                if job.status == IndexJob.Status.FAILED
+                else messages.SUCCESS
+            )
+            messages.add_message(
+                request,
+                level,
+                f"{job}: {job.get_status_display().lower()}"
+                + (f", {job.documents} documents." if job.documents else ".")
+                + (f" {job.error}" if job.error else ""),
+            )
+        return HttpResponseRedirect(
+            reverse("admin:django_sift_searchindex_detail", args=[name])
+        )
+
+
+@admin.register(IndexJob)
+class IndexJobAdmin(admin.ModelAdmin):
+    list_display = [
+        "index_name",
+        "backend",
+        "action",
+        "status",
+        "documents",
+        "created_at",
+        "duration",
+        "requested_by",
+    ]
+    list_filter = ["status", "action", "index_name", "backend"]
+    search_fields = ["index_name", "error"]
+    readonly_fields = [field.name for field in IndexJob._meta.fields]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    @admin.display(description="Duration (s)")
+    def duration(self, job: IndexJob) -> str:
+        return f"{job.duration:.1f}" if job.duration is not None else "—"
+
+
+@admin.register(PendingChange)
+class PendingChangeAdmin(admin.ModelAdmin):
+    """Task mode's outbox: changes waiting to be synced, and failures being retried."""
+
+    list_display = [
+        "index_name",
+        "object_pk",
+        "changed_at",
+        "attempts",
+        "retry_at",
+        "short_error",
+    ]
+    list_filter = ["index_name", "attempts"]
+    search_fields = ["index_name", "object_pk", "last_error"]
+    readonly_fields = [field.name for field in PendingChange._meta.fields]
+    actions = ["retry_now"]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Any = None) -> bool:
+        return False
+
+    @admin.display(description="Last error")
+    def short_error(self, change: PendingChange) -> str:
+        return change.last_error[:120]
+
+    @admin.action(description="Retry the selected changes now")
+    def retry_now(self, request: HttpRequest, queryset: Any) -> None:
+        from django_sift.outbox import flush
+
+        queryset.update(retry_at=None)
+        report = flush()
+        level = messages.ERROR if report.failed else messages.SUCCESS
+        self.message_user(
+            request,
+            f"Synced {report.synced} pending changes, {report.failed} failed.",
+            level,
+        )

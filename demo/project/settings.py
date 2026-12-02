@@ -65,7 +65,7 @@ SEARCH_BACKENDS = {
 }
 if url := os.environ.get("DEMO_ELASTICSEARCH_URL"):
     SEARCH_BACKENDS["elasticsearch"] = {
-        "BACKEND": "django_sift.backends.elasticsearch.ElasticsearchBackend",
+        "BACKEND": "sift.backends.elasticsearch.ElasticsearchBackend",
         "OPTIONS": {"hosts": [url], "index_prefix": "sift-demo-"},
     }
 SEARCH_INDEXING = {"mode": "on_commit"}

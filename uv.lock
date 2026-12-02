@@ -1,6 +1,54 @@
 version = 1
 requires-python = ">=3.12"
 
+[manifest]
+members = [
+    "django-sift",
+    "py-sift",
+]
+
+[manifest.dependency-groups]
+dev = [
+    { name = "django-filter", specifier = ">=25" },
+    { name = "django-sift", editable = "packages/django-sift" },
+    { name = "django-stubs", specifier = ">=6.1.2" },
+    { name = "djangorestframework", specifier = ">=3.16" },
+    { name = "djangorestframework-stubs", specifier = ">=3.16" },
+    { name = "elasticsearch", extras = ["async"], specifier = ">=9.0,<10" },
+    { name = "inflection", specifier = ">=0.5.1" },
+    { name = "meilisearch", specifier = ">=0.43,<1" },
+    { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
+    { name = "py-sift", extras = ["testing"], editable = "packages/py-sift" },
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-django", specifier = ">=4.14.0" },
+    { name = "pytest-playwright", specifier = ">=0.7" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "ruff", specifier = ">=0.17.6" },
+    { name = "testcontainers", extras = ["postgres"], specifier = ">=4.15.0" },
+    { name = "tox", specifier = ">=4.67.17" },
+    { name = "tox-uv", specifier = ">=1.37.10" },
+    { name = "ty", specifier = ">=1.0.0" },
+    { name = "typesense", specifier = ">=2.2,<3" },
+    { name = "uritemplate", specifier = ">=4.2.0" },
+]
+test = [
+    { name = "django-filter", specifier = ">=25" },
+    { name = "djangorestframework", specifier = ">=3.16" },
+    { name = "elasticsearch", extras = ["async"], specifier = ">=9.0,<10" },
+    { name = "inflection", specifier = ">=0.5.1" },
+    { name = "meilisearch", specifier = ">=0.43,<1" },
+    { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-django", specifier = ">=4.14.0" },
+    { name = "pytest-playwright", specifier = ">=0.7" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "testcontainers", extras = ["postgres"], specifier = ">=4.15.0" },
+    { name = "typesense", specifier = ">=2.2,<3" },
+    { name = "uritemplate", specifier = ">=4.2.0" },
+]
+
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
@@ -415,9 +463,10 @@ wheels = [
 [[package]]
 name = "django-sift"
 version = "0.1.0"
-source = { editable = "." }
+source = { editable = "packages/django-sift" }
 dependencies = [
     { name = "django" },
+    { name = "py-sift" },
 ]
 
 [package.optional-dependencies]
@@ -425,43 +474,19 @@ drf = [
     { name = "djangorestframework" },
 ]
 elasticsearch = [
-    { name = "elasticsearch", extra = ["async"] },
+    { name = "py-sift", extra = ["elasticsearch"] },
 ]
 filters = [
     { name = "django-filter" },
 ]
 meilisearch = [
-    { name = "meilisearch" },
+    { name = "py-sift", extra = ["meilisearch"] },
 ]
 opensearch = [
-    { name = "opensearch-py", extra = ["async"] },
+    { name = "py-sift", extra = ["opensearch"] },
 ]
 typesense = [
-    { name = "typesense" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "django-filter" },
-    { name = "django-stubs" },
-    { name = "djangorestframework" },
-    { name = "djangorestframework-stubs" },
-    { name = "elasticsearch", extra = ["async"] },
-    { name = "inflection" },
-    { name = "meilisearch" },
-    { name = "opensearch-py", extra = ["async"] },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "pytest" },
-    { name = "pytest-django" },
-    { name = "pytest-playwright" },
-    { name = "pyyaml" },
-    { name = "ruff" },
-    { name = "testcontainers" },
-    { name = "tox" },
-    { name = "tox-uv" },
-    { name = "ty" },
-    { name = "typesense" },
-    { name = "uritemplate" },
+    { name = "py-sift", extra = ["typesense"] },
 ]
 
 [package.metadata]
@@ -469,34 +494,11 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-filter", marker = "extra == 'filters'", specifier = ">=25" },
     { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.16" },
-    { name = "elasticsearch", extras = ["async"], marker = "extra == 'elasticsearch'", specifier = ">=9.0,<10" },
-    { name = "meilisearch", marker = "extra == 'meilisearch'", specifier = ">=0.43,<1" },
-    { name = "opensearch-py", extras = ["async"], marker = "extra == 'opensearch'", specifier = ">=3.0,<4" },
-    { name = "typesense", marker = "extra == 'typesense'", specifier = ">=2.2,<3" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "django-filter", specifier = ">=25" },
-    { name = "django-stubs", specifier = ">=6.1.2" },
-    { name = "djangorestframework", specifier = ">=3.16" },
-    { name = "djangorestframework-stubs", specifier = ">=3.16" },
-    { name = "elasticsearch", extras = ["async"], specifier = ">=9.0,<10" },
-    { name = "inflection", specifier = ">=0.5.1" },
-    { name = "meilisearch", specifier = ">=0.43,<1" },
-    { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-django", specifier = ">=4.14.0" },
-    { name = "pytest-playwright", specifier = ">=0.7" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
-    { name = "ruff", specifier = ">=0.17.6" },
-    { name = "testcontainers", extras = ["postgres"], specifier = ">=4.15.0" },
-    { name = "tox", specifier = ">=4.67.17" },
-    { name = "tox-uv", specifier = ">=1.37.10" },
-    { name = "ty", specifier = ">=1.0.0" },
-    { name = "typesense", specifier = ">=2.2,<3" },
-    { name = "uritemplate", specifier = ">=4.2.0" },
+    { name = "py-sift", editable = "packages/py-sift" },
+    { name = "py-sift", extras = ["elasticsearch"], marker = "extra == 'elasticsearch'", editable = "packages/py-sift" },
+    { name = "py-sift", extras = ["meilisearch"], marker = "extra == 'meilisearch'", editable = "packages/py-sift" },
+    { name = "py-sift", extras = ["opensearch"], marker = "extra == 'opensearch'", editable = "packages/py-sift" },
+    { name = "py-sift", extras = ["typesense"], marker = "extra == 'typesense'", editable = "packages/py-sift" },
 ]
 
 [[package]]
@@ -1314,6 +1316,39 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f4/04/206ac77650b2313b3e6b2fb0d00ba3bb663095586b824d350a1937738575/psycopg_binary-3.3.9-cp315-cp315-musllinux_1_2_riscv64.whl", hash = "sha256:0f049ea20c87608eab3df8f055e8e29743a7af42f5e3e1bdb653611194fa64eb", size = 3322175 },
     { url = "https://files.pythonhosted.org/packages/ec/27/22d7d9865c4722abc12be9a15be1f671624f7d440afb66cbd719dcb44a3e/psycopg_binary-3.3.9-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:6ab13f8174a0a63d0b9ec39ac27dd129a4d78f22099f146455b5c3a73957cfb2", size = 3629954 },
     { url = "https://files.pythonhosted.org/packages/fb/4e/d066faaffcb5b9d0ef593c2903e767bdd22a12ee36e117c3f13d59cc5efb/psycopg_binary-3.3.9-cp315-cp315-win_amd64.whl", hash = "sha256:d5281f3453caebc911b2c5553398d59e217a8101f6b2596311256ba3772167fb", size = 3010099 },
+]
+
+[[package]]
+name = "py-sift"
+version = "0.1.0"
+source = { editable = "packages/py-sift" }
+
+[package.optional-dependencies]
+elasticsearch = [
+    { name = "elasticsearch", extra = ["async"] },
+]
+meilisearch = [
+    { name = "meilisearch" },
+]
+opensearch = [
+    { name = "opensearch-py", extra = ["async"] },
+]
+testing = [
+    { name = "pytest" },
+    { name = "testcontainers" },
+]
+typesense = [
+    { name = "typesense" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "elasticsearch", extras = ["async"], marker = "extra == 'elasticsearch'", specifier = ">=9.0,<10" },
+    { name = "meilisearch", marker = "extra == 'meilisearch'", specifier = ">=0.43,<1" },
+    { name = "opensearch-py", extras = ["async"], marker = "extra == 'opensearch'", specifier = ">=3.0,<4" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=9" },
+    { name = "testcontainers", marker = "extra == 'testing'", specifier = ">=4.15" },
+    { name = "typesense", marker = "extra == 'typesense'", specifier = ">=2.2,<3" },
 ]
 
 [[package]]
