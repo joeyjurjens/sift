@@ -21,7 +21,6 @@ from typing import Any
 
 MAX_GROUPS = 100
 MAX_RULES = 500
-SWATCH = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 def normalized(value: Any) -> str:
@@ -37,14 +36,10 @@ class ValueGroup:
     """Raw values that belong here, compared ignoring case and spacing."""
     contains: tuple[str, ...] = ()
     """Words that put any value containing them here, e.g. ``("blue",)``."""
-    swatch: str = ""
-    """A colour to show with the group, ``#1e40af``, e.g. for colour filters."""
 
     def __post_init__(self) -> None:
         if not self.label.strip():
             raise ValueError("A group needs a label.")
-        if self.swatch and not SWATCH.match(self.swatch):
-            raise ValueError(f"{self.label!r}: a swatch is a colour like #1e40af.")
 
 
 @dataclass(frozen=True)
@@ -79,14 +74,13 @@ class Grouping:
 
     @classmethod
     def from_json(cls, data: Sequence[dict[str, Any]]) -> "Grouping":
-        """From the stored form: ``[{"label", "values", "contains", "swatch"}]``."""
+        """From the stored form: ``[{"label", "values", "contains"}]``."""
         return cls(
             tuple(
                 ValueGroup(
                     str(item.get("label", "")).strip(),
                     tuple(str(v) for v in item.get("values") or () if str(v).strip()),
                     tuple(str(w) for w in item.get("contains") or () if str(w).strip()),
-                    str(item.get("swatch") or ""),
                 )
                 for item in data
             )
@@ -98,14 +92,13 @@ class Grouping:
                 "label": group.label,
                 "values": list(group.values),
                 "contains": list(group.contains),
-                "swatch": group.swatch,
             }
             for group in self.groups
         ]
 
     @property
     def fingerprint(self) -> str:
-        """What indexed documents depend on: the rules, not the swatches."""
+        """What indexed documents depend on: the rules."""
         return repr(
             [
                 (g.label, sorted(map(normalized, g.values)), g.contains)
@@ -136,6 +129,3 @@ class Grouping:
                 continue
             result[self.group_of(value) or str(value)] = None
         return list(result)
-
-    def swatches(self) -> dict[str, str]:
-        return {group.label: group.swatch for group in self.groups if group.swatch}

@@ -12,13 +12,14 @@ from typing import Any
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext_lazy as _
 
 from django_sift import changes, configuration
 from django_sift.admin.status import suggested_name
-from django_sift.console import access
+from django_sift.console import access, display
 from django_sift.console.base import IndexPage, pending_fields
 from django_sift.models import AddedField, Analyzer, FieldSetting
 from sift import configuration as sift_configuration
@@ -320,6 +321,18 @@ class FieldPage(IndexPage):
             raise Http404(f"{index_name} has no field {self.field_name!r}.")
         return declared, configuration.code_defaults(declared), None
 
+    def _display(self, data: Any = None) -> Any:
+        """The rows of how values look, for a keyword field; else ``None``."""
+        declared, _code, _added = self._load()
+        if not changes.can_have_groups(declared):
+            return None
+        values = changes.field_values(self.index, self.field_name)
+        return display.DisplayFormSet(
+            data,
+            prefix="display",
+            initial=display.rows(self.index, self.field_name, values.groups or []),
+        )
+
     def _form(self, data: Any = None) -> FieldForm:
         declared, code, added = self._load()
         values = changes.field_values(self.index, self.field_name)
@@ -340,7 +353,7 @@ class FieldPage(IndexPage):
         return FieldForm(data, initial=initial, code=code, declared=declared)
 
     def get(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
-        return self._page(request, self._form())
+        return self._page(request, self._form(), self._display())
 
     def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
         if not access.has_perm(request, *access.EDIT_FIELDS):
@@ -364,16 +377,27 @@ class FieldPage(IndexPage):
             )
             return HttpResponseRedirect(self.host.url("fields", name))
         form = self._form(request.POST)
-        if form.is_valid():
+        # Pages without the card (a field that's not keyword) send no rows.
+        shown = (
+            self._display(request.POST)
+            if "display-TOTAL_FORMS" in request.POST
+            else None
+        )
+        if form.is_valid() and (shown is None or shown.is_valid()):
             try:
-                self._save(form)
+                with transaction.atomic():
+                    if shown is not None:
+                        changes.save_display(
+                            self.index, self.field_name, display.submitted(shown)
+                        )
+                    self._save(form)
             except changes.ChangeError as exc:
                 form.add_error(None, str(exc))
             else:
                 configuration.loader.invalidate()
                 messages.success(request, _("Saved %(field)s.") % {"field": field})
                 return HttpResponseRedirect(here)
-        return self._page(request, form)
+        return self._page(request, form, shown or self._display())
 
     def _save(self, form: FieldForm) -> None:
         declared, code, added = self._load()
@@ -398,7 +422,9 @@ class FieldPage(IndexPage):
         values.options = data["options"]
         changes.save_field(self.index, self.field_name, values)
 
-    def _page(self, request: HttpRequest, form: FieldForm) -> HttpResponse:
+    def _page(
+        self, request: HttpRequest, form: FieldForm, shown: Any = None
+    ) -> HttpResponse:
         declared, code, added = self._load()
         inner = _inner(declared)
         data = self.context(request)
@@ -417,6 +443,7 @@ class FieldPage(IndexPage):
                 "added": added,
                 "customized": setting is not None,
                 "form": form,
+                "display": shown,
                 "is_text": isinstance(inner, TextField),
                 "groupable": changes.can_have_groups(declared),
                 "field_pending": self.field_name in pending

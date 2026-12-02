@@ -39,6 +39,7 @@ read and write that same configuration.
 A good way to work:
 1. sift_list_indexes, then sift_describe_index to see fields and what is pending.
    sift_list_values shows a keyword field's raw values, to group them.
+   sift_set_value_display gives values labels and colours, e.g. a swatch per colour group.
    sift_list_forms shows the search forms visitors use, and their entries.
 2. sift_sample_attributes to see what the documents hold beyond the code's fields.
 3. Before changing how text matches, use sift_try_analyzer with real text from the
@@ -81,6 +82,11 @@ class GroupSpec(TypedDict, total=False):
     label: str
     values: list[str]
     contains: list[str]
+
+
+class ValueLook(TypedDict, total=False):
+    value: str
+    label: str
     swatch: str
 
 
@@ -421,7 +427,7 @@ def configure_field(
     ``analyzer`` take "" to go back to the code's; ``analyzer`` is a
     built-in or your own analyzer's name. ``groups`` shows a keyword field's raw values
     as fewer facet values, e.g. [{"label": "Blue", "values": ["navy"],
-    "contains": ["blue"], "swatch": "#2563eb"}]: exact values first, then
+    "contains": ["blue"]}]: exact values first, then
     whole words a value contains; values in no group stay as they are; []
     removes them. Groups need a rebuild. See sift_list_values for the raw
     values. Returns the field and what now needs a rebuild."""
@@ -449,6 +455,37 @@ def configure_field(
     changes.save_field(found, field, values)
     configuration.loader.invalidate()
     return _changed(found, field)
+
+
+def set_value_display(
+    index: str, field: str, values: list[ValueLook], replace: bool = False
+) -> dict[str, Any]:
+    """How a keyword field's values look on every search page: a label
+    instead of the stored value, and a colour (``#1e40af``) pages can show
+    as a swatch, e.g. [{"value": "Blue", "swatch": "#2563eb"}, {"value":
+    "xl", "label": "Extra large"}]. A value is a raw value or a value
+    group's label. Applies at once, no rebuild. Values not given keep what
+    they have, unless ``replace``; a value with neither label nor swatch
+    loses its settings. Returns every value's settings."""
+    found = _index(index)
+    current = {} if replace else configuration.value_display(found._meta.name, field)
+    shown = dict(current)
+    for item in values:
+        shown[str(item.get("value", ""))] = (
+            str(item.get("label", "")),
+            str(item.get("swatch", "")),
+        )
+    changes.save_display(found, field, shown)
+    configuration.loader.invalidate()
+    return {
+        "field": field,
+        "values": [
+            {"value": value, "label": label, "swatch": swatch}
+            for value, (label, swatch) in configuration.value_display(
+                found._meta.name, field
+            ).items()
+        ],
+    }
 
 
 def _form(index: type[Index], form: str | None) -> managed_forms.ManagedForm:
@@ -671,6 +708,7 @@ for fn, permissions, read_only, destructive in [
     (search, (VIEW, SANDBOX), True, None),
     (configure_field, (VIEW, *EDIT_FIELDS), False, False),
     (add_field, (VIEW, *EDIT_FIELDS), False, False),
+    (set_value_display, (VIEW, *EDIT_FIELDS), False, False),
     (remove_added_field, (VIEW, *EDIT_FIELDS), False, True),
     (save_analyzer, (VIEW, *EDIT_ANALYZERS), False, False),
     (configure_form, (VIEW, *EDIT_FORMS), False, False),

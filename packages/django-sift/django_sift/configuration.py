@@ -73,6 +73,10 @@ class Loaded:
     settings: dict[str, IndexSettings] = field(default_factory=dict)
     forms: dict[str, dict[str, FormEntry]] = field(default_factory=dict)
     """Admin adjustments per managed form key, by entry name."""
+    displays: dict[tuple[str, str], dict[str, tuple[str, str]]] = field(
+        default_factory=dict
+    )
+    """How values look, per (index, field): value → (label, swatch)."""
 
 
 class Loader:
@@ -138,7 +142,7 @@ def _load_closing() -> Loaded:
 
 def load() -> Loaded:
     from django_sift.models import AddedField as AddedRow
-    from django_sift.models import Analyzer, FieldSetting, FormSetting
+    from django_sift.models import Analyzer, FieldSetting, FormSetting, ValueDisplay
 
     loaded = Loaded()
     fields: dict[str, dict[str, FieldSettings]] = {}
@@ -186,6 +190,10 @@ def load() -> Loaded:
                 options=row.options or {},
             )
         )
+    for display in ValueDisplay.objects.all():
+        loaded.displays.setdefault((display.index_name, display.field_name), {})[
+            display.value
+        ] = (display.label, display.swatch)
     for row in FormSetting.objects.all():
         loaded.forms.setdefault(row.form, {})[row.name] = FormEntry(
             name=row.name,
@@ -228,6 +236,11 @@ def provider(index: type["Index"]) -> IndexSettings | None:
         analyzers=settings.analyzers,
         groupings=settings.groupings,
     )
+
+
+def value_display(index_name: str, field: str) -> dict[str, tuple[str, str]]:
+    """How a field's values look: value → (label, swatch), where set."""
+    return loader.get().displays.get((index_name, field), {})
 
 
 def form_settings(key: str) -> dict[str, FormEntry]:
@@ -420,9 +433,22 @@ def connect() -> None:
     from django.db.models.signals import post_delete, post_save
 
     from django_sift.models import AddedField as AddedRow
-    from django_sift.models import Analyzer, AnalyzerStep, FieldSetting, FormSetting
+    from django_sift.models import (
+        Analyzer,
+        AnalyzerStep,
+        FieldSetting,
+        FormSetting,
+        ValueDisplay,
+    )
 
-    for model in (FieldSetting, AddedRow, Analyzer, AnalyzerStep, FormSetting):
+    for model in (
+        FieldSetting,
+        AddedRow,
+        Analyzer,
+        AnalyzerStep,
+        FormSetting,
+        ValueDisplay,
+    ):
         post_save.connect(
             _changed, sender=model, dispatch_uid=f"sift-config-save-{model.__name__}"
         )

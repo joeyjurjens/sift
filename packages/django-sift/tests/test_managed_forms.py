@@ -187,7 +187,7 @@ def test_value_groups_are_offered_by_choice(articles):
     FieldSetting.objects.create(
         index_name="testapp.article",
         field_name="category",
-        groups=[{"label": "Tech", "values": ["dev"], "contains": [], "swatch": ""}],
+        groups=[{"label": "Tech", "values": ["dev"], "contains": []}],
     )
     configuration.loader.invalidate()
     category = ManagedArticleForm().fields["category"]

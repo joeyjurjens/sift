@@ -87,6 +87,36 @@
   </section>
   {% else %}{{ form.groups }}{% endif %}
 
+  {% if display %}
+  <section class="sift-card" aria-labelledby="sift-display">
+    <header>
+      <h2 id="sift-display">{% translate "How values look" %}</h2>
+      <p>{% translate "A label and a colour per value, on every search page that shows the field. Applies at once, no rebuild. A page shows colours where its facet uses swatches." %}{% if not declared.facetable %} {% translate "The field isn't a facet, so visitors see none of this until it is." %}{% endif %}</p>
+    </header>
+    {{ display.management_form }}
+    {% if display.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ display.non_form_errors }}</div>{% endif %}
+    <table class="sift-list sift-display">
+      <thead><tr><th scope="col">{% translate "Value" %}</th><th scope="col">{% translate "Shown as" %}</th><th scope="col">{% translate "Colour" %}</th></tr></thead>
+      <tbody>
+        {% for row in display %}
+        <tr>
+          <th scope="row">
+            {% if row.initial.value %}{{ row.value }}<span class="sift-display-value">{{ row.initial.value }}</span>
+              {% if row.initial.group %}<span class="sift-badge">{% translate "group" %}</span>{% endif %}
+              {% if row.initial.count is not None %}<small class="sift-sub">{% blocktranslate count count=row.initial.count %}{{ count }} document{% plural %}{{ count }} documents{% endblocktranslate %}</small>{% endif %}
+            {% else %}{{ row.value }}{% endif %}
+            {{ row.value.errors }}
+          </th>
+          <td>{{ row.label }}{{ row.label.errors }}</td>
+          <td><span class="sift-display-colour">{{ row.coloured }}{{ row.swatch }}</span>{{ row.swatch.errors }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="sift-card-foot sift-sub">{% translate "Renamed or new groups show here once saved. The last row sets any other value." %}</p>
+  </section>
+  {% endif %}
+
   {% if added %}
   <section class="sift-card" aria-labelledby="sift-source">
     <header><h2 id="sift-source">{% translate "Where its values come from" %}</h2></header>

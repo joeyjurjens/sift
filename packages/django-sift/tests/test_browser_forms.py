@@ -213,7 +213,9 @@ def test_admin_preview_searches_as_you_type_and_pins(page: Page, site: str) -> N
     assert "category=dev" in page.url and still_same_page(page)
     page.locator(".sift-result").nth(1).get_by_role("button", name="Pin to top").click()
     expect(page.get_by_text("to the top for “search”")).to_be_visible()
-    expect(page.locator(".sift-result").first).to_have_class(re.compile("sift-result-pinned"))
+    expect(page.locator(".sift-result").first).to_have_class(
+        re.compile("sift-result-pinned")
+    )
 
 
 def test_admin_adds_a_facet_that_appears_on_the_configured_page(

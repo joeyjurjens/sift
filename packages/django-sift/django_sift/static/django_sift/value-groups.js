@@ -93,7 +93,7 @@
           type: "button",
           className: "sift-btn",
           textContent: "✨ Suggest groups",
-          title: "Colour families with swatches when the values are colours; spelling variants (XL, xl, X-L) of one value",
+          title: "Colour families when the values are colours, their colours going to how values look; spelling variants (XL, xl, X-L) of one value",
         });
         suggest.addEventListener("click", () => this.suggest());
         const clear = element("button", { type: "button", className: "sift-btn sift-btn-danger", textContent: "Remove all" });
@@ -168,24 +168,10 @@
         group.label = label.value;
         this.changed({ rerender: false });
       });
-      const colour = element("input", {
-        type: "color",
-        value: group.swatch || "#888888",
-        title: "Swatch shown with the group, e.g. for colour filters",
-        ariaLabel: `Swatch for ${group.label || "this group"}`,
-        className: `sift-vg-colour${group.swatch ? "" : " sift-vg-colour-none"}`,
-        disabled: !this.canEdit,
-      });
-      colour.addEventListener("input", () => {
-        group.swatch = colour.value;
-        colour.classList.remove("sift-vg-colour-none");
-        this.changed({ rerender: false });
-      });
       const stats = this.groupStats(group.label.trim());
       const header = element(
         "div",
         { className: "sift-vg-card-head" },
-        colour,
         label,
         element("span", {
           className: "sift-vg-card-stats",
@@ -199,12 +185,6 @@
           node.addEventListener("click", act);
           return node;
         };
-        if (group.swatch) {
-          header.append(icon("⊘", "No swatch", () => {
-            group.swatch = "";
-            this.changed();
-          }));
-        }
         header.append(
           icon("↑", "Earlier: wins over later groups", () => this.move(position, -1)),
           icon("↓", "Later", () => this.move(position, 1)),
@@ -281,7 +261,6 @@
       const rows = this.result.values.filter(
         (row) => (!this.onlyUngrouped || !row.group) && (!wanted || row.value.toLowerCase().includes(wanted)),
       );
-      const swatches = Object.fromEntries(this.saved().map((group) => [group.label, group.swatch]));
       const labels = this.saved().map((group) => group.label);
       this.valueList.replaceChildren(
         ...rows.slice(0, 300).map((row) => {
@@ -292,7 +271,7 @@
             element("span", { className: "sift-vg-count", textContent: numbers.format(row.count) }),
           );
           if (row.group) {
-            item.append(element("span", { className: "sift-vg-pill" }, swatchDot(swatches[row.group]), ` ${row.group}`));
+            item.append(element("span", { className: "sift-vg-pill" }, row.group));
           } else if (this.canEdit) {
             const pick = element(
               "select",

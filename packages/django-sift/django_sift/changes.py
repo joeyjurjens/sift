@@ -22,6 +22,7 @@ from django_sift.models import (
     AnalyzerStep,
     FieldSetting,
     FormSetting,
+    ValueDisplay,
     validate_buckets,
     validate_groups,
 )
@@ -59,9 +60,11 @@ class FieldValues:
     analyzer: Analyzer | None = None
     analyzer_preset: str = ""
     groups: list[dict[str, Any]] = field(default_factory=list)
+    """Value groups, ``{"label", "values", "contains"}``, for keyword fields.
+    A group may carry a ``swatch`` (suggestions do); saving moves it into
+    value display, where colours live."""
     options: dict[str, Any] = field(default_factory=dict)
     """Per-engine options, for experts: ``{"elasticsearch": {...}}``."""
-    """Value groups, ``{"label", "values", "contains", "swatch"}``, for keyword fields."""
 
     @classmethod
     def of(cls, row: FieldSetting | AddedField) -> "FieldValues":
@@ -96,6 +99,85 @@ def checked_groups(
         return Grouping.from_json(groups).to_json()
     except ValidationError as exc:
         raise ChangeError("; ".join(exc.messages)) from exc
+
+
+SWATCH = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def save_display(
+    index: type[Index],
+    name: str,
+    shown: dict[str, tuple[str, str]],
+    *,
+    only_new_colours: bool = False,
+) -> None:
+    """How a keyword field's values look: ``value → (label, swatch)``, a
+    raw value or a group's label each. Replaces what was set, and values
+    with neither are forgotten. ``only_new_colours`` adds colours to values
+    without one and leaves everything else: for colours that come with
+    suggested groups, which shouldn't undo a choice made by hand."""
+    declared = index.get_fields().get(name)
+    if declared is None or not can_have_groups(declared):
+        raise ChangeError(f"{name} isn't a keyword field of {index._meta.name}.")
+    tidy: dict[str, tuple[str, str]] = {}
+    for value, (label, swatch) in shown.items():
+        value, label, swatch = str(value).strip(), str(label).strip(), swatch.strip()
+        if not value:
+            continue
+        if swatch and not SWATCH.match(swatch):
+            raise ChangeError(
+                f"{value}'s colour is {swatch!r}; a colour is like #1e40af."
+            )
+        if len(value) > 200 or len(label) > 100:
+            raise ChangeError(
+                f"{value[:40]}: a value takes 200 characters, a label 100."
+            )
+        tidy[value] = (label, swatch.lower())
+    rows = ValueDisplay.objects.filter(index_name=index._meta.name, field_name=name)
+    existing = {row.value: row for row in rows}
+    with transaction.atomic():
+        if only_new_colours:
+            for value, (_, swatch) in tidy.items():
+                row = existing.get(value)
+                if row is None and swatch:
+                    ValueDisplay.objects.create(
+                        index_name=index._meta.name,
+                        field_name=name,
+                        value=value,
+                        swatch=swatch,
+                    )
+                elif row is not None and swatch and not row.swatch:
+                    row.swatch = swatch
+                    row.save(update_fields=["swatch", "updated_at"])
+            return
+        for value, row in existing.items():
+            if not any(tidy.get(value, ("", ""))):
+                row.delete()
+        for value, (label, swatch) in tidy.items():
+            if not (label or swatch):
+                continue
+            row = existing.get(value)
+            if row is None:
+                ValueDisplay.objects.create(
+                    index_name=index._meta.name,
+                    field_name=name,
+                    value=value,
+                    label=label,
+                    swatch=swatch,
+                )
+            elif (row.label, row.swatch) != (label, swatch):
+                row.label, row.swatch = label, swatch
+                row.save(update_fields=["label", "swatch", "updated_at"])
+
+
+def _group_colours(index: type[Index], name: str, groups: list[dict[str, Any]]) -> None:
+    colours = {
+        str(group.get("label", "")): ("", str(group["swatch"]))
+        for group in groups
+        if group.get("swatch") and SWATCH.match(str(group["swatch"]).strip())
+    }
+    if colours:
+        save_display(index, name, colours, only_new_colours=True)
 
 
 def checked_buckets(
@@ -191,7 +273,9 @@ def save_field(index: type[Index], name: str, values: FieldValues) -> None:
     if not _is_text(declared):
         values.boost, values.language = None, ""
         values.analyzer, values.analyzer_preset = None, ""
+    raw_groups = values.groups
     values.groups = checked_groups(index, declared, values.groups)
+    _group_colours(index, name, raw_groups)
     existing = FieldSetting.objects.filter(index_name=index_name, field_name=name)
     if _all_defaults(values):
         existing.delete()
@@ -220,6 +304,8 @@ def _save_added(row: AddedField, values: FieldValues, index: type[Index]) -> Non
     row.groups = (
         checked_groups(index, declared, values.groups) if declared is not None else []
     )
+    if declared is not None:
+        _group_colours(index, row.name, values.groups)
     for flag in FLAGS:
         setattr(row, flag, bool(getattr(values, flag)))
     if row.many:
@@ -296,6 +382,7 @@ def remove_added_field(index: type[Index], name: str) -> None:
     ).delete()
     if not deleted:
         raise ChangeError(f"{index._meta.name} has no added field {name!r}.")
+    ValueDisplay.objects.filter(index_name=index._meta.name, field_name=name).delete()
 
 
 def analyzer_steps(steps: list[dict[str, Any]]) -> list[AnalyzerStep]:

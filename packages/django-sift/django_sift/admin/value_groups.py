@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from typing import Any
 
+from django_sift import configuration
 from sift.grouping import Grouping, normalized
 from sift.index import Index
 from sift.query.facets import TermsFacet
@@ -17,8 +18,8 @@ from sift.query.facets import TermsFacet
 MAX_VALUES = 1000
 MAX_DOCUMENTS = 2000
 
-# Colour families with a swatch and the words that mean them, for
-# suggestions. Only words a field's values actually use end up in a group.
+# Colour families with a colour and the words that mean them, for
+# suggestions; the colours go to value display when the groups are saved. Only words a field's values actually use end up in a group.
 COLOURS: dict[str, tuple[str, tuple[str, ...]]] = {
     "Red": (
         "#dc2626",
@@ -123,7 +124,8 @@ def raw_values(
 def preview(
     index: type[Index], name: str, raw: list[dict[str, Any]], backend: str
 ) -> dict[str, Any]:
-    """Each raw value with its group, and the facet the groups make."""
+    """Each raw value with its group, and the facet the groups make, with
+    the colours set under how values look."""
     grouping = Grouping.from_json(raw)
     values, source = raw_values(index, name, backend)
     rows: list[dict[str, Any]] = [
@@ -131,7 +133,13 @@ def preview(
         for value, count in values
     ]
     facet: dict[str, dict[str, Any]] = {}
-    swatches = grouping.swatches()
+    swatches = {
+        value: swatch
+        for value, (_, swatch) in configuration.value_display(
+            index._meta.name, name
+        ).items()
+        if swatch
+    }
     for row in rows:
         label = str(row["group"] or row["value"])
         entry = facet.setdefault(
@@ -195,7 +203,6 @@ def suggest(index: type[Index], name: str, backend: str) -> list[dict[str, Any]]
                     "label": label,
                     "values": [v for v, _ in spellings],
                     "contains": [],
-                    "swatch": "",
                 }
             )
     return groups

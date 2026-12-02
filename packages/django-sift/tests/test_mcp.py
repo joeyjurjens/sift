@@ -33,6 +33,7 @@ EDITING = {
     "sift_configure_field",
     "sift_add_field",
     "sift_remove_added_field",
+    "sift_set_value_display",
 }
 
 

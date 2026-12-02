@@ -852,10 +852,6 @@ html[data-theme="dark"] .sift-console,
   .sift-vg-card-head { display: flex; align-items: center; gap: 0.4rem; }
   .sift-vg-card-head .sift-vg-label { flex: 1; min-width: 6rem; font-weight: 600; }
   .sift-vg-card-stats { color: var(--body-quiet-color); font-size: 0.85em; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .sift-vg-colour { width: 1.8rem; height: 1.8rem; padding: 0; border: 1px solid var(--border-color); border-radius: 50%; overflow: hidden; cursor: pointer; background: none; }
-  .sift-vg-colour::-webkit-color-swatch-wrapper { padding: 0; }
-  .sift-vg-colour::-webkit-color-swatch { border: none; border-radius: 50%; }
-  .sift-vg-colour-none { opacity: 0.35; }
   .sift-vg-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin-top: 0.4rem; }
   .sift-vg-chips-title { color: var(--body-quiet-color); font-size: 0.85em; margin-right: 0.2rem; }
   .sift-vg-chip { display: inline-flex; align-items: center; gap: 0.15rem; padding: 1px 4px 1px 8px; border-radius: 999px; background: var(--darkened-bg); border: 1px solid var(--hairline-color); font-size: 0.9em; }
@@ -1241,4 +1237,42 @@ html[data-theme="dark"] .sift-console,
 }
 .sift-dev h4 {
   margin: 0.75rem 0 0.3rem;
+}
+
+/* How values look: one row per value, a label and an optional colour. */
+.sift-display th[scope="row"] {
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-display .sift-badge {
+  margin-left: 0.35rem;
+}
+.sift-display input[type="text"] {
+  width: 100%;
+  max-width: 22rem;
+}
+.sift-display-colour {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sift-display-colour input[type="color"] {
+  inline-size: 2rem;
+  block-size: 2rem;
+  padding: 0;
+  border: 1px solid var(--sift-hairline);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.sift-display-colour input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.sift-display-colour input[type="color"]::-webkit-color-swatch { border: none; border-radius: 50%; }
+.sift-display-colour input[type="color"]::-moz-color-swatch { border: none; border-radius: 50%; }
+.sift-display-colour input[type="checkbox"]:not(:checked) + input[type="color"] {
+  opacity: 0.25;
+}
+.sift-card-foot {
+  margin: 0;
+  padding: 0.65rem 1.1rem;
+  border-top: 1px solid var(--sift-hairline);
 }

@@ -20,8 +20,8 @@ from tests.testapp.sift import ArticleIndex
 pytestmark = pytest.mark.django_db
 
 COLOURS: list[Any] = [
-    {"label": "Blue", "values": ["Navy"], "contains": ["blue"], "swatch": "#2563eb"},
-    {"label": "Red", "values": [], "contains": ["red"], "swatch": ""},
+    {"label": "Blue", "values": ["Navy"], "contains": ["blue"]},
+    {"label": "Red", "values": [], "contains": ["red"]},
 ]
 
 
@@ -69,31 +69,30 @@ def test_groups_are_stored_with_the_documents(articles):
 
 def test_configured_pages_offer_the_groups_with_swatches(articles, client: Client):
     group()
+    changes.save_display(ArticleIndex, "category", {"Blue": ("Blues", "#2563eb")})
+    reload()
     indexing.update(ArticleIndex)
     field = default_form(ArticleIndex)().fields["category"]
     assert isinstance(field, FacetField)
     assert field.param.field.name == "category_grouped"
     page = client.get("/configured/", {"category": "Blue"}).content.decode()
-    assert 'value="Blue"' in page and "checked" in page
+    assert 'value="Blue"' in page and "checked" in page and "Blues" in page
     assert 'data-swatch="#2563eb"' in page and "--sift-swatch: #2563eb" in page
     assert "Five" not in page, "filtered to the group"
     data = client.get("/configured.json", {"category": "Blue"}).json()
     assert data["total"] == 2
     blue = next(item for item in data["facets"]["category"] if item["value"] == "Blue")
     assert blue["swatch"] == "#2563eb" and blue["selected"]
+    assert blue["label"].startswith("Blues"), "the label from how values look"
 
 
 def test_groups_are_checked():
     category = ArticleIndex.get_field("category")
     assert changes.checked_groups(
         ArticleIndex, category, [{"label": " Blue ", "values": [" navy ", ""]}]
-    ) == [{"label": "Blue", "values": [" navy "], "contains": [], "swatch": ""}]
+    ) == [{"label": "Blue", "values": [" navy "], "contains": []}]
     with pytest.raises(changes.ChangeError, match="same label"):
         changes.checked_groups(ArticleIndex, category, [{"label": "A"}, {"label": "a"}])
-    with pytest.raises(changes.ChangeError, match="swatch is a colour"):
-        changes.checked_groups(
-            ArticleIndex, category, [{"label": "A", "swatch": "blue"}]
-        )
     with pytest.raises(changes.ChangeError, match="keyword field"):
         changes.checked_groups(ArticleIndex, ArticleIndex.get_field("views"), COLOURS)
 
@@ -116,6 +115,8 @@ def test_the_editor_shows_each_value_its_group_and_the_facet(
     articles, admin_client: Client
 ):
     indexing.update(ArticleIndex)
+    changes.save_display(ArticleIndex, "category", {"Blue": ("", "#2563eb")})
+    reload()
     data = admin_client.get(
         API + "groups/", {"field": "category", "groups": json.dumps(COLOURS)}
     ).json()
@@ -156,9 +157,7 @@ def test_spelling_variants_group_under_the_commonest(settings, admin_client: Cli
     groups = admin_client.get(
         API + "groups/", {"field": "category", "suggest": "1"}
     ).json()["groups"]
-    assert groups == [
-        {"label": "xl", "values": ["xl", "X-L", "XL"], "contains": [], "swatch": ""}
-    ]
+    assert groups == [{"label": "xl", "values": ["xl", "X-L", "XL"], "contains": []}]
 
 
 def test_the_assistant_lists_values_and_groups_them(articles):
@@ -185,3 +184,78 @@ def test_older_recorded_schemas_need_no_rebuild_for_new_signature_keys():
         entry.pop("grouping")  # as recorded before groups existed
     applied.save()
     assert configuration.pending_changes(ArticleIndex, "default") == []
+
+
+def test_value_display_is_kept_apart_from_groups(articles, admin_client: Client):
+    """Colours that come with suggested groups land in how values look,
+    without undoing one chosen by hand; the groups keep only their rules."""
+    changes.save_display(ArticleIndex, "category", {"Red": ("", "#ff0000")})
+    suggested = [
+        {**COLOURS[0], "swatch": "#2563eb"},
+        {**COLOURS[1], "swatch": "#dc2626"},
+    ]
+    admin_client.post(
+        FIELDS + "category/", field_data("category", groups=json.dumps(suggested))
+    )
+    assert FieldSetting.objects.get(field_name="category").groups == COLOURS
+    reload()
+    assert configuration.value_display("testapp.article", "category") == {
+        "Blue": ("", "#2563eb"),
+        "Red": ("", "#ff0000"),
+    }
+
+
+def test_the_field_page_sets_how_values_look(articles, admin_client: Client):
+    indexing.update(ArticleIndex)
+    group()
+    page = admin_client.get(FIELDS + "category/").content.decode()
+    assert "How values look" in page and "display-TOTAL_FORMS" in page
+    rows = ["Blue", "Red", "green", "blueberry"]
+    for value in rows:
+        assert f'value="{value}"' in page
+    data = field_data("category")
+    data.update(
+        {
+            "display-TOTAL_FORMS": str(len(rows) + 1),
+            "display-INITIAL_FORMS": str(len(rows)),
+            **{f"display-{i}-value": value for i, value in enumerate(rows)},
+            "display-0-coloured": "on",
+            "display-0-swatch": "#2563EB",
+            "display-2-label": "Green",
+            "display-1-swatch": "#888888",  # no colour: the box isn't ticked
+            f"display-{len(rows)}-value": "teal",
+            f"display-{len(rows)}-label": "Teal",
+        }
+    )
+    response = admin_client.post(FIELDS + "category/", data)
+    assert response.status_code == 302
+    reload()
+    assert configuration.value_display("testapp.article", "category") == {
+        "Blue": ("", "#2563eb"),
+        "green": ("Green", ""),
+        "teal": ("Teal", ""),
+    }
+    data["display-0-swatch"] = "blue"
+    page = admin_client.post(FIELDS + "category/", data).content.decode()
+    assert "A colour like #1e40af." in page
+
+
+def test_the_assistant_sets_how_values_look(articles):
+    shown = mcp_tools.set_value_display(
+        "testapp.article",
+        "category",
+        [{"value": "red", "label": "Red", "swatch": "#DC2626"}],
+    )
+    assert shown["values"] == [{"value": "red", "label": "Red", "swatch": "#dc2626"}]
+    mcp_tools.set_value_display(
+        "testapp.article", "category", [{"value": "green", "swatch": "#16a34a"}]
+    )
+    assert len(configuration.value_display("testapp.article", "category")) == 2
+    with pytest.raises(Exception, match="a colour is like"):
+        mcp_tools.set_value_display(
+            "testapp.article", "category", [{"value": "x", "swatch": "blue"}]
+        )
+    with pytest.raises(Exception, match="keyword field"):
+        mcp_tools.set_value_display(
+            "testapp.article", "views", [{"value": "1", "label": "One"}]
+        )

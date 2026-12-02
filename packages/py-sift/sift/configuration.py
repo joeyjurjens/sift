@@ -121,7 +121,7 @@ class IndexSettings:
             "added": [asdict(a) for a in self.added],
             "analyzers": {n: a.fingerprint for n, a in sorted(self.analyzers.items())},
             "groupings": {
-                n: [g.fingerprint, g.swatches()]
+                n: g.fingerprint
                 for n, g in sorted(self.groupings.items())
             },
         }

@@ -168,8 +168,6 @@ def adjust(form: "SearchForm") -> None:
     key = getattr(meta, "key", "")
     entries = configuration.form_settings(key)
     grouped_default = bool(getattr(meta, "grouped_values", False))
-    if not entries and not grouped_default:
-        return
     locked = set(getattr(meta, "locked", ()))
     fields = form.index.get_fields()
     placed: dict[str, tuple[int, int, Any]] = {}
@@ -193,9 +191,38 @@ def adjust(form: "SearchForm") -> None:
                 added,
             )
     form.fields = {
-        name: field
+        name: _displayed(field, form.index._meta.name)
         for name, (_, _, field) in sorted(placed.items(), key=lambda item: item[1][:2])
     }
+
+
+def _displayed(field: Any, index_name: str) -> Any:
+    """A facet with its values' labels and colours from value display; the
+    admin's label for a value wins, the code's labels cover the rest."""
+    from django_sift.forms import FacetField
+
+    if not isinstance(field, FacetField) or isinstance(field.param, params.Buckets):
+        return field
+    source = field.param.field
+    shown = configuration.value_display(index_name, source.grouped_from or source.name)
+    if not shown:
+        return field
+    names = {value: label for value, (label, _) in shown.items() if label}
+    colours = {value: swatch for value, (_, swatch) in shown.items() if swatch}
+    param = copy.copy(field.param)
+    code = param.labels
+
+    def label(value: Any) -> str:
+        if str(value) in names:
+            return names[str(value)]
+        if isinstance(code, Mapping):
+            return str(code.get(value, value))
+        return code(value) if code is not None else str(value)
+
+    param.labels = label
+    param.swatches = {**param.swatches, **colours}
+    field.param = param  # the form's own copy of the field; params are shared
+    return field
 
 
 def _adjusted(
@@ -235,9 +262,9 @@ def _adjusted(
     if (
         wanted == "grouped" or (not wanted and grouped_default)
     ) and grouped is not None:
-        param = _facet(param, grouped, name, swatches=grouped.grouping.swatches())
+        param = _facet(param, grouped, name)
     elif wanted == "raw" and effective.grouped_from and raw_name in fields:
-        param = _facet(param, fields[raw_name], name, swatches={})
+        param = _facet(param, fields[raw_name], name)
     if entry is not None and entry.facet_size:
         param = copy.copy(param)
         param.size = entry.facet_size
@@ -247,9 +274,7 @@ def _adjusted(
     return field
 
 
-def _facet(
-    original: params.Facet, source: Field[Any], name: str, *, swatches: dict[str, str]
-) -> params.Facet:
+def _facet(original: params.Facet, source: Field[Any], name: str) -> params.Facet:
     return params.Facet(
         source,
         multi=original.multi,
@@ -258,7 +283,6 @@ def _facet(
         labels=original.labels,
         name=name,
         help=original.help,
-        swatches=swatches,
     )
 
 
@@ -289,9 +313,7 @@ def _added(
         return None
     grouped = fields.get(grouped_name(source.name))
     if entry.values != "raw" and grouped is not None:
-        param = params.Facet(
-            grouped, name=name, help=label, swatches=grouped.grouping.swatches()
-        )
+        param = params.Facet(grouped, name=name, help=label)
     else:
         param = params.Facet(source, name=name, help=label)
     if entry.facet_size:
