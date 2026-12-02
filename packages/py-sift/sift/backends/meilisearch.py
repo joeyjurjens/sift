@@ -40,7 +40,7 @@ return a modified copy. ``backend.client`` is the native client.
 
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -189,7 +189,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     # keeps declaration order among equal boosts.
     searchable = sorted(index.searchable_fields(), key=lambda boost: -boost.boost)
     filterable = {ID_FIELD}
-    sortable = set()
+    sortable = {ID_FIELD}
     for name, declared in fields.items():
         if declared.filterable or declared.facetable:
             filterable.add(name)
@@ -376,6 +376,45 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
     return TextQuery(q, {**params, "matchingStrategy": strategy})
 
 
+def sort_keys(
+    index: type["Index"], spec: "SearchSpec", alias: str
+) -> list[tuple[str, bool]]:
+    """(attribute, descending) pairs; a total order ending in the id unless by relevance."""
+    keys = [
+        (pair.split(":")[0], pair.endswith(":desc"))
+        for pair in sort_for(index, spec, alias)
+    ]
+    if keys or spec.query is None:
+        keys.append((ID_FIELD, False))
+    return keys
+
+
+def keyset(keys: list[tuple[str, bool]], values: Sequence[Any]) -> str:
+    """Documents after ``values`` in the ``keys`` order (cursor pagination).
+
+    Missing values sort last in Meilisearch, in either direction.
+    """
+
+    def missing(name: str) -> str:
+        return f"({name} NOT EXISTS OR {name} IS NULL)"
+
+    clauses = []
+    for position, ((name, descending), value) in enumerate(
+        zip(keys, values, strict=True)
+    ):
+        if value is None:
+            continue  # nothing comes after a missing value but more missing ones
+        equal = [
+            missing(n) if v is None else f"{n} = {quote(v)}"
+            for (n, _), v in zip(keys[:position], values[:position], strict=True)
+        ]
+        later = (
+            f"({name} {'<' if descending else '>'} {quote(value)} OR {missing(name)})"
+        )
+        clauses.append(" AND ".join([*equal, later]))
+    return " OR ".join(f"({clause})" for clause in clauses) or f"{ID_FIELD} NOT EXISTS"
+
+
 def sort_for(index: type["Index"], spec: "SearchSpec", alias: str) -> list[str]:
     items = list(spec.sort)
     if items and items[-1].field == SCORE:
@@ -420,6 +459,7 @@ class Plan:
     main: Json
     pinned: PinnedPlan | None = None
     facets: dict[str, Json] = field(default_factory=dict)
+    cursor_keys: list[tuple[str, bool]] = field(default_factory=list)
 
     def queries(self) -> list[Json]:
         pinned = (
@@ -447,9 +487,14 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
         "filter": narrowed,
         "showRankingScore": text.q != "" or text.k is not None,
     }
-    sort = sort_for(index, spec, alias)
-    if sort:
-        main["sort"] = sort
+    result = Plan(main)
+    keys = sort_keys(index, spec, alias)
+    if keys and text.k is None and not text.pinned:
+        main["sort"] = [f"{name}:{'desc' if desc else 'asc'}" for name, desc in keys]
+        result.cursor_keys = keys
+        if spec.after is not None:
+            narrowed = all_of([narrowed or "", keyset(keys, spec.after)])
+            main["filter"] = narrowed
     if spec.highlight:
         main["attributesToHighlight"] = list(spec.highlight)
         main["highlightPreTag"] = highlight.START
@@ -460,7 +505,6 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
         if isinstance(facet, TermsFacet) and facet.multi and facet.selected
     }
     plain_facets = [name for name in facet_names if name not in disjunctive]
-    result = Plan(main)
     for name in sorted(disjunctive):
         others = [s for field_name, s in selections.items() if field_name != name]
         result.facets[name] = {
@@ -560,6 +604,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.ATOMIC_REBUILD,
                 Feature.VECTOR_SEARCH,
                 Feature.SYNONYMS,
+                Feature.CURSOR_PAGINATION,
             }
         ),
         emulated=frozenset({Feature.PINNED, Feature.FACET_DISJUNCTIVE}),
@@ -717,7 +762,10 @@ class MeilisearchBackend(BaseBackend):
         responses: list[Json],
     ) -> "Results[I]":
         main, *rest = responses
-        hits = [self._hit(index, spec, raw) for raw in main["hits"]]
+        hits = [
+            self._hit(index, spec, raw, keys=search_plan.cursor_keys)
+            for raw in main["hits"]
+        ]
         distribution = dict(main.get("facetDistribution") or {})
         if search_plan.pinned is not None:
             pinned, matching, counts, *facet_responses = rest
@@ -756,7 +804,13 @@ class MeilisearchBackend(BaseBackend):
         )
 
     def _hit[I: "Index"](
-        self, index: type[I], spec: "SearchSpec", raw: Json, *, pinned: bool = False
+        self,
+        index: type[I],
+        spec: "SearchSpec",
+        raw: Json,
+        *,
+        pinned: bool = False,
+        keys: Sequence[tuple[str, bool]] = (),
     ) -> Hit[I]:
         data = {name: raw.get(name) for name in index.get_fields()}
         doc_id = str(raw[ID_FIELD])
@@ -777,6 +831,7 @@ class MeilisearchBackend(BaseBackend):
             doc=index.from_document(Document(doc_id, index.from_json(data))),
             score=None if pinned or spec.query is None else raw.get("_rankingScore"),
             highlights=highlights,
+            sort_key=tuple(raw.get(name) for name, _ in keys) if keys else None,
         )
 
     def _facet(

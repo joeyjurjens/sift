@@ -332,6 +332,7 @@ class MemoryBackend(BaseBackend):
                 Feature.HIGHLIGHT,
                 Feature.ATOMIC_REBUILD,
                 Feature.CURSOR_PAGINATION,
+                Feature.CURSOR_BY_RELEVANCE,
                 Feature.VECTOR_SEARCH,
             }
         )

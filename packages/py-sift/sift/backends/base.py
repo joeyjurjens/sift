@@ -9,6 +9,7 @@ from sift.backends.features import Feature, Features, WriteVisibility
 from sift.exceptions import UnsupportedFeature
 from sift.query import cursor, hybrid
 from sift.query.facets import TermsFacet
+from sift.query.sorting import SCORE
 
 if TYPE_CHECKING:
     from sift.index import Document, Index
@@ -150,6 +151,13 @@ class BaseBackend:
             self.require(Feature.HIGHLIGHT)
         if spec.after is not None:
             self.require(Feature.CURSOR_PAGINATION)
+            if spec.query is not None and (
+                not spec.sort or any(item.field == SCORE for item in spec.sort)
+            ):
+                self.require(
+                    Feature.CURSOR_BY_RELEVANCE,
+                    hint="Order by fields to page this backend with cursors.",
+                )
             if index is not None:
                 cursor.check_key(index, spec.sort, spec.query is not None, spec.after)
             if spec.page != 1:

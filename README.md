@@ -922,7 +922,7 @@ sift.search_backends["default"].features.as_dict()
 | Terms facets, multi-select | ✓ | ✓ | ✓ | ✓ | ✓ (multi-select by extra queries) | ✓ (multi-select by extra queries) |
 | Histogram facets | ✓ | ✓ | ✓ | ✓ | | |
 | Highlighting | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Cursor pagination | ✓ | ✓ (keyset) | ✓ (keyset) | ✓ (`search_after`) | | |
+| Cursor pagination | ✓ | ✓ (keyset) | ✓ (keyset) | ✓ (`search_after`) | ✓ (keyset filters; not by relevance) | |
 | Vector search (`nearest()`) | ✓ (exact) | with `vectors: True` (pgvector) | ✓ (exact) | ✓ | ✓ (cosine) | ✓ (cosine, inner product) |
 | Atomic rebuild | ✓ | ✓ | ✓ | ✓ (alias swap) | ✓ (index swap) | ✓ (alias swap) |
 | Writes visible | immediately | immediately | immediately | after refresh (`WriteResult.wait()`) | after the task (`WriteResult.wait()`) | immediately |
@@ -934,6 +934,7 @@ Meilisearch notes:
 - `order_by()` takes precedence over relevance, because sift moves the `sort` rule first. Relevance can only come last: `order_by(price.asc(), score.desc())` works, but `score` before a field raises.
 - Dates, datetimes and decimals are also stored as numbers, in hidden `sift_n_<field>` attributes, so they filter and sort correctly.
 - Document ids may only contain `a-z A-Z 0-9 - _`.
+- Cursors work for field sorts and for browsing without text. Text searches ordered by relevance can't use cursors, because scores can't be filtered on; they page by number up to `max_total_hits`.
 - `native()` hooks receive the main query's parameters as a dict.
 
 Typesense notes:
@@ -942,6 +943,7 @@ Typesense notes:
 - Typesense filters have no NOT, so sift pushes negations down to the leaves: `!=`, the opposite comparison, or "missing". Excluding by `startswith` or by geo distance raises `UnsupportedFeature`.
 - `exists` uses a hidden `sift_present` field that lists the fields which have a value.
 - Like Meilisearch, Typesense takes one query string per search.
+- No cursors: Typesense filters can't compare text values, which keyset paging needs. It also has no result window, so page numbers reach every result.
 - `native()` hooks receive the main query's parameters as a dict.
 
 Errors you may see:

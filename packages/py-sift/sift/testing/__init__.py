@@ -360,7 +360,7 @@ class BackendConformance:
     def test_cursor_pagination_with_relevance(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.CURSOR_PAGINATION, Feature.TEXT_MATCH)
+        _requires(backend, Feature.CURSOR_BY_RELEVANCE, Feature.TEXT_MATCH)
         ranked = search.query("sea")
         everything = [hit.id for hit in ranked.page(1, size=10).execute()]
         assert self._walk(ranked, 1) == everything
