@@ -489,6 +489,25 @@ def _step_choices() -> list[tuple[str, str]]:
     return [(name, kind.label) for name, kind in FILTERS.items()]
 
 
+def _preset_choices() -> list[tuple[str, str]]:
+    from sift.analysis import PRESETS
+
+    return [(name, preset.label) for name, preset in PRESETS.items()]
+
+
+def _not_a_preset(name: str) -> None:
+    from sift.analysis import PRESETS
+
+    if name in PRESETS:
+        raise ValidationError(
+            _(
+                "“%(name)s” is a built-in analyzer, which fields can use as it is. "
+                "Pick another name for your own, e.g. “my_%(name)s”."
+            ),
+            params={"name": name},
+        )
+
+
 class Analyzer(models.Model):
     """How text becomes the tokens searches compare: a tokenizer, then steps."""
 
@@ -496,9 +515,11 @@ class Analyzer(models.Model):
         _("name"),
         max_length=63,
         unique=True,
+        validators=[_not_a_preset],
         help_text=_(
             "A short name, e.g. “product_names” (lowercase letters, digits and "
-            "underscores). Engines know it with “sift_” in front, e.g. “sift_product_names”."
+            "underscores). Engines know it with “sift_” in front, e.g. “sift_product_names”. "
+            "Built-in analyzers' names (“standard”, “names”, …) are taken."
         ),
     )
     label = models.CharField(
@@ -700,8 +721,19 @@ class FieldSetting(models.Model):
         verbose_name=_("analyzer"),
         help_text=_(
             "For text fields, on engines with custom analysis (Elasticsearch, "
-            "OpenSearch): how the text becomes tokens. Empty: the language's or the "
-            "code's. Needs a rebuild."
+            "OpenSearch, Solr): your analyzer for how the text becomes tokens. "
+            "Empty: the built-in one below, the language's or the code's. "
+            "Needs a rebuild."
+        ),
+    )
+    analyzer_preset = models.CharField(
+        _("built-in analyzer"),
+        max_length=40,
+        blank=True,
+        choices=_preset_choices,
+        help_text=_(
+            "A built-in analyzer, used as it is, when no analyzer of your own is "
+            "chosen above: e.g. “Names”, so accents don't matter. Needs a rebuild."
         ),
     )
     label = models.CharField(
@@ -767,6 +799,13 @@ class FieldSetting(models.Model):
     def __str__(self) -> str:
         return f"{self.index_name}.{self.field_name}"
 
+    @property
+    def analyzer_name(self) -> str | None:
+        """The analyzer in use: your own, else a built-in one, else none."""
+        if self.analyzer is not None:
+            return self.analyzer.name
+        return self.analyzer_preset or None
+
 
 class AddedField(models.Model):
     """A field added to an index from one of its attribute sources."""
@@ -803,8 +842,19 @@ class AddedField(models.Model):
         verbose_name=_("analyzer"),
         help_text=_(
             "For text fields, on engines with custom analysis (Elasticsearch, "
-            "OpenSearch): how the text becomes tokens. Empty: the language's or the "
-            "code's. Needs a rebuild."
+            "OpenSearch, Solr): your analyzer for how the text becomes tokens. "
+            "Empty: the built-in one below, the language's or the code's. "
+            "Needs a rebuild."
+        ),
+    )
+    analyzer_preset = models.CharField(
+        _("built-in analyzer"),
+        max_length=40,
+        blank=True,
+        choices=_preset_choices,
+        help_text=_(
+            "A built-in analyzer, used as it is, when no analyzer of your own is "
+            "chosen above: e.g. “Names”, so accents don't matter. Needs a rebuild."
         ),
     )
     label = models.CharField(
@@ -935,6 +985,13 @@ class AddedField(models.Model):
 
     def __str__(self) -> str:
         return f"{self.index_name}.{self.name}"
+
+    @property
+    def analyzer_name(self) -> str | None:
+        """The analyzer in use: your own, else a built-in one, else none."""
+        if self.analyzer is not None:
+            return self.analyzer.name
+        return self.analyzer_preset or None
 
 
 class AppliedSchema(models.Model):

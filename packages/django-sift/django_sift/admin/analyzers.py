@@ -82,7 +82,7 @@ class AnalyzerAdmin(admin.ModelAdmin):
         preset = PRESETS.get(request.GET.get("preset", ""))
         if preset is not None:
             initial.update(
-                name=preset.name,
+                name=f"my_{preset.name}",
                 label=preset.label,
                 description=preset.good_for,
                 tokenizer=preset.tokenizer.kind,

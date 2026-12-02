@@ -232,6 +232,22 @@ def test_dsl_analyzers_define_their_own_settings(family: str) -> None:
     ]
 
 
+def test_two_analyzers_sharing_a_name_are_refused() -> None:
+    from sift.analysis import PRESETS, Analyzer, Step
+    from sift.backends.esfamily.base import analysis_for
+    from sift.exceptions import ConfigurationError
+
+    class ClashIndex(sift.Index):
+        title = sift.TextField(analyzer=PRESETS["names"])
+        body = sift.TextField(analyzer=Analyzer("names", filters=(Step("lowercase"),)))
+
+        class Meta:
+            name = "sift_test_clash"
+
+    with pytest.raises(ConfigurationError, match="two different analyzers"):
+        analysis_for(ClashIndex, "elasticsearch")
+
+
 class TestDSLAnalyzersOnTheEngine:
     @pytest.fixture(params=["elasticsearch", "opensearch"])
     def engine(self, request, search_backends):

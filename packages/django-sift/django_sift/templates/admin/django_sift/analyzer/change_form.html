@@ -25,7 +25,8 @@
 <div class="module" style="padding: 0.5rem 1rem">
   <p>{% blocktranslate %}When a document is indexed, and again when someone searches, text is cut into words and each word goes through these steps in order. What comes out are <strong>tokens</strong>: a search finds a document when their tokens meet. An analyzer decides what “matches” means: more steps match more, but can also match too much.{% endblocktranslate %}</p>
   {% if add %}
-    <p><strong>{% translate "Start from a common recipe:" %}</strong></p>
+    <p><strong>{% translate "Start from a common recipe:" %}</strong>
+    <span class="help">{% translate "These are built in: an index's Fields tab offers them as they are. Start from one here only to change its steps." %}</span></p>
     <div class="sift-presets">
       {% for name, preset in presets.items %}
       <a href="?preset={{ name }}" class="sift-preset">

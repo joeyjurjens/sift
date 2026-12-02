@@ -17,6 +17,7 @@ from django.utils.translation import gettext_lazy as _
 from django_sift import configuration
 from django_sift.admin.status import suggested_name
 from django_sift.models import AddedField, Analyzer, FieldSetting
+from sift.analysis import PRESETS
 from sift.attributes import Sample, sample
 from sift.fields import Field, ListField, TextField
 from sift.index import Index
@@ -24,6 +25,22 @@ from sift.languages import LANGUAGES
 
 FLAGS = ("searchable", "filterable", "facetable", "sortable")
 DEFAULT, YES, NO = "", "yes", "no"
+BUILT_IN = "preset:"
+"""Marks a built-in analyzer in the choice; yours are slugs, so never clash."""
+
+
+def _analyzer_choice(row: FieldSetting | AddedField | None) -> str:
+    if row is None:
+        return ""
+    if row.analyzer is not None:
+        return row.analyzer.name
+    return BUILT_IN + row.analyzer_preset if row.analyzer_preset else ""
+
+
+def _analyzer_values(choice: str, analyzers: dict[str, Analyzer]) -> dict[str, Any]:
+    if choice.startswith(BUILT_IN):
+        return {"analyzer": None, "analyzer_preset": choice.removeprefix(BUILT_IN)}
+    return {"analyzer": analyzers.get(choice), "analyzer_preset": ""}
 
 
 def _tri(value: bool | None) -> str:
@@ -162,9 +179,22 @@ class FieldsEditor:
         self.analyzers = {
             analyzer.name: analyzer for analyzer in Analyzer.objects.all()
         }
-        choices = [
-            (analyzer.name, str(analyzer)) for analyzer in self.analyzers.values()
+        choices: list[Any] = [
+            (
+                _("Built in"),
+                [(BUILT_IN + name, preset.label) for name, preset in PRESETS.items()],
+            )
         ]
+        if self.analyzers:
+            choices.append(
+                (
+                    _("Yours"),
+                    [
+                        (name, str(analyzer))
+                        for name, analyzer in self.analyzers.items()
+                    ],
+                )
+            )
         self.rows: list[Row] = []
         self.default_positions = configuration.default_positions(index)
         for field_name, declared in index._fields.items():
@@ -185,7 +215,7 @@ class FieldsEditor:
                     boost=setting.boost,
                     language=setting.language,
                     facet_size=setting.facet_size,
-                    analyzer=setting.analyzer.name if setting.analyzer else "",
+                    analyzer=_analyzer_choice(setting),
                 )
             inner = declared.inner if isinstance(declared, ListField) else declared
             self.rows.append(
@@ -213,7 +243,7 @@ class FieldsEditor:
                 "in_form": row.in_form,
                 "position": row.position,
                 "facet_size": row.facet_size,
-                "analyzer": row.analyzer.name if row.analyzer else "",
+                "analyzer": _analyzer_choice(row),
             }
             self.rows.append(
                 Row(
@@ -304,9 +334,9 @@ class FieldsEditor:
                 "label": data["label"],
                 "boost": data["boost"] if row.text else None,
                 "language": (data["language"] or "") if row.text else "",
-                "analyzer": self.analyzers.get(data.get("analyzer") or "")
-                if row.text
-                else None,
+                **_analyzer_values(
+                    (data.get("analyzer") or "") if row.text else "", self.analyzers
+                ),
                 "facet_size": data["facet_size"],
                 "in_form": data["in_form"],
                 "position": data["position"],
@@ -364,7 +394,10 @@ class FieldsEditor:
         if data["boost"] is not None:
             row.boost = data["boost"]
         row.language = data["language"] or ""
-        row.analyzer = analyzers.get(data.get("analyzer") or "")
+        for key, value in _analyzer_values(
+            data.get("analyzer") or "", analyzers
+        ).items():
+            setattr(row, key, value)
         row.in_form = data["in_form"]
         row.position = data["position"]
         row.facet_size = data["facet_size"]
@@ -378,6 +411,7 @@ class FieldsEditor:
             and values["boost"] is None
             and not values["language"]
             and values["analyzer"] is None
+            and not values["analyzer_preset"]
             and values["facet_size"] is None
             and values["in_form"]
             and values["position"] == default_position

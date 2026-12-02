@@ -1,12 +1,13 @@
 import dataclasses
 
+from django.core.exceptions import ValidationError
 from django.test import Client
 
 import pytest
 
 from django_sift import configuration
 from django_sift.models import Analyzer, AnalyzerStep, FieldSetting
-from sift.analysis import Stage
+from sift.analysis import PRESETS, Stage
 from sift.backends.features import Feature
 from sift.backends.handler import backends
 from sift.backends.memory import MemoryBackend
@@ -84,11 +85,30 @@ def test_the_fields_tab_picks_analyzers(admin_client: Client):
     assert '<option value="typing" selected>Typing</option>' in page
 
 
+def test_built_in_analyzers_need_no_copy(admin_client: Client):
+    admin_client.post(FIELDS, page_data(**{"f-title-analyzer": "preset:names"}))
+    setting = FieldSetting.objects.get(field_name="title")
+    assert (setting.analyzer, setting.analyzer_preset) == (None, "names")
+    reload()
+    assert ArticleIndex.get_field("title").analyzer == PRESETS["names"]
+    page = admin_client.get(FIELDS).content.decode()
+    assert '<option value="preset:names" selected>Names</option>' in page
+    admin_client.post(FIELDS, page_data(**{"f-title-analyzer": ""}))
+    assert not FieldSetting.objects.filter(field_name="title").exists(), (
+        "back to the code's: nothing left to store"
+    )
+
+
+def test_built_in_names_are_reserved():
+    with pytest.raises(ValidationError, match="built-in analyzer"):
+        Analyzer(name="names").full_clean()
+
+
 def test_presets_fill_the_add_page(admin_client: Client):
     page = admin_client.get(
         "/admin/django_sift/analyzer/add/?preset=search_as_you_type"
     ).content.decode()
-    assert 'value="search_as_you_type"' in page
+    assert 'value="my_search_as_you_type"' in page, "built-in names are taken"
     assert '<option value="prefixes" selected>' in page
     assert "Start from a common recipe:" in page and "What each choice does" in page
     assert "<q>zoe saldana</q> finds <q>Zoë Saldaña</q>" in page

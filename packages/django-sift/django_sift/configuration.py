@@ -25,6 +25,7 @@ from django.core.exceptions import SynchronousOnlyOperation
 from django.db import DatabaseError, close_old_connections, transaction
 
 from sift import configuration
+from sift.analysis import PRESETS
 from sift.configuration import FIELD_TYPES, AddedField, FieldSettings, IndexSettings
 from sift.fields import Field, ListField, TextField, VectorField
 from sift.objects import ElementsField
@@ -128,13 +129,14 @@ def load() -> Loaded:
 
     loaded = Loaded()
     fields: dict[str, dict[str, FieldSettings]] = {}
-    analyzers: dict[str, Any] = {}
+    # Built-in names are reserved, so these never clash with yours.
+    analyzers: dict[str, Any] = dict(PRESETS)
     for analyzer in Analyzer.objects.prefetch_related("steps"):
         analyzers[analyzer.name] = analyzer.to_spec()
     used: dict[str, set[str]] = {}
     for row in FieldSetting.objects.select_related("analyzer"):
-        if row.analyzer is not None:
-            used.setdefault(row.index_name, set()).add(row.analyzer.name)
+        if row.analyzer_name is not None:
+            used.setdefault(row.index_name, set()).add(row.analyzer_name)
         fields.setdefault(row.index_name, {})[row.field_name] = FieldSettings(
             searchable=row.searchable,
             filterable=row.filterable,
@@ -143,7 +145,7 @@ def load() -> Loaded:
             boost=row.boost,
             language=row.language or None,
             label=row.label,
-            analyzer=row.analyzer.name if row.analyzer else None,
+            analyzer=row.analyzer_name,
             options=row.options or {},
         )
         loaded.form.setdefault(row.index_name, {})[row.field_name] = FormEntry(
@@ -151,8 +153,8 @@ def load() -> Loaded:
         )
     added: dict[str, list[AddedField]] = {}
     for row in AddedRow.objects.filter(enabled=True).select_related("analyzer"):
-        if row.analyzer is not None:
-            used.setdefault(row.index_name, set()).add(row.analyzer.name)
+        if row.analyzer_name is not None:
+            used.setdefault(row.index_name, set()).add(row.analyzer_name)
         added.setdefault(row.index_name, []).append(
             AddedField(
                 name=row.name,
@@ -167,7 +169,7 @@ def load() -> Loaded:
                 boost=row.boost,
                 language=row.language or None,
                 label=row.label,
-                analyzer=row.analyzer.name if row.analyzer else None,
+                analyzer=row.analyzer_name,
                 options=row.options or {},
             )
         )

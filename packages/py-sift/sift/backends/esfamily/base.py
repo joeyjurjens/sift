@@ -33,7 +33,7 @@ from sift.backends.features import (
     Limits,
     WriteVisibility,
 )
-from sift.exceptions import UnsupportedFeature
+from sift.exceptions import ConfigurationError, UnsupportedFeature
 from sift.fields import Field, ListField, TextField, VectorField
 from sift.index import Document
 from sift.objects import ElementsField, nested_parent
@@ -244,11 +244,19 @@ def _merge(base: Json, extra: Json) -> Json:
 def analysis_for(index: type["Index"], family: str) -> Json:
     """The ``analysis`` settings the fields' DSL analyzers and normalizers need."""
     definitions: Json = {}
+    seen: dict[str, Analyzer] = {}
     for field in index.get_fields().values():
         for item in _analysis_objects(dict(field.options.get(family, {}))):
             definitions = _merge(definitions, item.get_analysis_definition())
         configured = _element(field).analyzer
         if configured is not None:
+            other = seen.setdefault(configured.name, configured)
+            if other.fingerprint != configured.fingerprint:
+                raise ConfigurationError(
+                    f"{index._meta.name} uses two different analyzers named "
+                    f"{configured.name!r}; engines would know both as "
+                    f"{analysis.engine_name(configured)!r}. Rename one."
+                )
             definitions = _merge(
                 definitions, analysis.elasticsearch_definition(configured)
             )
