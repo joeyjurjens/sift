@@ -8,7 +8,7 @@
 
 [Engine features and how to reach them](engine-features.md) lists, per engine, what's in sift's API, reachable through options or `native()`, or not yet reachable.
 
-Per backend: [PostgreSQL](postgres.md) · [SQLite](sqlite.md) · [Elasticsearch and OpenSearch](elasticsearch.md) · [Meilisearch](meilisearch.md) · [Typesense](typesense.md) · [Memory](memory.md). Each page covers the options, what sift chooses by default (ranking, text analysis) and how to change it, and what's native, emulated or unsupported.
+Per backend: [PostgreSQL](postgres.md) · [SQLite](sqlite.md) · [Elasticsearch and OpenSearch](elasticsearch.md) · [Meilisearch](meilisearch.md) · [Typesense](typesense.md) · [Solr](solr.md) · [Memory](memory.md). Each page covers the options, what sift chooses by default (ranking, text analysis) and how to change it, and what's native, emulated or unsupported.
 
 ## Choosing a backend
 
@@ -19,6 +19,7 @@ Per backend: [PostgreSQL](postgres.md) · [SQLite](sqlite.md) · [Elasticsearch 
 | **Elasticsearch / OpenSearch** | Large indexes, the richest query language, analyzers per field, aggregations | A cluster to run; writes become visible after a refresh |
 | **Meilisearch** | Instant, typo-tolerant search with little tuning; great for search-as-you-type | One query string per search; no per-query numeric boosts; writes are tasks |
 | **Typesense** | Similar to Meilisearch, with native pinning, range facets and grouping | One query string per search; no cursors; filters have no NOT |
+| **Solr** | Mature full-text search already in many stacks: BM25, rich facets, function-query boosts, spatial and vectors | Needs SolrCloud; writes become visible after a commit |
 | **Memory** | Unit tests and prototypes | Everything in one process's memory |
 
 An index can live on several backends at once, e.g. PostgreSQL for the admin and Meilisearch for the site. Set `Meta.backends = ("default", "site")`: writes go to all of them, and searches pick one with `.using()`.
@@ -57,6 +58,7 @@ sift.search_backends.configure({"default": {...}})  # or a callable returning th
 | OpenSearch 2/3 | `sift.backends.opensearch.OpenSearchBackend` | `[opensearch]` |
 | Meilisearch 1.x | `sift.backends.meilisearch.MeilisearchBackend` | `[meilisearch]` |
 | Typesense 30+ | `sift.backends.typesense.TypesenseBackend` | `[typesense]` |
+| Solr 9 (SolrCloud) | `sift.backends.solr.SolrBackend` | `[solr]` |
 | Memory | `sift.backends.memory.MemoryBackend` | included |
 
 Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has everything in one place.
@@ -69,40 +71,41 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 
 ✓ native · **E** emulated by sift (correct, but costs extra queries or work) · blank: unsupported, the search raises `UnsupportedFeature`.
 
-| Feature | Memory | PostgreSQL | SQLite | Elasticsearch / OpenSearch | Meilisearch | Typesense |
-|---|---|---|---|---|---|---|
-| Text: match, phrase, field boosts | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Combined text queries (`a \| b`) | ✓ | ✓ | ✓ | ✓ | | |
-| Autocomplete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ always on | ✓ |
-| Filters, `startswith` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (no excluding by `startswith`) |
-| Object and nested fields | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| One nested element matching several conditions (`match()`) | ✓ | ✓ | ✓ | ✓ | | ✓ (no negation inside) |
-| Geo: radius, bounding box, polygon | ✓ | ✓ | ✓ | ✓ | ✓ one geo field | ✓ (no excluding) |
-| Sort by distance | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Terms facets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Multi-select facets | ✓ | ✓ | ✓ | ✓ | E | E |
-| Histograms | ✓ | ✓ | ✓ | ✓ | E (≤ 100 buckets) | E (≤ 100 buckets) |
-| Range facets, stats | ✓ | ✓ | ✓ | ✓ | E | E |
-| Facet value search (`facet_values()`) | E | E | E | ✓ | ✓ | ✓ |
-| Highlighting, snippets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Analyze text (`analyze()`) | | ✓ | | ✓ | | |
-| Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ | | |
-| Pinned results | ✓ | ✓ | ✓ | ✓ (OpenSearch: E) | E | ✓ |
-| Synonyms | E (query expansion) | E | E | E | ✓ | ✓ |
-| Stopwords | E (removed from queries) | E, plus `config`'s own | E | E | ✓ | ✓ |
-| Collapse (`collapse()`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| More like this (`similar_to()`) | E | E | E | ✓ | E | E |
-| "Did you mean" (`suggest()`) | ✓ | with `fuzzy: True` | ✓ | ✓ | E | E |
-| Snapshots (`snapshot()`, consistent paging) | | | | ✓ point in time | | |
-| `scan()` (every hit) | ✓ | ✓ | ✓ | ✓ over a snapshot | ✓ (text searches need `order_by()`) | |
-| Cursors | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | |
-| Vector search | ✓ exact | with `vectors: True` | ✓ exact | ✓ | ✓ cosine only | ✓ cosine, inner product |
-| Hybrid search | E (rank fusion, all backends with vectors) | E | E | E | E | E |
-| Atomic rebuilds | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Writes visible | at once | at once | at once | after refresh | after the task | at once |
-| Max page size | | | | | | 250 |
-| Max paging depth (page × size) | | | | 10,000 (`max_result_window`) | `max_total_hits` (1,000) | |
+| Feature | Memory | PostgreSQL | SQLite | Elasticsearch / OpenSearch | Meilisearch | Typesense | Solr |
+|---|---|---|---|---|---|---|---|
+| Text: match, phrase, field boosts | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Combined text queries (`a \| b`) | ✓ | ✓ | ✓ | ✓ | | | ✓ |
+| Autocomplete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Typo tolerance (`Fuzzy`) | | with `fuzzy: True` | | ✓ | ✓ always on | ✓ | ✓ |
+| Filters, `startswith` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (no excluding by `startswith`) | ✓ |
+| Object and nested fields | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| One nested element matching several conditions (`match()`) | ✓ | ✓ | ✓ | ✓ | | ✓ (no negation inside) | |
+| Geo: radius, bounding box, polygon | ✓ | ✓ | ✓ | ✓ | ✓ one geo field | ✓ (no excluding) | ✓ |
+| Sort by distance | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Terms facets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Multi-select facets | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
+| Histograms | ✓ | ✓ | ✓ | ✓ | E (≤ 100 buckets) | E (≤ 100 buckets) | E (two requests) |
+| Range facets, stats | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
+| Facet value search (`facet_values()`) | E | E | E | ✓ | ✓ | ✓ | E |
+| Highlighting, snippets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Analyze text (`analyze()`) | | ✓ | | ✓ | | | ✓ |
+| Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ | | | ✓ |
+| Pinned results | ✓ | ✓ | ✓ | ✓ (OpenSearch: E) | E | ✓ | E |
+| Synonyms | E (query expansion) | E | E | E | ✓ | ✓ | E |
+| Stopwords | E (removed from queries) | E, plus `config`'s own | E | E | ✓ | ✓ | E |
+| Collapse (`collapse()`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| More like this (`similar_to()`) | E | E | E | ✓ | E | E | E |
+| "Did you mean" (`suggest()`) | ✓ | with `fuzzy: True` | ✓ | ✓ | E | E | ✓ |
+| Snapshots (`snapshot()`, consistent paging) | | | | ✓ point in time | | | |
+| `scan()` (every hit) | ✓ | ✓ | ✓ | ✓ over a snapshot | ✓ (text searches need `order_by()`) | | ✓ (text searches need `order_by()`) |
+| Cursors | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | | ✓ (not by relevance) |
+| Embedding in the engine | | | | OpenSearch | ✓ | ✓ | |
+| Vector search | ✓ exact | with `vectors: True` | ✓ exact | ✓ | ✓ cosine only | ✓ cosine, inner product | ✓ |
+| Hybrid search | E (rank fusion) | E | E | E | ✓ native | ✓ for engine-embedded fields, else E | E |
+| Atomic rebuilds | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Writes visible | at once | at once | at once | after refresh | after the task | at once | after a commit (`commit_within`) |
+| Max page size | | | | | | 250 | |
+| Max paging depth (page × size) | | | | 10,000 (`max_result_window`) | `max_total_hits` (1,000) | | |
 
 ## Checking support in code
 

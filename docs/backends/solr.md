@@ -1,0 +1,99 @@
+# Apache Solr
+
+Solr 9 in SolrCloud mode. Mature full-text search with native multi-select facets, function-query boosts, vectors and spatial filters. A common choice in existing Django stacks.
+
+## Configure
+
+```python
+{
+    "BACKEND": "sift.backends.solr.SolrBackend",
+    "OPTIONS": {"url": "http://localhost:8983/solr", "index_prefix": "myproject_"},
+}
+```
+
+Install with `pip install py-sift[solr]` (or `django-sift[solr]`). It talks to Solr over HTTP with `httpx`, sync and async.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `url` | `"http://localhost:8983/solr"` | Solr's base URL |
+| `index_prefix` | `""` | Prefix for alias and collection names |
+| `configset` | `"_default"` | The configset new collections use |
+| `num_shards`, `replication_factor` | `1`, `1` | For new collections |
+| `commit_within` | `1000` | Milliseconds within which writes become searchable; `WriteResult.wait()` commits at once |
+| `client` | `{"timeout": 30}` | Extra `httpx.Client` options: `auth=`, `headers=`, `verify=`, ... |
+
+`backend.client` is the `httpx.Client`, on Solr's base URL, for anything sift doesn't cover.
+
+**SolrCloud** is needed: sift uses the Collections API for collections and aliases (`solr -c`, or any SolrCloud cluster). Standalone cores aren't supported.
+
+## How your index is stored
+
+Each sift index is an **alias** (`<prefix><name>`) pointing at a collection (`<alias>__<random>`). Rebuilds fill a new collection, then move the alias in one call. A second alias, `<alias>__rebuilding`, marks a running rebuild, so writes from every process reach the new collection too.
+
+- **Fields come from the index.** `setup` adds the index's fields through the Schema API, and replaces fields whose definition changed. Guessing fields for unknown values (`update.autoCreateFields`) is switched off.
+- **Documents are kept whole** as JSON in a stored-only `sift_source` field, so values come back exactly as indexed (decimals keep their precision). The typed fields next to it are for searching, filtering, faceting and sorting.
+- **Names.** Sub-fields of [object and nested fields](../indexes.md#object-and-nested-fields) are named with `__`: `author.name` is the Solr field `author__name`.
+
+| sift field | Solr field type |
+|---|---|
+| `TextField` | `text_general` (stored, for highlighting) |
+| `KeywordField` | `string` |
+| `IntegerField` | `plong` |
+| `FloatField`, `DecimalField` | `pdouble` (decimals keep their exact value in `sift_source`) |
+| `BooleanField` | `boolean` |
+| `DateField`, `DateTimeField` | `pdate` |
+| `GeoPointField` | `location`, plus a Geo3D field `sift_poly_<field>` for polygon filters |
+| `VectorField` | a `DenseVectorField` type per size and similarity |
+| `ListField` | the inner type, `multiValued` |
+
+Non-text fields get `docValues` and `sortMissingLast`. **Per field**, `options={"solr": {...}}` is merged into the field definition, e.g. another analysis chain:
+
+```python
+title = sift.TextField(options={"solr": {"type": "text_en"}})
+body = sift.TextField(options={"solr": {"type": "text_nl"}})
+```
+
+The `_default` configset has a `text_<language>` type for many languages; a custom configset can define your own.
+
+## Text matching and ranking
+
+Solr ranks with BM25. Text queries use `edismax` over the searched fields, combined with the JSON Query DSL, so `a | b`, `a & b` and `~a` all work.
+
+| Query | Compiled to |
+|---|---|
+| any query | `edismax` with `qf` = the fields and their boosts (`title^3 body^1`) |
+| `Match` OR / AND | `q.op=OR` / `q.op=AND` |
+| `Phrase` | a quoted query |
+| `Fuzzy` | `word~2` per word (Solr allows at most 2 edits) |
+| `Autocomplete` | every word required, the last as a prefix (`sea vi*`) |
+| `UserQuery` | native edismax syntax: phrases, `-exclusions`, `OR` |
+| `Pinned` | emulated: each pinned id with a constant score above any relevance score |
+| `boost()` | native: the `boost` query parser with a function query, `1 + weight × ln(1 + value)` for numbers and `1 + weight × 0.5^(age / half_life)` for dates |
+
+Synonyms and stopwords are applied by sift to the query (Solr's managed synonym resources need schema changes sift doesn't make).
+
+## Facets, filters, sorting
+
+- **Facets** use JSON Facets: `terms`, `query` facets for ranges, `min()`/`max()` for stats. Multi-select facets are native: each selection is a tagged filter, and its own facet excludes the tag.
+- **Histograms** take two requests: the field's min and max, then a `range` facet (Solr's range facets need both ends).
+- **Filters** are JSON Query DSL objects (`term`, ranges, `prefix`, `geofilt`, bounding boxes). Polygons use a Geo3D field, oriented counter-clockwise by sift.
+- **Sorting** by fields and by distance (`geodist()`), with missing values last.
+- **Cursors** filter on the sort values (keyset), for field sorts. Cursors over relevance or distance aren't supported.
+- **Collapsing** uses the `collapse` post-filter; facets exclude it, so they count documents.
+
+## Vectors
+
+`VectorField`s are `DenseVectorField`s, searched with the `knn` query parser as the main query, so filters apply before the `k` nearest are picked. Hybrid search is fused by sift. Solr doesn't embed text in this setup: use a [Python embedder](../vectors.md#embedders).
+
+## "Did you mean" and analysis
+
+- **Suggestions** come from the terms component: indexed words starting with the same letter as each typed word, with their document counts.
+- **`analyze()`** uses the field analysis handler.
+
+## Native, emulated, unsupported
+
+| | |
+|---|---|
+| **Native** | text queries and their combinations, user syntax, filters, geo (radius, box, polygon, distance sort), facets (terms, multi-select, ranges, stats), boosts, highlighting, collapse, vectors, cursors over field sorts, atomic rebuilds, "did you mean", `analyze()` |
+| **Emulated** | pinned results, histograms (two requests), facet value search, synonyms and stopwords, hybrid search, more like this |
+| **Unsupported** | cursors over relevance or distance; snapshots; `match()` on nested fields (Solr's block join needs child documents, which sift doesn't index yet) |

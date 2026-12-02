@@ -20,6 +20,7 @@ dev = [
     { name = "djangorestframework", specifier = ">=3.16" },
     { name = "djangorestframework-stubs", specifier = ">=3.16" },
     { name = "elasticsearch", extras = ["async"], specifier = ">=9.0,<10" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "inflection", specifier = ">=0.5.1" },
     { name = "meilisearch", specifier = ">=0.43,<1" },
     { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
@@ -41,6 +42,7 @@ test = [
     { name = "django-filter", specifier = ">=25" },
     { name = "djangorestframework", specifier = ">=3.16" },
     { name = "elasticsearch", extras = ["async"], specifier = ">=9.0,<10" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "inflection", specifier = ">=0.5.1" },
     { name = "meilisearch", specifier = ">=0.43,<1" },
     { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
@@ -593,6 +595,9 @@ meilisearch = [
 opensearch = [
     { name = "py-sift", extra = ["opensearch"] },
 ]
+solr = [
+    { name = "py-sift", extra = ["solr"] },
+]
 typesense = [
     { name = "py-sift", extra = ["typesense"] },
 ]
@@ -605,6 +610,7 @@ requires-dist = [
     { name = "py-sift", extras = ["elasticsearch"], marker = "extra == 'elasticsearch'", editable = "packages/py-sift" },
     { name = "py-sift", extras = ["meilisearch"], marker = "extra == 'meilisearch'", editable = "packages/py-sift" },
     { name = "py-sift", extras = ["opensearch"], marker = "extra == 'opensearch'", editable = "packages/py-sift" },
+    { name = "py-sift", extras = ["solr"], marker = "extra == 'solr'", editable = "packages/py-sift" },
     { name = "py-sift", extras = ["sql"], editable = "packages/py-sift" },
     { name = "py-sift", extras = ["typesense"], marker = "extra == 'typesense'", editable = "packages/py-sift" },
 ]
@@ -2129,6 +2135,9 @@ opensearch = [
 sentence-transformers = [
     { name = "sentence-transformers" },
 ]
+solr = [
+    { name = "httpx" },
+]
 sql = [
     { name = "sqlalchemy" },
 ]
@@ -2143,6 +2152,7 @@ typesense = [
 [package.metadata]
 requires-dist = [
     { name = "elasticsearch", extras = ["async"], marker = "extra == 'elasticsearch'", specifier = ">=9.0,<10" },
+    { name = "httpx", marker = "extra == 'solr'", specifier = ">=0.27" },
     { name = "meilisearch", marker = "extra == 'meilisearch'", specifier = ">=0.43,<1" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=1.40" },
     { name = "opensearch-py", extras = ["async"], marker = "extra == 'opensearch'", specifier = ">=3.0,<4" },

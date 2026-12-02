@@ -1,6 +1,6 @@
 # sift
 
-Search for Python with one typed API across engines: PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense, or in memory. Django gets a full integration on top: model indexes that stay in sync, admin pages, forms, views, DRF and django-filter.
+Search for Python with one typed API across engines: PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, or in memory. Django gets a full integration on top: model indexes that stay in sync, admin pages, forms, views, DRF and django-filter.
 
 > **Status:** early development. The API may still change.
 
@@ -52,7 +52,7 @@ for hit in results:
 |---|---|
 | Using sift | [Indexes](docs/indexes.md) · [Keeping them up to date](docs/indexing.md) · [Searching](docs/searching.md) · [Vectors](docs/vectors.md) · [Relevance tuning](docs/relevance.md) · [Search parameters](docs/search-params.md) · [Caching](docs/caching.md) · [Security](docs/security.md) |
 | Django | [Forms, views, sift.js](docs/django/forms-and-views.md) · [DRF and django-filter](docs/django/api.md) · [Admin](docs/django/admin.md) |
-| Backends | [Overview and support table](docs/backends/README.md) · [PostgreSQL](docs/backends/postgres.md) · [SQLite](docs/backends/sqlite.md) · [Elasticsearch / OpenSearch](docs/backends/elasticsearch.md) · [Meilisearch](docs/backends/meilisearch.md) · [Typesense](docs/backends/typesense.md) · [Memory](docs/backends/memory.md) |
+| Backends | [Overview and support table](docs/backends/README.md) · [PostgreSQL](docs/backends/postgres.md) · [SQLite](docs/backends/sqlite.md) · [Elasticsearch / OpenSearch](docs/backends/elasticsearch.md) · [Meilisearch](docs/backends/meilisearch.md) · [Typesense](docs/backends/typesense.md) · [Solr](docs/backends/solr.md) · [Memory](docs/backends/memory.md) |
 | Reference | [Settings](docs/settings.md) · [Escape hatches](docs/escape-hatches.md) · [Writing a backend](docs/writing-a-backend.md) · [Contributing](docs/contributing.md) |
 
 ## License

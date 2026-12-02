@@ -14,6 +14,7 @@ test = [
     "django-filter>=25",
     "djangorestframework>=3.16",
     "elasticsearch[async]>=9.0,<10",
+    "httpx>=0.27",
     "inflection>=0.5.1",
     "meilisearch>=0.43,<1",
     "opensearch-py[async]>=3.0,<4",

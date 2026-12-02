@@ -1,6 +1,6 @@
 # sift documentation
 
-sift is search for Python with one typed API across engines: PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense, or an in-memory backend for tests. Django gets a full integration on top.
+sift is search for Python with one typed API across engines: PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, or an in-memory backend for tests. Django gets a full integration on top.
 
 | Package | Import | Use it for |
 |---|---|---|
@@ -43,6 +43,7 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
   - [Elasticsearch and OpenSearch](backends/elasticsearch.md)
   - [Meilisearch](backends/meilisearch.md)
   - [Typesense](backends/typesense.md)
+  - [Solr](backends/solr.md)
   - [Memory](backends/memory.md)
 
 ## Reference and extending

@@ -7,6 +7,7 @@
 #   export SIFT_TEST_OPENSEARCH_URL=http://localhost:59201
 #   export SIFT_TEST_MEILISEARCH_URL=http://localhost:57700
 #   export SIFT_TEST_TYPESENSE_URL=http://localhost:58108
+#   export SIFT_TEST_SOLR_URL=http://localhost:58983/solr
 
 services:
   postgres:
@@ -51,3 +52,12 @@ services:
     command: --data-dir /tmp --api-key=sift-test
     ports:
       - "58108:8108"
+
+  solr:
+    image: solr:9.8
+    # SolrCloud, with its embedded ZooKeeper: collections and aliases.
+    command: solr -c -f
+    environment:
+      SOLR_HEAP: 512m
+    ports:
+      - "58983:8983"

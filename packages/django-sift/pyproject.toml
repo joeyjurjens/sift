@@ -39,6 +39,7 @@ elasticsearch = ["py-sift[elasticsearch]==0.1.0"]
 opensearch = ["py-sift[opensearch]==0.1.0"]
 meilisearch = ["py-sift[meilisearch]==0.1.0"]
 typesense = ["py-sift[typesense]==0.1.0"]
+solr = ["py-sift[solr]==0.1.0"]
 drf = ["djangorestframework>=3.16"]
 filters = ["django-filter>=25"]
 

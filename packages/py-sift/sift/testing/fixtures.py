@@ -43,3 +43,8 @@ def meilisearch_url(services: Services) -> str:
 @pytest.fixture(scope="session")
 def typesense_url(services: Services) -> str:
     return services.url("typesense")
+
+
+@pytest.fixture(scope="session")
+def solr_url(services: Services) -> str:
+    return services.url("solr")

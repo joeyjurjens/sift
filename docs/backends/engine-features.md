@@ -78,6 +78,25 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Geo radius, bounding box and polygons | **API** |
 | Conversational search, natural-language search, analytics rules, presets, scoped API keys | **native()**: `backend.client` |
 
+## Solr
+
+| Feature | How |
+|---|---|
+| Field types, analysis chains (tokenizers, filters, `text_<language>`) | **option**: `options={"solr": {"type": "text_en"}}`; custom types through your own configset (`configset`) |
+| Similarity (BM25 parameters, others) | **option**: in a custom configset's schema |
+| edismax, JSON Query DSL | **API** for text queries; any other DSL query: **native()** (the request body) |
+| Function queries (boosts) | **API** (`boost()`); other functions: **native()** |
+| JSON Facets (terms, ranges, stats, nested facets, `excludeTags`) | **API** for terms, multi-select, ranges, stats, histograms; nested facets and other aggregations: **native()**, results in `results.raw` |
+| Spatial: `geofilt`, bounding boxes, polygons, `geodist()` | **API** |
+| Dense vectors (`knn`) | **API** (`VectorField`, `nearest()`) |
+| Text-to-vector update processors (LLM module) | **not yet**: use [Python embedders](../vectors.md#embedders) |
+| More like this (`mlt` parser) | emulated by sift (`similar_to()`); the `mlt` parser itself: **native()** |
+| Query elevation | not used: pinning is emulated with constant scores; the component itself: **native()** with a configset that has it |
+| Managed synonyms and stopwords | **not yet**: sift applies its rules to the query; managed resources need schema types sift doesn't create |
+| Block join (nested child documents) | **not yet**: nested sub-fields are indexed flat, so `match()` is unsupported |
+| `cursorMark` | not used: cursors filter on sort values like everywhere else, so cursors over relevance aren't supported |
+| Collections API, configsets, backups | **native()**: `backend.client` |
+
 ## PostgreSQL
 
 | Feature | How |

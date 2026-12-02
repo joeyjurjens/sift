@@ -196,6 +196,28 @@ def _typesense() -> Generator[str]:
         container.stop()
 
 
+@contextmanager
+def _solr() -> Generator[str]:
+    from testcontainers.core.wait_strategies import HttpWaitStrategy
+
+    def make() -> DockerContainer:
+        return (
+            DockerContainer("solr:9.8")
+            # SolrCloud with its embedded ZooKeeper: collections and aliases.
+            .with_command("solr -c -f")
+            .with_env("SOLR_HEAP", "512m")
+            .with_exposed_ports(8983)
+            .waiting_for(HttpWaitStrategy(8983, "/solr/admin/info/system"))
+        )
+
+    container = _start(make)
+    try:
+        host = container.get_container_host_ip()
+        yield f"http://{host}:{container.get_exposed_port(8983)}/solr"
+    finally:
+        container.stop()
+
+
 @dataclass(frozen=True)
 class Service:
     name: str
@@ -214,6 +236,7 @@ SERVICES = {
         Service("opensearch", _opensearch),
         Service("meilisearch", _meilisearch),
         Service("typesense", _typesense),
+        Service("solr", _solr),
     ]
 }
 
