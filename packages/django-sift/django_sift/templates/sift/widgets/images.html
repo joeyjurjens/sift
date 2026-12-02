@@ -1,0 +1,5 @@
+{% load i18n %}<fieldset class="sift-facet sift-facet-images">
+  <legend>{{ field.label }}</legend>
+  {% for choice in field %}<label class="sift-facet-option">{{ choice.tag }}{% if choice.data.image %}<img src="{{ choice.data.image }}" alt="" class="sift-facet-image" loading="lazy">{% endif %}<span>{{ choice.choice_label }}</span></label>{% empty %}<p class="sift-facet-empty">{% translate "No values here." %}</p>{% endfor %}
+  {{ field.errors }}
+</fieldset>

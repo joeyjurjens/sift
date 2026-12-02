@@ -21,6 +21,7 @@ from django_sift import changes, configuration
 from django_sift.admin.status import suggested_name
 from django_sift.console import access, display
 from django_sift.console.base import IndexPage, pending_fields
+from django_sift.looks import can_have_looks
 from django_sift.models import AddedField, Analyzer, FieldSetting
 from sift import configuration as sift_configuration
 from sift.analysis import PRESETS
@@ -324,7 +325,7 @@ class FieldPage(IndexPage):
     def _display(self, data: Any = None) -> Any:
         """The rows of how values look, for a keyword field; else ``None``."""
         declared, _code, _added = self._load()
-        if not changes.can_have_groups(declared):
+        if not can_have_looks(declared):
             return None
         values = changes.field_values(self.index, self.field_name)
         return display.DisplayFormSet(
@@ -387,9 +388,10 @@ class FieldPage(IndexPage):
             try:
                 with transaction.atomic():
                     if shown is not None:
-                        changes.save_display(
-                            self.index, self.field_name, display.submitted(shown)
-                        )
+                        for kind, values in display.submitted(shown).items():
+                            changes.save_looks(
+                                self.index, self.field_name, kind, values
+                            )
                     self._save(form)
             except changes.ChangeError as exc:
                 form.add_error(None, str(exc))

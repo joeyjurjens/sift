@@ -27,6 +27,7 @@ parameters are reported in ``errors`` (``parse(..., strict=True)`` raises)
 and left out of the search, so a bad filter never breaks the page.
 """
 
+import copy
 import datetime as dt
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -34,6 +35,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, cast
 
+from sift import looks as looks_
 from sift.exceptions import SiftError
 from sift.fields import Field, ListField
 from sift.query.cursor import InvalidCursor
@@ -238,9 +240,9 @@ class Facet(Param[list[Any]]):
     """Facet values to select; the facet's counts come with the results.
 
     ``multi=True`` (the default) makes the facet disjunctive, so users can
-    pick several values, at most ``max_selected``. ``labels`` maps values to
-    display text (a mapping or a callable), ``swatches`` values to colours
-    (``{"Blue": "#1e40af"}``) for colour filters.
+    pick several values, at most ``max_selected``. ``looks`` say how values
+    show: labels, colours, images (``sift.looks``); ``labels`` is short for
+    a ``Labels`` look.
     """
 
     def __init__(
@@ -253,16 +255,18 @@ class Facet(Param[list[Any]]):
         labels: Labels | None = None,
         name: str = "",
         help: str = "",
-        swatches: Mapping[Any, str] | None = None,
+        looks: Sequence[looks_.Look] = (),
     ) -> None:
         self.field = field
         self.multi = multi
         self.size = size
         self.max_selected = max_selected
-        self.labels = labels
         self.name = name
         self.help = help
-        self.swatches = dict(swatches or {})
+        self.looks: tuple[looks_.Look, ...] = (
+            *(() if labels is None else (looks_.Labels(labels),)),
+            *looks,
+        )
 
     def raw(self, data: QueryData) -> list[str]:
         return [value for value in data.getlist(self.name) if value != ""]
@@ -297,11 +301,22 @@ class Facet(Param[list[Any]]):
         return str(_element(self.field).to_json(value))
 
     def label(self, value: Any) -> str:
-        if isinstance(self.labels, Mapping):
-            return self.labels.get(value, str(value))
-        if self.labels is not None:
-            return self.labels(value)
-        return str(value)
+        found = self.look(looks_.LABEL, value)
+        return str(found) if found is not None else str(value)
+
+    def look(self, kind: str, value: Any) -> Any:
+        """``value``'s look of ``kind`` (``"colour"``, ``"image"``…), if any."""
+        return looks_.first(self.looks, kind, value)
+
+    def kinds(self) -> set[str]:
+        """The kinds of look this facet has."""
+        return {look.kind for look in self.looks}
+
+    def with_looks(self, *looks: looks_.Look) -> Self:
+        """A copy whose ``looks`` come before its own."""
+        result = copy.copy(self)
+        result.looks = (*looks, *self.looks)
+        return result
 
     def buckets(self, results: "Results[Any]") -> tuple[Bucket, ...]:
         return results.facets[self.field.name].buckets
@@ -319,8 +334,10 @@ class Facet(Param[list[Any]]):
                 "count": bucket.count,
                 "selected": bucket.selected,
             }
-            if bucket.value in self.swatches:
-                item["swatch"] = self.swatches[bucket.value]
+            for kind in sorted(self.kinds() - {looks_.LABEL}):
+                found = self.look(kind, bucket.value)
+                if found is not None:
+                    item[kind] = found
             described.append(item)
         return described
 

@@ -249,12 +249,17 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
             if name in data["facets"] and isinstance(field, FacetField):
                 buckets = results.facets[field.param.field.name].buckets
                 element = getattr(field.index_field, "inner", field.index_field)
+                # The widget's labels: a toggle's yes says what yes means.
+                chosen = {str(key): str(label) for key, label in field.choices}
                 for item, bucket in zip(data["facets"][name], buckets, strict=True):
                     item["value"] = field.param.json_value(element, bucket.value)
-                    item["label"] = field.label_for(bucket)
-                    swatch = field.param.swatches.get(bucket.value)
-                    if swatch:
-                        item["swatch"] = swatch
+                    item["label"] = chosen.get(
+                        field.param.key(bucket.value), field.label_for(bucket)
+                    )
+                    for kind in sorted(field.param.kinds() - {"label"}):
+                        found = field.param.look(kind, bucket.value)
+                        if found is not None:
+                            item[kind] = found
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
         data["form"] = form.describe()
         if self.filterset is not None and self.filterset.is_bound:

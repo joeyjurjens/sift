@@ -13,86 +13,14 @@ from typing import Any
 from django_sift import configuration
 from sift.grouping import Grouping, normalized
 from sift.index import Index
+from sift.looks import FAMILIES
 from sift.query.facets import TermsFacet
 
 MAX_VALUES = 1000
 MAX_DOCUMENTS = 2000
 
-# Colour families with a colour and the words that mean them, for
-# suggestions; the colours go to value display when the groups are saved. Only words a field's values actually use end up in a group.
-COLOURS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "Red": (
-        "#dc2626",
-        (
-            "red",
-            "burgundy",
-            "maroon",
-            "crimson",
-            "ruby",
-            "scarlet",
-            "cherry",
-            "wine",
-            "bordeaux",
-        ),
-    ),
-    "Orange": (
-        "#ea580c",
-        ("orange", "coral", "apricot", "rust", "terracotta", "peach"),
-    ),
-    "Yellow": ("#eab308", ("yellow", "mustard", "lemon", "ochre")),
-    "Green": (
-        "#16a34a",
-        ("green", "olive", "mint", "sage", "emerald", "lime", "forest"),
-    ),
-    "Blue": (
-        "#2563eb",
-        (
-            "blue",
-            "navy",
-            "marine",
-            "azure",
-            "cobalt",
-            "denim",
-            "indigo",
-            "sky",
-            "teal",
-            "turquoise",
-            "aqua",
-            "petrol",
-        ),
-    ),
-    "Purple": (
-        "#7c3aed",
-        ("purple", "violet", "lilac", "lavender", "plum", "mauve", "aubergine"),
-    ),
-    "Pink": ("#ec4899", ("pink", "rose", "fuchsia", "magenta", "blush", "salmon")),
-    "Brown": (
-        "#92400e",
-        (
-            "brown",
-            "chocolate",
-            "coffee",
-            "cognac",
-            "tan",
-            "camel",
-            "caramel",
-            "walnut",
-            "mocha",
-        ),
-    ),
-    "Beige": (
-        "#d6c7a1",
-        ("beige", "cream", "sand", "khaki", "taupe", "ecru", "natural", "nude"),
-    ),
-    "White": ("#ffffff", ("white", "ivory", "snow")),
-    "Grey": (
-        "#6b7280",
-        ("grey", "gray", "charcoal", "anthracite", "slate", "graphite"),
-    ),
-    "Black": ("#111827", ("black", "jet", "ebony", "onyx")),
-    "Gold": ("#d4a017", ("gold", "golden", "brass")),
-    "Silver": ("#c0c0c0", ("silver", "chrome")),
-}
+# Colour families and their words, shared with the colour-names look.
+COLOURS = FAMILIES
 
 
 def raw_values(
@@ -133,13 +61,7 @@ def preview(
         for value, count in values
     ]
     facet: dict[str, dict[str, Any]] = {}
-    swatches = {
-        value: swatch
-        for value, (_, swatch) in configuration.value_display(
-            index._meta.name, name
-        ).items()
-        if swatch
-    }
+    colours = configuration.value_looks(index._meta.name, name).get("colour", {})
     for row in rows:
         label = str(row["group"] or row["value"])
         entry = facet.setdefault(
@@ -148,8 +70,8 @@ def preview(
         )
         entry["count"] += row["count"]
         entry["values"] += 1
-        if label in swatches:
-            entry["swatch"] = swatches[label]
+        if label in colours:
+            entry["colour"] = colours[label]
     many = getattr(index.get_fields()[name], "inner", None) is not None
     return {
         "values": rows,
@@ -184,7 +106,7 @@ def suggest(index: type[Index], name: str, backend: str) -> list[dict[str, Any]]
                 covered.update(normalized(v) for v in matched)
         if used:
             groups.append(
-                {"label": label, "values": [], "contains": used, "swatch": swatch}
+                {"label": label, "values": [], "contains": used, "colour": swatch}
             )
     variants: dict[str, list[tuple[str, int]]] = {}
     for value, count in values:

@@ -214,33 +214,20 @@ def _use_widget(field: Any, name: str) -> None:
 
 
 def _displayed(field: Any, index_name: str) -> Any:
-    """A facet with its values' labels and colours from value display; the
-    admin's label for a value wins, the code's labels cover the rest."""
+    """A facet with the admin's looks for its values (labels, colours,
+    images) ahead of the code's, so a value set in the admin wins."""
     from django_sift.forms import FacetField
 
     if not isinstance(field, FacetField) or isinstance(field.param, params.Buckets):
         return field
     source = field.param.field
-    shown = configuration.value_display(index_name, source.grouped_from or source.name)
-    if not shown:
+    stored = configuration.stored_looks(index_name, source.grouped_from or source.name)
+    if not stored:
         return field
-    names = {value: label for value, (label, _) in shown.items() if label}
-    colours = {value: swatch for value, (_, swatch) in shown.items() if swatch}
-    param = copy.copy(field.param)
-    code = param.labels
-
-    def label(value: Any) -> str:
-        if str(value) in names:
-            return names[str(value)]
-        if isinstance(code, Mapping):
-            return str(code.get(value, value))
-        return code(value) if code is not None else str(value)
-
-    param.labels = label
-    param.swatches = {**param.swatches, **colours}
-    field.param = param  # the form's own copy of the field; params are shared
-    if colours and not field.chosen_widget:
-        field.use_widget("swatches")  # values with colours, and no other choice made
+    # The field is the form's own copy; the param is shared, hence a new one.
+    field.param = field.param.with_looks(*stored)
+    if not field.chosen_widget:
+        field.use_default_widget()
     return field
 
 
@@ -299,7 +286,7 @@ def _facet(original: params.Facet, source: Field[Any], name: str) -> params.Face
         multi=original.multi,
         size=original.size,
         max_selected=original.max_selected,
-        labels=original.labels,
+        looks=original.looks,
         name=name,
         help=original.help,
     )

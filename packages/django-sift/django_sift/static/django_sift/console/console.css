@@ -1262,7 +1262,8 @@ html[data-theme="dark"] .sift-console,
 .sift-display .sift-badge {
   margin-left: 0.35rem;
 }
-.sift-display input[type="text"] {
+.sift-display input[type="text"],
+.sift-display input[type="url"] {
   width: 100%;
   max-width: 22rem;
 }

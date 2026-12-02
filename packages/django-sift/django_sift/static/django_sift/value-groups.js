@@ -47,7 +47,7 @@
       try {
         const value = JSON.parse(this.input.value || "[]");
         return Array.isArray(value)
-          ? value.map((group) => ({ label: "", values: [], contains: [], swatch: "", ...group }))
+          ? value.map((group) => ({ label: "", values: [], contains: [], ...group }))
           : [];
       } catch {
         return [];
@@ -61,7 +61,7 @@
           label: group.label.trim(),
           values: [...new Set(group.values.map((v) => v.trim()).filter(Boolean))],
           contains: [...new Set(group.contains.map((w) => w.trim()).filter(Boolean))],
-          swatch: group.swatch || "",
+          colour: group.colour || "",
         }));
     }
 
@@ -85,7 +85,7 @@
       if (this.canEdit) {
         const add = element("button", { type: "button", className: "sift-btn", textContent: "+ Add group" });
         add.addEventListener("click", () => {
-          this.groups.push({ label: "", values: [], contains: [], swatch: "" });
+          this.groups.push({ label: "", values: [], contains: [], colour: "" });
           this.changed();
           this.groupList.lastElementChild?.querySelector(".sift-vg-label")?.focus();
         });
@@ -247,7 +247,7 @@
 
     addValue(value, choice) {
       if (choice === NEW_GROUP) {
-        this.groups.push({ label: titled(value), values: [value], contains: [], swatch: "" });
+        this.groups.push({ label: titled(value), values: [value], contains: [], colour: "" });
       } else {
         const group = this.groups.find((candidate) => candidate.label.trim() === choice);
         if (group && !group.values.some((existing) => same(existing, value))) group.values.push(value);
@@ -304,7 +304,7 @@
           element(
             "li",
             { className: entry.group ? "sift-vg-is-group" : "" },
-            swatchDot(entry.swatch),
+            swatchDot(entry.colour),
             element("span", { textContent: ` ${entry.label}` }),
             element("span", { className: "sift-vg-count", textContent: ` ${approx}${numbers.format(entry.count)}` }),
             entry.group
@@ -377,7 +377,7 @@
           this.status.textContent = "Nothing to suggest: no colours, and no spelling variants of one value.";
           return;
         }
-        this.groups = data.groups.map((group) => ({ label: "", values: [], contains: [], swatch: "", ...group }));
+        this.groups = data.groups.map((group) => ({ label: "", values: [], contains: [], ...group }));
         this.changed();
       } catch (error) {
         this.status.className = "sift-be-status sift-be-error";

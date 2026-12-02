@@ -16,6 +16,7 @@ from django.utils.translation import gettext_lazy as _
 
 from django_sift import configuration
 from django_sift.admin.value_groups import raw_values
+from django_sift.looks import KINDS
 from sift.grouping import Grouping
 from sift.index import Index
 
@@ -26,39 +27,73 @@ NO_COLOUR = "#888888"
 
 
 class DisplayForm(forms.Form):
+    """One value's row: a column per kind of look (``django_sift.looks``).
+    Colours get a box to say whether there is one: a colour input can't be
+    empty."""
+
     value = forms.CharField(required=False, max_length=200)
-    label = forms.CharField(required=False, max_length=100)
-    coloured = forms.BooleanField(required=False)
-    swatch = forms.RegexField(
-        required=False,
-        regex=r"^#[0-9a-fA-F]{6}$",
-        error_messages={"invalid": _("A colour like #1e40af.")},
-        widget=forms.TextInput(attrs={"type": "color"}),
-    )
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         value = self.initial.get("value")
         if value:
             self.fields["value"].widget = forms.HiddenInput()
-            self.fields["label"].widget.attrs["placeholder"] = value
-        self.fields["label"].widget.attrs["aria-label"] = (
-            _("How “%(value)s” is shown") % {"value": value}
-            if value
-            else _("How the new value is shown")
-        )
-        self.fields["value"].widget.attrs["aria-label"] = _("Another value")
-        self.fields["value"].widget.attrs["placeholder"] = _("Another value, e.g. teal")
-        self.fields["coloured"].widget.attrs["aria-label"] = (
-            _("Show “%(value)s” with a colour") % {"value": value}
-            if value
-            else _("Show the new value with a colour")
-        )
-        self.fields["swatch"].widget.attrs["aria-label"] = (
-            _("Colour of “%(value)s”") % {"value": value}
-            if value
-            else _("Colour of the new value")
-        )
+        else:
+            self.fields["value"].widget.attrs.update(
+                {
+                    "aria-label": _("Another value"),
+                    "placeholder": _("Another value, e.g. teal"),
+                }
+            )
+        named = value or _("the new value")
+        for kind in KINDS.values():
+            attrs = {
+                "aria-label": f"{kind.title} · {named}",
+                "placeholder": value
+                if kind.name == "label" and value
+                else kind.placeholder,
+            }
+            if kind.input_type == "color":
+                self.fields[f"has_{kind.name}"] = forms.BooleanField(
+                    required=False,
+                    widget=forms.CheckboxInput(
+                        attrs={
+                            "aria-label": _("%(kind)s for %(value)s")
+                            % {"kind": kind.title, "value": named}
+                        }
+                    ),
+                )
+                attrs.pop("placeholder")
+            self.fields[kind.name] = forms.CharField(
+                required=False,
+                max_length=kind.max_length,
+                widget=forms.TextInput(attrs={**attrs, "type": kind.input_type}),
+            )
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean() or {}
+        for kind in KINDS.values():
+            if f"has_{kind.name}" in self.fields and not data.get(f"has_{kind.name}"):
+                data[kind.name] = ""
+                continue
+            try:
+                data[kind.name] = kind.clean(data.get(kind.name) or "")
+            except forms.ValidationError as exc:
+                self.add_error(kind.name, exc)
+        return data
+
+    def cells(self) -> list[dict[str, Any]]:
+        """The row's inputs, a cell per kind, for the template."""
+        return [
+            {
+                "kind": kind,
+                "toggle": self[f"has_{kind.name}"]
+                if f"has_{kind.name}" in self.fields
+                else None,
+                "input": self[kind.name],
+            }
+            for kind in KINDS.values()
+        ]
 
 
 DisplayFormSet = formset_factory(DisplayForm, extra=1, max_num=MAX_ROWS * 3)
@@ -67,8 +102,8 @@ DisplayFormSet = formset_factory(DisplayForm, extra=1, max_num=MAX_ROWS * 3)
 def rows(
     index: type[Index], name: str, groups: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """The initial rows: what a facet of the field shows, with what's set."""
-    shown = configuration.value_display(index._meta.name, name)
+    """The initial rows: what a facet of the field shows, with its looks."""
+    set_ = configuration.value_looks(index._meta.name, name)
     grouping = Grouping.from_json(groups) if groups else None
     counts: dict[str, int] = {}
     grouped: set[str] = set()
@@ -81,19 +116,24 @@ def rows(
         if label is None and len(counts) >= MAX_ROWS:
             continue
         counts[key] = counts.get(key, 0) + count
-    for value in shown:
-        counts.setdefault(value, -1)
-    return [
-        {
+    for values in set_.values():
+        for value in values:
+            counts.setdefault(value, -1)
+    found = []
+    for value, count in counts.items():
+        row: dict[str, Any] = {
             "value": value,
             "count": count if count >= 0 else None,
             "group": value in grouped,
-            "label": shown.get(value, ("", ""))[0],
-            "coloured": bool(shown.get(value, ("", ""))[1]),
-            "swatch": shown.get(value, ("", ""))[1] or NO_COLOUR,
         }
-        for value, count in counts.items()
-    ]
+        for kind in KINDS.values():
+            data = set_.get(kind.name, {}).get(value, "")
+            if kind.input_type == "color":
+                row[f"has_{kind.name}"] = bool(data)
+                data = data or NO_COLOUR
+            row[kind.name] = data
+        found.append(row)
+    return found
 
 
 def _values(index: type[Index], name: str) -> list[tuple[str, int]]:
@@ -108,15 +148,13 @@ def _values(index: type[Index], name: str) -> list[tuple[str, int]]:
     return values
 
 
-def submitted(formset: Any) -> dict[str, tuple[str, str]]:
-    """``value → (label, swatch)`` from a valid formset."""
-    result: dict[str, tuple[str, str]] = {}
+def submitted(formset: Any) -> dict[str, dict[str, str]]:
+    """``kind → value → data`` from a valid formset."""
+    result: dict[str, dict[str, str]] = {kind: {} for kind in KINDS}
     for form in formset.forms:
         data = form.cleaned_data
         value = (data.get("value") or "").strip()
         if value:
-            result[value] = (
-                data.get("label") or "",
-                data.get("swatch") or NO_COLOUR if data.get("coloured") else "",
-            )
+            for kind in KINDS:
+                result[kind][value] = data.get(kind) or ""
     return result

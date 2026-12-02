@@ -2,7 +2,6 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator
 from django.db import models
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
@@ -1139,10 +1138,11 @@ class FormSetting(models.Model):
         return f"{self.form}: {self.name}"
 
 
-class ValueDisplay(models.Model):
-    """How one value of a field looks on search pages: a label of its own and
-    a colour, for every form. A value is a raw value or a value group's label;
-    presentation only, so changes apply at once, without a rebuild."""
+class ValueLook(models.Model):
+    """One aspect of how one value of a field looks on search pages: its
+    label, its colour, its image (``django_sift.looks`` lists the kinds).
+    A row per value and kind, so kinds come and go without new columns.
+    Presentation only: changes apply at once, without a rebuild."""
 
     index_name = models.CharField(_("index"), max_length=200)
     field_name = models.CharField(
@@ -1150,41 +1150,37 @@ class ValueDisplay(models.Model):
         max_length=100,
         help_text=_("The field whose value this is, e.g. “color”."),
     )
+    kind = models.CharField(
+        _("kind"),
+        max_length=40,
+        help_text=_("What this sets: “label”, “colour”, “image”, or a project's own."),
+    )
     value = models.CharField(
         _("value"),
         max_length=200,
         help_text=_(
-            "The value as stored, or a value group's label, e.g. “navy” or “Blue”."
+            "The value as stored, or a value group's label, e.g. “navy”, “Blue” "
+            "or “True”."
         ),
     )
-    label = models.CharField(
-        _("label"),
-        max_length=100,
-        blank=True,
+    data = models.CharField(
+        _("data"),
+        max_length=300,
         help_text=_(
-            "What visitors see instead, e.g. “Navy blue”. Empty shows the value."
-        ),
-    )
-    swatch = models.CharField(
-        _("colour"),
-        max_length=7,
-        blank=True,
-        validators=[RegexValidator(r"^#[0-9a-fA-F]{6}$", _("A colour like #1e40af."))],
-        help_text=_(
-            "A colour shown with the value, like #1e40af: a dot instead of a "
-            "checkbox on pages that show swatches."
+            "The look itself: the label's text, a colour like #1e40af, an "
+            "image's address."
         ),
     )
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
-        ordering = ["index_name", "field_name", "value"]
-        unique_together = [("index_name", "field_name", "value")]
-        verbose_name = _("value display")
-        verbose_name_plural = _("value displays")
+        ordering = ["index_name", "field_name", "kind", "value"]
+        unique_together = [("index_name", "field_name", "kind", "value")]
+        verbose_name = _("value look")
+        verbose_name_plural = _("value looks")
 
     def __str__(self) -> str:
-        return f"{self.index_name}.{self.field_name}: {self.value}"
+        return f"{self.index_name}.{self.field_name} {self.kind}: {self.value}"
 
 
 class AppliedSchema(models.Model):

@@ -48,6 +48,7 @@ from sift.fields import (
     VectorField,
 )
 from sift.index import Document, Index
+from sift.looks import ColourNames, Colours, Images, Labels, Look
 from sift.objects import NestedField, Object, ObjectField
 from sift.params import InvalidParams, ParamError, SearchParams
 from sift.profiles import Matching, Profile, Searched
@@ -88,6 +89,11 @@ from sift.registry import register, registry
 from sift.results import Highlights, Hit, Results
 
 __all__ = [
+    "ColourNames",
+    "Colours",
+    "Images",
+    "Labels",
+    "Look",
     "Matching",
     "Profile",
     "Searched",

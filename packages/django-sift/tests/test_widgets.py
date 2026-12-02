@@ -57,9 +57,12 @@ def test_yes_no_facets_are_one_checkbox_named_by_the_field():
     form = run()
     field = form.fields["in_stock"]
     assert isinstance(field, FacetField) and field.widget.name == "toggle"
-    assert field.choices == [("True", "In stock (2)")]
+    assert field.choices == [("True", "Yes (2)")]
     html = str(form["in_stock"].as_field_group())
-    assert "In stock (2)" in html and "False" not in html and "<legend" not in html
+    assert "<legend>In stock</legend>" in html and "False" not in html
+    changes.save_looks(ShopIndex, "in_stock", "label", {"True": "Available now"})
+    configuration.loader.invalidate()
+    assert "Available now (2)" in str(run()["in_stock"].as_field_group())
     ticked = run({"in_stock": ["True"]})
     assert ticked.get_search(ShopIndex.search()).execute().total == 2
 
@@ -72,7 +75,7 @@ def test_a_dropdown_offers_any_value_and_picks_one():
 
 
 def test_values_with_colours_show_as_swatches_unless_the_page_says_otherwise():
-    changes.save_display(ShopIndex, "colour", {"red": ("Red", "#dc2626")})
+    changes.save_looks(ShopIndex, "colour", "colour", {"red": "#dc2626"})
     configuration.loader.invalidate()
     form = run()
     assert form.fields["colour"].widget.name == "swatches"
@@ -91,3 +94,14 @@ def test_the_admin_picks_a_widget_that_fits():
     changes.save_entry(managed, "in_stock", changes.EntryValues(widget="checkboxes"))
     configuration.loader.invalidate()
     assert run().fields["in_stock"].widget.name == "checkboxes"
+
+
+def test_values_with_images_show_them():
+    changes.save_looks(ShopIndex, "colour", "image", {"red": "/static/red.svg"})
+    configuration.loader.invalidate()
+    form = run()
+    assert form.fields["colour"].widget.name == "images"
+    html = str(form["colour"].as_field_group())
+    assert 'src="/static/red.svg"' in html
+    with pytest.raises(changes.ChangeError, match="Enter a valid URL"):
+        changes.save_looks(ShopIndex, "colour", "image", {"red": "javascript:x"})

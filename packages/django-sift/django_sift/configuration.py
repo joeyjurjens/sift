@@ -75,10 +75,10 @@ class Loaded:
     settings: dict[str, IndexSettings] = field(default_factory=dict)
     forms: dict[str, dict[str, FormEntry]] = field(default_factory=dict)
     """Admin adjustments per managed form key, by entry name."""
-    displays: dict[tuple[str, str], dict[str, tuple[str, str]]] = field(
+    looks: dict[tuple[str, str], dict[str, dict[str, str]]] = field(
         default_factory=dict
     )
-    """How values look, per (index, field): value → (label, swatch)."""
+    """How values look, per (index, field): kind → value → data."""
 
 
 class Loader:
@@ -144,7 +144,7 @@ def _load_closing() -> Loaded:
 
 def load() -> Loaded:
     from django_sift.models import AddedField as AddedRow
-    from django_sift.models import Analyzer, FieldSetting, FormSetting, ValueDisplay
+    from django_sift.models import Analyzer, FieldSetting, FormSetting, ValueLook
 
     loaded = Loaded()
     fields: dict[str, dict[str, FieldSettings]] = {}
@@ -192,10 +192,10 @@ def load() -> Loaded:
                 options=row.options or {},
             )
         )
-    for display in ValueDisplay.objects.all():
-        loaded.displays.setdefault((display.index_name, display.field_name), {})[
-            display.value
-        ] = (display.label, display.swatch)
+    for look in ValueLook.objects.all():
+        loaded.looks.setdefault((look.index_name, look.field_name), {}).setdefault(
+            look.kind, {}
+        )[look.value] = look.data
     for row in FormSetting.objects.all():
         loaded.forms.setdefault(row.form, {})[row.name] = FormEntry(
             name=row.name,
@@ -241,9 +241,21 @@ def provider(index: type["Index"]) -> IndexSettings | None:
     )
 
 
-def value_display(index_name: str, field: str) -> dict[str, tuple[str, str]]:
-    """How a field's values look: value → (label, swatch), where set."""
-    return loader.get().displays.get((index_name, field), {})
+def value_looks(index_name: str, field: str) -> dict[str, dict[str, str]]:
+    """How a field's values look, as set in the admin: kind → value → data."""
+    return loader.get().looks.get((index_name, field), {})
+
+
+def stored_looks(index_name: str, field: str) -> tuple[Any, ...]:
+    """The admin's looks for a field, as ``sift.looks`` looks; kinds no
+    longer registered are left out."""
+    from django_sift.looks import KINDS
+
+    return tuple(
+        KINDS[kind].look(values)
+        for kind, values in value_looks(index_name, field).items()
+        if kind in KINDS and values
+    )
 
 
 def form_settings(key: str) -> dict[str, FormEntry]:
@@ -441,7 +453,7 @@ def connect() -> None:
         AnalyzerStep,
         FieldSetting,
         FormSetting,
-        ValueDisplay,
+        ValueLook,
     )
 
     for model in (
@@ -450,7 +462,7 @@ def connect() -> None:
         Analyzer,
         AnalyzerStep,
         FormSetting,
-        ValueDisplay,
+        ValueLook,
     ):
         post_save.connect(
             _changed, sender=model, dispatch_uid=f"sift-config-save-{model.__name__}"

@@ -83,19 +83,25 @@
       .map(([name, field]) => {
         const buckets = facets[name] || [];
         if (field.widget === "toggle") {
-          // One box named by the field: "In stock (241)", not True and False.
+          // A heading, and one box saying what yes means: "In stock (241)".
           const yes = buckets.find((bucket) => bucket.value === true);
           if (!yes) return el("div");
           const id = `id_${name}_yes`;
-          const box = el("input", { type: "checkbox", name, id, value: "true", checked: yes.selected });
-          return el("fieldset", {}, box, " ", el("label", { htmlFor: id, textContent: `${field.label} (${yes.count})` }));
+          const box = el("input", { type: "checkbox", name, id, value: "True", checked: yes.selected });
+          return el("fieldset", {}, el("legend", { textContent: field.label }), box, " ", el("label", { htmlFor: id, textContent: yes.label }));
         }
         const items = buckets.map((bucket, n) => {
           const id = `id_${name}_${n}`;
           const box = el("input", { type: "checkbox", name, id, value: String(bucket.value), checked: bucket.selected });
-          if (bucket.swatch) box.style.setProperty("--sift-swatch", bucket.swatch);
-          if (bucket.swatch) box.dataset.swatch = bucket.swatch;
-          return el("li", {}, box, " ", el("label", { htmlFor: id, textContent: bucket.label }));
+          const label = el("label", { htmlFor: id, textContent: bucket.label });
+          if (field.widget === "swatches" && bucket.colour) {
+            box.style.setProperty("--sift-swatch", bucket.colour);
+            box.dataset.swatch = bucket.colour;
+          }
+          if (field.widget === "images" && bucket.image) {
+            label.prepend(el("img", { src: bucket.image, alt: "", className: "sift-facet-image" }), " ");
+          }
+          return el("li", {}, box, " ", label);
         });
         if (!items.length) items.push(el("li", { className: "meta", textContent: "No values" }));
         return el("fieldset", {}, el("legend", { textContent: field.label }), el("ul", {}, ...items));

@@ -91,12 +91,12 @@
   <section class="sift-card" aria-labelledby="sift-display">
     <header>
       <h2 id="sift-display">{% translate "How values look" %}</h2>
-      <p>{% translate "A label and a colour per value, on every search page that shows the field. Applies at once, no rebuild. A page shows colours where its facet uses swatches." %}{% if not declared.facetable %} {% translate "The field isn't a facet, so visitors see none of this until it is." %}{% endif %}</p>
+      <p>{% translate "What visitors see for each value, on every search page: a label, and what widgets that draw them show, like a swatch's colour or an image. Applies at once, no rebuild." %}{% if not declared.facetable %} {% translate "The field isn't a facet, so visitors see none of this until it is." %}{% endif %}</p>
     </header>
     {{ display.management_form }}
     {% if display.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ display.non_form_errors }}</div>{% endif %}
     <table class="sift-list sift-display">
-      <thead><tr><th scope="col">{% translate "Value" %}</th><th scope="col">{% translate "Shown as" %}</th><th scope="col">{% translate "Colour" %}</th></tr></thead>
+      <thead><tr><th scope="col">{% translate "Value" %}</th>{% for cell in display.empty_form.cells %}<th scope="col" title="{{ cell.kind.help }}">{{ cell.kind.title }}</th>{% endfor %}</tr></thead>
       <tbody>
         {% for row in display %}
         <tr>
@@ -107,8 +107,9 @@
             {% else %}{{ row.value }}{% endif %}
             {{ row.value.errors }}
           </th>
-          <td>{{ row.label }}{{ row.label.errors }}</td>
-          <td><span class="sift-display-colour">{{ row.coloured }}{{ row.swatch }}</span>{{ row.swatch.errors }}</td>
+          {% for cell in row.cells %}
+          <td class="sift-display-{{ cell.kind.name }}">{% if cell.toggle %}<span class="sift-display-colour">{{ cell.toggle }}{{ cell.input }}</span>{% else %}{{ cell.input }}{% endif %}{{ cell.input.errors }}</td>
+          {% endfor %}
         </tr>
         {% endfor %}
       </tbody>

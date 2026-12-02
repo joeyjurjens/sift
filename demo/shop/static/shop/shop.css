@@ -43,3 +43,5 @@ aside .sift-facet-option { display: flex; gap: 0.4rem; align-items: center; font
 aside .sift-facet-toggle .sift-facet-option { font-weight: 600; }
 aside .sift-facet-dropdown select { display: block; width: 100%; margin-top: 0.35rem; }
 aside .sift-facet-empty { color: var(--muted); font-size: 0.85rem; margin: 0.25rem 0 0; }
+aside .sift-facet-image, aside img.sift-facet-image { width: 1.25rem; height: 1.25rem; object-fit: contain; vertical-align: middle; }
+aside .sift-facet-toggle legend { margin-bottom: 0.25rem; }

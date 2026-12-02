@@ -22,7 +22,7 @@ from django_sift.models import (
     AnalyzerStep,
     FieldSetting,
     FormSetting,
-    ValueDisplay,
+    ValueLook,
     validate_buckets,
     validate_groups,
 )
@@ -101,83 +101,71 @@ def checked_groups(
         raise ChangeError("; ".join(exc.messages)) from exc
 
 
-SWATCH = re.compile(r"^#[0-9a-fA-F]{6}$")
-
-
-def save_display(
+def save_looks(
     index: type[Index],
     name: str,
-    shown: dict[str, tuple[str, str]],
+    kind: str,
+    values: dict[str, str],
     *,
-    only_new_colours: bool = False,
+    only_new: bool = False,
 ) -> None:
-    """How a keyword field's values look: ``value → (label, swatch)``, a
-    raw value or a group's label each. Replaces what was set, and values
-    with neither are forgotten. ``only_new_colours`` adds colours to values
-    without one and leaves everything else: for colours that come with
-    suggested groups, which shouldn't undo a choice made by hand."""
+    """One kind of look for a field's values (``value → data``: a raw
+    value or a group's label each, see ``django_sift.looks``). Replaces
+    that kind's settings; values with empty data are forgotten. Other kinds
+    stay as they are. ``only_new`` only fills values that have none, for
+    looks that come with suggestions and mustn't undo a choice made by hand."""
+    from django_sift.looks import KINDS, can_have_looks
+
     declared = index.get_fields().get(name)
-    if declared is None or not can_have_groups(declared):
-        raise ChangeError(f"{name} isn't a keyword field of {index._meta.name}.")
-    tidy: dict[str, tuple[str, str]] = {}
-    for value, (label, swatch) in shown.items():
-        value, label, swatch = str(value).strip(), str(label).strip(), swatch.strip()
+    if declared is None or not can_have_looks(declared):
+        raise ChangeError(
+            f"{name} isn't a field of {index._meta.name} whose values can have "
+            "looks (words, yes/no or whole numbers)."
+        )
+    look = KINDS.get(kind)
+    if look is None:
+        raise ChangeError(f"There's no look {kind!r}; looks: {', '.join(KINDS)}.")
+    tidy: dict[str, str] = {}
+    for value, data in values.items():
+        value = str(value).strip()
         if not value:
             continue
-        if swatch and not SWATCH.match(swatch):
-            raise ChangeError(
-                f"{value}'s colour is {swatch!r}; a colour is like #1e40af."
-            )
-        if len(value) > 200 or len(label) > 100:
-            raise ChangeError(
-                f"{value[:40]}: a value takes 200 characters, a label 100."
-            )
-        tidy[value] = (label, swatch.lower())
-    rows = ValueDisplay.objects.filter(index_name=index._meta.name, field_name=name)
-    existing = {row.value: row for row in rows}
+        if len(value) > 200:
+            raise ChangeError(f"{value[:40]}…: a value takes 200 characters at most.")
+        try:
+            tidy[value] = look.clean(str(data))
+        except ValidationError as exc:
+            raise ChangeError(f"{value}: {'; '.join(exc.messages)}") from exc
+    key = {"index_name": index._meta.name, "field_name": name, "kind": kind}
+    existing = {row.value: row for row in ValueLook.objects.filter(**key)}
     with transaction.atomic():
-        if only_new_colours:
-            for value, (_, swatch) in tidy.items():
-                row = existing.get(value)
-                if row is None and swatch:
-                    ValueDisplay.objects.create(
-                        index_name=index._meta.name,
-                        field_name=name,
-                        value=value,
-                        swatch=swatch,
-                    )
-                elif row is not None and swatch and not row.swatch:
-                    row.swatch = swatch
-                    row.save(update_fields=["swatch", "updated_at"])
-            return
-        for value, row in existing.items():
-            if not any(tidy.get(value, ("", ""))):
-                row.delete()
-        for value, (label, swatch) in tidy.items():
-            if not (label or swatch):
-                continue
+        for value, data in tidy.items():
             row = existing.get(value)
             if row is None:
-                ValueDisplay.objects.create(
-                    index_name=index._meta.name,
-                    field_name=name,
-                    value=value,
-                    label=label,
-                    swatch=swatch,
-                )
-            elif (row.label, row.swatch) != (label, swatch):
-                row.label, row.swatch = label, swatch
-                row.save(update_fields=["label", "swatch", "updated_at"])
+                if data:
+                    ValueLook.objects.create(**key, value=value, data=data)
+            elif only_new:
+                continue
+            elif not data:
+                row.delete()
+            elif row.data != data:
+                row.data = data
+                row.save(update_fields=["data", "updated_at"])
+        if not only_new:
+            for value, row in existing.items():
+                if value not in tidy:
+                    row.delete()
 
 
 def _group_colours(index: type[Index], name: str, groups: list[dict[str, Any]]) -> None:
+    """Colours that come with suggested groups go to the groups' colour look."""
     colours = {
-        str(group.get("label", "")): ("", str(group["swatch"]))
+        str(group.get("label", "")): str(group["colour"])
         for group in groups
-        if group.get("swatch") and SWATCH.match(str(group["swatch"]).strip())
+        if group.get("colour")
     }
     if colours:
-        save_display(index, name, colours, only_new_colours=True)
+        save_looks(index, name, "colour", colours, only_new=True)
 
 
 def checked_buckets(
@@ -382,7 +370,7 @@ def remove_added_field(index: type[Index], name: str) -> None:
     ).delete()
     if not deleted:
         raise ChangeError(f"{index._meta.name} has no added field {name!r}.")
-    ValueDisplay.objects.filter(index_name=index._meta.name, field_name=name).delete()
+    ValueLook.objects.filter(index_name=index._meta.name, field_name=name).delete()
 
 
 def analyzer_steps(steps: list[dict[str, Any]]) -> list[AnalyzerStep]:

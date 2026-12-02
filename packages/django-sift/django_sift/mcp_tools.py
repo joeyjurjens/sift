@@ -18,6 +18,7 @@ from django_mcp_tools import add_instructions, current_user, tool
 from django_sift import changes, configuration, managed_forms, widgets
 from django_sift.admin import value_groups
 from django_sift.admin.sandbox import Sandbox
+from django_sift.looks import KINDS
 from django_sift.models import AddedField, Analyzer, FieldSetting
 from sift.analysis import FILTERS, PRESETS, TOKENIZERS
 from sift.analysis import Analyzer as Spec
@@ -39,7 +40,7 @@ read and write that same configuration.
 A good way to work:
 1. sift_list_indexes, then sift_describe_index to see fields and what is pending.
    sift_list_values shows a keyword field's raw values, to group them.
-   sift_set_value_display gives values labels and colours, e.g. a swatch per colour group.
+   sift_set_value_looks gives values labels, colours and images, e.g. a colour per colour group.
    sift_list_forms shows the search forms visitors use, and their entries.
 2. sift_sample_attributes to see what the documents hold beyond the code's fields.
 3. Before changing how text matches, use sift_try_analyzer with real text from the
@@ -87,7 +88,8 @@ class GroupSpec(TypedDict, total=False):
 class ValueLook(TypedDict, total=False):
     value: str
     label: str
-    swatch: str
+    colour: str
+    image: str
 
 
 def _reported[F: Callable[..., Any]](fn: F) -> F:
@@ -459,33 +461,42 @@ def configure_field(
     return _changed(found, field)
 
 
-def set_value_display(
+def set_value_looks(
     index: str, field: str, values: list[ValueLook], replace: bool = False
 ) -> dict[str, Any]:
-    """How a keyword field's values look on every search page: a label
-    instead of the stored value, and a colour (``#1e40af``) pages can show
-    as a swatch, e.g. [{"value": "Blue", "swatch": "#2563eb"}, {"value":
-    "xl", "label": "Extra large"}]. A value is a raw value or a value
-    group's label. Applies at once, no rebuild. Values not given keep what
-    they have, unless ``replace``; a value with neither label nor swatch
-    loses its settings. Returns every value's settings."""
+    """How a field's values look on every search page, per value: a
+    ``label`` instead of the stored value, a ``colour`` (#1e40af) for the
+    swatches widget, an ``image`` address for the images widget. E.g.
+    [{"value": "Blue", "colour": "#2563eb"}, {"value": "True", "label": "In
+    stock"}, {"value": "nl", "label": "Dutch", "image": "/static/flags/nl.svg"}].
+    A value is a raw value (yes/no fields: "True", "False") or a value
+    group's label. Works on word, yes/no and whole-number fields. Applies
+    at once, no rebuild. Kinds not given for a value keep what they have
+    unless ``replace``; "" clears one. Returns every value's looks."""
     found = _index(index)
-    current = {} if replace else configuration.value_display(found._meta.name, field)
-    shown = dict(current)
+    current = configuration.value_looks(found._meta.name, field)
+    by_kind: dict[str, dict[str, str]] = {
+        kind: {} if replace else dict(current.get(kind, {})) for kind in KINDS
+    }
     for item in values:
-        shown[str(item.get("value", ""))] = (
-            str(item.get("label", "")),
-            str(item.get("swatch", "")),
-        )
-    changes.save_display(found, field, shown)
+        given: dict[str, Any] = dict(item)
+        value = str(given.get("value", ""))
+        for kind in KINDS:
+            if kind in given:
+                by_kind[kind][value] = str(given[kind])
+    for kind, looked in by_kind.items():
+        if looked or current.get(kind):
+            changes.save_looks(found, field, kind, looked)
     configuration.loader.invalidate()
+    now = configuration.value_looks(found._meta.name, field)
     return {
         "field": field,
         "values": [
-            {"value": value, "label": label, "swatch": swatch}
-            for value, (label, swatch) in configuration.value_display(
-                found._meta.name, field
-            ).items()
+            {
+                "value": value,
+                **{kind: now[kind][value] for kind in now if value in now[kind]},
+            }
+            for value in sorted({v for looked in now.values() for v in looked})
         ],
     }
 
@@ -574,7 +585,7 @@ def configure_form(
     as "2026-01-01"); [] removes them. ``values`` picks a keyword facet's
     value groups or each raw value. ``widget`` is how a facet shows:
     "checkboxes", "toggle" (one box for a yes/no field), "swatches" (colours
-    from sift_set_value_display), "dropdown", or "" for the form's. Applies
+    from sift_set_value_looks), "images", "dropdown", or "" for the form's. Applies
     at once, without a rebuild."""
     found = _index(index)
     managed = _form(found, form)
@@ -725,7 +736,7 @@ for fn, permissions, read_only, destructive in [
     (search, (VIEW, SANDBOX), True, None),
     (configure_field, (VIEW, *EDIT_FIELDS), False, False),
     (add_field, (VIEW, *EDIT_FIELDS), False, False),
-    (set_value_display, (VIEW, *EDIT_FIELDS), False, False),
+    (set_value_looks, (VIEW, *EDIT_FIELDS), False, False),
     (remove_added_field, (VIEW, *EDIT_FIELDS), False, True),
     (save_analyzer, (VIEW, *EDIT_ANALYZERS), False, False),
     (configure_form, (VIEW, *EDIT_FORMS), False, False),

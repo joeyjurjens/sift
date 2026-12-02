@@ -164,12 +164,7 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
         self.chosen_widget = kwargs.get("widget") is not None
         """Whether the code chose the widget, rather than taking the default."""
         kwargs["widget"] = (
-            sift_widgets.WIDGETS[
-                kwargs.get("widget")
-                or sift_widgets.default_for(
-                    param.field, bucketed=isinstance(param, params.Buckets)
-                )
-            ]
+            sift_widgets.WIDGETS[kwargs.get("widget") or self._default_widget()]
             if isinstance(kwargs.get("widget"), str | None)
             else kwargs["widget"]
         )
@@ -212,11 +207,24 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
                 for bucket in self.buckets
             ]
         )
-        if hasattr(self.widget, "swatches"):
-            self.widget.swatches = {
-                self.param.key(value): colour
-                for value, colour in self.param.swatches.items()
+        drawn = getattr(self.widget, "draws", None)
+        if drawn:
+            self.widget.looks = {
+                self.param.key(bucket.value): self.param.look(drawn, bucket.value)
+                for bucket in self.buckets
             }
+
+    def _default_widget(self) -> str:
+        return sift_widgets.default_for(
+            self.param.field,
+            bucketed=isinstance(self.param, params.Buckets),
+            kinds=self.param.kinds(),
+        )
+
+    def use_default_widget(self) -> None:
+        """The widget the facet's looks suggest, when nobody chose one."""
+        self.widget = sift_widgets.WIDGETS[self._default_widget()]()
+        self.template_name = self.widget.field_template
 
     def use_widget(self, name: str) -> None:
         """Show the facet with the widget registered as ``name``."""
