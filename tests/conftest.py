@@ -14,6 +14,18 @@ def fresh_backends() -> Iterator[None]:
     backends.close_all()
 
 
+@pytest.fixture(autouse=True)
+def fresh_throttles() -> Iterator[None]:
+    """Throttle windows are per process; don't let them carry over between tests."""
+    from django_sift import tracking
+
+    yield
+    for throttle in list(tracking._throttles.values()):
+        for timer in list(throttle._timers.values()):
+            timer.cancel()
+    tracking._throttles.clear()
+
+
 @pytest.fixture(scope="session")
 def services() -> Iterator[Services]:
     running = Services()

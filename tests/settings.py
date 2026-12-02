@@ -52,3 +52,7 @@ MIDDLEWARE = [
 ]
 
 STATIC_URL = "/static/"
+
+# Tests expect each change to be written as soon as it's flushed; the throttle
+# has its own tests.
+SEARCH_INDEXING = {"mode": "on_commit", "batch_window": 0}

@@ -20,6 +20,11 @@ Configured with ``SEARCH_INDEXING``:
 - ``{"mode": "off"}``: don't track; index with ``manage.py sift update`` or
   ``django_sift.core.indexing`` yourself.
 
+``"batch_window"`` (seconds, default 0.5; 0 turns it off) coalesces bursts:
+an isolated change is written immediately, changes during the following
+window are written together when it ends (see ``django_sift.throttle``).
+It applies to the ``on_commit`` and ``inline`` modes.
+
 ``QuerySet.update()``, ``bulk_create()`` and raw SQL send no signals, so
 re-index those objects explicitly, e.g. ``indexing.update(Index, queryset)``.
 """
@@ -41,10 +46,12 @@ from asgiref.local import Local
 from django_sift.core.backends.handler import backends
 from django_sift.core.registry import registry
 from django_sift.indexes import ModelIndex
+from django_sift.throttle import Throttle
 
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 500
+DEFAULT_BATCH_WINDOW = 0.5
 
 type Changes = dict[str, str]
 """Primary key (as text, so it can travel through a task queue) -> document id."""
@@ -131,15 +138,37 @@ def flush(using: str) -> None:
     by_alias: dict[str, Pending] = getattr(_state, "pending", None) or {}
     pending = by_alias.pop(using, None) or {}
     as_task = indexing_mode() is IndexingMode.TASK
+    throttle = None if as_task else _throttle()
     for name, changes in pending.items():
         try:
             if as_task:
                 _enqueue(name, changes)
+            elif throttle is not None:
+                throttle.submit(name, changes)
             else:
                 sync(name, changes)
         except Exception:
             # A search outage must not break the write that triggered it.
             logger.exception("Couldn't update search index %s", name)
+
+
+_throttles: dict[float, Throttle] = {}
+
+
+def _throttle() -> Throttle | None:
+    """The process's throttle for SEARCH_INDEXING["batch_window"] (None when 0)."""
+    window = float(_config().get("batch_window", DEFAULT_BATCH_WINDOW))
+    if window <= 0:
+        return None
+    if window not in _throttles:
+        _throttles[window] = Throttle(window, sync)
+    return _throttles[window]
+
+
+def drain() -> None:
+    """Write every batch the throttle is still holding."""
+    for throttle in list(_throttles.values()):
+        throttle.drain()
 
 
 def _enqueue(name: str, changes: Changes) -> None:

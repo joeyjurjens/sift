@@ -210,6 +210,12 @@ SEARCH_INDEXING = {"mode": "on_commit"}
 
 Changes are re-read through `get_queryset()` before writing. An object that's no longer in it (deleted, unpublished, filtered out) is removed from the index, and a rolled-back transaction can't leave stale documents behind. If the search backend is down, the error is logged and your save still succeeds.
 
+**Bursts are coalesced automatically.** Saving objects one by one (an import, a loop, an N+1 save) would otherwise send one write per save. With `"batch_window"` (seconds, default 0.5) the first change is written immediately and opens a window; changes during the window are written together when it ends, which opens the next one. A single save is still indexed right away, a loop of 1,000 saves becomes one write plus one batch per half second, and saving the same object repeatedly within a window is one upsert, since flushes re-read the database. `0` writes every change as it comes. It applies to the `on_commit` and `inline` modes; the batch is written by a timer thread, which a short-lived process waits for before exiting.
+
+```python
+SEARCH_INDEXING = {"mode": "on_commit", "batch_window": 0.5}
+```
+
 `QuerySet.update()`, `bulk_create()` and raw SQL send no Django signals, so re-index those objects yourself:
 
 ```python
@@ -806,6 +812,7 @@ django_sift/
 │   └── esfamily/          shared by Elasticsearch and OpenSearch: base.py, query.py (engine nodes)
 ├── indexes.py             ModelIndex
 ├── tracking.py            keeping model indexes in sync on save/delete
+├── throttle.py            coalescing bursts of index updates
 ├── cache.py               result caching on Django's cache framework
 ├── tasks.py, jobs.py      background tasks and recorded index jobs
 ├── forms.py, views.py     search forms and views
