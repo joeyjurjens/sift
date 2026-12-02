@@ -75,6 +75,7 @@ from sift.query.nodes import (
     Phrase,
     Pinned,
     Similarity,
+    UserQuery,
 )
 from sift.query.rewrite import register_rewriter
 from sift.query.search import Search, SearchSpec
@@ -147,6 +148,7 @@ __all__ = [
     "Support",
     "TermsFacet",
     "TextField",
+    "UserQuery",
     "VectorField",
     "UnsupportedFeature",
     "WriteResult",

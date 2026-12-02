@@ -38,7 +38,7 @@ from sift.exceptions import SiftError
 from sift.fields import Field, ListField
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import Bucket
-from sift.query.nodes import FieldBoost
+from sift.query.nodes import FieldBoost, UserQuery
 from sift.query.sorting import Sort as SortOrder
 from sift.query.sorting import score
 
@@ -184,18 +184,25 @@ class Param[V]:
 
 
 class Text(Param[str]):
-    """Free text, matched by ``search.query()`` in ``fields`` (default: all searchable)."""
+    """Free text, matched by ``search.query()`` in ``fields`` (default: all searchable).
+
+    ``syntax=True`` reads what people type into search boxes: quoted
+    phrases, ``-exclusions`` and ``or`` (``sift.UserQuery``), with every
+    other word required.
+    """
 
     def __init__(
         self,
         *,
         fields: Sequence[Field[Any] | FieldBoost] | None = None,
         max_length: int = MAX_TEXT_LENGTH,
+        syntax: bool = False,
         name: str = "",
         help: str = "",
     ) -> None:
         self.fields = fields
         self.max_length = max_length
+        self.syntax = syntax
         self.name = name
         self.help = help or "Text to search for."
 
@@ -210,7 +217,16 @@ class Text(Param[str]):
         return text
 
     def apply(self, search: "Search[Any]", value: str | None) -> "Search[Any]":
-        return search.query(value, fields=self.fields) if value else search
+        if not value:
+            return search
+        if self.syntax:
+            # Quotes, -exclusions and "or", as typed; see sift.query.syntax.
+            boosts = tuple(
+                item if isinstance(item, FieldBoost) else FieldBoost(item.name)
+                for item in self.fields or ()
+            )
+            return search.query(UserQuery(value, fields=boosts))
+        return search.query(value, fields=self.fields)
 
     def openapi(self) -> list[dict[str, Any]]:
         return [

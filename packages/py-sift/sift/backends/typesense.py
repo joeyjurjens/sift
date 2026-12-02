@@ -71,7 +71,7 @@ from sift.backends.hosted import (
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, ListField, VectorField
 from sift.index import Document
-from sift.query import spelling, stopwords, synonyms
+from sift.query import spelling, stopwords, synonyms, syntax
 from sift.query.facets import (
     Bucket,
     FacetResult,
@@ -105,6 +105,7 @@ from sift.query.nodes import (
     Similarity,
     StartsWith,
     TextNode,
+    UserQuery,
 )
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
@@ -415,6 +416,14 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         else index.searchable_fields()
     )
     params: Json = {"q": node.text, **_weighted(fields)}
+    if isinstance(node, UserQuery):
+        parsed = syntax.parse(node.text)
+        # Typesense reads quotes and -exclusions itself; "or" it can't, so
+        # such queries let words drop instead of requiring all of them.
+        params.update(q=syntax.to_string(parsed) or "*", prefix="false")
+        if not parsed.has_or:
+            params["drop_tokens_threshold"] = 0
+        return params
     if isinstance(node, Phrase):
         params["q"] = f'"{node.text.replace(chr(34), " ")}"'
     elif isinstance(node, Autocomplete):
@@ -607,6 +616,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.SYNONYMS,
                 Feature.STOPWORDS,
                 Feature.COLLAPSE,
+                Feature.USER_SYNTAX,
             }
         ),
         emulated=frozenset(

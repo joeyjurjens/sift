@@ -77,7 +77,7 @@ from sift.backends.vectors import find_nearest
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.fields import GeoPointField, VectorField
 from sift.index import Document
-from sift.query import spelling, stopwords, synonyms
+from sift.query import spelling, stopwords, synonyms, syntax
 from sift.query.facets import (
     Bucket,
     FacetResult,
@@ -111,6 +111,7 @@ from sift.query.nodes import (
     Similarity,
     StartsWith,
     TextNode,
+    UserQuery,
 )
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
@@ -390,6 +391,14 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
         fields = index.autocomplete_fields()
     if fields:
         params["attributesToSearchOn"] = [boost.field for boost in fields]
+    if isinstance(node, UserQuery):
+        parsed = syntax.parse(node.text)
+        # Meilisearch reads quotes and -exclusions itself; "or" it can't, so
+        # such queries match any of the words instead of all of them.
+        strategy = "last" if parsed.has_or else "all"
+        return TextQuery(
+            f"{syntax.to_string(parsed)} ", {**params, "matchingStrategy": strategy}
+        )
     if isinstance(node, Phrase):
         return TextQuery(f'"{node.text.replace(chr(34), " ")}"', params)
     if isinstance(node, Autocomplete):
@@ -685,6 +694,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.STOPWORDS,
                 Feature.CURSOR_PAGINATION,
                 Feature.COLLAPSE,
+                Feature.USER_SYNTAX,
             }
         ),
         emulated=frozenset(

@@ -266,3 +266,14 @@ def test_no_hits_come_with_a_suggestion():
     assert (
         found.to_json(found.search().execute(), fields=["title"])["suggestion"] is None
     )
+
+
+def test_text_with_search_syntax():
+    class Typed(sift.SearchParams):
+        q = Text(syntax=True)
+
+        class Meta:
+            index = PlaceIndex
+
+    found = Typed.parse({"q": "sea -apartment"}).search().execute()
+    assert sorted(hit.id for hit in found) == ["1", "2"]

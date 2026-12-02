@@ -57,6 +57,27 @@ ArticleIndex.search(sift.Phrase("climate policy") | sift.Fuzzy("klimate"))
 | `Fuzzy` | words within a small edit distance | Always on in Meilisearch and Typesense. PostgreSQL needs `fuzzy: True`; SQLite has none. |
 | `Autocomplete` | every word, the last one as a prefix: `"climate pol"` finds "Climate policy" | Uses the fields declared `TextField(autocomplete=True)`, or all searchable ones |
 
+**Search box syntax.** `sift.UserQuery` reads what people type into a search box:
+
+```python
+ArticleIndex.search(sift.UserQuery('climate "carbon tax" -opinion'))
+ArticleIndex.search(
+    sift.UserQuery("cottage or cabin forest")
+)  # (cottage OR cabin) AND forest
+```
+
+| Typed | Means |
+|---|---|
+| `climate policy` | both words |
+| `"carbon tax"` | the phrase |
+| `-opinion`, `-"press release"` | not this word or phrase |
+| `cabin or cottage` | either |
+
+- **Robust:** anything else is taken as plain words, so no input can break a search.
+- **Meilisearch and Typesense** read quotes and `-` themselves. `or` can't be expressed there, so a query containing it matches any of the words instead.
+- **Other backends:** sift turns the syntax into `Match`/`Phrase` queries, so synonyms, stopwords and highlighting work as usual.
+- **In search parameters and forms:** `sift.params.Text(syntax=True)` and Django's `QueryField(syntax=True)` use it for a search box.
+
 - **Fields and boosts.** Without `fields=`, every searchable field is used with its declared `boost`. With `fields=`, only those, with the boosts given there.
 - **Combining.** Text queries combine with `&`, `|` and `~`. Meilisearch and Typesense take one query string per search, so they refuse combinations.
 - **How relevance is computed** depends on the engine: BM25 in Elasticsearch, OpenSearch and SQLite, `ts_rank` in PostgreSQL, ranking rules in Meilisearch, and Typesense's text match score. Each [backend page](backends/README.md) explains what sift uses and what you can change. Scores aren't comparable across backends.

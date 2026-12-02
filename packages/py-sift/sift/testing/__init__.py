@@ -46,6 +46,7 @@ from sift.query.nodes import (
     Match,
     Phrase,
     Pinned,
+    UserQuery,
 )
 from sift.query.search import Search
 from sift.query.sorting import score
@@ -167,6 +168,20 @@ class BackendConformance:
         _requires(backend, Feature.TEXT_MATCH)
         index = ConformancePlaceIndex
         assert ids(search.query("sea", fields=[index.title])) == ["4"]
+
+    def test_user_syntax(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH)
+
+        def found(text: str) -> list[str]:
+            return sorted(ids(search.query(UserQuery(text))))
+
+        assert found("sea garden") == ["1"], "all words"
+        assert found("sea -apartment") == ["1", "2"], "-word excludes"
+        assert found('"sea view"') == ["4"], "quotes make a phrase"
+        if not backend.features.has(Feature.USER_SYNTAX):
+            assert found("cabin or loft") == ["2", "3"], "or joins neighbours"
 
     def test_phrase(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

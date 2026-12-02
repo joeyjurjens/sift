@@ -74,7 +74,7 @@ sift's API covers what engines have in common. Each engine can do more, and the 
 | Text search configuration (language, stemming, stopwords, `unaccent` through a custom configuration) | **option**: `config`. A custom configuration created with `CREATE TEXT SEARCH CONFIGURATION` works too. |
 | `ts_rank` or `ts_rank_cd` | **option**: `rank` |
 | Rank normalisation, `tsvector` weight classes (A–D) | **not yet** |
-| `websearch_to_tsquery` (quotes, `-exclude`, `or` typed by users) | **not yet**; planned |
+| `websearch_to_tsquery` (quotes, `-exclude`, `or` typed by users) | **API**: `sift.UserQuery`, parsed by sift into `tsquery` matches, on every backend |
 | Trigram similarity (`pg_trgm`) and its threshold | **option**: `fuzzy`; threshold as a PostgreSQL setting |
 | pgvector HNSW with iterative scans | **API** (`vectors: True`); index parameters (`m`, `ef_construction`) and IVFFlat: **not yet** |
 | PostGIS | **not yet**: geo is computed from the JSON points |

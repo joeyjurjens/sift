@@ -100,11 +100,14 @@ class QueryField(SearchInput, forms.CharField):
         *,
         fields: Sequence[Field[Any] | FieldBoost] | None = None,
         autocomplete_url: str | Promise | None = None,
+        syntax: bool = False,
         param: params.Text | None = None,
         **kwargs: Any,
     ) -> None:
         self.param = param or params.Text(
-            fields=fields, max_length=kwargs.get("max_length", params.MAX_TEXT_LENGTH)
+            fields=fields,
+            max_length=kwargs.get("max_length", params.MAX_TEXT_LENGTH),
+            syntax=syntax,
         )
         kwargs.setdefault("required", False)
         kwargs.setdefault("max_length", self.param.max_length)

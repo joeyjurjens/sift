@@ -9,7 +9,7 @@ rewritten search, so changing a rule changes which entries are used.
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from sift.backends.base import BaseBackend
@@ -30,8 +30,33 @@ def register_rewriter(rewriter: Rewriter) -> Rewriter:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
+    spec = _user_syntax(spec, backend)
     if not spec.rewrite:
         return spec
     for rewriter in rewriters:
         spec = rewriter(index, spec, backend)
     return spec
+
+
+def _user_syntax(spec: "SearchSpec", backend: "BaseBackend") -> "SearchSpec":
+    """Parse ``UserQuery`` into a query tree, unless the engine reads it itself.
+
+    Done before other rewriters, so synonyms and stopwords see the words.
+    """
+    from dataclasses import replace
+
+    from sift.backends.features import Feature
+    from sift.query import syntax
+    from sift.query.nodes import Pinned, UserQuery
+
+    if backend.features.has(Feature.USER_SYNTAX):
+        return spec
+
+    def expand(node: Any) -> Any:
+        if isinstance(node, UserQuery):
+            return syntax.to_node(syntax.parse(node.text), node.fields)
+        if isinstance(node, Pinned):
+            return Pinned(node.ids, expand(node.query))
+        return node
+
+    return replace(spec, query=expand(spec.query)) if spec.query is not None else spec

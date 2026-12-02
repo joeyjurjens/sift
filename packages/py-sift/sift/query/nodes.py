@@ -181,6 +181,11 @@ class Autocomplete(TextNode):
 
 
 @dataclass(frozen=True)
+class UserQuery(TextNode):
+    """Text with the syntax people type into search boxes; see ``sift.query.syntax``."""
+
+
+@dataclass(frozen=True)
 class DocumentIds(Node):
     """Documents with these ids; ``~DocumentIds(...)`` hides them."""
 

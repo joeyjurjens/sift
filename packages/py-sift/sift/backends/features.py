@@ -27,6 +27,8 @@ class Feature(StrEnum):
     RANKING_BOOST = "ranking.boost"
     COLLAPSE = "results.collapse"
     """One hit per value of a field (``Search.collapse()``)."""
+    USER_SYNTAX = "text.user_syntax"
+    """The engine reads ``UserQuery`` syntax itself; otherwise sift parses it."""
     MORE_LIKE_THIS = "text.more_like_this"
     """A native "more like this" query; others emulate ``similar_to()``."""
     ANALYZE = "text.analyze"
