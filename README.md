@@ -475,9 +475,9 @@ import sift
 
 
 class ArticleSearch(sift.SearchParams):
-    q = sift.params.Text()                                # ?q=
+    q = sift.params.Text()  # ?q=
     category = sift.params.Facet(ArticleIndex.category, labels={"dev": "Development"})
-    views = sift.params.Range(ArticleIndex.views)         # ?views_min=&views_max=
+    views = sift.params.Range(ArticleIndex.views)  # ?views_min=&views_max=
     sort = sift.params.Sort(
         {
             "relevance": ("Relevance", sift.score.desc()),
@@ -490,9 +490,13 @@ class ArticleSearch(sift.SearchParams):
         index = ArticleIndex
 
 
-parsed = ArticleSearch.parse(request.args)  # Flask, Starlette/FastAPI, Django's QueryDict, a dict
+parsed = ArticleSearch.parse(
+    request.args
+)  # Flask, Starlette/FastAPI, Django's QueryDict, a dict
 results = parsed.search().execute()
-return parsed.to_json(results, fields=["title", "category"])  # hits, total, labelled facets, errors
+return parsed.to_json(
+    results, fields=["title", "category"]
+)  # hits, total, labelled facets, errors
 ```
 
 **What it accepts.** `parse()` reads only the declared parameters. Values are converted to their field's type: integer facets get integers, and ranges get dates or `Decimal`s.
