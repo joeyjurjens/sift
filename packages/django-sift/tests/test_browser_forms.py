@@ -1,0 +1,209 @@
+"""Search forms in a real browser: plain forms, sift.js in both modes, the admin."""
+
+import os
+
+from django.contrib.auth.models import User
+
+import pytest
+from playwright.sync_api import Page, expect
+
+from sift import indexing
+from tests.testapp.models import Article
+from tests.testapp.sift import ArticleIndex
+
+pytestmark = pytest.mark.browser
+
+# Playwright runs an event loop in this thread; Django's sync-only guard
+# would otherwise refuse the test's database access.
+os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+
+# Delays the response for one query, to stand in for a slow network.
+SLOW_FETCH = """
+const original = window.fetch;
+window.fetch = (input, init) => {
+  const slow = String(input).includes("q=search");
+  return new Promise((resolve) => setTimeout(resolve, slow ? 1500 : 0))
+    .then(() => original(input, init));
+};
+"""
+
+
+@pytest.fixture
+def site(live_server, transactional_db, settings) -> str:
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Django search", category="dev", views=500)
+    Article.objects.create(title="Search engines", category="dev", views=50)
+    Article.objects.create(title="Search for food", category="food", views=150)
+    Article.objects.create(title="Gardening", category="home", views=10)
+    indexing.update(ArticleIndex)
+    return live_server.url
+
+
+def not_reloaded(page: Page) -> None:
+    page.evaluate("window.notReloaded = true")
+
+
+def still_same_page(page: Page) -> bool:
+    return bool(page.evaluate("window.notReloaded === true"))
+
+
+def test_plain_form_submits_and_keeps_its_values(page: Page, site: str) -> None:
+    page.goto(f"{site}/search/")
+    page.get_by_label("Development (2)").check()
+    page.fill("[name=q]", "search")
+    page.press("[name=q]", "Enter")
+    expect(page.get_by_text("2 results")).to_be_visible()
+    assert "q=search" in page.url and "category=dev" in page.url
+    expect(page.locator("[name=q]")).to_have_value("search")
+    expect(page.get_by_label("Development (2)")).to_be_checked()
+
+
+def test_plain_form_shows_errors_and_still_searches(page: Page, site: str) -> None:
+    page.goto(f"{site}/search/?views_min=lots")
+    expect(page.locator(".errorlist")).to_be_visible()
+    expect(page.get_by_text("4 results")).to_be_visible()
+
+
+def test_sort_reorders_in_place(page: Page, site: str) -> None:
+    page.goto(f"{site}/live/")
+    not_reloaded(page)
+    page.select_option("[name=sort]", "popular")
+    expect(page.locator("[data-sift-results] li").first).to_have_text("Django search")
+    assert "sort=popular" in page.url and still_same_page(page)
+
+
+def test_ranges_and_checkboxes_filter_in_place(page: Page, site: str) -> None:
+    page.goto(f"{site}/live/")
+    not_reloaded(page)
+    page.fill("[name=views_min]", "100")
+    page.press("[name=views_min]", "Tab")
+    expect(page.locator("#total")).to_have_text("2 results")
+    page.fill("[name=views_min]", "")
+    page.press("[name=views_min]", "Tab")
+    expect(page.locator("#total")).to_have_text("4 results")
+    page.get_by_label("popular").check()
+    expect(page.locator("#total")).to_have_text("2 results")
+    assert still_same_page(page)
+
+
+def test_errors_come_and_go_in_place(page: Page, site: str) -> None:
+    # Browsers won't type letters into number inputs; a link can carry them.
+    page.goto(f"{site}/live/?views_min=lots")
+    expect(page.locator("#errors .errorlist")).to_be_visible()
+    expect(page.locator("#total")).to_have_text("4 results")
+    not_reloaded(page)
+    page.fill("[name=views_min]", "100")
+    page.press("[name=views_min]", "Tab")
+    expect(page.locator("#total")).to_have_text("2 results")
+    expect(page.locator("#errors .errorlist")).to_have_count(0)
+    assert still_same_page(page)
+
+
+def test_unchecking_a_facet_brings_everything_back(page: Page, site: str) -> None:
+    page.goto(f"{site}/live/")
+    page.get_by_label("food (1)").check()
+    expect(page.locator("#total")).to_have_text("1 results")
+    page.get_by_label("food (1)").uncheck()
+    expect(page.locator("#total")).to_have_text("4 results")
+
+
+def test_a_slow_outdated_response_never_wins(page: Page, site: str) -> None:
+    page.add_init_script(SLOW_FETCH)
+    page.goto(f"{site}/live/")
+    page.fill("[name=q]", "search")
+    page.wait_for_timeout(500)  # its request is under way, and slow
+    expect(page.locator("form")).to_have_class("sift-loading")
+    page.fill("[name=q]", "gardening")
+    expect(page.locator("#total")).to_have_text("1 results")
+    page.wait_for_timeout(1800)  # long after the slow one would have come back
+    expect(page.locator("#total")).to_have_text("1 results")
+    expect(page.locator("form")).not_to_have_class("sift-loading")
+
+
+def test_events_announce_each_search(page: Page, site: str) -> None:
+    page.goto(f"{site}/live/")
+    page.evaluate(
+        """window.loaded = [];
+        document.querySelector("form").addEventListener("sift:loaded",
+          (event) => window.loaded.push(String(event.detail.url)))"""
+    )
+    page.get_by_label("food (1)").check()
+    expect(page.locator("#total")).to_have_text("1 results")
+    assert page.evaluate("window.loaded.length") == 1
+    assert "category=food" in page.evaluate("window.loaded[0]")
+
+
+def test_json_form_is_built_from_the_description(page: Page, site: str) -> None:
+    page.goto(f"{site}/live-form-json/")
+    expect(page.locator("#facet-category legend")).to_have_text("Category")
+    expect(page.get_by_label("Development (2)")).to_be_visible()
+    expect(page.locator("#sort option")).to_have_text(["Relevance", "Most viewed"])
+    expect(page.locator("[name=views_min]")).to_be_visible()
+
+
+def test_json_multi_select_facets_keep_their_alternatives(
+    page: Page, site: str
+) -> None:
+    page.goto(f"{site}/live-form-json/")
+    page.get_by_label("Development (2)").check()
+    expect(page.locator("#total")).to_have_text("2 results")
+    # Still offered, with their own counts: the facet is multi-select.
+    page.get_by_label("food (1)").check()
+    expect(page.locator("#total")).to_have_text("3 results")
+    expect(page.get_by_label("Development (2)")).to_be_checked()
+
+
+def test_json_pages_load_in_place_and_back_returns(page: Page, site: str) -> None:
+    page.goto(f"{site}/live-form-json/")
+    not_reloaded(page)
+    page.select_option("#sort", "popular")
+    expect(page.locator("#hits li")).to_have_text(["Django search", "Search for food"])
+    page.locator("#pages").get_by_role("link", name="2").click()
+    expect(page.locator("#hits li")).to_have_text(["Search engines", "Gardening"])
+    assert "page=2" in page.url and still_same_page(page)
+    page.go_back()
+    expect(page.locator("#hits li")).to_have_text(["Django search", "Search for food"])
+    expect(page.locator("#sort")).to_have_value("popular")
+
+
+def test_json_ranges_filter(page: Page, site: str) -> None:
+    page.goto(f"{site}/live-form-json/")
+    page.fill("[name=views_max]", "100")
+    page.press("[name=views_max]", "Tab")
+    expect(page.locator("#total")).to_have_text("2 results")
+
+
+def test_autocomplete_closes_with_escape_and_selects_with_the_mouse(
+    page: Page, site: str
+) -> None:
+    page.goto(f"{site}/live/")
+    box = page.locator("[name=q]")
+    box.press_sequentially("s", delay=30)
+    page.wait_for_timeout(400)
+    expect(page.get_by_role("listbox")).to_be_hidden(), "one letter: too short"
+    box.press_sequentially("ea", delay=30)
+    options = page.get_by_role("listbox").get_by_role("option")
+    expect(options).to_have_count(3)
+    box.press("Escape")
+    expect(page.get_by_role("listbox")).to_be_hidden()
+    box.press_sequentially("r", delay=30)
+    options.filter(has_text="Search for food").click()
+    expect(box).to_have_value("Search for food")
+    expect(page.locator("[data-sift-results] li").first).to_have_text("Search for food")
+
+
+def test_admin_sandbox_searches_and_facets(page: Page, site: str) -> None:
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    page.goto(
+        f"{site}/admin/login/?next=/admin/django_sift/searchindex/testapp.article/"
+    )
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.fill("[name=f-q]", "search")
+    page.press("[name=f-q]", "Enter")
+    expect(page.get_by_text("3 matches in")).to_be_visible()
+    # The sandbox builds its form from the index, so values aren't relabelled.
+    page.get_by_label("dev (2)").check()
+    page.locator(".sift-sandbox").get_by_role("button", name="Search").click()
+    expect(page.get_by_text("2 matches in")).to_be_visible()

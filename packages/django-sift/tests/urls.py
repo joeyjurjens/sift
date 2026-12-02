@@ -12,6 +12,11 @@ router.register("api/articles", api.ArticleViewSet)
 urlpatterns = [
     path("live/", views.LiveSearchView.as_view()),
     path("live-json/", TemplateView.as_view(template_name="testapp/live_json.html")),
+    path(
+        "live-form-json/",
+        TemplateView.as_view(template_name="testapp/live_form_json.html"),
+    ),
+    path("paged.json", views.PagedJsonView.as_view()),
     path("admin/", admin.site.urls),
     path("search/", views.ArticleSearchView.as_view()),
     path("async/search/", views.AsyncArticleSearchView.as_view()),

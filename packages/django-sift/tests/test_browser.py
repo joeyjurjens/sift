@@ -55,7 +55,7 @@ def test_autocomplete_suggests_highlights_and_selects_with_the_keyboard(
 ) -> None:
     page.goto(f"{site}/live/")
     page.locator("[name=q]").press_sequentially("search eng", delay=20)
-    option = page.get_by_role("option")
+    option = page.get_by_role("listbox").get_by_role("option")
     expect(option).to_have_count(1)
     expect(option.locator("mark").first).to_have_text("Search")
     expect(page.locator("[name=q]")).to_have_attribute("aria-expanded", "true")

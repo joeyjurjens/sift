@@ -10,7 +10,11 @@
       </fieldset>
     {% endfor %}
   </div>
+  <div id="views">{{ form.views }}</div>
+  <label>{{ form.popular }} popular</label>
   <div data-sift-results>
+    <div id="errors">{{ form.views.errors }}</div>
+    <label>Sort {{ form.sort }}</label>
     <p id="total">{{ results.total }} results</p>
     <ul>{% for hit in hits %}<li>{{ hit.doc.title }}</li>{% endfor %}</ul>
     {% if page_obj.has_next %}<a id="next" href="/live/?q={{ form.q.value|default:''|urlencode }}&amp;page={{ page_obj.next_page_number }}">next</a>{% endif %}

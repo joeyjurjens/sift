@@ -1,0 +1,55 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<body>
+<form id="search" method="get">
+  <input type="search" name="q" aria-label="Search">
+  <div id="facets"></div>
+  <div id="controls"></div>
+  <p id="total"></p><ul id="hits"></ul><nav id="pages"></nav>
+</form>
+<script type="module">
+  import { searchForm } from "{% static 'django_sift/sift.js' %}";
+  // Everything below the search box is built from the response's form description.
+  const el = (tag, props = {}, ...children) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children);
+    return node;
+  };
+  let built = false;
+  function render(data, { url }) {
+    if (!built) {
+      built = true;
+      for (const [name, field] of Object.entries(data.form)) {
+        if (field.kind === "sort") {
+          const select = el("select", { name, id: "sort" }, ...field.choices.map((choice) =>
+            el("option", { value: choice.value, textContent: choice.label, selected: choice.value === field.value })));
+          document.getElementById("controls").append(el("label", {}, `${field.label} `, select));
+        } else if (field.kind === "range") {
+          for (const [n, input] of field.names.entries()) {
+            document.getElementById("controls").append(
+              el("input", { name: input, id: input, value: field.values[n], "ariaLabel": input }));
+          }
+        }
+      }
+    }
+    document.getElementById("facets").replaceChildren(...Object.entries(data.form)
+      .filter(([, field]) => field.kind === "facet")
+      .map(([name, field]) => el("fieldset", { id: `facet-${name}` }, el("legend", { textContent: field.label }),
+        ...(data.facets[name] || []).map((bucket) => el("label", {},
+          el("input", { type: "checkbox", name, value: String(bucket.value), checked: bucket.selected }),
+          bucket.label)))));
+    document.getElementById("total").textContent = `${data.total} results`;
+    document.getElementById("hits").replaceChildren(...data.hits.map((hit) =>
+      el("li", { textContent: hit.document.title })));
+    const pages = [];
+    for (let n = 1; n <= data.num_pages; n++) {
+      const params = new URLSearchParams(url.search);
+      params.set("page", n);
+      pages.push(n === data.page ? el("span", { textContent: n }) : el("a", { href: `?${params}`, textContent: n }));
+    }
+    document.getElementById("pages").replaceChildren(...pages);
+  }
+  searchForm(document.getElementById("search"), { mode: "json", url: "/paged.json", render }).refresh();
+</script>
+</body>
+</html>

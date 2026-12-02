@@ -68,3 +68,11 @@ class ArticleFacetValuesView(FacetValuesView):
 
 class AsyncArticleFacetValuesView(AsyncFacetValuesView):
     form_class = ArticleSearchForm
+
+
+class PagedJsonView(SearchJsonView):
+    """Two hits a page, for the browser tests' JSON form page."""
+
+    form_class = ArticleSearchForm
+    document_fields = ["title", "category"]
+    paginate_by = 2

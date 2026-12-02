@@ -153,7 +153,7 @@ Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, and p
 
 **Rendering a JSON form.** `SearchJsonView`'s response includes `form`: every field's `label`, `kind` (`query`, `facet`, `range`, `sort`, `boolean`), current `value`, a range's input `names` and a sort's `choices`. A JavaScript page can build the whole form from it; the demo's JSON page does.
 
-**`autocomplete(input, options)`** turns an input into an accessible combobox (ARIA roles, arrow keys, Enter, Escape) fed by an `AutocompleteView`. It reads `data-autocomplete-url` (set by `QueryField(autocomplete_url=...)`) unless you pass `url`. By default each suggestion shows the server's `highlighted` label. Pass `render(item, query)` to build your own: return a DOM node, or an HTML string (escape what you add yourself). For example, an image from a field listed in `document_fields`:
+**`autocomplete(input, options)`** turns an input into an accessible combobox (ARIA roles, arrow keys, Enter, Escape) fed by an `AutocompleteView`. Escape closes the suggestions and keeps the typed text; a second Escape clears a search input as usual. It reads `data-autocomplete-url` (set by `QueryField(autocomplete_url=...)`) unless you pass `url`. By default each suggestion shows the server's `highlighted` label. Pass `render(item, query)` to build your own: return a DOM node, or an HTML string (escape what you add yourself). For example, an image from a field listed in `document_fields`:
 
 ```js
 autocomplete(input, {

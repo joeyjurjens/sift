@@ -299,7 +299,12 @@ export function autocomplete(input, options = {}) {
     } else if (event.key === "Enter" && active >= 0) {
       event.preventDefault();
       choose(active);
-    } else if (event.key === "Escape" || event.key === "Tab") {
+    } else if (event.key === "Escape") {
+      // Close the suggestions and keep the text: search inputs clear
+      // themselves on Escape, which only a second Escape should do.
+      event.preventDefault();
+      close();
+    } else if (event.key === "Tab") {
       close();
     }
   };
