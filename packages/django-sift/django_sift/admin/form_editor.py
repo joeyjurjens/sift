@@ -67,6 +67,8 @@ class EntryRowForm(forms.Form):
             ("raw", _("Each value")),
         ],
     )
+    profile = forms.ChoiceField(required=False, label=_("Searches with"))
+    """For the search box: a search profile of the index, or empty for the form's."""
     widget = forms.CharField(required=False, max_length=40)
     """A widget's name, or empty for the form's; the page offers those that fit."""
     remove = forms.BooleanField(required=False)
@@ -267,7 +269,17 @@ class FormEditor:
             in self.index.get_fields()
         )
         initial["widget"] = row.widget if row else ""
+        initial["profile"] = row.profile if row else ""
         form = EntryRowForm(data, prefix=f"e-{name}", initial=initial)
+        profile = form.fields["profile"]
+        assert isinstance(profile, forms.ChoiceField)
+        profile.choices = [
+            ("", _("The form's (usually text search)")),
+            *(
+                (key, f"{found.label or key} ({key})" if found.label else key)
+                for key, found in self.index.get_profiles().items()
+            ),
+        ]
         form.fields["label"].widget.attrs["placeholder"] = details["code_label"]
         entry = EntryRow(
             name,
@@ -355,6 +367,7 @@ class FormEditor:
                     values=data["values"] if row.groupable else "",
                     widget=data["widget"] if row.facet else "",
                     widget_options=row.widget_options() if row.facet else {},
+                    profile=data["profile"] if row.kind == "search" else "",
                 ),
             )
         added = []
@@ -391,6 +404,7 @@ class FormEditor:
                 values=data["values"] if row.groupable else "",
                 widget=data["widget"] if row.facet else "",
                 widget_options=row.widget_options() if row.facet else {},
+                profile=data["profile"] if row.kind == "search" else "",
             )
         added = (
             self.add_form.cleaned_data.get("field") if self.add_form.is_valid() else ""

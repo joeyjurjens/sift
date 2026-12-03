@@ -960,6 +960,102 @@ class FieldConfig(models.Model):
         return self.analyzer_preset or None
 
 
+class SearchProfile(models.Model):
+    """What one kind of search reads, set in the admin (``sift.profiles``):
+    the fields it looks in, how much each counts and how each matches. It
+    replaces the code's profile of the same key (``main`` for text search,
+    ``autocomplete`` as you type) or adds one; deleting it goes back to the
+    code's. Applies at once, without a rebuild."""
+
+    index_name = models.CharField(
+        _("index"), max_length=200, help_text=_("The search index it searches.")
+    )
+    key = models.SlugField(
+        _("key"),
+        max_length=60,
+        help_text=_(
+            "Its name in code and in search pages' settings: “main” is text "
+            "search, “autocomplete” is as you type; another adds a kind of search."
+        ),
+    )
+    label = models.CharField(
+        _("label"),
+        max_length=100,
+        blank=True,
+        help_text=_("What people call it, e.g. “Product codes”."),
+    )
+    description = models.CharField(
+        _("description"),
+        max_length=300,
+        blank=True,
+        help_text=_("What it's for, for whoever edits it next."),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    if TYPE_CHECKING:
+        fields: "RelatedManager[ProfileField]"
+
+    class Meta:
+        ordering = ["index_name", "key"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "key"], name="sift_search_profile_unique"
+            )
+        ]
+        verbose_name = _("search profile")
+        verbose_name_plural = _("search profiles")
+
+    def __str__(self) -> str:
+        return f"{self.index_name}: {self.key}"
+
+
+class ProfileField(models.Model):
+    """One field a search profile reads."""
+
+    class Match(models.TextChoices):
+        WORDS = "words", _("Its words, in any order")
+        PREFIX = "prefix", _("As you type: the last word may be unfinished")
+        FUZZY = "fuzzy", _("Despite typos")
+        PHRASE = "phrase", _("The words together, in order")
+
+    profile = models.ForeignKey(
+        SearchProfile, on_delete=models.CASCADE, related_name="fields"
+    )
+    field = models.CharField(
+        _("field"),
+        max_length=200,
+        help_text=_("A searchable field of the index, or a variant of one."),
+    )
+    boost = models.FloatField(
+        _("weight"),
+        default=1.0,
+        help_text=_(
+            "How much a match here counts against the others: 3 counts a match "
+            "three times one at weight 1."
+        ),
+    )
+    match = models.CharField(
+        _("matching"),
+        max_length=10,
+        choices=Match.choices,
+        default=Match.WORDS,
+        help_text=_("How search text matches this field."),
+    )
+
+    class Meta:
+        ordering = ["profile", "-boost", "field"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "field", "match"], name="sift_profile_field_unique"
+            )
+        ]
+        verbose_name = _("profile field")
+        verbose_name_plural = _("profile fields")
+
+    def __str__(self) -> str:
+        return f"{self.field} ×{self.boost:g}"
+
+
 class FormSetting(models.Model):
     """An admin adjustment to one entry of a managed search form.
 
@@ -1066,6 +1162,16 @@ class FormSetting(models.Model):
             "a yes/no field), “dropdown”, or one the project registers. Colours "
             "and images set for values show beside their labels. Empty keeps the "
             "form's."
+        ),
+    )
+    profile = models.CharField(
+        _("search profile"),
+        max_length=60,
+        blank=True,
+        help_text=_(
+            "For the search box: which kind of search its text is read with (the "
+            "index's search profiles, under Relevance), e.g. “codes”. Empty keeps "
+            "the form's, usually text search (“main”)."
         ),
     )
     widget_options = models.JSONField(

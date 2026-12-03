@@ -50,6 +50,12 @@
                 <label class="sift-setting-label" for="{{ form.shown.id_for_label }}">{% translate "Shown" %}<small>{% translate "Whether visitors see it." %}</small></label>
                 <div><label class="sift-check">{{ form.shown }} {% translate "Show it" %}</label></div>
               </div>
+              {% if row.kind == "search" %}
+              <div class="sift-setting">
+                <label class="sift-setting-label" for="{{ form.profile.id_for_label }}">{% translate "Searches with" %}<small>{% translate "Which kind of search reads its text: the fields it looks in and their weights, set under Relevance." %}</small></label>
+                <div>{{ form.profile }}{{ form.profile.errors }}</div>
+              </div>
+              {% endif %}
               {% if row.facet %}
               <div class="sift-setting">
                 <label class="sift-setting-label" for="{{ form.facet_size.id_for_label }}">{% translate "How many values" %}<small>{% translate "How many values it lists, most common first. Empty keeps the code's." %}</small></label>

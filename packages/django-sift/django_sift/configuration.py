@@ -17,9 +17,11 @@ import asyncio
 import dataclasses
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from django.core.cache import cache
@@ -28,10 +30,17 @@ from django.db import DatabaseError, close_old_connections, transaction
 
 from sift import configuration, params
 from sift.analysis import PRESETS
-from sift.configuration import FIELD_TYPES, AddedField, FieldSettings, IndexSettings
+from sift.configuration import (
+    FIELD_TYPES,
+    AddedField,
+    FieldSettings,
+    IndexSettings,
+    ProfileSettings,
+)
 from sift.fields import Field, ListField, TextField, VectorField
 from sift.grouping import Grouping
 from sift.objects import ElementsField
+from sift.profiles import Matching, Searched
 
 if TYPE_CHECKING:
     from sift.index import Index
@@ -69,6 +78,8 @@ class FormEntry:
     """``raw`` or ``grouped``, for fields with value groups."""
     widget: str = ""
     """A facet's widget by name; see ``django_sift.widgets``."""
+    profile: str = ""
+    """For the search box: the search profile its text is read with."""
     # dataclasses.field: this class's own ``field`` hides the import here.
     widget_options: dict[str, Any] = dataclasses.field(default_factory=dict)
     """The widget's options; see ``widgets.clean_options``."""
@@ -173,6 +184,7 @@ def load() -> Loaded:
         Analyzer,
         FieldConfig,
         FormSetting,
+        SearchProfile,
         ValueLook,
         ValueLookSource,
     )
@@ -227,12 +239,24 @@ def load() -> Loaded:
             values=row.values,
             widget=row.widget,
             widget_options=row.widget_options or {},
+            profile=row.profile,
         )
-    for name in {*fields, *added}:
+    profiles: dict[str, dict[str, ProfileSettings]] = {}
+    for profile in SearchProfile.objects.prefetch_related("fields"):
+        profiles.setdefault(profile.index_name, {})[profile.key] = ProfileSettings(
+            tuple(
+                Searched(row.field, row.boost, Matching(row.match))
+                for row in profile.fields.all()
+            ),
+            label=profile.label,
+            description=profile.description,
+        )
+    for name in {*fields, *added, *profiles}:
         loaded.settings[name] = IndexSettings(
             groupings=groupings.get(name, {}),
             fields=fields.get(name, {}),
             added=tuple(added.get(name, ())),
+            profiles=profiles.get(name, {}),
             analyzers={
                 analyzer: analyzers[analyzer]
                 for analyzer in sorted(used.get(name, ()))
@@ -242,9 +266,33 @@ def load() -> Loaded:
     return loaded
 
 
+_trying_profile: ContextVar[tuple[str, str, ProfileSettings] | None] = ContextVar(
+    "sift_trying_profile", default=None
+)
+
+
+@contextmanager
+def trying_profile(
+    index_name: str, key: str, profile: ProfileSettings
+) -> Generator[None]:
+    """Searches of ``index_name`` inside the block read ``profile`` as the
+    profile ``key``, saved or not: the profile editor's comparison."""
+    token = _trying_profile.set((index_name, key, profile))
+    try:
+        yield
+    finally:
+        _trying_profile.reset(token)
+
+
 def provider(index: type["Index"]) -> IndexSettings | None:
     """The admin's settings for ``index``, without parts that no longer fit."""
     settings = loader.get().settings.get(index._meta.name)
+    tried = _trying_profile.get()
+    if tried is not None and tried[0] == index._meta.name:
+        settings = replace(
+            settings or IndexSettings(),
+            profiles={**(settings.profiles if settings else {}), tried[1]: tried[2]},
+        )
     if settings is None:
         return None
     fitting = tuple(
@@ -252,12 +300,7 @@ def provider(index: type["Index"]) -> IndexSettings | None:
     )
     if len(fitting) == len(settings.added):
         return settings
-    return IndexSettings(
-        fields=settings.fields,
-        added=fitting,
-        analyzers=settings.analyzers,
-        groupings=settings.groupings,
-    )
+    return replace(settings, added=fitting)
 
 
 def value_looks(index_name: str, field: str) -> dict[str, dict[str, str]]:
@@ -485,12 +528,16 @@ def connect() -> None:
         AnalyzerStep,
         FieldConfig,
         FormSetting,
+        ProfileField,
+        SearchProfile,
         ValueLook,
         ValueLookSource,
     )
 
     for model in (
         FieldConfig,
+        SearchProfile,
+        ProfileField,
         Analyzer,
         AnalyzerStep,
         FormSetting,

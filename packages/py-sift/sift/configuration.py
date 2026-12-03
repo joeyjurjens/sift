@@ -51,6 +51,7 @@ from sift.grouping import Grouping
 
 if TYPE_CHECKING:
     from sift.index import Index
+    from sift.profiles import Searched
 
 FIELD_TYPES: dict[str, type[Field[Any]]] = {
     "text": TextField,
@@ -105,6 +106,18 @@ class AddedField:
 
 
 @dataclass(frozen=True)
+class ProfileSettings:
+    """A search profile as configured outside the code (``sift.profiles``):
+    it replaces the code's profile of the same name, or adds one. Entries
+    naming fields the index no longer has (or that aren't searchable) are
+    left out; a profile left with none keeps the code's."""
+
+    entries: tuple["Searched", ...]
+    label: str = ""
+    description: str = ""
+
+
+@dataclass(frozen=True)
 class IndexSettings:
     fields: Mapping[str, FieldSettings] = field(default_factory=dict)
     added: tuple[AddedField, ...] = ()
@@ -112,6 +125,8 @@ class IndexSettings:
     """Analyzers the settings name, by name."""
     groupings: Mapping[str, Grouping] = field(default_factory=dict)
     """Value groups per field name, each stored in ``<field>_grouped``."""
+    profiles: Mapping[str, ProfileSettings] = field(default_factory=dict)
+    """Search profiles by name; they don't change what's stored."""
 
     @property
     def version(self) -> str:

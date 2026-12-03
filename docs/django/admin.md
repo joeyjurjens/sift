@@ -96,7 +96,7 @@ The [MCP tools](mcp.md) list a field's values (`sift_list_values`) and set group
 Each index's **Relevance** section has:
 
 - **Try a search**: type a search and see what it becomes before the engine gets it: words synonyms add, stopwords left out, and curations it triggers.
-- **What searches read**: each kind of search (the index's [profiles](../searching.md): text search, as you type, and any of its own), the fields it reads with their weights and how each matches. A field's weight is changed on its page, which each links to.
+- **What searches read**: each kind of search (the index's [search profiles](../searching.md#search-profiles-what-each-kind-of-search-reads): text search, as you type, and any of its own), the fields it reads with their weights and how each matches. Open one to change its fields, weights and matching, with some text's results compared **as saved** and **with your changes** side by side; **New kind of search** adds one. A profile set here replaces the code's of the same name; **Back to the code's** forgets it. A search page's builder picks which profile its search box reads.
 - **Synonyms**: the rules for this index and those for every index, each with what searches become; add, edit, turn off or delete one in place. Invalid rules are refused with the reason.
 - **Stopwords**: this index's own, edited as words; those for every index are listed.
 

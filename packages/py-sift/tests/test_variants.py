@@ -87,3 +87,48 @@ def test_wrong_profiles_fail_at_once(name, message):
     code = KeywordField()
     with pytest.raises(ConfigurationError, match=message):
         type("Broken", (Index,), {"code": code, name: Profile(code)})
+
+
+def test_configured_profiles_replace_or_add_to_the_codes(monkeypatch):
+    from sift import configuration
+    from sift.profiles import Matching, Profile, Searched
+
+    class Shop(Index):
+        title = TextField(searchable=True)
+        title_typed = TextField(variant_of="title", searchable=True)
+        body = TextField(searchable=True)
+        sku = KeywordField(filterable=True)
+
+        main = Profile(Searched(title, boost=2), body)
+
+        class Meta:
+            name = "variants_configured"
+
+    settings = configuration.IndexSettings(
+        profiles={
+            "main": configuration.ProfileSettings(
+                (
+                    Searched("title", 5),
+                    Searched("title_typed", 1, Matching.PREFIX),
+                    Searched("gone", 3),  # no longer a field: left out
+                    Searched("sku", 2),  # not searched: left out
+                ),
+                label="Shop search",
+            ),
+            "autocomplete": configuration.ProfileSettings(
+                (Searched("title_typed", 1, Matching.PREFIX),)
+            ),
+            "empty": configuration.ProfileSettings((Searched("gone", 1),)),
+        }
+    )
+    monkeypatch.setattr(configuration, "provider", lambda index: settings)
+    found = Shop.get_profiles()
+    main = found["main"]
+    assert [(e.name, e.boost) for e in main.entries] == [
+        ("title", 5),
+        ("title_typed", 1),
+    ]
+    assert main.label == "Shop search"
+    assert "empty" not in found, "nothing left that fits: not a profile"
+    assert [b.field for b in Shop.autocomplete_fields()] == ["title_typed"]
+    assert Shop.search().query("kettle").spec.query is not None

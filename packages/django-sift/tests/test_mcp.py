@@ -23,6 +23,7 @@ pytestmark = pytest.mark.django_db
 
 LOOKING = {
     "sift_list_forms",
+    "sift_list_profiles",
     "sift_list_indexes",
     "sift_describe_index",
     "sift_list_analyzers",
@@ -117,6 +118,7 @@ def test_tools_follow_the_admin_permissions():
             "sift_configure_form",
             "sift_add_to_form",
             "sift_remove_from_form",
+            "sift_configure_profile",
         }
     )
 
@@ -239,3 +241,28 @@ def test_indexes_are_listed_with_their_backends(articles):
         "documents": 3,
         "pending": [],
     }
+
+
+@pytest.mark.django_db
+def test_the_assistant_tunes_profiles_and_search_boxes():
+    from django_sift import mcp_tools
+    from django_sift.models import FormSetting, SearchProfile
+
+    listed = {p["key"]: p for p in mcp_tools.list_profiles("testapp.article")}
+    assert [f["field"] for f in listed["main"]["fields"]] == ["title", "body"]
+    after = mcp_tools.configure_profile(
+        "testapp.article",
+        "titles",
+        fields=[{"field": "title", "boost": 2, "match": "prefix"}],
+        label="Titles",
+    )
+    titles = next(p for p in after if p["key"] == "titles")
+    assert titles["set_here"] and titles["fields"][0]["match"] == "prefix"
+    changed = mcp_tools.configure_form(
+        "testapp.article", "q", form="testapp.article", profile="titles"
+    )
+    search_box = next(e for e in changed["entries"] if e["name"] == "q")
+    assert search_box["profile"] == "titles" and "titles" in search_box["profiles"]
+    assert FormSetting.objects.get(name="q").profile == "titles"
+    mcp_tools.configure_profile("testapp.article", "titles", reset=True)
+    assert not SearchProfile.objects.exists()

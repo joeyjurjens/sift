@@ -1510,9 +1510,15 @@ ol.sift-curation-results > li::before { counter-increment: result; content: coun
 
 /* Links inside running text are underlined, not told apart by colour alone
    (the admin's own styles differ between Django versions). */
-.sift-console p a,
+.sift-console .sift-app-main a:not([class]),
 .sift-console small a,
-.sift-console .sift-sub a,
-.sift-console li > a:not([class]) {
+.sift-console .sift-sub a {
   text-decoration: underline !important;
 }
+
+/* Search profiles: fields with weights, and results compared side by side. */
+.sift-profile-entries select, .sift-profile-entries input[type="number"] { max-width: 100%; }
+.sift-profile-entries input[type="number"] { width: 6rem; }
+.sift-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1rem; margin-top: 0.75rem; }
+.sift-compare h3 { margin: 0 0 0.25rem; font-size: 0.85rem; color: var(--sift-loud); }
+[data-sift-try] { width: 100%; box-sizing: border-box; margin-top: 0.5rem; }

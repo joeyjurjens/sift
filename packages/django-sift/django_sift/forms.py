@@ -93,7 +93,9 @@ def _invalid(error: ParamError) -> ValidationError:
 
 
 class QueryField(SearchInput, forms.CharField):
-    """Free-text input. ``fields`` limits and weights where text is matched.
+    """Free-text input. ``fields`` limits and weights where text is matched;
+    ``profile`` names the search profile it's read with instead
+    (``sift.profiles``; default ``main``).
 
     ``autocomplete_url`` (e.g. ``reverse_lazy("article-autocomplete")``) is
     rendered as ``data-autocomplete-url`` for front-end code to use.
@@ -108,6 +110,7 @@ class QueryField(SearchInput, forms.CharField):
         fields: Sequence[Field[Any] | FieldBoost] | None = None,
         autocomplete_url: str | Promise | None = None,
         syntax: bool = False,
+        profile: str | None = None,
         param: params.Text | None = None,
         **kwargs: Any,
     ) -> None:
@@ -115,6 +118,7 @@ class QueryField(SearchInput, forms.CharField):
             fields=fields,
             max_length=kwargs.get("max_length", params.MAX_TEXT_LENGTH),
             syntax=syntax,
+            profile=profile,
         )
         kwargs.setdefault("required", False)
         kwargs.setdefault("max_length", self.param.max_length)

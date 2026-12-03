@@ -7,7 +7,7 @@ from django.test import Client
 import pytest
 
 from django_sift import rewrites
-from django_sift.models import StopwordList, SynonymRule
+from django_sift.models import SearchProfile, StopwordList, SynonymRule
 
 pytestmark = pytest.mark.django_db
 
@@ -100,3 +100,111 @@ def test_editing_needs_permission():
     assert "Add a rule" not in page and "Save stopwords" not in page
     assert client.post(PAGE, rule_form("a, b")).status_code == 403
     assert client.post(PAGE, {"action": "stopwords", "words": "a"}).status_code == 403
+
+
+PROFILES = PAGE + "profiles/"
+
+
+def entries(*rows, extra: dict | None = None) -> dict:
+    data = {
+        "entries-TOTAL_FORMS": str(len(rows)),
+        "entries-INITIAL_FORMS": "0",
+        "entries-MIN_NUM_FORMS": "0",
+        "entries-MAX_NUM_FORMS": "1000",
+        "action": "save",
+    }
+    for n, (field, boost, match) in enumerate(rows):
+        data |= {
+            f"entries-{n}-field": field,
+            f"entries-{n}-boost": str(boost),
+            f"entries-{n}-match": match,
+        }
+    return data | (extra or {})
+
+
+@pytest.fixture
+def articles(settings):
+    from sift import indexing
+    from tests.testapp.models import Article
+
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Gardening", body="Kettles for tea", category="home")
+    Article.objects.create(title="Kettle reviews", body="Pots", category="home")
+    indexing.update(_index())
+
+
+def _index():
+    from tests.testapp.sift import ArticleIndex
+
+    return ArticleIndex
+
+
+def test_editing_the_main_profile_changes_what_text_search_reads(
+    admin_client, articles
+):
+    from django_sift import configuration
+
+    page = admin_client.get(PAGE).content.decode()
+    assert PROFILES + "main/" in page and "New kind of search" in page
+    form = admin_client.get(PROFILES + "main/").content.decode()
+    assert 'value="title" selected' in form, "starts from the code's profile"
+    admin_client.post(PROFILES + "main/", entries(("body", 5, "words")))
+    configuration.loader.invalidate()
+    profile = SearchProfile.objects.get(key="main")
+    assert [(f.field, f.boost) for f in profile.fields.all()] == [("body", 5.0)]
+    main = _index().get_profiles()["main"]
+    assert [e.name for e in main.entries] == ["body"]
+    found = _index().search().query("kettles").execute()
+    assert [hit.doc.title for hit in found.hits] == ["Gardening"], (
+        "only the body is read"
+    )
+    admin_client.post(PROFILES + "main/", {"action": "reset"})
+    configuration.loader.invalidate()
+    assert not SearchProfile.objects.exists()
+    assert [e.name for e in _index().get_profiles()["main"].entries] == [
+        "title",
+        "body",
+    ]
+
+
+def test_a_profile_only_reads_searchable_fields(admin_client):
+    response = admin_client.post(PROFILES + "main/", entries(("category", 1, "words")))
+    assert (
+        "category" in response.content.decode()
+        and "errorlist" in response.content.decode()
+    )
+    assert not SearchProfile.objects.exists()
+
+
+def test_a_new_kind_of_search(admin_client):
+    admin_client.post(
+        PROFILES + "new/",
+        entries(
+            ("title", 2, "prefix"), extra={"key": "titles", "label": "Titles only"}
+        ),
+    )
+    profile = SearchProfile.objects.get(key="titles")
+    assert profile.label == "Titles only"
+    assert profile.fields.get().match == "prefix"
+
+
+def test_the_comparison_shows_results_before_and_after(admin_client, articles):
+    page = admin_client.post(
+        PROFILES + "preview/",
+        entries(("body", 1, "words"), extra={"try": "kettles", "profile_key": "main"}),
+    ).content.decode()
+    assert "As saved" in page and "With your changes" in page
+    after = page[page.index("With your changes") :]
+    assert "Gardening" in after and "Kettle reviews" not in after
+
+
+def test_editing_profiles_needs_permission():
+    user = User.objects.create_user("viewer", is_staff=True)
+    user.user_permissions.set(Permission.objects.filter(codename="view_indexjob"))
+    client = Client()
+    client.force_login(user)
+    assert client.get(PROFILES + "main/").status_code == 200
+    assert (
+        client.post(PROFILES + "main/", entries(("title", 1, "words"))).status_code
+        == 403
+    )

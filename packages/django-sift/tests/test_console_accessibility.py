@@ -36,6 +36,8 @@ PAGES = [
     "merchandising/",
     "merchandising/new/?q=search",
     "relevance/?try=search",
+    "relevance/profiles/main/",
+    "relevance/profiles/new/",
 ]
 
 

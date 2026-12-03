@@ -1,0 +1,6 @@
+{% load i18n %}<tr>
+  <td><label class="sift-visually-hidden" for="{{ form.field.id_for_label }}">{% translate "Field" %}</label>{{ form.field }}{% if errors %}{{ form.field.errors }}{% endif %}</td>
+  <td><label class="sift-visually-hidden" for="{{ form.boost.id_for_label }}">{% translate "Weight" %}</label>{{ form.boost }}{% if errors %}{{ form.boost.errors }}{% endif %}</td>
+  <td><label class="sift-visually-hidden" for="{{ form.match.id_for_label }}">{% translate "Matching" %}</label>{{ form.match }}{% if errors %}{{ form.match.errors }}{% endif %}</td>
+  <td><label class="sift-check">{{ form.DELETE }}<span class="sift-visually-hidden">{% translate "Remove this field" %}</span></label></td>
+</tr>

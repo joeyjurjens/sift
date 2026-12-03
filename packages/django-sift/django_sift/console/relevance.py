@@ -16,16 +16,20 @@ from typing import Any
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from django_sift import rewrites
+from django_sift import changes, configuration, rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage
-from django_sift.models import StopwordList, SynonymRule
+from django_sift.console.preview import _title_field
+from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
 from sift import params
-from sift.profiles import AUTOCOMPLETE, MAIN
+from sift.configuration import ProfileSettings
+from sift.exceptions import SiftError
+from sift.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
 from sift.query import stopwords
 from sift.query.synonyms import InvalidRule, parse
 
@@ -38,6 +42,11 @@ EDIT_STOPWORDS = (
     "django_sift.add_stopwordlist",
     "django_sift.change_stopwordlist",
     "django_sift.delete_stopwordlist",
+)
+EDIT_PROFILES = (
+    "django_sift.add_searchprofile",
+    "django_sift.change_searchprofile",
+    "django_sift.delete_searchprofile",
 )
 ALL = "all"
 
@@ -218,6 +227,8 @@ class Relevance(IndexPage):
             ),
             can_edit_synonyms=access.has_perm(request, *EDIT_SYNONYMS),
             can_edit_stopwords=access.has_perm(request, *EDIT_STOPWORDS),
+            can_edit_profiles=access.has_perm(request, *EDIT_PROFILES),
+            new_profile_url=self.host.url("profile_new", name),
         )
         return self.respond(request, context)
 
@@ -226,6 +237,11 @@ class Relevance(IndexPage):
         each matches, linking to the field's page to change them."""
         fields = self.index.get_fields()
         names = {MAIN: _("Text search"), AUTOCOMPLETE: _("As you type")}
+        saved = set(
+            SearchProfile.objects.filter(index_name=self.index._meta.name).values_list(
+                "key", flat=True
+            )
+        )
         found = []
         for key, profile in self.index.get_profiles().items():
             entries = []
@@ -247,9 +263,261 @@ class Relevance(IndexPage):
             found.append(
                 {
                     "key": key,
+                    "url": self.host.url("profile", self.index._meta.name, key),
+                    "saved": key in saved,
                     "label": profile.label or names.get(key, key),
                     "description": profile.description,
                     "entries": entries,
                 }
             )
         return found
+
+
+class ProfileEntryForm(forms.Form):
+    field = forms.ChoiceField(label=gettext_lazy("Field"))
+    boost = forms.FloatField(
+        label=gettext_lazy("Weight"),
+        min_value=0.01,
+        initial=1.0,
+        widget=forms.NumberInput(attrs={"step": "any"}),
+    )
+    match = forms.ChoiceField(
+        label=gettext_lazy("Matching"),
+        choices=ProfileField.Match.choices,
+        initial="words",
+    )
+
+    def __init__(
+        self, *args: Any, choices: list[tuple[str, str]], **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        field = self.fields["field"]
+        assert isinstance(field, forms.ChoiceField)
+        field.choices = [("", "—"), *choices]
+
+
+ProfileEntries = forms.formset_factory(ProfileEntryForm, extra=1, can_delete=True)
+
+
+class ProfileMetaForm(forms.Form):
+    key = forms.SlugField(
+        label=gettext_lazy("Key"),
+        max_length=60,
+        help_text=gettext_lazy(
+            "Its name in code and in search pages' settings, e.g. “codes”."
+        ),
+    )
+    label = forms.CharField(
+        label=gettext_lazy("Label"),
+        max_length=100,
+        required=False,
+        help_text=gettext_lazy("What people call it, e.g. “Product codes”."),
+    )
+    description = forms.CharField(
+        label=gettext_lazy("Description"),
+        max_length=300,
+        required=False,
+        help_text=gettext_lazy("What it's for, for whoever edits it next."),
+    )
+
+
+def searchable_choices(index: Any) -> list[tuple[str, str]]:
+    """The fields a profile can read: every searchable one, variants marked."""
+    found = []
+    for name, declared in index.get_fields().items():
+        if not declared.searchable:
+            continue
+        label = params.label_of(declared)
+        if declared.variant_of:
+            label = _("%(label)s (variant of %(of)s)") % {
+                "label": label,
+                "of": declared.variant_of,
+            }
+        found.append((name, f"{label} · {name}"))
+    return found
+
+
+class ProfilePage(IndexPage):
+    """One kind of search: the fields it reads, their weights and how each
+    matches, with its results compared before and after a change."""
+
+    tab = "relevance"
+    template_name = "sift/console/profile.html"
+
+    def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
+        super().setup(request, *args, **kwargs)
+        self.key = kwargs.get("key")
+
+    def _forms(self, data: Any = None) -> tuple[ProfileMetaForm, Any]:
+        choices = searchable_choices(self.index)
+        current = self.index.get_profiles().get(self.key) if self.key else None
+        saved = (
+            SearchProfile.objects.filter(
+                index_name=self.index._meta.name, key=self.key
+            ).first()
+            if self.key
+            else None
+        )
+        meta = ProfileMetaForm(
+            data,
+            initial={
+                "key": self.key or "",
+                "label": (saved.label if saved else current.label if current else ""),
+                "description": (
+                    saved.description
+                    if saved
+                    else current.description
+                    if current
+                    else ""
+                ),
+            },
+        )
+        if self.key:
+            meta.fields["key"].disabled = True
+        entries = ProfileEntries(
+            data,
+            prefix="entries",
+            initial=[
+                {"field": e.name, "boost": e.boost, "match": e.match.value}
+                for e in (current.entries if current else ())
+            ],
+            form_kwargs={"choices": choices},
+        )
+        return meta, entries
+
+    def get(
+        self, request: HttpRequest, name: str, key: str | None = None
+    ) -> HttpResponse:
+        if key and key not in self.index.get_profiles():
+            raise Http404(f"{name} has no search profile {key!r}.")
+        meta, entries = self._forms()
+        return self._page(request, meta, entries)
+
+    def post(
+        self, request: HttpRequest, name: str, key: str | None = None
+    ) -> HttpResponse:
+        if not access.has_perm(request, *EDIT_PROFILES):
+            raise PermissionDenied
+        here = self.host.url("relevance", name)
+        if request.POST.get("action") == "reset" and key:
+            try:
+                changes.reset_profile(self.index, key)
+            except changes.ChangeError as exc:
+                messages.error(request, str(exc))
+            else:
+                messages.success(
+                    request, _("“%(key)s” follows the code again.") % {"key": key}
+                )
+            return HttpResponseRedirect(here)
+        meta, entries = self._forms(request.POST)
+        if meta.is_valid() and entries.is_valid():
+            chosen = key or meta.cleaned_data["key"]
+            try:
+                changes.save_profile(
+                    self.index,
+                    chosen,
+                    _entries(entries),
+                    label=meta.cleaned_data["label"],
+                    description=meta.cleaned_data["description"],
+                )
+            except changes.ChangeError as exc:
+                meta.add_error(None, str(exc))
+            else:
+                messages.success(request, _("Saved “%(key)s”.") % {"key": chosen})
+                return HttpResponseRedirect(here)
+        return self._page(request, meta, entries)
+
+    def _page(
+        self, request: HttpRequest, meta: ProfileMetaForm, entries: Any
+    ) -> HttpResponse:
+        context = self.context(request)
+        name = self.index._meta.name
+        in_code = self.key in self.index._profiles or self.key in (
+            "main",
+            "autocomplete",
+        )
+        context.update(
+            title=_("Search profile · %(index)s") % {"index": name},
+            key=self.key,
+            meta=meta,
+            entries=entries,
+            saved=bool(
+                self.key
+                and SearchProfile.objects.filter(index_name=name, key=self.key).exists()
+            ),
+            in_code=in_code,
+            can_edit=access.has_perm(request, *EDIT_PROFILES),
+            back_url=self.host.url("relevance", name),
+            preview_url=self.host.url("profile_preview", name),
+        )
+        return self.respond(request, context)
+
+
+def _entries(formset: Any) -> list[changes.ProfileEntry]:
+    return [
+        changes.ProfileEntry(
+            form.cleaned_data["field"],
+            form.cleaned_data["boost"],
+            form.cleaned_data["match"],
+        )
+        for form in formset.forms
+        if form.cleaned_data
+        and form.cleaned_data.get("field")
+        and not form.cleaned_data.get("DELETE")
+    ]
+
+
+class ProfilePreview(IndexPage):
+    """Results for some text with the profile as saved and as edited, side
+    by side: an HTML fragment."""
+
+    tab = "relevance"
+    template_name = "sift/console/profile_preview.html"
+    size = 8
+
+    def post(self, request: HttpRequest, name: str) -> HttpResponse:
+        text = request.POST.get("try", "").strip()[:200]
+        key = request.POST.get("key") or request.POST.get("profile_key") or ""
+        entries = ProfileEntries(
+            request.POST,
+            prefix="entries",
+            form_kwargs={"choices": searchable_choices(self.index)},
+        )
+        result: dict[str, Any] = {"text": text}
+        if text and key and entries.is_valid() and _entries(entries):
+            draft = ProfileSettings(
+                tuple(
+                    Searched(e.field, e.boost, Matching(e.match))
+                    for e in _entries(entries)
+                )
+            )
+            existing = key in self.index.get_profiles()
+            result["before"] = self._hits(text, key) if existing else None
+            with configuration.trying_profile(name, key, draft):
+                result["after"] = self._hits(text, key)
+        return TemplateResponse(request, self.template_name, {"preview": result})
+
+    def _hits(self, text: str, key: str) -> dict[str, Any]:
+        title = _title_field(self.index)
+        try:
+            results = (
+                self.index.search()
+                .query(text, profile=key)
+                .page(1, size=self.size)
+                .cache(False)
+                .execute()
+            )
+        except (SiftError, ValueError, TypeError) as exc:
+            return {"error": str(exc)}
+        return {
+            "total": results.total,
+            "hits": [
+                {
+                    "id": hit.id,
+                    "title": str(hit.doc._data.get(title) or hit.id)
+                    if title
+                    else hit.id,
+                }
+                for hit in results.hits
+            ],
+        }

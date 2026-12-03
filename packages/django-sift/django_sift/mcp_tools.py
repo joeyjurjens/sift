@@ -58,6 +58,11 @@ VIEW = "django_sift.view_indexjob"
 SANDBOX = "django_sift.use_sandbox"
 EDIT_FIELDS = access.EDIT_FIELDS
 EDIT_ANALYZERS = ("django_sift.add_analyzer", "django_sift.change_analyzer")
+EDIT_PROFILES = (
+    "django_sift.add_searchprofile",
+    "django_sift.change_searchprofile",
+    "django_sift.delete_searchprofile",
+)
 EDIT_FORMS = (
     "django_sift.add_formsetting",
     "django_sift.change_formsetting",
@@ -79,6 +84,12 @@ class GroupSpec(TypedDict, total=False):
     label: str
     values: list[str]
     contains: list[str]
+
+
+class ProfileFieldSpec(TypedDict, total=False):
+    field: str
+    boost: float
+    match: Literal["words", "prefix", "fuzzy", "phrase"]
 
 
 class ValueLook(TypedDict, total=False):
@@ -536,6 +547,10 @@ def _entries(managed: managed_forms.ManagedForm) -> list[dict[str, Any]]:
                 "values": values.values or None,
                 "widget": values.widget or None,
                 "widget_options": values.widget_options,
+                "profile": values.profile or None,
+                "profiles": list(managed.index.get_profiles())
+                if row.kind == "search"
+                else [],
                 "widgets": [
                     {
                         "name": w.name,
@@ -591,6 +606,7 @@ def configure_form(
     values: Literal["raw", "grouped", "default"] | None = None,
     widget: str | None = None,
     widget_options: dict[str, Any] | None = None,
+    profile: str | None = None,
 ) -> dict[str, Any]:
     """Adjust one entry of a search form (default: the index's default
     form); what isn't given stays. ``label`` "" goes back to the form's.
@@ -603,8 +619,10 @@ def configure_form(
     "checkboxes", "toggle" (one box for a yes/no field), "dropdown", or "" for the form's.
     ``widget_options`` replaces the widget's options (each widget in the
     entry's ``widgets`` lists its own), e.g. {"visible": 5, "search":
-    "always"} for checkboxes; {} goes back to the form's. Applies at once,
-    without a rebuild."""
+    "always"} for checkboxes; {} goes back to the form's. ``profile`` is the
+    search profile a search box reads text with (its entry lists
+    ``profiles``); "" goes back to the form's. Applies at once, without a
+    rebuild."""
     found = _index(index)
     managed = _form(found, form)
     current = changes.entry_values(managed, entry)
@@ -624,6 +642,8 @@ def configure_form(
         current.widget = widget
     if widget_options is not None:
         current.widget_options = dict(widget_options)
+    if profile is not None:
+        current.profile = profile
     changes.save_entry(managed, entry, current)
     configuration.loader.invalidate()
     return {"form": managed.key, "entries": _entries(managed)}
@@ -745,6 +765,67 @@ def _changed(index: type[Index], field: str) -> dict[str, Any]:
     }
 
 
+def list_profiles(index: str) -> list[dict[str, Any]]:
+    """The index's search profiles: what each kind of search reads (fields,
+    weights, matching), and whether it's set here or the code's. ``main`` is
+    text search, ``autocomplete`` as you type."""
+    from django_sift.models import SearchProfile
+
+    found = _index(index)
+    saved = set(
+        SearchProfile.objects.filter(index_name=found._meta.name).values_list(
+            "key", flat=True
+        )
+    )
+    return [
+        {
+            "key": key,
+            "label": profile.label,
+            "set_here": key in saved,
+            "fields": [
+                {"field": e.name, "boost": e.boost, "match": e.match.value}
+                for e in profile.entries
+            ],
+        }
+        for key, profile in found.get_profiles().items()
+    ]
+
+
+def configure_profile(
+    index: str,
+    key: str,
+    fields: list[ProfileFieldSpec] | None = None,
+    label: str = "",
+    description: str = "",
+    reset: bool = False,
+) -> list[dict[str, Any]]:
+    """Set what a kind of search reads: ``fields`` replaces its fields, each
+    a searchable field (or variant) with a ``boost`` (weight, above 0) and
+    ``match`` ("words", "prefix" as you type, "fuzzy" despite typos,
+    "phrase"). A new ``key`` adds a kind of search, which a search box can
+    then use (sift_configure_form profile=). ``reset`` forgets the settings
+    made here, so the code's applies. Try searches before and after with
+    sift_search. Applies at once, without a rebuild."""
+    found = _index(index)
+    if reset:
+        changes.reset_profile(found, key)
+    else:
+        changes.save_profile(
+            found,
+            key,
+            [
+                changes.ProfileEntry(
+                    item["field"], item.get("boost", 1.0), item.get("match", "words")
+                )
+                for item in fields or []
+            ],
+            label=label,
+            description=description,
+        )
+    configuration.loader.invalidate()
+    return list_profiles(index)
+
+
 add_instructions(INSTRUCTIONS)
 
 for fn, permissions, read_only, destructive in [
@@ -754,6 +835,7 @@ for fn, permissions, read_only, destructive in [
     (list_analyzers, (VIEW,), True, None),
     (list_values, (VIEW, SANDBOX), True, None),
     (list_forms, (VIEW,), True, None),
+    (list_profiles, (VIEW,), True, None),
     (try_analyzer, (VIEW,), True, None),
     (search, (VIEW, SANDBOX), True, None),
     (configure_field, (VIEW, *EDIT_FIELDS), False, False),
@@ -764,6 +846,7 @@ for fn, permissions, read_only, destructive in [
     (configure_form, (VIEW, *EDIT_FORMS), False, False),
     (add_to_form, (VIEW, *EDIT_FORMS), False, False),
     (remove_from_form, (VIEW, *EDIT_FORMS), False, True),
+    (configure_profile, (VIEW, *EDIT_PROFILES), False, False),
     (run_index_job, (VIEW, RUN), False, True),
 ]:
     tool(

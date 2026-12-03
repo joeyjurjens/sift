@@ -1,0 +1,8 @@
+{% load i18n %}{% if not preview.text %}<p class="sift-sub">{% translate "Type some text to compare." %}</p>
+{% elif not preview.after %}<p class="sift-sub">{% translate "Pick at least one field to compare." %}</p>
+{% else %}
+<div class="sift-compare">
+  {% if preview.before %}<div><h3>{% translate "As saved" %}</h3>{% include "sift/console/profile_hits.html" with found=preview.before %}</div>{% endif %}
+  <div><h3>{% translate "With your changes" %}</h3>{% include "sift/console/profile_hits.html" with found=preview.after %}</div>
+</div>
+{% endif %}

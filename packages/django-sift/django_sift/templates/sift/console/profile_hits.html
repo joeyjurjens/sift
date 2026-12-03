@@ -1,0 +1,2 @@
+{% load i18n %}{% if found.error %}<p class="sift-error-text">{{ found.error }}</p>{% else %}<p class="sift-sub">{% blocktranslate count count=found.total %}{{ count }} result{% plural %}{{ count }} results{% endblocktranslate %}</p>
+<ol class="sift-doc-list sift-curation-results">{% for hit in found.hits %}<li><span class="sift-doc-title">{{ hit.title }}<span class="sift-sub">{{ hit.id }}</span></span></li>{% endfor %}</ol>{% endif %}

@@ -24,11 +24,14 @@
 </section>
 
 <section class="sift-card" aria-labelledby="sift-profiles-title">
-  <header><h2 id="sift-profiles-title">{% translate "What searches read" %}</h2><p>{% translate "Each kind of search, the fields it looks in, and how much a match in each counts. Change a field's weight on its page; kinds of search are defined in the index's code." %}</p></header>
+  <header class="sift-card-head-row">
+    <div><h2 id="sift-profiles-title">{% translate "What searches read" %}</h2><p>{% translate "Each kind of search, the fields it looks in, and how much a match in each counts. Edit one to change its fields and weights, comparing results before and after." %}</p></div>
+    {% if can_edit_profiles %}<a class="sift-btn" href="{{ new_profile_url }}">{% translate "New kind of search" %}</a>{% endif %}
+  </header>
   <div class="sift-card-body sift-profiles">
     {% for profile in profiles %}
     <div>
-      <h3>{{ profile.label }}{% if profile.key != profile.label %} <code class="sift-sub" style="display: inline">{{ profile.key }}</code>{% endif %}</h3>
+      <h3><a href="{{ profile.url }}">{{ profile.label }}</a>{% if profile.key != profile.label %} <code class="sift-sub" style="display: inline">{{ profile.key }}</code>{% endif %}{% if profile.saved %} <span class="sift-badge sift-badge-accent">{% translate "set here" %}</span>{% endif %}</h3>
       {% if profile.description %}<p class="sift-sub">{{ profile.description }}</p>{% endif %}
       <ul class="sift-doc-list">
         {% for entry in profile.entries %}<li><span class="sift-doc-title">{% if entry.url %}<a href="{{ entry.url }}">{{ entry.label }}</a>{% else %}{{ entry.label }}{% endif %}<span class="sift-sub">{{ entry.name }}{% if entry.match != "words" %} · {{ entry.match }}{% endif %}</span></span><span class="sift-chip">×{{ entry.boost|floatformat:"-2" }}</span></li>{% endfor %}

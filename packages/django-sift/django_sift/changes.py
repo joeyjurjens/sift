@@ -21,6 +21,8 @@ from django_sift.models import (
     AnalyzerStep,
     FieldConfig,
     FormSetting,
+    ProfileField,
+    SearchProfile,
     ValueLook,
     ValueLookSource,
     validate_buckets,
@@ -484,6 +486,8 @@ class EntryValues:
     """How a facet shows its values, by name; see ``django_sift.widgets``."""
     widget_options: dict[str, Any] = field(default_factory=dict)
     """The widget's options, checked by its ``options_form``."""
+    profile: str = ""
+    """For the search box: the search profile its text is read with."""
 
     @classmethod
     def of(cls, row: FormSetting) -> "EntryValues":
@@ -581,6 +585,18 @@ def save_entry(form: ManagedForm, name: str, values: EntryValues) -> None:
         check_widget(name, source, values.widget, bucketed=bool(values.buckets))
     if values.widget_options:
         values.widget_options = checked_widget_options(form, name, values)
+    if values.profile:
+        from django_sift.forms import QueryField
+
+        base = form.form_class.base_fields.get(name)
+        if not isinstance(base, QueryField):
+            raise ChangeError(f"{name} isn't a search box, so it reads no profile.")
+        known = form.index.get_profiles()
+        if values.profile not in known:
+            raise ChangeError(
+                f"{form.index._meta.name} has no search profile {values.profile!r}; "
+                f"profiles: {', '.join(known)}."
+            )
     data = {item.name: getattr(values, item.name) for item in fields(EntryValues)}
     if own and values == EntryValues():
         FormSetting.objects.filter(form=form.key, name=name).delete()
@@ -633,3 +649,73 @@ def remove_entry(form: ManagedForm, name: str) -> None:
     deleted, _ = FormSetting.objects.filter(form=form.key, name=name).delete()
     if not deleted:
         raise ChangeError(f"The form {form.key!r} has no settings for {name!r}.")
+
+
+@dataclass
+class ProfileEntry:
+    """One field a profile reads: its weight and how it matches."""
+
+    field: str
+    boost: float = 1.0
+    match: str = "words"
+
+
+def save_profile(
+    index: type[Index],
+    key: str,
+    entries: list[ProfileEntry],
+    *,
+    label: str = "",
+    description: str = "",
+) -> SearchProfile:
+    """Store what the profile ``key`` reads, replacing the code's profile of
+    that key (or adding one). Every entry must be a searchable field of the
+    index, with a weight above 0."""
+    from sift.exceptions import ConfigurationError
+    from sift.profiles import Matching, Profile, Searched
+
+    if not NAME.match(key):
+        raise ChangeError(
+            "A profile's key is lowercase letters, digits and underscores, starting "
+            "with a letter."
+        )
+    if not entries:
+        raise ChangeError("A profile reads at least one field.")
+    try:
+        draft = Profile.of(
+            key,
+            tuple(Searched(e.field, e.boost, Matching(e.match)) for e in entries),
+        )
+    except ValueError as exc:
+        raise ChangeError(
+            f"Matching is one of {', '.join(m.value for m in Matching)}."
+        ) from exc
+    seen = {(e.field, e.match) for e in entries}
+    if len(seen) != len(entries):
+        raise ChangeError("A field is listed twice with the same matching.")
+    try:
+        draft.check(index._meta.name, index.get_fields())
+    except ConfigurationError as exc:
+        raise ChangeError(str(exc)) from exc
+    with transaction.atomic():
+        profile, _created = SearchProfile.objects.update_or_create(
+            index_name=index._meta.name,
+            key=key,
+            defaults={"label": label, "description": description},
+        )
+        profile.fields.all().delete()
+        ProfileField.objects.bulk_create(
+            ProfileField(profile=profile, field=e.field, boost=e.boost, match=e.match)
+            for e in entries
+        )
+    return profile
+
+
+def reset_profile(index: type[Index], key: str) -> None:
+    """Forget the admin's profile ``key``: the code's applies again (or, for
+    one the admin added, it's gone)."""
+    deleted, _ = SearchProfile.objects.filter(
+        index_name=index._meta.name, key=key
+    ).delete()
+    if not deleted:
+        raise ChangeError(f"{index._meta.name} has no profile {key!r} set here.")

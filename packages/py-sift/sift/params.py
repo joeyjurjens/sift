@@ -190,7 +190,8 @@ class Text(Param[str]):
 
     ``syntax=True`` reads what people type into search boxes: quoted
     phrases, ``-exclusions`` and ``or`` (``sift.UserQuery``), with every
-    other word required.
+    other word required. ``profile`` names the search profile the text is
+    read with (``sift.profiles``), instead of the index's ``main`` one.
     """
 
     def __init__(
@@ -199,9 +200,13 @@ class Text(Param[str]):
         fields: Sequence[Field[Any] | FieldBoost] | None = None,
         max_length: int = MAX_TEXT_LENGTH,
         syntax: bool = False,
+        profile: str | None = None,
         name: str = "",
         help: str = "",
     ) -> None:
+        if fields is not None and profile is not None:
+            raise TypeError("Give fields= or profile=, not both.")
+        self.profile = profile
         self.fields = fields
         self.max_length = max_length
         self.syntax = syntax
@@ -228,6 +233,8 @@ class Text(Param[str]):
                 for item in self.fields or ()
             )
             return search.query(UserQuery(value, fields=boosts))
+        if self.profile is not None:
+            return search.query(value, profile=self.profile)
         return search.query(value, fields=self.fields)
 
     def openapi(self) -> list[dict[str, Any]]:

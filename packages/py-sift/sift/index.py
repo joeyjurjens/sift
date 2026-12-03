@@ -184,11 +184,40 @@ class Index(Record):
     @classmethod
     def get_profiles(cls) -> Mapping[str, Profile]:
         """The index's search profiles: its own, and ``main`` and
-        ``autocomplete`` made from its fields where it declares none."""
+        ``autocomplete`` made from its fields where it declares none, then
+        those configured outside the code (``configuration.ProfileSettings``),
+        which replace the code's of the same name."""
         return {
             **profiles.defaults(cls._default_searchable(), cls._marked_autocomplete()),
             **cls._profiles,
+            **cls._configured_profiles(),
         }
+
+    @classmethod
+    def _configured_profiles(cls) -> dict[str, Profile]:
+        settings = configuration.settings_for(cls)
+        if settings is None or not settings.profiles:
+            return {}
+        fields = cls.get_fields()
+        found = {}
+        for name, configured in settings.profiles.items():
+            # Entries that no longer fit (a field removed, or no longer
+            # searched) are left out rather than breaking every search.
+            entries = tuple(
+                entry
+                for entry in configured.entries
+                if (declared := fields.get(entry.name)) is not None
+                and declared.searchable
+                and entry.boost > 0
+            )
+            if entries:
+                found[name] = Profile.of(
+                    name,
+                    entries,
+                    label=configured.label,
+                    description=configured.description,
+                )
+        return found
 
     @classmethod
     def get_profile(cls, name: str) -> Profile:
@@ -221,7 +250,9 @@ class Index(Record):
     def autocomplete_fields(cls) -> tuple[FieldBoost, ...]:
         """Fields ``Autocomplete`` uses by default: the ``autocomplete``
         profile's, else those declared ``autocomplete=True``."""
-        declared = cls._profiles.get(profiles.AUTOCOMPLETE)
+        declared = cls._configured_profiles().get(
+            profiles.AUTOCOMPLETE
+        ) or cls._profiles.get(profiles.AUTOCOMPLETE)
         if declared is not None:
             return tuple(FieldBoost(e.name, e.boost) for e in declared.entries)
         marked = tuple(

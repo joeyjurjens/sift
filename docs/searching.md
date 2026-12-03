@@ -82,6 +82,34 @@ ArticleIndex.search(
 - **Combining.** Text queries combine with `&`, `|` and `~`. Meilisearch and Typesense take one query string per search, so they refuse combinations.
 - **How relevance is computed** depends on the engine: BM25 in Elasticsearch, OpenSearch and SQLite, `ts_rank` in PostgreSQL, ranking rules in Meilisearch, and Typesense's text match score. Each [backend page](backends/README.md) explains what sift uses and what you can change. Scores aren't comparable across backends.
 
+### Search profiles: what each kind of search reads
+
+One value can be searched several ways: a product title as words for the search page, as you type for suggestions, exactly for codes. A **profile** says what one kind of search reads: which fields (or [variants](indexes.md) of them), how much a match in each counts, and how each matches.
+
+```python
+class ProductIndex(sift.Index):
+    title = sift.TextField(searchable=True)
+    title_typed = sift.TextField(variant_of="title", searchable=True)
+    sku = sift.TextField(searchable=True)
+
+    main = sift.Profile(
+        sift.Searched(title, boost=3),
+        sift.Searched(title_typed, match=sift.Matching.PREFIX),
+        sku,
+        label="Search page",
+    )
+    codes = sift.Profile(sift.Searched(sku, match=sift.Matching.PHRASE))
+
+
+ProductIndex.search("copper ket")  # reads "main"
+ProductIndex.search().query("AB-123", profile="codes")
+```
+
+- **`main`** is what plain text searches read; **`autocomplete`** is what `Autocomplete` reads. An index without its own gets them from its fields (searchable ones with their boosts; `autocomplete=True` ones).
+- **Matching:** `WORDS` (any order, the default), `PREFIX` (as you type), `FUZZY` (despite typos), `PHRASE` (together, in order). A profile mixing them searches each way and adds the scores up; Meilisearch and Typesense take one way per search, so they refuse mixed profiles (`manage.py sift check` says so before production does).
+- **Search boxes** read `main`; `QueryField(profile="codes")` (or `params.Text(profile=...)`) picks another.
+- **In Django's admin,** each index's **Relevance** section edits profiles (a profile set there replaces the code's of the same name, or adds one) with results compared before and after, and a search page's builder picks which one its search box reads.
+
 ## Filters
 
 Filters are expressions on the index's fields. They never affect relevance.

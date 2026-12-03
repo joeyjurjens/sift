@@ -200,6 +200,8 @@ def adjust(form: "SearchForm") -> None:
         if entry is not None and entry.hidden:
             continue
         adjusted = _adjusted(field, name, entry, fields, grouped_default)
+        if entry is not None and entry.profile:
+            _use_profile(adjusted, entry.profile, form.index)
         position = (order + 1) * 10
         if entry is not None and entry.position is not None:
             position = entry.position
@@ -237,6 +239,20 @@ def _use_widget(field: Any, name: str) -> None:
         return
     if chosen.fits(field.param.field, bucketed=isinstance(field.param, params.Buckets)):
         field.use_widget(name)
+
+
+def _use_profile(field: Any, profile: str, index: type[Index]) -> None:
+    """The admin's search profile for a search box, while the index still
+    has it; the param is shared, so the field gets its own copy."""
+    from django_sift.forms import QueryField
+
+    if (
+        isinstance(field, QueryField)
+        and field.param.fields is None
+        and profile in index.get_profiles()
+    ):
+        field.param = copy.copy(field.param)
+        field.param.profile = profile
 
 
 def _configure_widget(field: Any, options: dict[str, Any]) -> None:

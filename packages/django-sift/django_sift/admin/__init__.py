@@ -40,7 +40,7 @@ from django_sift.console.merchandising import (
 )
 from django_sift.console.overview import Overview
 from django_sift.console.preview import Curate, Preview
-from django_sift.console.relevance import Relevance
+from django_sift.console.relevance import ProfilePage, ProfilePreview, Relevance
 from django_sift.console.search_pages import (
     SearchPageBuilder,
     SearchPagePreview,
@@ -149,6 +149,21 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/relevance/",
                 view(Relevance.as_view(host=self.host)),
                 name="django_sift_searchindex_relevance",
+            ),
+            path(
+                "<str:name>/relevance/profiles/new/",
+                view(ProfilePage.as_view(host=self.host)),
+                name="django_sift_searchindex_profile_new",
+            ),
+            path(
+                "<str:name>/relevance/profiles/preview/",
+                view(ProfilePreview.as_view(host=self.host)),
+                name="django_sift_searchindex_profile_preview",
+            ),
+            path(
+                "<str:name>/relevance/profiles/<slug:key>/",
+                view(ProfilePage.as_view(host=self.host)),
+                name="django_sift_searchindex_profile",
             ),
             path(
                 "<str:name>/merchandising/",

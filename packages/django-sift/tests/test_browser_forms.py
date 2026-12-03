@@ -520,3 +520,30 @@ def test_admin_curates_a_search_by_finding_documents(page: Page, site: str) -> N
     expect(page.get_by_text("Saved the curation for “search”.")).to_be_visible()
     saved = Curation.objects.get()
     assert len(saved.pinned) == 1 and len(saved.hidden) == 1
+
+
+def test_admin_tunes_what_text_search_reads(page: Page, site: str) -> None:
+    from django_sift.models import SearchProfile
+
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    main = "/admin/django_sift/searchindex/testapp.article/relevance/profiles/main/"
+    page.goto(f"{site}/admin/login/?next={main}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    add = page.get_by_role("button", name="Add a field")
+    expect(add).to_be_visible()
+    page.get_by_label("Text to try").fill("food")
+    preview = page.locator("[data-sift-profile-preview]")
+    expect(preview).to_contain_text("With your changes")
+    expect(preview).to_contain_text("Search for food")
+    # Read only the body: "food" is in the title, so nothing matches.
+    page.locator("[name=entries-0-DELETE]").check()
+    page.locator("[name=entries-1-DELETE]").check()
+    add.click()
+    rows = page.locator("[data-sift-entries] tr")
+    rows.last.locator("select").first.select_option("body")
+    expect(preview.locator(".sift-compare > div").last).to_contain_text("0 results")
+    page.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved “main”.")).to_be_visible()
+    assert [f.field for f in SearchProfile.objects.get().fields.all()] == ["body"]
