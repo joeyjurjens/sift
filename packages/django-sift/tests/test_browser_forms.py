@@ -500,6 +500,8 @@ def test_admin_curates_a_search_by_finding_documents(page: Page, site: str) -> N
     page.fill("[name=username]", "admin")
     page.fill("[name=password]", "secret")
     page.press("[name=password]", "Enter")
+    # The finder shows once the page's script runs; type after that.
+    expect(page.get_by_label("Find documents to pin or hide")).to_be_visible()
     page.fill("[name=query]", "search")
     preview = page.locator("[data-sift-curation-preview]")
     expect(preview).to_contain_text("3 results for “search”")
