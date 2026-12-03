@@ -52,3 +52,6 @@ aside .sift-facet-toggle legend { margin-bottom: 0.25rem; }
 .sift-selected-x { display: inline-grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; font-size: 0.95rem; line-height: 1; }
 .sift-selected-chip:hover .sift-selected-x { background: var(--line); }
 .sift-selected-clear { padding: 0; border: 0; background: none; color: inherit; font-size: 0.85rem; text-decoration: underline; }
+aside .sift-stars { letter-spacing: 0.05em; }
+aside .sift-star { color: #d1d5db; }
+aside .sift-star-on { color: #f59e0b; }

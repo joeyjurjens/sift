@@ -548,7 +548,8 @@ def _entries(managed: managed_forms.ManagedForm) -> list[dict[str, Any]]:
                         row.source, bucketed=bool(values.buckets)
                     )
                 ]
-                if row.source is not None and row.kind == "facet"
+                if row.source is not None
+                and (row.kind == "facet" or bool(values.buckets))
                 else [],
                 "can_have_buckets": row.bucketable,
                 "has_value_groups": row.groupable,

@@ -99,8 +99,8 @@ def test_the_admin_picks_a_widget_that_fits():
     )
     with pytest.raises(changes.ChangeError, match="can't show as toggle"):
         changes.save_entry(managed, "colour", changes.EntryValues(widget="toggle"))
-    with pytest.raises(changes.ChangeError, match="no widget 'stars'"):
-        changes.save_entry(managed, "colour", changes.EntryValues(widget="stars"))
+    with pytest.raises(changes.ChangeError, match="no widget 'carousel'"):
+        changes.save_entry(managed, "colour", changes.EntryValues(widget="carousel"))
     changes.save_entry(managed, "in_stock", changes.EntryValues(widget="checkboxes"))
     configuration.loader.invalidate()
     assert run().fields["in_stock"].widget.name == "checkboxes"
@@ -195,3 +195,41 @@ def test_a_look_source_works_colours_out_and_hand_set_ones_win():
     changes.save_look_sources(ShopIndex, "colour", [])
     configuration.loader.invalidate()
     assert "#0000ff" not in str(run()["colour"].as_field_group())
+
+
+def test_rating_buckets_show_as_stars():
+    from sift import params
+
+    class Rated(sift.Index):
+        rating = sift.IntegerField(filterable=True, facetable=True)
+
+        class Meta:
+            name = "widgets_rated"
+
+    class RatedForm(SearchForm):
+        rating = FacetField(
+            param=params.Buckets(
+                Rated.rating, [params.Band("4 stars & up", 4), params.Band("2 & up", 2)]
+            ),
+            widget="stars",
+        )
+
+        class Meta:
+            index = Rated
+
+    backend = backends["default"]
+    backend.setup(Rated)
+    backend.upsert(
+        Rated, [Rated.prepare({"id": str(n), "rating": n}) for n in (5, 4, 2)]
+    ).wait()
+    form = RatedForm({})
+    form.is_valid()
+    form.update_from(form.get_search(Rated.search()).execute())
+    html = str(form["rating"].as_field_group())
+    assert html.count("sift-star-on") == 6, "4 stars, then 2"
+    assert 'aria-label="4 stars &amp; up"' in html and "& up (2)" in html
+    from django_sift.widgets import Stars
+
+    keyword = ShopIndex.get_field("colour")
+    assert not Stars.fits(keyword, bucketed=False)
+    backend.clear(Rated).wait()

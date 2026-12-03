@@ -1374,3 +1374,9 @@ html[data-theme="dark"] .sift-console,
   display: block;
   margin-top: 0.15rem;
 }
+.sift-star {
+  color: var(--sift-hairline);
+}
+.sift-star-on {
+  color: #d97706;
+}

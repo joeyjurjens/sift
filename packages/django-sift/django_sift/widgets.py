@@ -103,6 +103,51 @@ class Toggle(FacetWidget):
         return named if named not in ("True", "true") else None
 
 
+class Stars(FacetWidget):
+    """Rating buckets as stars: “★★★★☆ & up (136)” for a band from 4. The
+    stars are drawn from each band's lower bound; the band's label stays for
+    screen readers."""
+
+    name = "stars"
+    title = _("Stars")
+    description = _(
+        "For ratings in buckets (“4 & up”): each shown as stars from its lower bound."
+    )
+    field_template = "sift/widgets/stars.html"
+    shows = ()
+    out_of: int = 5
+
+    @classmethod
+    def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
+        return bucketed and _inner(source).type_name in ("integer", "float", "decimal")
+
+    def facet_choices(
+        self, field: "FacetField", buckets: tuple[Bucket, ...]
+    ) -> list[Any]:
+        self.counts = {
+            field.param.key(bucket.value): bucket.count if field.show_counts else None
+            for bucket in buckets
+        }
+        return [
+            (field.param.key(bucket.value), field.param.label(bucket.value))
+            for bucket in buckets
+        ]
+
+    def create_option(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        option = super().create_option(*args, **kwargs)
+        lower = str(option["value"]).partition("..")[0]
+        try:
+            filled = max(0, min(self.out_of, round(float(lower))))
+        except ValueError:
+            filled = 0
+        option["stars"] = [n < filled for n in range(self.out_of)]
+        option["count"] = getattr(self, "counts", {}).get(str(option["value"]))
+        option["open"] = str(option["value"]).endswith("..")
+        # The stars are pictures; the band's label names the box.
+        option["attrs"] = {**option["attrs"], "aria-label": str(option["label"])}
+        return option
+
+
 class Dropdown(forms.Select):
     """One value at a time, from a list: for long lists of exclusive values."""
 
@@ -151,7 +196,7 @@ def register(widget: type[Any]) -> type[Any]:
     return widget
 
 
-for builtin in (FacetWidget, Toggle, Dropdown):
+for builtin in (FacetWidget, Toggle, Stars, Dropdown):
     register(builtin)
 
 
