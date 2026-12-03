@@ -4,25 +4,25 @@ Run `manage.py migrate` once. The Django admin then gets a **Sift** section:
 
 | Page | For |
 |---|---|
-| **Search indexes** | every registered index: backends, document counts, errors, last job, outbox backlog |
-| an index's page | three tabs. **Overview**: backends, what each supports, **Set up / Update / Rebuild / Clear**, recent jobs. **Fields**: [every field, edited on one page](#managing-fields). **Try a search**: the sandbox, and **Analyze text** (the tokens a field's analysis makes of some text, on backends that can show it) |
+| **Search indexes** | the search console's home: [every index](#index-pages) with its health per backend, what's waiting for a rebuild or failing to sync, and links to the rest |
+| an index's pages | **Overview**, **Search preview**, **Fields**, **Search pages** and **Insights**: see [below](#index-pages) |
 | **Analyzers** | [how text becomes tokens](#analyzers): steps explained, presets, and a “Try it” panel |
 | **Index jobs** | the history of every run: status, documents written, duration, errors, who started it |
 | **Pending index changes** | task mode's outbox: changes waiting to sync, failures with their errors, "Retry now" |
 | **Synonym rules**, **Stopword lists**, **Curations** | [relevance tuning](../relevance.md) |
-| **Search queries** | [search analytics](#search-analytics), when enabled |
+| **Search queries** | [search analytics](#search-analytics) as a list; an index's **Insights** page reads them better |
 
 ## Index pages
 
-The index list and each index's page show:
+The search console runs inside the admin's frame: its home lists every index, and each index has these sections:
 
-- **Search indexes** lists every registered index with its backends, document counts, backend errors and last job.
-- **An index's page** has three tabs:
-  - **Overview**: its fields and what each is used for; per backend, what it supports and **Set up / Update / Rebuild / Clear** buttons; the recent jobs
-  - **Fields**: the [field editor](#managing-fields)
-  - **Try a search**: run text, filters (`field__lookup=value` lines, typed per field), facets and sorting, and see hits, scores, facet counts, timing, the engine request and the raw response
-- On every tab, a banner says when field changes wait for a rebuild, with a **Rebuild** button per backend, and warnings show where the configuration and the code have drifted apart.
-- **Index jobs** is the history of every run: status, documents written (updated during the run), duration, errors and who started it.
+- **Overview**: per backend, its documents, what it can do (natively or emulated by sift), **Set up / Update / Rebuild / Clear**, and the recent jobs.
+- **Search preview**: search as visitors do, on any search page, with readable results, why each ranks where it does, what the admin's rules changed, and pinning or hiding a result for a search.
+- **Fields**: the [field editor](#managing-fields).
+- **Search pages**: the [search pages builder](#search-pages).
+- **Insights**: what visitors search for and what found nothing ([search analytics](#search-analytics)).
+
+On every page, a button says when changes wait for a rebuild, with a **Rebuild** per backend, and warnings show where the configuration and the code have drifted apart. **Index jobs** is the history of every run: status, documents written (updated during the run), duration, errors and who started it.
 
 Jobs run as Django tasks when the tasks framework is available (Django 6+, or the `django-tasks` backport), so a configured worker runs long rebuilds in the background. Otherwise they run during the request. From code, `django_sift.jobs.start_job(index, alias, "rebuild")` records and runs a job the same way.
 
@@ -132,11 +132,18 @@ Superusers have all of them.
 SEARCH_ANALYTICS = {"enabled": True, "retention_days": 90}
 ```
 
-With analytics on, the admin's **Search queries** page lists what visitors search for, most searched first, with how often each query found nothing. Filter it to queries that found nothing: those are where a synonym rule or a curation helps most, and each row links to a prefilled one.
+With analytics on, each index's **Insights** page shows what visitors search for over the last 7, 30 or 90 days, against the period before:
+
+- **Searches, different searches, and the share that found nothing**, with the change on the period before.
+- **Searches that found nothing**, most often first. Each is searched again when you open the page, so it says whether it **finds results now** (a synonym or a new product fixed it) or **still nothing**, and which of the admin's rules already apply to it. **Try it** opens it in the search preview, where you can pin results for it; **Add synonyms** opens a prefilled synonym rule.
+- **Most searched**, with each search's trend and how often it found nothing: worth checking that their first results are the right ones.
+
+Seeing it needs the permission to view search queries, since what people type can be personal. The admin's **Search queries** list has the same rows, all time.
 
 - **What's counted:** first pages of text searches from the search, JSON and DRF views. Paging through results counts as one search, and autocomplete keystrokes aren't counted.
 - **What's stored:** queries are lowercased, punctuation is removed, and nothing about the visitor is kept.
-- **Retention:** `manage.py sift prune` (or the `prune_search_queries` task, e.g. daily) removes queries not searched for `retention_days`.
+- **What's stored, per query:** its totals, and a row per day it was searched, for comparing periods.
+- **Retention:** `manage.py sift prune` (or the `prune_search_queries` task, e.g. daily) removes queries not searched for `retention_days`, and days older than that.
 
 It's off until enabled, because it writes to the database on each search and search text can be personal.
 

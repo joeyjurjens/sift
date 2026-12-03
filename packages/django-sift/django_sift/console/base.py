@@ -20,6 +20,7 @@ NAV = (
     ("search", "search", "Search preview"),
     ("fields", "fields", "Fields"),
     ("forms", "forms", "Search pages"),
+    ("insights", "insights", "Insights"),
 )
 """The sections of an index: key, URL name and label, in sidebar order."""
 

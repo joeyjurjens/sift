@@ -1473,3 +1473,10 @@ html[data-theme="dark"] .sift-console,
 .sift-home-elsewhere li { list-style: none; margin: 0; padding: 0; }
 .sift-console .sift-home-elsewhere a { font-size: 0.9rem; text-decoration: none !important; }
 .sift-console .sift-home-elsewhere a:hover { text-decoration: underline !important; }
+
+/* Insights. */
+.sift-periods { display: inline-flex; }
+.sift-periods a { padding: 0.35rem 0.75rem; text-decoration: none !important; color: var(--sift-text); }
+.sift-periods a[aria-current="page"] { background: var(--sift-selected); color: var(--sift-loud); font-weight: 600; }
+.sift-row-actions { text-align: right; white-space: nowrap; }
+.sift-row-actions .sift-btn + .sift-btn { margin-left: 0.35rem; }

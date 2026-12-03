@@ -32,6 +32,7 @@ PAGES = [
     "forms/",
     "forms/testapp.article/",
     "forms/testapp.articles/",
+    "insights/",
 ]
 
 

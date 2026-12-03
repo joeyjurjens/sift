@@ -1,0 +1,97 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block heading %}<h1>{% translate "Insights" %}</h1><p>{% translate "What visitors search for, and where search lets them down. Searches that found nothing come first: each is searched again now, so you see whether it's been fixed." %}</p>{% endblock %}
+
+{% block actions %}{% if not not_allowed %}
+<nav class="sift-segmented sift-periods" aria-label="{% translate 'Period' %}">
+  {% for period in periods %}<a href="{{ period.url }}"{% if period.current %} aria-current="page"{% endif %}>{% blocktranslate count count=period.days %}Last {{ count }} day{% plural %}Last {{ count }} days{% endblocktranslate %}</a>{% endfor %}
+</nav>
+{% endif %}{% endblock %}
+
+{% block page %}
+{% if not_allowed %}
+<div class="sift-empty-state">
+  <p><strong>{% translate "Insights show what visitors typed, which can be personal." %}</strong></p>
+  <p class="sift-sub">{% translate "They need the permission “Can view search query”; ask whoever manages accounts." %}</p>
+</div>
+{% else %}
+{% if not enabled %}
+<section class="sift-banner sift-banner-warn"><p>{% blocktranslate %}<strong>Searches aren't being recorded.</strong> Turn on <code>SEARCH_ANALYTICS = {"enabled": True}</code> to see what visitors search for. Only the search text is kept, nothing about who searched; rows go after <code>retention_days</code> (90).{% endblocktranslate %}</p></section>
+{% endif %}
+
+<div class="sift-tiles">
+  <div class="sift-tile"><span class="sift-tile-value">{{ totals.searches }}</span><span class="sift-tile-label">{% translate "searches" %}{% if change is not None %} · {% if change >= 0 %}+{% endif %}{{ change }}% {% translate "on the period before" %}{% endif %}</span></div>
+  <div class="sift-tile"><span class="sift-tile-value">{{ totals.queries }}</span><span class="sift-tile-label">{% translate "different searches" %}</span></div>
+  <div class="sift-tile{% if zero_share >= 10 %} sift-tile-attention{% endif %}"><span class="sift-tile-value">{{ zero_share }}%</span><span class="sift-tile-label">{% translate "found nothing" %}</span></div>
+</div>
+
+<section class="sift-card" aria-labelledby="sift-empty-title">
+  <header>
+    <h2 id="sift-empty-title">{% translate "Searches that found nothing" %}</h2>
+    <p>{% translate "Most often first. A synonym helps when visitors use other words than your documents (“couch” for sofa); in the search preview you can pin results for a search; and some show what's missing from the catalogue." %}</p>
+  </header>
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead><tr>
+        <th scope="col">{% translate "Search" %}</th>
+        <th scope="col">{% translate "Found nothing" %}</th>
+        <th scope="col">{% translate "Today" %}</th>
+        <th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>
+      </tr></thead>
+      <tbody>
+      {% for row in empty %}
+        <tr>
+          <td><strong>{{ row.query }}</strong><span class="sift-sub">{% blocktranslate with day=row.last_day|date:"j M" %}last on {{ day }}{% endblocktranslate %}</span></td>
+          <td>{% blocktranslate count count=row.zero_results %}{{ count }} time{% plural %}{{ count }} times{% endblocktranslate %}{% if row.zero_results != row.searches %}<span class="sift-sub">{% blocktranslate with all=row.searches %}of {{ all }} searches{% endblocktranslate %}</span>{% endif %}</td>
+          <td>
+            {% if row.finds_now %}<span class="sift-status sift-status-ok">{% blocktranslate count count=row.finds_now %}Finds {{ count }} now{% plural %}Finds {{ count }} now{% endblocktranslate %}</span>
+            {% elif row.finds_now == 0 %}<span class="sift-status sift-status-warn">{% translate "Still nothing" %}</span>
+            {% else %}<span class="sift-sub">—</span>{% endif %}
+            {% for rule in row.rules %}<span class="sift-chip">{{ rule }}</span>{% endfor %}
+          </td>
+          <td class="sift-row-actions">
+            <a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a>
+            {% if row.synonym_url %}<a class="sift-btn" href="{{ row.synonym_url }}">{% translate "Add synonyms" %}</a>{% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="4" class="sift-empty">{% if recorded %}{% translate "Every search in this period found something." %}{% else %}{% translate "No searches recorded yet." %}{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sift-card" aria-labelledby="sift-top-title">
+  <header>
+    <h2 id="sift-top-title">{% translate "Most searched" %}</h2>
+    <p>{% translate "What visitors look for most. Worth checking that the first results are the right ones: pin the best in the search preview." %}</p>
+  </header>
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead><tr>
+        <th scope="col">{% translate "Search" %}</th>
+        <th scope="col">{% translate "Searches" %}</th>
+        <th scope="col">{% translate "Trend" %}</th>
+        <th scope="col">{% translate "Found nothing" %}</th>
+        <th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>
+      </tr></thead>
+      <tbody>
+      {% for row in top %}
+        <tr>
+          <td><strong>{{ row.query }}</strong></td>
+          <td>{{ row.searches }}</td>
+          <td>{% if row.trend is None %}<span class="sift-chip">{% translate "new" %}</span>{% elif row.trend > 0 %}↑ {{ row.trend }}%{% elif row.trend < 0 %}↓ {{ row.trend|stringformat:"d"|slice:"1:" }}%{% else %}={% endif %}</td>
+          <td>{% if row.zero_results %}{{ row.zero_share }}%{% else %}<span class="sift-sub">—</span>{% endif %}</td>
+          <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="sift-empty">{% translate "No searches recorded in this period." %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

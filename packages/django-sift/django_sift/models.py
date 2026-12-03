@@ -463,6 +463,44 @@ class SearchQuery(models.Model):
         return self.query
 
 
+class SearchQueryDay(models.Model):
+    """How often a query was searched on one day, and how often it found
+    nothing: the console's Insights compare periods with these. Recorded
+    alongside ``SearchQuery``'s totals and pruned with them."""
+
+    index_name = models.CharField(
+        _("index"), max_length=200, help_text=_("The search index that was searched.")
+    )
+    query = models.CharField(
+        _("query"),
+        max_length=200,
+        help_text=_("The search text, lowercased with punctuation removed."),
+    )
+    day = models.DateField(_("day"), help_text=_("The day it was searched on."))
+    searches = models.PositiveIntegerField(
+        _("searches"), default=0, help_text=_("How often it was searched that day.")
+    )
+    zero_results = models.PositiveIntegerField(
+        _("no results"),
+        default=0,
+        help_text=_("How often it found nothing that day."),
+    )
+
+    class Meta:
+        verbose_name = _("search query per day")
+        verbose_name_plural = _("search queries per day")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "query", "day"],
+                name="django_sift_search_query_day_unique",
+            )
+        ]
+        indexes = [models.Index(fields=["index_name", "day"])]
+
+    def __str__(self) -> str:
+        return f"{self.query} ({self.day})"
+
+
 def _language_choices() -> list[tuple[str, str]]:
     from sift.languages import LANGUAGES
 

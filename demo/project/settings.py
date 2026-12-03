@@ -85,6 +85,7 @@ if url := os.environ.get("DEMO_ELASTICSEARCH_URL"):
         "OPTIONS": {"hosts": [url], "index_prefix": "sift-demo-"},
     }
 SEARCH_INDEXING = {"mode": "on_commit"}
+SEARCH_ANALYTICS = {"enabled": True}
 
 REST_FRAMEWORK = {"DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"]}
 

@@ -31,6 +31,7 @@ from django_sift.admin import value_groups
 from django_sift.console.fields import AddFieldPage, FieldList, FieldPage
 from django_sift.console.home import Home
 from django_sift.console.hosts import Host, admin_host
+from django_sift.console.insights import Insights
 from django_sift.console.overview import Overview
 from django_sift.console.preview import Curate, Preview
 from django_sift.console.search_pages import (
@@ -136,6 +137,11 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/preview/curate/",
                 view(Curate.as_view(host=self.host)),
                 name="django_sift_searchindex_curate",
+            ),
+            path(
+                "<str:name>/insights/",
+                view(Insights.as_view(host=self.host)),
+                name="django_sift_searchindex_insights",
             ),
             path(
                 "<str:name>/run/",

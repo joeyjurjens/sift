@@ -50,33 +50,35 @@ def record(results: Any) -> None:
     query = normalise(results.query_text)
     if not query:
         return
-    from django_sift.models import SearchQuery
+    from django_sift.models import SearchQuery, SearchQueryDay
 
     empty = 1 if not results.total else 0
     key = {"index_name": results.index._meta.name, "query": query}
     try:
-        updated = SearchQuery.objects.filter(**key).update(
-            searches=F("searches") + 1,
-            zero_results=F("zero_results") + empty,
-            last_seen=timezone.now(),
-        )
-        if not updated:
-            try:
-                with transaction.atomic():
-                    SearchQuery.objects.create(**key, searches=1, zero_results=empty)
-            except IntegrityError:  # created meanwhile by another request
-                SearchQuery.objects.filter(**key).update(
-                    searches=F("searches") + 1, zero_results=F("zero_results") + empty
-                )
+        _count(SearchQuery, key, empty, last_seen=timezone.now())
+        _count(SearchQueryDay, {**key, "day": timezone.localdate()}, empty)
     except Exception:  # noqa: BLE001 - analytics must never break a search
         logger.warning("Couldn't record a search query.", exc_info=True)
 
 
+def _count(model: Any, key: dict[str, Any], empty: int, **also: Any) -> None:
+    """Add one search to ``model``'s row for ``key``, made if it's new."""
+    counted = {"searches": F("searches") + 1, "zero_results": F("zero_results") + empty}
+    if model.objects.filter(**key).update(**counted, **also):
+        return
+    try:
+        with transaction.atomic():
+            model.objects.create(**key, searches=1, zero_results=empty)
+    except IntegrityError:  # made meanwhile by another request
+        model.objects.filter(**key).update(**counted)
+
+
 def prune() -> int:
     """Remove queries not searched within the retention period; returns how many."""
-    from django_sift.models import SearchQuery
+    from django_sift.models import SearchQuery, SearchQueryDay
 
     days = int(_config().get("retention_days", 90))
     cutoff = timezone.now() - dt.timedelta(days=days)
     deleted, _ = SearchQuery.objects.filter(last_seen__lt=cutoff).delete()
+    SearchQueryDay.objects.filter(day__lt=cutoff.date()).delete()
     return deleted
