@@ -321,8 +321,10 @@ def test_the_admin_sets_widget_options():
 def test_stars_out_of_another_number():
     from sift import params
 
+    rating = sift.IntegerField(filterable=True, facetable=True)
+    rating.name = "rating"
     field = FacetField(
-        param=params.Buckets(ShopIndex.colour, [params.Band("Any", 0)]),
+        param=params.Buckets(rating, [params.Band("Any", 0)]),
         widget="stars",
         widget_options={"out_of": 10},
     )
