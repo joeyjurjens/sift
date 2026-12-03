@@ -22,8 +22,9 @@ from django.utils.translation import gettext as _
 from django_sift import analytics, rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage
-from django_sift.models import SearchQueryDay
+from django_sift.models import Curation, SearchQueryDay
 from sift.exceptions import SiftError
+from sift.query.synonyms import words
 
 PERIODS = (7, 30, 90)
 """The periods to choose from, in days."""
@@ -46,6 +47,8 @@ class QueryRow:
     """What the admin's rules already do to it: “synonyms”, “curated”."""
     try_url: str = ""
     synonym_url: str = ""
+    curate_url: str = ""
+    """Its curation's page, or a new curation for it."""
 
     @property
     def trend(self) -> int | None:
@@ -96,6 +99,12 @@ class Insights(IndexPage):
         top = self._rows(current, previous, "-total", SHOWN)
         empty = self._rows(current.filter(zero_results__gt=0), previous, "-zero", SHOWN)
         self._check_fixes(empty[:FIXES_CHECKED])
+        self._curations = {
+            tuple(words(query)): pk
+            for pk, query in Curation.objects.filter(
+                index_name=name, match_type=Curation.MatchType.EXACT
+            ).values_list("pk", "query")
+        }
         for row in [*top, *empty]:
             self._links(row)
         context.update(
@@ -164,6 +173,13 @@ class Insights(IndexPage):
     def _links(self, row: QueryRow) -> None:
         name = self.index._meta.name
         row.try_url = f"{self.host.url('search', name)}?{urlencode({'q': row.query})}"
+        if access.has_perm(self.request, "django_sift.view_curation"):
+            existing = self._curations.get(tuple(words(row.query)))
+            row.curate_url = (
+                self.host.url("curation", name, existing)
+                if existing is not None
+                else f"{self.host.url('curation_new', name)}?{urlencode({'q': row.query})}"
+            )
         try:
             add = reverse("admin:django_sift_synonymrule_add")
         except NoReverseMatch:

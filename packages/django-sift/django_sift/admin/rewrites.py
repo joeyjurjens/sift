@@ -135,6 +135,10 @@ class IdLinesField(forms.Field):
 
 @admin.register(Curation)
 class CurationAdmin(admin.ModelAdmin):
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        # Edited in each index's Merchandising section; reachable here by URL.
+        return False
+
     list_display = [
         "query",
         "match_type",

@@ -489,3 +489,32 @@ def test_the_console_preview_runs_facet_search_boxes(page: Page, site: str) -> N
     # After the swap, the box runs again.
     page.get_by_label("Find a value of Category").fill("fo")
     expect(page.get_by_label("food (1)")).to_be_visible()
+
+
+def test_admin_curates_a_search_by_finding_documents(page: Page, site: str) -> None:
+    from django_sift.models import Curation
+
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    new = "/admin/django_sift/searchindex/testapp.article/merchandising/new/"
+    page.goto(f"{site}/admin/login/?next={new}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.fill("[name=query]", "search")
+    preview = page.locator("[data-sift-curation-preview]")
+    expect(preview).to_contain_text("3 results for “search”")
+    page.get_by_label("Find documents to pin or hide").fill("gardening")
+    found = page.locator("[data-sift-found] li", has_text="Gardening")
+    found.get_by_role("button", name="Pin").click()
+    expect(page.locator("[data-sift-list=pinned]")).to_contain_text("Gardening")
+    # Pinned on top in the preview, before saving.
+    expect(preview.locator("li").first).to_contain_text("Gardening")
+    page.get_by_label("Find documents to pin or hide").fill("engines")
+    page.locator("[data-sift-found] li", has_text="Search engines").get_by_role(
+        "button", name="Hide"
+    ).click()
+    expect(preview).to_contain_text("1 hidden")
+    page.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved the curation for “search”.")).to_be_visible()
+    saved = Curation.objects.get()
+    assert len(saved.pinned) == 1 and len(saved.hidden) == 1

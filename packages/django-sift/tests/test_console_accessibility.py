@@ -33,6 +33,8 @@ PAGES = [
     "forms/testapp.article/",
     "forms/testapp.articles/",
     "insights/",
+    "merchandising/",
+    "merchandising/new/?q=search",
 ]
 
 

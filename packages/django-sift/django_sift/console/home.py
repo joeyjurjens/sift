@@ -21,7 +21,6 @@ from sift.registry import registry
 ELSEWHERE = (
     ("synonymrule", gettext_lazy("Synonyms")),
     ("stopwordlist", gettext_lazy("Stopwords")),
-    ("curation", gettext_lazy("Curations")),
     ("analyzer", gettext_lazy("Analyzers")),
     ("searchquery", gettext_lazy("Recorded searches")),
     ("indexjob", gettext_lazy("Indexing jobs")),

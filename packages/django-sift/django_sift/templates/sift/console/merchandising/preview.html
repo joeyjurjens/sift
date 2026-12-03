@@ -1,0 +1,9 @@
+{% load i18n %}{% if preview.error %}<p class="sift-error-text" role="status">{{ preview.error }}</p>
+{% elif preview.empty %}<p class="sift-sub">{% translate "Type the search to see its results." %}</p>
+{% else %}
+<p class="sift-sub" role="status">{% blocktranslate with q=preview.query count count=preview.total %}{{ count }} result for “{{ q }}”{% plural %}{{ count }} results for “{{ q }}”{% endblocktranslate %}{% if preview.hidden %} · {% blocktranslate count count=preview.hidden %}{{ count }} hidden{% plural %}{{ count }} hidden{% endblocktranslate %}{% endif %}</p>
+<ol class="sift-doc-list sift-curation-results">
+  {% for hit in preview.hits %}<li><span class="sift-doc-title">{{ hit.title }}<span class="sift-sub">{{ hit.id }}</span></span>{% if hit.pinned %}<span class="sift-chip sift-chip-strong">{% translate "pinned" %}</span>{% endif %}</li>
+  {% empty %}<li class="sift-sub">{% translate "Nothing found." %}</li>{% endfor %}
+</ol>
+{% endif %}

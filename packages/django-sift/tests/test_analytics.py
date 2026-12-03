@@ -108,6 +108,7 @@ def test_insights_compare_periods_and_check_what_found_nothing(enabled, admin_cl
     assert "ancient" not in page
     assert "15" in page and "33%" in page, "15 searches, 5 of them found nothing"
     assert "/admin/django_sift/synonymrule/add/?rule=zzz" in page
+    assert "merchandising/new/?q=zzz" in page
     longer = admin_client.get(INSIGHTS, {"days": 90}).content.decode()
     assert "ancient" in longer
 

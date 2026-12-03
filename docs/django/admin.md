@@ -9,7 +9,7 @@ Run `manage.py migrate` once. The Django admin then gets a **Sift** section:
 | **Analyzers** | [how text becomes tokens](#analyzers): steps explained, presets, and a “Try it” panel |
 | **Index jobs** | the history of every run: status, documents written, duration, errors, who started it |
 | **Pending index changes** | task mode's outbox: changes waiting to sync, failures with their errors, "Retry now" |
-| **Synonym rules**, **Stopword lists**, **Curations** | [relevance tuning](../relevance.md) |
+| **Synonym rules**, **Stopword lists** | [relevance tuning](../relevance.md); curations are an index's **Merchandising** section |
 | **Search queries** | [search analytics](#search-analytics) as a list; an index's **Insights** page reads them better |
 
 ## Index pages
@@ -20,6 +20,7 @@ The search console runs inside the admin's frame: its home lists every index, an
 - **Search preview**: search as visitors do, on any search page, with readable results, why each ranks where it does, what the admin's rules changed, and pinning or hiding a result for a search.
 - **Fields**: the [field editor](#managing-fields).
 - **Search pages**: the [search pages builder](#search-pages).
+- **Merchandising**: hand-picked results per search ([curations](../relevance.md#curations)): a list with what each does and when, a page per curation with a document finder and a preview of what visitors get.
 - **Insights**: what visitors search for and what found nothing ([search analytics](#search-analytics)).
 
 On every page, a button says when changes wait for a rebuild, with a **Rebuild** per backend, and warnings show where the configuration and the code have drifted apart. **Index jobs** is the history of every run: status, documents written (updated during the run), duration, errors and who started it.
@@ -88,6 +89,17 @@ A keyword field's **Value groups** button, on the Fields tab, opens an editor fo
 - **When it applies.** Groups are stored with the documents, so counts are exact (a product in navy and sky blue counts once under Blue); after saving, the index's page offers the rebuild. The default form then offers the groups in the field's facet, under the field's own name (`?color=Blue`); other forms choose groups or raw values per facet, under Search pages.
 
 The [MCP tools](mcp.md) list a field's values (`sift_list_values`) and set groups (`sift_configure_field(..., groups=[...])`).
+
+## Merchandising
+
+Each index's **Merchandising** section lists its [curations](../relevance.md#curations): the search each is for, how many documents it pins and hides, its schedule, and whether it's active, scheduled, ended or off. **New curation**, or opening one, gives its page:
+
+- **The search** and whether it matches exactly or any search containing it.
+- **Pinned and hidden**: find documents by searching the index (curations left out, so hidden ones stay findable) and pin or hide them; pinned ones move up and down.
+- **When**: on or off, an optional start and end, and a note.
+- **What visitors see**: the first results for the search with the curation as it stands, unsaved changes included, as if it were active now.
+
+Changing curations needs permission to add, change and delete them; viewing needs permission to view them.
 
 ## Analyzers
 

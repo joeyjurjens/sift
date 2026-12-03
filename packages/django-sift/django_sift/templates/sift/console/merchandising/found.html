@@ -1,0 +1,6 @@
+{% load i18n %}{% if error %}<p class="sift-error-text">{{ error }}</p>{% elif text %}
+<ul class="sift-doc-list">{% for doc in found %}
+  <li data-id="{{ doc.id }}" data-title="{{ doc.title }}"><span class="sift-doc-title">{{ doc.title }}<span class="sift-sub">{{ doc.id }}</span></span>
+    <span class="sift-row-actions"><button type="button" class="sift-btn" data-sift-add="pinned">{% translate "Pin" %}</button> <button type="button" class="sift-btn" data-sift-add="hidden">{% translate "Hide" %}</button></span></li>
+{% empty %}<li class="sift-sub">{% translate "Nothing found." %}</li>{% endfor %}</ul>
+{% endif %}

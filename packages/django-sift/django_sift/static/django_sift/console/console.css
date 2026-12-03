@@ -1480,3 +1480,18 @@ html[data-theme="dark"] .sift-console,
 .sift-periods a[aria-current="page"] { background: var(--sift-selected); color: var(--sift-loud); font-weight: 600; }
 .sift-row-actions { text-align: right; white-space: nowrap; }
 .sift-row-actions .sift-btn + .sift-btn { margin-left: 0.35rem; }
+
+/* Merchandising: lists of documents, pinned and hidden, and the finder. */
+.sift-curation-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem 1.5rem; }
+.sift-curation-lists h3 { margin: 0 0 0.35rem; font-size: 0.9rem; color: var(--sift-loud); }
+.sift-doc-list { list-style: none; margin: 0; padding: 0; }
+.sift-doc-list > li { display: flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0; border-top: 1px solid var(--sift-hairline); list-style: none; }
+.sift-doc-list > li:first-child { border-top: 0; }
+.sift-doc-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sift-doc-title .sift-sub { font-size: 0.75rem; font-family: var(--sift-mono); }
+ol.sift-curation-results { counter-reset: result; }
+ol.sift-curation-results > li::before { counter-increment: result; content: counter(result); color: var(--sift-quiet); min-width: 1.25rem; font-variant-numeric: tabular-nums; }
+.sift-finder { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--sift-hairline); }
+.sift-finder label { display: block; font-weight: 600; margin-bottom: 0.35rem; color: var(--sift-loud); }
+.sift-finder input[type="search"] { width: 100%; max-width: 28rem; box-sizing: border-box; }
+.sift-finder [data-sift-found] { margin-top: 0.5rem; max-width: 40rem; }

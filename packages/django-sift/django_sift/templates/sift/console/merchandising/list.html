@@ -1,0 +1,33 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block heading %}<h1>{% translate "Merchandising" %}</h1><p>{% translate "Hand-picked results for searches: documents pinned to the top, or hidden, for a search or any search containing it, now or on a schedule. Changes apply at once." %}</p>{% endblock %}
+
+{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% translate "New curation" %}</a>{% endif %}{% endblock %}
+
+{% block page %}
+<section class="sift-card">
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead><tr>
+        <th scope="col">{% translate "Search" %}</th>
+        <th scope="col">{% translate "Does" %}</th>
+        <th scope="col">{% translate "When" %}</th>
+        <th scope="col">{% translate "Status" %}</th>
+      </tr></thead>
+      <tbody>
+      {% for row in rows %}{% with c=row.curation %}
+        <tr>
+          <td><a class="sift-row-link" href="{{ row.url }}">{{ c.query }}</a><span class="sift-sub">{{ c.get_match_type_display }}{% if c.note %} · {{ c.note }}{% endif %}</span></td>
+          <td><div class="sift-chips">{% if c.pinned %}<span class="sift-chip">{% blocktranslate count count=c.pinned|length %}{{ count }} pinned{% plural %}{{ count }} pinned{% endblocktranslate %}</span>{% endif %}{% if c.hidden %}<span class="sift-chip">{% blocktranslate count count=c.hidden|length %}{{ count }} hidden{% plural %}{{ count }} hidden{% endblocktranslate %}</span>{% endif %}</div></td>
+          <td><span class="sift-sub" style="display: inline">{% if c.active_from or c.active_until %}{% if c.active_from %}{% blocktranslate with day=c.active_from|date:"j M Y H:i" %}from {{ day }}{% endblocktranslate %}{% endif %}{% if c.active_until %} {% blocktranslate with day=c.active_until|date:"j M Y H:i" %}until {{ day }}{% endblocktranslate %}{% endif %}{% else %}{% translate "Always" %}{% endif %}</span></td>
+          <td>{% include "sift/console/merchandising/status.html" with status=row.status %}</td>
+        </tr>
+      {% endwith %}{% empty %}
+        <tr><td colspan="4" class="sift-empty">{% translate "No curations yet. Pin results straight from the search preview, from Insights, or start a new one here." %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

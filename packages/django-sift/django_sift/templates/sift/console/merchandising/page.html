@@ -1,0 +1,108 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block heading %}
+<a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All curations" %}</a>
+<h1>{% if curation.pk %}{% blocktranslate with q=curation.query %}Curation for “{{ q }}”{% endblocktranslate %} {% include "sift/console/merchandising/status.html" %}{% else %}{% translate "New curation" %}{% endif %}</h1>
+<p>{% translate "Pin documents to the top of a search's results, in order, or hide them. Find them by searching; the preview shows what visitors get, before you save." %}</p>
+{% endblock %}
+
+{% block page %}
+<div class="sift-builder" data-sift-curation data-preview-url="{{ preview_url }}" data-find-url="{{ find_url }}">
+  <form method="post" class="sift-builder-main" data-sift-dirty>{% csrf_token %}
+    <input type="hidden" name="pk" value="{{ curation.pk|default:'' }}">
+    {% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+
+    <section class="sift-card" aria-labelledby="sift-curation-search">
+      <header><h2 id="sift-curation-search">{% translate "The search" %}</h2></header>
+      <div class="sift-card-body">
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.query.id_for_label }}">{{ form.query.label }}<small>{{ form.query.help_text }}</small></label>
+          <div>{{ form.query }}{{ form.query.errors }}</div>
+        </div>
+        <div class="sift-setting" role="radiogroup" aria-labelledby="sift-match-label">
+          <div class="sift-setting-label" id="sift-match-label">{{ form.match_type.label }}<small>{{ form.match_type.help_text }}</small></div>
+          <div><div class="sift-segmented">{% for choice in form.match_type %}<label>{{ choice.tag }}{{ choice.choice_label }}</label>{% endfor %}</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sift-card" aria-labelledby="sift-curation-docs">
+      <header>
+        <h2 id="sift-curation-docs">{% translate "Pinned and hidden" %}</h2>
+        <p>{% translate "Pinned documents come first, in this order, when they also match the visitor's filters. Hidden ones never show for this search." %}</p>
+      </header>
+      <div class="sift-card-body">
+        <div class="sift-curation-lists">
+          <div>
+            <h3>{% translate "Pinned" %}</h3>
+            <ol class="sift-doc-list" data-sift-list="pinned">
+              {% for doc in pinned %}{% include "sift/console/merchandising/item.html" with kind="pinned" %}{% endfor %}
+            </ol>
+            <p class="sift-sub" data-sift-none="pinned"{% if pinned %} hidden{% endif %}>{% translate "Nothing pinned." %}</p>
+            {{ form.pinned.errors }}
+            <div class="sift-setting" data-sift-ids><label class="sift-setting-label" for="{{ form.pinned.id_for_label }}">{{ form.pinned.label }}<small>{{ form.pinned.help_text }}</small></label><div>{{ form.pinned }}</div></div>
+          </div>
+          <div>
+            <h3>{% translate "Hidden" %}</h3>
+            <ul class="sift-doc-list" data-sift-list="hidden">
+              {% for doc in hidden %}{% include "sift/console/merchandising/item.html" with kind="hidden" %}{% endfor %}
+            </ul>
+            <p class="sift-sub" data-sift-none="hidden"{% if hidden %} hidden{% endif %}>{% translate "Nothing hidden." %}</p>
+            {{ form.hidden.errors }}
+            <div class="sift-setting" data-sift-ids><label class="sift-setting-label" for="{{ form.hidden.id_for_label }}">{{ form.hidden.label }}<small>{{ form.hidden.help_text }}</small></label><div>{{ form.hidden }}</div></div>
+          </div>
+        </div>
+        {% if can_edit %}
+        <div class="sift-finder" data-sift-finder hidden>
+          <label for="sift-find">{% translate "Find documents to pin or hide" %}</label>
+          <input id="sift-find" type="search" autocomplete="off" placeholder="{% translate 'Search the index…' %}">
+          <div data-sift-found aria-live="polite"></div>
+        </div>
+        <template data-sift-item>{% include "sift/console/merchandising/item.html" with kind="" %}</template>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="sift-card" aria-labelledby="sift-curation-when">
+      <header><h2 id="sift-curation-when">{% translate "When" %}</h2><p>{% translate "For campaigns: a start and an end. Empty means right away and until turned off." %}</p></header>
+      <div class="sift-card-body">
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.enabled.id_for_label }}">{{ form.enabled.label|capfirst }}<small>{{ form.enabled.help_text }}</small></label>
+          <div><label class="sift-check">{{ form.enabled }} {% translate "On" %}</label></div>
+        </div>
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.active_from.id_for_label }}">{{ form.active_from.label|capfirst }}<small>{{ form.active_from.help_text }}</small></label>
+          <div>{{ form.active_from }}{{ form.active_from.errors }}</div>
+        </div>
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.active_until.id_for_label }}">{{ form.active_until.label|capfirst }}<small>{{ form.active_until.help_text }}</small></label>
+          <div>{{ form.active_until }}{{ form.active_until.errors }}</div>
+        </div>
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.note.id_for_label }}">{{ form.note.label|capfirst }}<small>{{ form.note.help_text }}</small></label>
+          <div>{{ form.note }}{{ form.note.errors }}</div>
+        </div>
+      </div>
+    </section>
+
+    {% if can_edit %}
+    <div class="sift-savebar" data-sift-savebar>
+      <span class="sift-savebar-status" data-clean="{% translate 'No unsaved changes' %}" data-dirty="{% translate 'Unsaved changes: the preview shows them' %}" aria-live="polite">{% translate "No unsaved changes" %}</span>
+      <div class="sift-actions-row">
+        {% if curation.pk %}<button type="submit" name="action" value="delete" class="sift-btn sift-btn-danger" formnovalidate data-confirm="{% translate 'Delete this curation? The search goes back to its own order.' %}">{% translate "Delete" %}</button>{% endif %}
+        <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
+      </div>
+    </div>
+    {% else %}
+    <p class="sift-sub">{% translate "You can look at this curation; changing it needs permission to add, change and delete curations." %}</p>
+    {% endif %}
+  </form>
+
+  <aside class="sift-builder-preview" aria-labelledby="sift-curation-preview-title">
+    <h2 id="sift-curation-preview-title">{% translate "What visitors see" %}</h2>
+    <p class="sift-sub">{% translate "The first results for this search with the curation as it stands, as if it were active now." %}</p>
+    <div data-sift-curation-preview aria-busy="false">{% include "sift/console/merchandising/preview.html" %}</div>
+  </aside>
+</div>
+{% endblock %}

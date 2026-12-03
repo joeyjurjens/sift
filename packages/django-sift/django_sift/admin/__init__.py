@@ -32,6 +32,12 @@ from django_sift.console.fields import AddFieldPage, FieldList, FieldPage
 from django_sift.console.home import Home
 from django_sift.console.hosts import Host, admin_host
 from django_sift.console.insights import Insights
+from django_sift.console.merchandising import (
+    CurationFind,
+    CurationPage,
+    CurationPreview,
+    Merchandising,
+)
 from django_sift.console.overview import Overview
 from django_sift.console.preview import Curate, Preview
 from django_sift.console.search_pages import (
@@ -137,6 +143,31 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/preview/curate/",
                 view(Curate.as_view(host=self.host)),
                 name="django_sift_searchindex_curate",
+            ),
+            path(
+                "<str:name>/merchandising/",
+                view(Merchandising.as_view(host=self.host)),
+                name="django_sift_searchindex_merchandising",
+            ),
+            path(
+                "<str:name>/merchandising/new/",
+                view(CurationPage.as_view(host=self.host)),
+                name="django_sift_searchindex_curation_new",
+            ),
+            path(
+                "<str:name>/merchandising/<int:pk>/",
+                view(CurationPage.as_view(host=self.host)),
+                name="django_sift_searchindex_curation",
+            ),
+            path(
+                "<str:name>/merchandising/preview/",
+                view(CurationPreview.as_view(host=self.host)),
+                name="django_sift_searchindex_curation_preview",
+            ),
+            path(
+                "<str:name>/merchandising/find/",
+                view(CurationFind.as_view(host=self.host)),
+                name="django_sift_searchindex_curation_find",
             ),
             path(
                 "<str:name>/insights/",

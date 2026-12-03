@@ -14,6 +14,9 @@ import logging
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -42,6 +45,8 @@ class ScheduledCuration:
     rule: curation.Curation
     active_from: Any = None
     active_until: Any = None
+    pk: int | None = None
+    """The ``Curation`` row it came from."""
 
     def active(self, now: Any) -> bool:
         return (self.active_from is None or self.active_from <= now) and (
@@ -114,6 +119,7 @@ def load() -> Rules:
                 ),
                 row.active_from,
                 row.active_until,
+                row.pk,
             )
         )
     lists: dict[str, set[str]] = defaultdict(set)
@@ -156,6 +162,41 @@ def native_synonyms(backend: "BaseBackend") -> bool:
     return backend.features.support(Feature.SYNONYMS) is Support.NATIVE
 
 
+_trying: ContextVar[tuple[str, int | None, curation.Curation] | None] = ContextVar(
+    "sift_trying_curation", default=None
+)
+
+
+@contextmanager
+def trying_curation(
+    index_name: str, pk: int | None, rule: curation.Curation
+) -> Generator[None]:
+    """Searches of ``index_name`` inside the block apply ``rule`` in place
+    of the saved curation ``pk`` (or besides the saved ones, when new), as
+    if active now: the merchandising page's preview of an unsaved draft."""
+    token = _trying.set((index_name, pk, rule))
+    try:
+        yield
+    finally:
+        _trying.reset(token)
+
+
+def _curations(name: str, rules: Rules) -> list[curation.Curation]:
+    now = timezone.now()
+    tried = _trying.get()
+    if tried is None or tried[0] != name:
+        return [c.rule for c in rules.curations.get(name, []) if c.active(now)]
+    _name, pk, draft = tried
+    return [
+        draft,
+        *(
+            c.rule
+            for c in rules.curations.get(name, [])
+            if c.active(now) and (pk is None or c.pk != pk)
+        ),
+    ]
+
+
 def apply(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
@@ -165,13 +206,12 @@ def apply(
     fire for "television"; synonyms then expand the (possibly pinned) query.
     """
     rules = loader.rules()
-    if not rules or spec.query is None:
+    if spec.query is None:
         return spec
     name = index._meta.name
-    scheduled = rules.curations.get(name)
-    if scheduled:
-        now = timezone.now()
-        spec = curation.apply(spec, [c.rule for c in scheduled if c.active(now)])
+    active = _curations(name, rules)
+    if active:
+        spec = curation.apply(spec, active)
     common = stopwords_for(rules, name)
     if common and not native_stopwords(backend):
         spec = replace(spec, query=stopwords.remove(spec.query, common))

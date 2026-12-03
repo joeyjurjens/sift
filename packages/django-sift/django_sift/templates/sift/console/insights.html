@@ -29,7 +29,7 @@
 <section class="sift-card" aria-labelledby="sift-empty-title">
   <header>
     <h2 id="sift-empty-title">{% translate "Searches that found nothing" %}</h2>
-    <p>{% translate "Most often first. A synonym helps when visitors use other words than your documents (“couch” for sofa); in the search preview you can pin results for a search; and some show what's missing from the catalogue." %}</p>
+    <p>{% translate "Most often first. A synonym helps when visitors use other words than your documents (“couch” for sofa); curating a search pins results for it; and some show what's missing from the catalogue." %}</p>
   </header>
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
@@ -53,6 +53,7 @@
           <td class="sift-row-actions">
             <a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a>
             {% if row.synonym_url %}<a class="sift-btn" href="{{ row.synonym_url }}">{% translate "Add synonyms" %}</a>{% endif %}
+            {% if row.curate_url %}<a class="sift-btn" href="{{ row.curate_url }}">{% translate "Curate" %}</a>{% endif %}
           </td>
         </tr>
       {% empty %}
@@ -66,7 +67,7 @@
 <section class="sift-card" aria-labelledby="sift-top-title">
   <header>
     <h2 id="sift-top-title">{% translate "Most searched" %}</h2>
-    <p>{% translate "What visitors look for most. Worth checking that the first results are the right ones: pin the best in the search preview." %}</p>
+    <p>{% translate "What visitors look for most. Worth checking that the first results are the right ones; curate a search to pin the best." %}</p>
   </header>
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
@@ -84,7 +85,7 @@
           <td>{{ row.searches }}</td>
           <td>{% if row.trend is None %}<span class="sift-chip">{% translate "new" %}</span>{% elif row.trend > 0 %}↑ {{ row.trend }}%{% elif row.trend < 0 %}↓ {{ row.trend|stringformat:"d"|slice:"1:" }}%{% else %}={% endif %}</td>
           <td>{% if row.zero_results %}{{ row.zero_share }}%{% else %}<span class="sift-sub">—</span>{% endif %}</td>
-          <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a></td>
+          <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a>{% if row.curate_url %}<a class="sift-btn" href="{{ row.curate_url }}">{% translate "Curate" %}</a>{% endif %}</td>
         </tr>
       {% empty %}
         <tr><td colspan="5" class="sift-empty">{% translate "No searches recorded in this period." %}</td></tr>

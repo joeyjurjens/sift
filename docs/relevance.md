@@ -90,10 +90,12 @@ A curation changes the results for one query:
 
 It matches when the query is **exactly** its words, or **contains** them in order.
 
-**Django:** add **Curations** in the admin.
+**Django:** each index's **Merchandising** section in the [search console](django/admin.md#merchandising) lists its curations, active, scheduled, ended or off, and edits one per page:
+- **Finding documents:** search the index and pin or hide what you find, instead of typing ids; pinned ones move up and down. (Without JavaScript, the ids are edited as lines.)
+- **Preview:** the first results for the search with the curation as it stands, saved or not, as if it were active now.
 - **Scheduling:** "active from" and "active until" limit a curation to a period, e.g. a campaign.
-- **Checking ids:** the change page lists each id with the object it names, so typos show up before visitors see them.
-- **Trying it:** a **Try this search** link opens the sandbox.
+- **One per search:** a second curation for the same words and match is refused; change the first.
+- **Elsewhere:** the search preview pins or hides a result for a search in one click, and Insights offers **Curate** on each search.
 
 **Without Django:**
 
