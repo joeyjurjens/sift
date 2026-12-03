@@ -9,11 +9,20 @@ from django.core.management import CommandError, call_command
 import pytest
 
 from django_sift import checks as django_checks
+from django_sift import configuration
 from sift.backends.handler import BackendHandler
 
 pytestmark = pytest.mark.django_db
 
 MEILISEARCH = "sift.backends.meilisearch.MeilisearchBackend"
+
+
+@pytest.fixture(autouse=True)
+def fresh_settings():
+    # Admin settings cached by an earlier test aren't this project's.
+    configuration.loader.invalidate()
+    yield
+    configuration.loader.invalidate()
 
 
 def like_meilisearch() -> BackendHandler:

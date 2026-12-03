@@ -346,3 +346,11 @@ def test_the_preview_tries_ticks_and_filters_being_added(
     assert re.search(r'value="food"[^>]*checked', page)
     assert "<legend>Topics</legend>" in page, "the filter being added shows"
     assert not FormSetting.objects.exists()
+
+
+def test_buckets_on_a_field_no_longer_a_facet_are_left_out(articles):
+    setting("views", buckets=[{"label": "Popular", "from": 100}])
+    views = ManagedArticleForm().fields["views"]
+    assert isinstance(views, RangeField), "the code's own entry, not broken buckets"
+    form = ManagedArticleForm(data={})
+    form.get_search(ArticleIndex.search()).execute()

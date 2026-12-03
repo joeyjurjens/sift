@@ -1507,3 +1507,12 @@ ol.sift-curation-results > li::before { counter-increment: result; content: coun
 .sift-edit-row > td { padding-top: 0 !important; border-top: 0 !important; }
 .sift-edit-row summary { cursor: pointer; font-size: 0.85rem; color: var(--sift-link); }
 .sift-inline-form { padding: 0.5rem 0 0.75rem; }
+
+/* Links inside running text are underlined, not told apart by colour alone
+   (the admin's own styles differ between Django versions). */
+.sift-console p a,
+.sift-console small a,
+.sift-console .sift-sub a,
+.sift-console li > a:not([class]) {
+  text-decoration: underline !important;
+}

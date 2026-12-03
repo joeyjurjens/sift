@@ -174,7 +174,9 @@ For a facet with too many values to list, a search box over its values ([how mat
 ```python
 class ProductSearchForm(SearchForm):
     # Five brands, then "Show more"; a search box always, not only when cut short.
-    brand = FacetField(ProductIndex.brand, widget_options={"visible": 5, "search": "always"})
+    brand = FacetField(
+        ProductIndex.brand, widget_options={"visible": 5, "search": "always"}
+    )
 ```
 
 `widget_options` are the widget's own settings, checked by its `options_form` (a Django form): checkboxes take `visible` (values shown before a `<details>` "Show more", opened when a value in it is ticked; works without JavaScript) and `search` (`"auto"`, `"always"`, `"never"`); stars take `out_of`. The admin and the assistant set them per search page (`FormSetting.widget_options`).

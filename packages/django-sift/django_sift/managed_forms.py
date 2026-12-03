@@ -283,6 +283,8 @@ def _adjusted(
         entry is not None
         and entry.buckets
         and configuration.can_have_buckets(effective)
+        # Buckets count values: a field no longer a facet keeps its own entry.
+        and effective.facetable
     ):
         try:
             bands = configuration.bands(effective, entry.buckets)
