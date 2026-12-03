@@ -3,7 +3,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
-from sift import configuration, profiles
+from sift import configuration, profiles, translations
 from sift.attributes import Attributes
 from sift.exceptions import ConfigurationError, FieldError
 from sift.fields import Field, ListField, Record, TextField, VectorField
@@ -84,6 +84,8 @@ class Index(Record):
     _objects: ClassVar[dict[str, Composite[Any]]]
     _attributes: ClassVar[dict[str, Attributes]]
     _profiles: ClassVar[dict[str, Profile]]
+    _translated: ClassVar[dict[str, Field[Any]]]
+    """Translated fields by their own name (``sift.translated``)."""
 
     def __init_subclass__(cls, *, abstract: bool = False, **kwargs: Any) -> None:
         """``class Base(Index, abstract=True)`` declares a reusable, unregistrable base."""
@@ -92,6 +94,7 @@ class Index(Record):
         objects: dict[str, Composite[Any]] = {}
         attributes: dict[str, Attributes] = {}
         profiles: dict[str, Profile] = {}
+        translated: dict[str, Field[Any]] = {}
         for klass in reversed(cls.__mro__):
             for attr, value in vars(klass).items():
                 if isinstance(value, Profile):
@@ -103,6 +106,9 @@ class Index(Record):
                     profiles[attr] = value
                 elif isinstance(value, Attributes):
                     attributes[attr] = value
+                elif isinstance(value, Field) and value.translation is not None:
+                    translated[attr] = value
+                    fields.update(translations.language_fields(attr, value))
                 elif isinstance(value, Field):
                     fields[attr] = value
                 elif isinstance(value, Composite):
@@ -113,8 +119,10 @@ class Index(Record):
                         fields[leaf.name] = leaf
         check_variants(cls.__qualname__, fields)
         for profile in profiles.values():
-            profile.check(cls.__qualname__, fields)
+            # Profiles name translated fields by their own name.
+            profile.check(cls.__qualname__, {**fields, **translated})
         cls._profiles = profiles
+        cls._translated = translated
         cls._fields = fields
         cls._objects = objects
         cls._attributes = attributes
@@ -157,14 +165,30 @@ class Index(Record):
 
     @classmethod
     def get_field(cls, name: str) -> Field[Any]:
+        """A field by name; a translated field's own name gives it as
+        declared, which searches read in their language."""
         fields = cls.get_fields()
         try:
-            return fields[name]
+            return fields[name] if name in fields else cls._translated[name]
         except KeyError:
             raise FieldError(
                 f"{cls._meta.name or cls.__qualname__} has no field {name!r}. "
                 f"Fields: {', '.join(fields) or 'none'}."
             ) from None
+
+    @classmethod
+    def public_fields(cls) -> dict[str, Field[Any]]:
+        """The fields as code names them: each stored field, except that a
+        translated field is listed once, under its own name, in place of
+        its languages. What generated forms and parameters offer."""
+        found: dict[str, Field[Any]] = {}
+        for name, declared in cls.get_fields().items():
+            if declared.translated_from is not None:
+                own = declared.translated_from[0]
+                found.setdefault(own, cls._translated[own])
+            else:
+                found[name] = declared
+        return found
 
     @classmethod
     def field(cls, name: str) -> Any:
@@ -198,7 +222,8 @@ class Index(Record):
         settings = configuration.settings_for(cls)
         if settings is None or not settings.profiles:
             return {}
-        fields = cls.get_fields()
+        # Profiles may name a translated field by its own name.
+        fields = {**cls.get_fields(), **cls._translated}
         found = {}
         for name, configured in settings.profiles.items():
             # Entries that no longer fit (a field removed, or no longer

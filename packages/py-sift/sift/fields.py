@@ -119,6 +119,12 @@ class Field[V]:
     """For a variant holding its field's values grouped: the
     ``sift.grouping.Grouping`` applied (configuration adds these)."""
 
+    translation: Any = None
+    """For a translated field (``sift.translated``): its languages; the
+    index stores a field per language instead (``sift.translations``)."""
+    translated_from: tuple[str, str] | None = None
+    """For a field a translated one became: its name and language."""
+
     def __init__(
         self,
         *,

@@ -119,7 +119,8 @@ def default_form(index: type[Index]) -> type["SearchForm"]:
     cached = _defaults.get(index)
     if cached is not None and cached[0] == version:
         return cached[1]
-    fields = index.get_fields()
+    # A translated field is one entry, read in the request's language.
+    fields = index.public_fields()
     shown = [name for name, declared in fields.items() if not declared.grouped_from]
     ranged = [name for name in shown if _ranged(fields[name])]
     definition = SearchParams.for_index(

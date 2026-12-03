@@ -324,7 +324,9 @@ class ProfileMetaForm(forms.Form):
 def searchable_choices(index: Any) -> list[tuple[str, str]]:
     """The fields a profile can read: every searchable one, variants marked."""
     found = []
-    for name, declared in index.get_fields().items():
+    # Translated fields once, read in the search's language; and each
+    # language's field, for a profile that reads one language.
+    for name, declared in {**index.public_fields(), **index.get_fields()}.items():
         if not declared.searchable:
             continue
         label = params.label_of(declared)

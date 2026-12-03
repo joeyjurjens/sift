@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
+from sift import translations
 from sift.backends.features import Feature
 from sift.backends.highlight import Snippets
 from sift.exceptions import FieldError
@@ -101,6 +102,9 @@ class SearchSpec:
     """The sort key to continue after (from a cursor), instead of an offset."""
     after_sort: str = ""
     fields: tuple[str, ...] | None = None
+    language: str | None = None
+    """The language translated fields are read in (``sift.translations``);
+    ``None`` is the active one."""
     """The document fields to return (``Search.only()``); ``None`` is all."""
     snapshot: cursor_tokens.Snapshot | None = None
     """Page over a point-in-time view (``Search.snapshot()``)."""
@@ -461,7 +465,7 @@ class Search[I: "Index"]:
         """
         self._require_flag(field.name, "facetable")
         return self.get_backend().facet_values(
-            self.index, self.rewritten(), field.name, prefix, size
+            self.index, self.rewritten(), self._stored(field.name), prefix, size
         )
 
     async def afacet_values(
@@ -472,8 +476,20 @@ class Search[I: "Index"]:
             await asyncio.to_thread(self.rewritten) if rewriters else self.rewritten()
         )
         return await self.get_backend().afacet_values(
-            self.index, spec, field.name, prefix, size
+            self.index, spec, self._stored(field.name), prefix, size
         )
+
+    def _stored(self, name: str) -> str:
+        """The stored field a name reads: a translated field's, in this
+        search's language."""
+        found = translations.localized(self.index, self.spec.language)
+        return found.names.get(name, name) if found is not None else name
+
+    def language(self, code: str | None) -> Self:
+        """Read translated fields (``sift.translated``) in ``code``, e.g.
+        "nl" or "nl-BE", instead of the active language; one the field
+        hasn't falls back to its default."""
+        return self._with(language=code)
 
     def without_rewrites(self) -> Self:
         """Skip registered rewriters (synonyms, curations) for this search."""
@@ -498,7 +514,9 @@ class Search[I: "Index"]:
 
     def _annotate(self, results: "Results[I]", alias: str) -> "Results[I]":
         """Remember the backend and the typed text, for ``results.suggest()``;
-        keep only the fields ``only()`` asked for."""
+        name translated fields as declared; keep only the fields ``only()``
+        asked for."""
+        results = translations.delocalize(self.index, self.spec, results)
         query = self.spec.query
         while isinstance(query, Pinned):
             query = query.query

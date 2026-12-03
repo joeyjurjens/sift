@@ -694,7 +694,7 @@ def save_profile(
     if len(seen) != len(entries):
         raise ChangeError("A field is listed twice with the same matching.")
     try:
-        draft.check(index._meta.name, index.get_fields())
+        draft.check(index._meta.name, {**index.get_fields(), **index._translated})
     except ConfigurationError as exc:
         raise ChangeError(str(exc)) from exc
     with transaction.atomic():

@@ -812,7 +812,7 @@ class SearchParams:
         fields named ranges (``{"rating": [("4 stars & up", 4, None)]}``),
         which replace that field's facet and range.
         """
-        fields = index.get_fields()
+        fields = index.public_fields()
         banded = dict(buckets or {})
         unknown = [name for name in banded if name not in fields]
         if unknown:

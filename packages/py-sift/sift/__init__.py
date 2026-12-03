@@ -87,8 +87,10 @@ from sift.query.search import Search, SearchSpec
 from sift.query.sorting import Sort, score
 from sift.registry import register, registry
 from sift.results import Highlights, Hit, Results
+from sift.translations import translated
 
 __all__ = [
+    "translated",
     "ColourNames",
     "Colours",
     "Images",

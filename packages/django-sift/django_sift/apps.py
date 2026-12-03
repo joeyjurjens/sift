@@ -21,6 +21,12 @@ class SiftConfig(AppConfig):
         from sift.query.rewrite import register_rewriter
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
+        # Translated fields are read in the request's language (LocaleMiddleware).
+        from django.utils import translation
+
+        from sift import translations
+
+        translations.current = translation.get_language
         # Only cursors this site issued are accepted (see sift.query.cursor).
         cursor.set_secret(settings.SECRET_KEY)
         backends.cache_factory = result_cache

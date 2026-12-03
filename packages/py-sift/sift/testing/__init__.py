@@ -59,6 +59,7 @@ from sift.query.nodes import (
 )
 from sift.query.search import Search
 from sift.query.sorting import score
+from sift.translations import translated
 
 PLACES: list[dict[str, object]] = [
     {
@@ -251,6 +252,36 @@ TITLED = [
     {"id": "kettle", "title": "Copper kettle", "tags": ["stainless steel"]},
     {"id": "pan", "title": "Copper pan", "tags": ["cast iron"]},
     {"id": "stand", "title": "Kettle stand", "tags": []},
+]
+
+
+class ConformanceTranslatedIndex(Index):
+    """Every language in one document (``sift.translated``)."""
+
+    title = translated(TextField(searchable=True), languages=("en", "nl"))
+    category = translated(
+        KeywordField(filterable=True, facetable=True), languages=("en", "nl")
+    )
+
+    class Meta:
+        name = "sift_conformance_translated"
+
+
+TRANSLATED = [
+    {
+        "id": "kettle",
+        "title_en": "Copper kettle",
+        "title_nl": "Koperen ketel",
+        "category_en": "Kitchen",
+        "category_nl": "Keuken",
+    },
+    {
+        "id": "lamp",
+        "title_en": "Garden lamp",
+        "title_nl": None,
+        "category_en": "Garden",
+        "category_nl": "Tuin",
+    },
 ]
 
 
@@ -1027,6 +1058,35 @@ class BackendConformance:
                 typed = Autocomplete("cop", fields=(index.title_typed.boosted(1),))
                 found = search.query(typed).execute()
                 assert sorted(hit.id for hit in found) == ["kettle", "pan"]
+        finally:
+            backend.clear(index).wait()
+
+    def test_translations(self, backend: BaseBackend, alias: str) -> None:
+        """Translated fields are read in the search's language: Dutch text,
+        filters and facets read the Dutch fields, and a product without a
+        Dutch title is found and shown through the English one."""
+        _requires(backend, Feature.TEXT_MATCH, Feature.FACET_TERMS)
+        index = ConformanceTranslatedIndex
+        backend.setup(index)
+        backend.clear(index).wait()
+        backend.upsert(index, index.prepare_many(TRANSLATED)).wait()
+        try:
+            dutch = index.search().using(alias).language("nl")
+            # "koperen": no English word near it, even on typo-tolerant engines.
+            found = dutch.query("koperen").execute()
+            assert [hit.id for hit in found] == ["kettle"]
+            assert found.hits[0].doc.title == "Koperen ketel"
+            lamp = dutch.query("lamp").execute()
+            assert [hit.doc.title for hit in lamp] == ["Garden lamp"]
+            english = index.search().using(alias).language("en")
+            assert english.query("koperen").execute().total == 0
+            kitchen = dutch.filter(index.category == "Keuken").execute()
+            assert [hit.id for hit in kitchen] == ["kettle"]
+            facets = dutch.facet(index.category.terms()).execute().facets
+            assert {b.value for b in facets[index.category].buckets} == {
+                "Keuken",
+                "Tuin",
+            }
         finally:
             backend.clear(index).wait()
 
