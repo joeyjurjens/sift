@@ -28,6 +28,8 @@ SEARCH_BACKENDS = {
 | [Solr](backends/solr.md) | `url` (`"http://localhost:8983/solr"`), `index_prefix`, `configset` (`"_default"`), `num_shards` (`1`), `replication_factor` (`1`), `commit_within` (`1000` ms), `client` (`{"timeout": 30}`) |
 | [Memory](backends/memory.md) | none |
 
+Every backend also takes `behave_like`: another backend's dotted path (or `{"BACKEND": ..., "OPTIONS": {...}}`), so it refuses what that engine can't do; see [catching unsupported features](backends/README.md#catching-unsupported-features-before-production).
+
 `CACHE` (see [Caching](caching.md)):
 
 | Key | Default | Meaning |

@@ -34,6 +34,17 @@ class ArticleSearchForm(SearchForm):
         index = ArticleIndex
 
 
+class RankedArticleForm(SearchForm):
+    """Relevance, then views: fine on most engines, refused by Meilisearch,
+    which sorts by fields before relevance (for the checks' tests)."""
+
+    q = QueryField()
+    sort = SortField({"best": ("Best", (sift.score.desc(), ArticleIndex.views.desc()))})
+
+    class Meta:
+        index = ArticleIndex
+
+
 class LongFacetForm(SearchForm):
     """A facet cut short (three categories, two shown), so it offers a
     search box for the rest, and shows one before “Show more”."""

@@ -139,13 +139,25 @@ class BaseBackend:
         self.params = params
         self.options: Mapping[str, Any] = params.get("OPTIONS", {})
         self.cache: ResultCache | None = None
+        self.like: BaseBackend | None = None
+        """The engine this one behaves like (``OPTIONS["behave_like"]``), if any."""
         self._rebuild_checks: dict[str, tuple[float, str | None]] = {}
+
+    def behave_like(self, other: "BaseBackend") -> None:
+        """Refuse what ``other`` can't do, as well as what this one can't:
+        a development or test backend (memory, SQLite) standing in for
+        production's engine, so code it can't run fails here first.
+        ``other`` is never connected to; only its features, the queries it
+        accepts and how it builds requests are used."""
+        self.like = other
+        self.features = self.features.within(other.features)
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.alias!r}>"
 
     def accepts(self, family: str) -> bool:
-        return family == self.family or family in self.node_families
+        own = family == self.family or family in self.node_families
+        return own and (self.like is None or self.like.accepts(family))
 
     def require(self, feature: Feature, hint: str = "") -> None:
         if not self.features.has(feature):

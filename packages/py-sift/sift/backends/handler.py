@@ -82,6 +82,9 @@ class BackendHandler:
                 f"{params['BACKEND']!r} is not a BaseBackend subclass."
             )
         backend = backend_class(alias, params)
+        like = params.get("OPTIONS", {}).get("behave_like")
+        if like:
+            backend.behave_like(self._like(alias, like))
         if "CACHE" in params:
             if self.cache_factory is None:
                 raise InvalidBackend(
@@ -90,6 +93,20 @@ class BackendHandler:
                 )
             backend.cache = self.cache_factory(params["CACHE"])
         return backend
+
+    @staticmethod
+    def _like(alias: str, like: str | Mapping[str, Any]) -> BaseBackend:
+        """The engine ``OPTIONS["behave_like"]`` names: a backend's dotted
+        path, or ``{"BACKEND": ..., "OPTIONS": {...}}`` when its options
+        change what it can do (e.g. Postgres with ``fuzzy``)."""
+        params = {"BACKEND": like} if isinstance(like, str) else dict(like)
+        target = import_string(str(params.get("BACKEND", "")))
+        if not (isinstance(target, type) and issubclass(target, BaseBackend)):
+            raise InvalidBackend(
+                f"Search backend {alias!r}: behave_like names {params.get('BACKEND')!r}, "
+                "not a backend."
+            )
+        return target(f"{alias}, as {target.__name__}", params)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.settings)

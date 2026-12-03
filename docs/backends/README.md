@@ -122,6 +122,43 @@ backend.features.as_dict()  # everything, grouped: {"text": {"fuzzy": ...}, ...}
 
 The admin shows the same per backend on each index's page.
 
+## Catching unsupported features before production
+
+An unsupported feature fails loudly, but at the moment a search uses it: in production, on a page nobody tried against that engine, it's a visitor who finds out. Two things move that earlier.
+
+**Checks over the searches you run.** `manage.py check` (a system check, tag `search`) and `manage.py sift check` make the searches the project is known to run and ask each backend an index is routed to whether it would take them. Nothing is sent: the backend validates each search and builds its request where it can without connecting. The searches are:
+
+- each index's text search, each [search profile](../searching.md) and autocomplete;
+- every search form, with nothing typed and with text: the managed ones (the default form included, with the admin's adjustments when the database can be read) and other `SearchForm`s in code, found through the URLconf's views.
+
+Errors (`django_sift.E101`: a search the backend would refuse) fail the command; warnings (`W101`, `W102`: an analyzer or a field language the engine can't honour, so it's ignored) are worth reading. `sift check` exits non-zero on errors (`--strict`: on warnings too), so it fits CI:
+
+```bash
+# CI with production's settings, so each index is checked on its real engines:
+DJANGO_SETTINGS_MODULE=project.settings.production python manage.py sift check
+# Or without production's settings: every backend checked as if it were that engine.
+python manage.py sift check --like sift.backends.elasticsearch.ElasticsearchBackend
+```
+
+**A development backend that behaves like production's.** Give the backend you develop and test on (memory, SQLite) `behave_like`, and it refuses what production's engine can't do, as well as what it can't itself, at runtime, in tests, and in the checks:
+
+```python
+SEARCH_BACKENDS = {
+    "default": {
+        "BACKEND": "sift.backends.sqlite.SQLiteBackend",
+        "OPTIONS": {
+            "database": "default",
+            # Production runs Meilisearch: refuse what it can't do.
+            "behave_like": "sift.backends.meilisearch.MeilisearchBackend",
+        },
+    },
+}
+```
+
+`behave_like` takes a backend's dotted path, or `{"BACKEND": ..., "OPTIONS": {...}}` when options change what the engine can do (PostgreSQL's `fuzzy`). Its features become what both engines offer: one either emulates counts as emulated, and limits are the stricter of the two. The engine named is never connected to.
+
+Neither replaces running your tests against the production engine (the [shared conformance suite](../writing-a-backend.md) does that for sift itself): an engine can accept a request and still rank or analyse differently. Python's types can't do this either, since which backend a search meets is settled by settings at runtime.
+
 ## Errors
 
 | Error | Means |

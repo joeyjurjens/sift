@@ -23,6 +23,12 @@ ACTIONS = {
     ),
     "flush": "Sync task mode's pending changes (the outbox) now, e.g. from cron.",
     "prune": "Remove recorded search queries older than SEARCH_ANALYTICS' retention.",
+    "check": (
+        "Check that each backend would take the searches the project runs "
+        "(profiles, autocomplete, every search form), without sending any. Exits "
+        "non-zero on errors: run it in CI with production's settings, or with "
+        "--like."
+    ),
 }
 
 
@@ -49,6 +55,21 @@ class Command(BaseCommand):
             )
             if name in ("update", "rebuild"):
                 action.add_argument("--batch-size", type=int, default=500)
+            if name == "check":
+                action.add_argument(
+                    "--like",
+                    metavar="BACKEND",
+                    help=(
+                        "Check every backend as if it behaved like this engine "
+                        "(a backend's dotted path), e.g. "
+                        "sift.backends.elasticsearch.ElasticsearchBackend."
+                    ),
+                )
+                action.add_argument(
+                    "--strict",
+                    action="store_true",
+                    help="Fail on warnings too.",
+                )
             if name == "flush":
                 action.add_argument(
                     "--include-waiting",
@@ -59,6 +80,9 @@ class Command(BaseCommand):
     def handle(self, *args: Any, action: str, **options: Any) -> None:
         if action == "flush":
             self.flush(options)
+            return
+        if action == "check":
+            self.check_searches(options)
             return
         if action == "prune":
             from django_sift.analytics import prune
@@ -77,6 +101,49 @@ class Command(BaseCommand):
         for index in self.selected_indexes(options["indexes"]):
             aliases = tuple(options["aliases"] or index._meta.backends)
             handlers[action](index, aliases, options)
+
+    def check_searches(self, options: dict[str, Any]) -> None:
+        from django_sift.checks import find_issues
+        from sift.backends.base import Level
+        from sift.backends.handler import BackendHandler
+
+        settings = dict(backends.settings)
+        if options["aliases"]:
+            settings = {alias: settings[alias] for alias in options["aliases"]}
+        if options["like"]:
+            settings = {
+                alias: {
+                    **params,
+                    "OPTIONS": {
+                        **params.get("OPTIONS", {}),
+                        "behave_like": options["like"],
+                    },
+                }
+                for alias, params in settings.items()
+            }
+        handler = BackendHandler(settings)
+        handler.cache_factory = backends.cache_factory
+        indexes = self.selected_indexes(options["indexes"])
+        if options["aliases"]:
+            indexes = [
+                i for i in indexes if set(i._meta.backends) & set(options["aliases"])
+            ]
+        issues = find_issues(indexes, using=handler)
+        handler.close_all()
+        for issue in issues:
+            style = (
+                self.style.ERROR if issue.level is Level.ERROR else self.style.WARNING
+            )
+            self.stdout.write(style(f"{issue.id}: {issue.message}"))
+            if issue.hint:
+                self.stdout.write(f"    {issue.hint}")
+        errors = sum(1 for issue in issues if issue.level is Level.ERROR)
+        warnings = len(issues) - errors
+        self.stdout.write(
+            f"{len(indexes)} indexes checked: {errors} errors, {warnings} warnings."
+        )
+        if errors or (options["strict"] and warnings):
+            raise CommandError("Some searches would fail on their backends.")
 
     def selected_indexes(self, names: list[str] | None) -> list[type[Index]]:
         if not names:

@@ -1,0 +1,69 @@
+"""Searches checked against the backends before production meets them: the
+system check and ``manage.py sift check``, over each search form."""
+
+from io import StringIO
+
+from django.core import checks
+from django.core.management import CommandError, call_command
+
+import pytest
+
+from django_sift import checks as django_checks
+from sift.backends.handler import BackendHandler
+
+pytestmark = pytest.mark.django_db
+
+MEILISEARCH = "sift.backends.meilisearch.MeilisearchBackend"
+
+
+def like_meilisearch() -> BackendHandler:
+    return BackendHandler(
+        {
+            alias: {
+                "BACKEND": "sift.backends.memory.MemoryBackend",
+                "OPTIONS": {"behave_like": MEILISEARCH},
+            }
+            for alias in ("default", "secondary")
+        }
+    )
+
+
+def test_the_project_passes_on_its_own_backends():
+    found = checks.run_checks(tags=["search"])
+    assert not [message for message in found if message.is_serious()], found
+
+
+def test_each_search_form_is_checked():
+    names = [what for what, _ in django_checks.search_forms(_article_index())]
+    assert "search page 'testapp.articles'" in names
+    assert "search page 'testapp.article'" in names, "the default form"
+    assert "form tests.testapp.forms.RankedArticleForm" in names
+    assert not any("<locals>" in name for name in names)
+
+
+def test_a_form_the_engine_would_refuse_is_an_error():
+    issues = django_checks.find_issues([_article_index()], using=like_meilisearch())
+    refused = [i for i in issues if i.id == "sift.E101"]
+    assert any(
+        "RankedArticleForm" in issue.message
+        and "relevance before other sort fields" in issue.message
+        for issue in refused
+    )
+    message = django_checks._to_message(refused[0])
+    assert message.id == "django_sift.E101" and message.is_serious()
+
+
+def test_the_command_fails_ci_when_a_search_would():
+    out = StringIO()
+    call_command("sift", "check", stdout=out)
+    assert "errors" in out.getvalue()
+    out = StringIO()
+    with pytest.raises(CommandError, match="would fail"):
+        call_command("sift", "check", "--like", MEILISEARCH, stdout=out)
+    assert "RankedArticleForm" in out.getvalue()
+
+
+def _article_index():
+    from tests.testapp.sift import ArticleIndex
+
+    return ArticleIndex

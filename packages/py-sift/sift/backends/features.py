@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
@@ -109,6 +109,34 @@ class Features:
     def has(self, feature: Feature) -> bool:
         return self.support(feature) is not None
 
+    def within(self, other: "Features") -> "Features":
+        """What both offer: a feature either lacks is gone, and one either
+        emulates is emulated. Limits are the stricter of each. For backends
+        that ``behave_like`` another engine."""
+        both = {
+            feature for feature in Feature if self.has(feature) and other.has(feature)
+        }
+        native = {
+            feature
+            for feature in both
+            if self.support(feature) is Support.NATIVE
+            and other.support(feature) is Support.NATIVE
+        }
+
+        return replace(
+            self,
+            supported=frozenset(native),
+            emulated=frozenset(both - native),
+            limits=Limits(
+                max_total_hits=_stricter(
+                    self.limits.max_total_hits, other.limits.max_total_hits
+                ),
+                max_page_size=_stricter(
+                    self.limits.max_page_size, other.limits.max_page_size
+                ),
+            ),
+        )
+
     def as_dict(self) -> dict[str, Any]:
         groups: dict[str, Any] = {}
         for feature in Feature:
@@ -121,3 +149,8 @@ class Features:
             "max_page_size": self.limits.max_page_size,
         }
         return groups
+
+
+def _stricter(*limits: int | None) -> int | None:
+    known = [limit for limit in limits if limit is not None]
+    return min(known) if known else None

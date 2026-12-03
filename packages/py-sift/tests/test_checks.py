@@ -1,0 +1,103 @@
+"""Catching what a backend can't do before a search runs into it: a backend
+behaving like production's engine, and checks over the searches a project
+is known to run."""
+
+import pytest
+
+import sift
+from sift import checks
+from sift.backends.features import Feature, Features, Limits, Support
+from sift.backends.handler import BackendHandler
+from sift.exceptions import InvalidBackend, UnsupportedFeature
+
+MEMORY = "sift.backends.memory.MemoryBackend"
+MEILISEARCH = "sift.backends.meilisearch.MeilisearchBackend"
+
+
+class Titled(sift.Index):
+    title = sift.TextField(searchable=True)
+    title_typed = sift.TextField(variant_of="title", searchable=True)
+    body = sift.TextField(searchable=True, language="en")
+    tags = sift.KeywordField(filterable=True, facetable=True)
+    views = sift.IntegerField(filterable=True, sortable=True)
+
+    main = sift.Profile(
+        sift.Searched(title, boost=2),
+        sift.Searched(title_typed, match=sift.Matching.PREFIX),
+    )
+
+    class Meta:
+        name = "checks_titled"
+        backends = ("dev",)
+
+
+def test_within_keeps_what_both_offer_at_the_lesser_level():
+    mine = Features(
+        supported=frozenset({Feature.TEXT_MATCH, Feature.SYNONYMS, Feature.COLLAPSE}),
+        limits=Limits(max_total_hits=None, max_page_size=500),
+    )
+    theirs = Features(
+        supported=frozenset({Feature.TEXT_MATCH}),
+        emulated=frozenset({Feature.SYNONYMS}),
+        limits=Limits(max_total_hits=1000),
+    )
+    both = mine.within(theirs)
+    assert both.support(Feature.TEXT_MATCH) is Support.NATIVE
+    assert both.support(Feature.SYNONYMS) is Support.EMULATED
+    assert not both.has(Feature.COLLAPSE)
+    assert both.limits == Limits(max_total_hits=1000, max_page_size=500)
+
+
+def handler(**options) -> BackendHandler:
+    return BackendHandler({"dev": {"BACKEND": MEMORY, "OPTIONS": options}})
+
+
+def test_a_backend_behaving_like_another_refuses_what_that_one_cant_do():
+    plain = handler()["dev"]
+    like = handler(behave_like=MEILISEARCH)["dev"]
+    assert plain.features.has(Feature.RANKING_BOOST)
+    assert not like.features.has(Feature.RANKING_BOOST)
+    with pytest.raises(UnsupportedFeature, match="ranking.boost"):
+        like.validate(Titled.search().boost(Titled.views).spec, Titled)
+    # Options that change what the engine can do: a mapping like a backend's.
+    configured = handler(behave_like={"BACKEND": MEILISEARCH, "OPTIONS": {}})["dev"]
+    assert configured.like is not None
+
+
+def test_behave_like_must_name_a_backend():
+    with pytest.raises(InvalidBackend, match="behave_like"):
+        handler(behave_like="sift.fields.TextField")["dev"]
+
+
+def test_checks_find_searches_the_engine_would_refuse():
+    # Meilisearch can't mix matching kinds in one profile (words and prefix).
+    found = checks.check([Titled], handler(behave_like=MEILISEARCH).__getitem__)
+    errors = [issue for issue in found if issue.id == "sift.E101"]
+    assert errors and "profile 'main'" in errors[0].message
+    assert all("checks_titled" in issue.message for issue in errors)
+    # Without behave_like, the memory backend takes it.
+    assert not [
+        i for i in checks.check([Titled], handler().__getitem__) if i.id == "sift.E101"
+    ]
+
+
+def test_checks_report_field_settings_a_backend_ignores():
+    found = checks.check([Titled], handler().__getitem__)
+    assert any(
+        issue.id == "sift.W102" and "checks_titled.body" in issue.message
+        for issue in found
+    )
+
+
+def test_checks_take_more_searches():
+    def popular_first(index):
+        return [("results page", index.search().boost(index.views))]
+
+    found = checks.check(
+        [Titled],
+        handler(behave_like=MEILISEARCH).__getitem__,
+        searches=(popular_first,),
+    )
+    assert [issue.id for issue in found if "results page" in issue.message] == [
+        "sift.E101"
+    ]
