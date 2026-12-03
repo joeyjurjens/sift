@@ -28,6 +28,7 @@ PAGES = [
     "fields/title/",
     "fields/category/",
     "fields/size/",
+    "fields/size_words/",
     "add-field/",
     "forms/",
     "forms/testapp.article/",
@@ -52,6 +53,16 @@ def site(live_server, transactional_db, settings) -> str:
         source="meta",
         key="size",
         facetable=True,
+    )
+    added_field(
+        index_name="testapp.article",
+        name="size_words",
+        origin="variant",
+        variant_of="size",
+        type="text",
+        searchable=True,
+        filterable=False,
+        facetable=False,
     )
     configuration.loader.invalidate()
     indexing.update(ArticleIndex)

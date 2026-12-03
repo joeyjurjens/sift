@@ -730,6 +730,7 @@ class FieldConfig(models.Model):
     class Origin(models.TextChoices):
         CODE = "code", _("Defined in code")
         ATTRIBUTE = "attribute", _("Read from an attribute source")
+        VARIANT = "variant", _("A variant: another field's value stored another way")
 
     class Type(models.TextChoices):
         KEYWORD = "keyword", _("Keyword: exact values (colors, brands, sizes)")
@@ -761,8 +762,8 @@ class FieldConfig(models.Model):
         choices=Origin.choices,
         default=Origin.CODE,
         help_text=_(
-            "Where the field comes from: the index's code, or an attribute source, "
-            "added here."
+            "Where the field comes from: the index's code, an attribute source "
+            "(added here), or another field (a variant, added here)."
         ),
     )
     source = models.CharField(
@@ -783,6 +784,15 @@ class FieldConfig(models.Model):
             "For added fields: the attribute to read from the source, e.g. "
             "“color”. The index's fields page lists the attributes found in its "
             "documents."
+        ),
+    )
+    variant_of = models.CharField(
+        _("variant of"),
+        max_length=200,
+        blank=True,
+        help_text=_(
+            "For variants: the field whose value this stores another way, e.g. "
+            "“title” for a title searched as you type."
         ),
     )
     type = models.CharField(

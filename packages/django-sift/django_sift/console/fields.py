@@ -17,7 +17,7 @@ from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext_lazy as _
 
-from django_sift import changes, configuration
+from django_sift import changes, configuration, variants
 from django_sift.admin.status import suggested_name
 from django_sift.console import access, display
 from django_sift.console.base import IndexPage, pending_fields
@@ -26,7 +26,8 @@ from django_sift.models import Analyzer, FieldConfig
 from sift import configuration as sift_configuration
 from sift.analysis import PRESETS
 from sift.attributes import sample
-from sift.configuration import AddedField as CoreAddedField
+from sift.backends.features import Feature
+from sift.backends.handler import backends
 from sift.fields import Field, ListField, TextField
 from sift.languages import LANGUAGES
 
@@ -102,7 +103,9 @@ class FieldList(IndexPage):
             )
             if current is None:
                 summary.problem = configuration.added_problem(
-                    self.index, CoreAddedField(row.name, row.type, row.source, row.key)
+                    self.index,
+                    configuration.added_field(row),
+                    {name for name, other in added.items() if not other.variant_of},
                 ) or str(_("Not in the index."))
             summaries.append(summary)
         context = self.context(request)
@@ -159,7 +162,9 @@ class FieldList(IndexPage):
         if grouped is not None and grouped.grouped_from == field_name:
             count = len(grouped.grouping.groups)
             detail.append(str(_("%(count)d value groups")) % {"count": count})
-        if row is not None:
+        if row is not None and row.variant_of:
+            detail.append(str(_("variant of %(field)s")) % {"field": row.variant_of})
+        elif row is not None:
             detail.append(
                 str(_("from %(source)s.%(key)s"))
                 % {"source": row.source, "key": row.key}
@@ -310,9 +315,8 @@ class FieldPage(IndexPage):
             if declared is None:
                 declared = sift_configuration.build(
                     self.index,
-                    CoreAddedField(
-                        added.name, added.type, added.source, added.key, many=added.many
-                    ),
+                    configuration.added_field(added),
+                    fields=self.index.get_fields(),
                 )
             return declared, None, added
         declared = self.index._fields.get(self.field_name)
@@ -373,6 +377,25 @@ class FieldPage(IndexPage):
             raise PermissionDenied
         action = request.POST.get("action", "save")
         here = self.host.url("field", name, field)
+        if action == "add_variant":
+            try:
+                made = changes.add_variant(
+                    self.index,
+                    field,
+                    request.POST.get("recipe", ""),
+                    name=request.POST.get("name", "").strip(),
+                    language=request.POST.get("language", ""),
+                )
+            except changes.ChangeError as exc:
+                return self._page(
+                    request, self._form(), self._display(), variant_error=str(exc)
+                )
+            configuration.loader.invalidate()
+            messages.success(
+                request,
+                _("Added %(name)s. A rebuild fills it.") % {"name": made.name},
+            )
+            return HttpResponseRedirect(self.host.url("field", name, made.name))
         if action == "reset":
             FieldConfig.objects.filter(
                 index_name=name, name=field, origin=FieldConfig.Origin.CODE
@@ -453,6 +476,7 @@ class FieldPage(IndexPage):
         form: FieldForm,
         shown: Any = None,
         sources: Any = None,
+        variant_error: str = "",
     ) -> HttpResponse:
         declared, code, added = self._load()
         inner = _inner(declared)
@@ -487,9 +511,67 @@ class FieldPage(IndexPage):
                 "groups_url": self.host.url("groups", self.index._meta.name),
                 "fields_url": self.host.url("fields", self.index._meta.name),
                 "analyzers_url": _analyzers_url(),
+                "variant_error": variant_error,
+                "variant_of_url": self.host.url(
+                    "field", self.index._meta.name, added.variant_of
+                )
+                if added is not None and added.variant_of
+                else "",
+                **self._variants(declared),
             }
         )
         return self.respond(request, data)
+
+    def _variants(self, declared: Field[Any]) -> dict[str, Any]:
+        """This field's variants, and the recipes for a new one; none for a
+        field that's itself a variant."""
+        if declared.variant_of or declared.grouped_from:
+            return {"variants": None}
+        index_name = self.index._meta.name
+        added = set(
+            FieldConfig.objects.filter(
+                index_name=index_name, origin=FieldConfig.Origin.VARIANT
+            ).values_list("name", flat=True)
+        )
+        presets = {key: preset.label for key, preset in PRESETS.items()}
+        found = []
+        for name, other in self.index.get_fields().items():
+            if other.variant_of != self.field_name or other.grouping is not None:
+                continue
+            inner = _inner(other)
+            analyzer = getattr(inner, "analyzer", None)
+            used = [flag for flag in FLAGS if getattr(other, flag)]
+            found.append(
+                {
+                    "name": name,
+                    "url": self.host.url("field", index_name, name),
+                    "added": name in added,
+                    "description": ", ".join(
+                        [
+                            type_label(other),
+                            *(
+                                [str(presets.get(analyzer.name, analyzer.name))]
+                                if analyzer is not None
+                                else []
+                            ),
+                            *(str(FLAGS[flag][0]) for flag in used),
+                        ]
+                    ),
+                }
+            )
+        analyzes = all(
+            backends[alias].features.has(Feature.ANALYZERS)
+            for alias in self.index._meta.backends
+        )
+        return {
+            "variants": found,
+            "recipes": variants.recipes_for(declared),
+            "analyzes": analyzes,
+            "languages": sorted(
+                ((code, language.name) for code, language in LANGUAGES.items()),
+                key=lambda item: item[1],
+            ),
+        }
 
 
 def _analyzers_url() -> str:

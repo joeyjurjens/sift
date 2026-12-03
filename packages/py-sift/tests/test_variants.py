@@ -132,3 +132,57 @@ def test_configured_profiles_replace_or_add_to_the_codes(monkeypatch):
     assert "empty" not in found, "nothing left that fits: not a profile"
     assert [b.field for b in Shop.autocomplete_fields()] == ["title_typed"]
     assert Shop.search().query("kettle").spec.query is not None
+
+
+def test_variants_added_by_configuration(monkeypatch):
+    from sift import configuration
+
+    class Shop(Index):
+        title = TextField(searchable=True)
+        tags = ListField(KeywordField(), filterable=True)
+
+        class Meta:
+            name = "variants_added"
+
+    settings = configuration.IndexSettings(
+        added=(
+            configuration.AddedField(
+                "title_exact",
+                "keyword",
+                variant_of="title",
+                filterable=True,
+                sortable=True,
+            ),
+            configuration.AddedField(
+                "tag_words", "text", variant_of="tags", searchable=True
+            ),
+        )
+    )
+    monkeypatch.setattr(configuration, "provider", lambda index: settings)
+    fields = Shop.get_fields()
+    assert fields["title_exact"].variant_of == "title"
+    assert isinstance(fields["tag_words"], ListField), "a list's variant holds a list"
+
+    class Product:
+        id = 1
+        title = "Copper kettle"
+        tags = ("steel", "kitchen")
+
+    doc = Shop.prepare(Product())
+    assert doc.data["title_exact"] == "Copper kettle"
+    assert doc.data["tag_words"] == ["steel", "kitchen"]
+
+
+def test_an_added_variant_needs_its_field():
+    from sift import configuration
+
+    class Shop(Index):
+        title = TextField(searchable=True)
+
+        class Meta:
+            name = "variants_missing"
+
+    with pytest.raises(ConfigurationError, match="isn't a field"):
+        configuration.build(
+            Shop, configuration.AddedField("x", "keyword", variant_of="nope")
+        )

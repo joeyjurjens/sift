@@ -33,6 +33,7 @@ SANDBOX = {"sift_sample_attributes", "sift_search", "sift_list_values"}
 EDITING = {
     "sift_configure_field",
     "sift_add_field",
+    "sift_add_variant",
     "sift_remove_added_field",
     "sift_set_value_looks",
 }

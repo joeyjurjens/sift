@@ -34,7 +34,7 @@ The permissions are the ones the admin uses for the same pages, so a user's assi
 | `sift_list_forms` | the search forms visitors use (the default form and manageable code forms), with their entries | view index jobs |
 | `sift_configure_form`, `sift_add_to_form`, `sift_remove_from_form` | adjust a form's entry (label, shown, order, facet size, [buckets](admin.md#buckets), grouped or raw values, widget and its options, the search box's profile), add a facet or range on another field, or remove one | also add, change and delete search form settings |
 | `sift_list_profiles`, `sift_configure_profile` | what each kind of search reads (fields, weights, matching); set one, add one, or go back to the code's | listing: view index jobs; changing: also add, change and delete search profiles |
-| `sift_add_field`, `sift_remove_added_field` | add a field read from an attribute source, or remove one | the same |
+| `sift_add_field`, `sift_add_variant`, `sift_remove_added_field` | add a field read from an attribute source, store a field's value another way (a variant from a recipe: exact, as you type, without accents, product codes, its words, another language), or remove one | the same |
 | `sift_save_analyzer` | create or replace an analyzer of your own | also add and change analyzers |
 | `sift_run_index_job` | set up, update or rebuild an index on a backend, as the admin's buttons do, recorded as the user's job | also add index jobs |
 

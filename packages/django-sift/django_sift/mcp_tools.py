@@ -694,8 +694,29 @@ def add_field(
     return _changed(found, name)
 
 
+def add_variant(
+    index: str,
+    field: str,
+    recipe: Literal["exact", "typing", "names", "codes", "words", "language"],
+    name: str = "",
+    language: str = "",
+) -> dict[str, Any]:
+    """Store a field's value another way, as a variant: "exact" (whole value,
+    for exact filters and A–Z sorting), "typing" (as you type), "names"
+    (accents and case don't matter), "codes" (SKUs however typed), "words"
+    (a keyword's words searched as text), or "language" (another language's
+    stemming; give ``language``). ``name`` defaults to the field's name plus
+    the recipe's. Then let a search read it with sift_configure_profile.
+    Needs a rebuild."""
+    found = _index(index)
+    made = changes.add_variant(found, field, recipe, name=name, language=language)
+    configuration.loader.invalidate()
+    return _changed(found, made.name)
+
+
 def remove_added_field(index: str, name: str) -> dict[str, Any]:
-    """Remove a field added from attributes (code fields can't be removed)."""
+    """Remove a field added from attributes or a variant added here (code
+    fields can't be removed)."""
     found = _index(index)
     changes.remove_added_field(found, name)
     configuration.loader.invalidate()
@@ -840,6 +861,7 @@ for fn, permissions, read_only, destructive in [
     (search, (VIEW, SANDBOX), True, None),
     (configure_field, (VIEW, *EDIT_FIELDS), False, False),
     (add_field, (VIEW, *EDIT_FIELDS), False, False),
+    (add_variant, (VIEW, *EDIT_FIELDS), False, False),
     (set_value_looks, (VIEW, *EDIT_FIELDS), False, False),
     (remove_added_field, (VIEW, *EDIT_FIELDS), False, True),
     (save_analyzer, (VIEW, *EDIT_ANALYZERS), False, False),

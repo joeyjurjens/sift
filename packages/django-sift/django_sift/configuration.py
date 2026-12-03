@@ -17,7 +17,7 @@ import asyncio
 import dataclasses
 import threading
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Collection, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -159,7 +159,7 @@ def _load_closing() -> Loaded:
         close_old_connections()
 
 
-def _added_field(row: Any) -> AddedField:
+def added_field(row: Any) -> AddedField:
     """The core's description of a field the admin added (a ``FieldConfig``)."""
     return AddedField(
         name=row.name,
@@ -176,6 +176,7 @@ def _added_field(row: Any) -> AddedField:
         label=row.label,
         analyzer=row.analyzer_name,
         options=row.options or {},
+        variant_of=row.variant_of,
     )
 
 
@@ -205,7 +206,7 @@ def load() -> Loaded:
         if row.analyzer_name is not None:
             used.setdefault(row.index_name, set()).add(row.analyzer_name)
         if row.added:
-            added.setdefault(row.index_name, []).append(_added_field(row))
+            added.setdefault(row.index_name, []).append(added_field(row))
             continue
         fields.setdefault(row.index_name, {})[row.name] = FieldSettings(
             searchable=row.searchable,
@@ -295,8 +296,13 @@ def provider(index: type["Index"]) -> IndexSettings | None:
         )
     if settings is None:
         return None
+    attributes = {
+        added.name
+        for added in settings.added
+        if not added.variant_of and not added_problem(index, added)
+    }
     fitting = tuple(
-        added for added in settings.added if not added_problem(index, added)
+        added for added in settings.added if not added_problem(index, added, attributes)
     )
     if len(fitting) == len(settings.added):
         return settings
@@ -384,11 +390,20 @@ def editable(declared: Field[Any]) -> bool:
     return not isinstance(declared, ElementsField | VectorField)
 
 
-def added_problem(index: type["Index"], added: AddedField) -> str:
-    """Why an added field can't be used now, or ``""``."""
+def added_problem(
+    index: type["Index"], added: AddedField, others: Collection[str] = ()
+) -> str:
+    """Why an added field can't be used now, or ``""``; ``others`` are the
+    names of fields added from attributes, which variants may be of."""
     if added.name in index._fields:
         return f"the code now has a field named {added.name!r}"
-    if added.source not in index._attributes:
+    if added.variant_of:
+        target = index._fields.get(added.variant_of)
+        if target is None and added.variant_of not in others:
+            return f"its field {added.variant_of!r} is gone"
+        if target is not None and (target.variant_of or target.parent is not None):
+            return f"{added.variant_of} can't have variants"
+    elif added.source not in index._attributes:
         return f"the code no longer has the attribute source {added.source!r}"
     if added.type not in FIELD_TYPES:
         return f"unknown type {added.type!r}"
@@ -455,12 +470,12 @@ def notices(index: type["Index"]) -> list[Notice]:
                         f"{now[setting]!r}; this setting still says {mine!r}.",
                     )
                 )
-    for row in FieldConfig.objects.filter(index_name=name, enabled=True).exclude(
+    rows = FieldConfig.objects.filter(index_name=name, enabled=True).exclude(
         origin=FieldConfig.Origin.CODE
-    ):
-        problem = added_problem(
-            index, AddedField(row.name, row.type, row.source, row.key)
-        )
+    )
+    attributes = {row.name for row in rows if not row.variant_of}
+    for row in rows:
+        problem = added_problem(index, added_field(row), attributes)
         if problem:
             found.append(
                 Notice("broken", row.name, f"Left out of the index: {problem}.")

@@ -87,12 +87,16 @@ class FieldSettings:
 
 @dataclass(frozen=True)
 class AddedField:
-    """A field configuration adds, read from attribute source ``source``."""
+    """A field configuration adds: read from attribute source ``source``
+    (its ``key``), or, with ``variant_of``, another field's value stored
+    another way (``Field(variant_of=...)``): the title as you type, a
+    keyword's exact value for sorting. A variant holds several values when
+    its field does; ``source``, ``key`` and ``many`` don't apply to it."""
 
     name: str
     type: str
-    source: str
-    key: str
+    source: str = ""
+    key: str = ""
     many: bool = False
     searchable: bool = False
     filterable: bool = False
@@ -103,6 +107,7 @@ class AddedField:
     label: str = ""
     analyzer: str | None = None
     options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    variant_of: str = ""
 
 
 @dataclass(frozen=True)
@@ -177,12 +182,13 @@ def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
             if overrides
             else declared
         )
-    for added in settings.added:
+    # Variants last: they may be of a field added from an attribute.
+    for added in sorted(settings.added, key=lambda item: bool(item.variant_of)):
         if added.name in fields:
             raise ConfigurationError(
                 f"{index._meta.name}: added field {added.name!r} clashes with a field."
             )
-        fields[added.name] = build(index, added, settings.analyzers)
+        fields[added.name] = build(index, added, settings.analyzers, fields)
     for source, grouping in settings.groupings.items():
         if source not in fields:
             continue  # its field was removed; the admin reports it
@@ -245,14 +251,35 @@ def build(
     index: type["Index"],
     added: AddedField,
     analyzers: Mapping[str, Analyzer] | None = None,
+    fields: Mapping[str, Field[Any]] | None = None,
 ) -> Field[Any]:
-    """The field an ``AddedField`` describes."""
+    """The field an ``AddedField`` describes. A variant's field must be in
+    ``fields`` (default: the index's own)."""
     if not _NAME.match(added.name):
         raise ConfigurationError(
             f"{index._meta.name}: {added.name!r} isn't a valid field name "
             "(lowercase letters, digits and underscores, starting with a letter)."
         )
-    if added.source not in index._attributes:
+    many = added.many
+    if added.variant_of:
+        target = (fields if fields is not None else index._fields).get(added.variant_of)
+        if target is None:
+            raise ConfigurationError(
+                f"{index._meta.name}: {added.name} is a variant of "
+                f"{added.variant_of!r}, which isn't a field."
+            )
+        if target.variant_of is not None:
+            raise ConfigurationError(
+                f"{index._meta.name}: {added.name} would be a variant of "
+                f"{target.name}, itself a variant of {target.variant_of}."
+            )
+        if target.parent is not None:
+            raise ConfigurationError(
+                f"{index._meta.name}: variants of an object's fields aren't "
+                f"supported; {target.name} is part of one."
+            )
+        many = isinstance(target, ListField)
+    elif added.source not in index._attributes:
         raise ConfigurationError(
             f"{index._meta.name} has no attribute source {added.source!r}; "
             f"sources: {', '.join(index._attributes) or 'none'}."
@@ -274,10 +301,10 @@ def build(
             facetable=added.facetable,
             options=dict(added.options),
         )
-        if added.many
+        if many
         else inner
     )
-    if not added.many:
+    if not many:
         result.searchable = added.searchable
         result.filterable = added.filterable
         result.facetable = added.facetable
@@ -285,7 +312,10 @@ def build(
         result.options = dict(added.options)
     result.name = added.name
     result.label = added.label
-    result.attribute = (added.source, added.key)
+    if added.variant_of:
+        result.variant_of = added.variant_of
+    else:
+        result.attribute = (added.source, added.key)
     return result
 
 

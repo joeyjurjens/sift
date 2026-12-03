@@ -32,21 +32,22 @@ Jobs run as Django tasks when the tasks framework is available (Django 6+, or th
 
 Code defines an index: which objects, which fields, how values are read. An index's **Fields** tab adjusts what it stores and how, and adds fields, without changing code. Code stays the default. How search pages present the fields is set per page, under [Search pages](#search-pages).
 
-**One table, one Save.** Every field, from the code or added, is a row:
+**The fields list** shows every field, from the code or added here, with its type, what it's used for (searched, filter, facet, sort), and whether it's customized, added, a variant, or waiting for a rebuild. **Open a field** for its page:
 - **Searched, Filter, Facet, Sort**: "Default (yes)" keeps what the code says (shown in brackets); "Yes" or "No" overrides it.
 - **Label**: the name people see, e.g. a facet's heading.
-- **Boost** and **[Language](../indexes.md#labels-and-languages)**, for text fields.
-- **Value groups**, for keyword fields: [below](#value-groups).
-- **Remove**, for added fields; **Advanced**, once a field has settings, for engine options.
+- **Boost**, **[Language](../indexes.md#labels-and-languages)** and **Analyzer**, for text fields.
+- **Value groups** and **how values look**, for keyword fields: [below](#value-groups).
+- **Variants**: the same value stored other ways, each for another kind of search. Pick a recipe: **Exact value** (exact filters, A–Z sorting), **As you type**, **Without accents**, **Product codes**, **Its words** (a keyword searched as text), **In another language**. Each says what it's for and, where it relies on per-field analysis your engines lack, that it's matched the engine's own way. A variant gets its own page; a [search profile](#relevance) decides which searches read it. Variants in the code (`Field(variant_of=...)`) show there too.
+- **Reset to code**, **Remove** (added fields and variants), and **Engine options** for experts.
 
-**Adding fields from attributes.** Below the table, the attributes the index's [attribute sources](../indexes.md#attributes-fields-added-without-code) have in its first 100 documents are listed with how many documents have each, example values and a guessed type. Tick the ones to add, adjust their name, label and type, and save with the rest: they become filterable facets (text fields: searched), adjustable in the table afterwards.
+**Adding fields from attributes.** **Add a field** lists the attributes the index's [attribute sources](../indexes.md#attributes-fields-added-without-code) have in its first 100 documents, with how many documents have each, example values and a guessed type. Tick the ones to add and adjust their name, label and type: they become filterable facets (text fields: searched), adjustable on their pages afterwards.
 
 **When changes apply.** Boosts, labels and which fields are searched apply at once. Other changes, such as an added field, a language, or making a field filterable, change what's stored, so they apply after a rebuild: a banner on the index's page lists them per backend ("size: added", "category: filterable changed") with a **Rebuild** button. Rebuilds and updates, here or with `manage.py sift`, record the configuration they applied.
 
 **Staying in sync with the code.** The index's page warns when:
 - the code changed a value a setting overrides ("the code changed facetable from no to yes; this setting still says no"). Keep your value or set it back to Default; saving records the code's current value;
 - a setting is for a field the code no longer has;
-- an added field no longer fits the code (its source was removed, or a code field took its name). It's left out of the index rather than breaking searches.
+- an added field or variant no longer fits the code (its source or field was removed, or a code field took its name). It's left out of the index rather than breaking searches.
 
 Changing fields needs permission to add, change and delete field configurations (`FieldConfig`, one row per field the admin configured or added); others see the pages read-only. Settings are cached per process and reloaded within a second of a change, in every process.
 

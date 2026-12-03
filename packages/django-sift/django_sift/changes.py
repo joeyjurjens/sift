@@ -719,3 +719,66 @@ def reset_profile(index: type[Index], key: str) -> None:
     ).delete()
     if not deleted:
         raise ChangeError(f"{index._meta.name} has no profile {key!r} set here.")
+
+
+def add_variant(
+    index: type[Index],
+    of: str,
+    recipe: str,
+    *,
+    name: str = "",
+    language: str = "",
+    label: str = "",
+) -> FieldConfig:
+    """Add a variant of the field ``of`` made by ``recipe`` (see
+    ``django_sift.variants``): the same value stored another way. ``name``
+    defaults to the field's name with the recipe's suffix; a language
+    recipe needs ``language``. Needs a rebuild to fill it."""
+    from django_sift import variants
+    from sift.languages import LANGUAGES
+
+    index_name = index._meta.name
+    found = variants.RECIPES.get(recipe)
+    if found is None:
+        raise ChangeError(
+            f"No variant recipe {recipe!r}; recipes: {', '.join(variants.RECIPES)}."
+        )
+    source = index.get_fields().get(of)
+    if source is None or source.grouped_from:
+        raise ChangeError(f"{index_name} has no field {of!r}.")
+    if source.variant_of:
+        raise ChangeError(
+            f"{of} is itself a variant of {source.variant_of}; add the variant to "
+            f"{source.variant_of}."
+        )
+    if not found.fits(source):
+        raise ChangeError(f"{of} can't have a {found.name} variant.")
+    if found.language and language not in LANGUAGES:
+        raise ChangeError(
+            f"Pick a language for this variant: {', '.join(sorted(LANGUAGES))}."
+        )
+    name = name or f"{of}{found.suffix}{language if found.language else ''}"
+    if not NAME.match(name):
+        raise ChangeError(
+            "Names are lowercase letters, digits and underscores, starting with a letter."
+        )
+    if (
+        name in index._fields
+        or FieldConfig.objects.filter(index_name=index_name, name=name).exists()
+    ):
+        raise ChangeError(f"{index_name} already has a field {name!r}.")
+    flags = {flag: bool(found.flags.get(flag)) for flag in FLAGS}
+    if isinstance(source, ListField):
+        flags["sortable"] = False  # several values can't be sorted on
+    return FieldConfig.objects.create(
+        index_name=index_name,
+        name=name,
+        origin=FieldConfig.Origin.VARIANT,
+        variant_of=of,
+        type=found.type,
+        label=label,
+        analyzer_preset=found.analyzer,
+        language=language if found.language else "",
+        boost=1.0,
+        **flags,
+    )
