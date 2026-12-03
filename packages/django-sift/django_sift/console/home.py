@@ -19,8 +19,6 @@ from django_sift.models import IndexJob, PendingChange
 from sift.registry import registry
 
 ELSEWHERE = (
-    ("synonymrule", gettext_lazy("Synonyms")),
-    ("stopwordlist", gettext_lazy("Stopwords")),
     ("analyzer", gettext_lazy("Analyzers")),
     ("searchquery", gettext_lazy("Recorded searches")),
     ("indexjob", gettext_lazy("Indexing jobs")),

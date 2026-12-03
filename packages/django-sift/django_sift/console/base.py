@@ -20,6 +20,7 @@ NAV = (
     ("search", "search", "Search preview"),
     ("fields", "fields", "Fields"),
     ("forms", "forms", "Search pages"),
+    ("relevance", "relevance", "Relevance"),
     ("merchandising", "merchandising", "Merchandising"),
     ("insights", "insights", "Insights"),
 )

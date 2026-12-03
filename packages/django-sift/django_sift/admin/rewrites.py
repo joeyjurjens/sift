@@ -40,6 +40,10 @@ def sandbox_url(index_name: str, query: str) -> str:
 
 @admin.register(SynonymRule)
 class SynonymRuleAdmin(admin.ModelAdmin):
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        # Edited in each index's Relevance section; reachable here by URL.
+        return False
+
     list_display = ["rule", "index_label", "enabled", "note", "updated_at"]
     list_editable = ["enabled"]
     list_filter = ["enabled", "index_name"]
@@ -84,6 +88,10 @@ class SynonymRuleAdmin(admin.ModelAdmin):
 
 @admin.register(StopwordList)
 class StopwordListAdmin(admin.ModelAdmin):
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        # Edited in each index's Relevance section; reachable here by URL.
+        return False
+
     list_display = ["index_label", "word_count", "enabled", "note", "updated_at"]
     list_editable = ["enabled"]
     list_filter = ["enabled", "index_name"]
@@ -117,7 +125,7 @@ class StopwordListAdmin(admin.ModelAdmin):
 
 
 class IdLinesField(forms.Field):
-    """A list of document ids, edited one per line."""
+    """A list of document ids, edited one per line (or comma-separated)."""
 
     widget = forms.Textarea(attrs={"rows": 4, "cols": 40})
 
@@ -129,8 +137,12 @@ class IdLinesField(forms.Field):
     def to_python(self, value: Any) -> list[str]:
         if isinstance(value, list | tuple):
             return [str(item) for item in value]
-        lines = (line.strip() for line in str(value or "").splitlines())
-        return list(dict.fromkeys(line for line in lines if line))
+        items = (
+            item.strip()
+            for line in str(value or "").splitlines()
+            for item in line.split(",")
+        )
+        return list(dict.fromkeys(item for item in items if item))
 
 
 @admin.register(Curation)

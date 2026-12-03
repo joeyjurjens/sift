@@ -1495,3 +1495,15 @@ ol.sift-curation-results > li::before { counter-increment: result; content: coun
 .sift-finder label { display: block; font-weight: 600; margin-bottom: 0.35rem; color: var(--sift-loud); }
 .sift-finder input[type="search"] { width: 100%; max-width: 28rem; box-sizing: border-box; }
 .sift-finder [data-sift-found] { margin-top: 0.5rem; max-width: 40rem; }
+
+/* Relevance. */
+.sift-try-row { display: flex; gap: 0.5rem; max-width: 36rem; }
+.sift-try-row input[type="search"] { flex: 1; }
+.sift-explained { margin: 0.75rem 0 0; padding-left: 1.1rem; }
+.sift-profiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem 1.5rem; }
+.sift-profiles h3 { margin: 0 0 0.25rem; font-size: 0.95rem; color: var(--sift-loud); }
+.sift-expands { margin: 0; padding: 0; list-style: none; font-size: 0.85rem; }
+.sift-expands li { list-style: none; }
+.sift-edit-row > td { padding-top: 0 !important; border-top: 0 !important; }
+.sift-edit-row summary { cursor: pointer; font-size: 0.85rem; color: var(--sift-link); }
+.sift-inline-form { padding: 0.5rem 0 0.75rem; }

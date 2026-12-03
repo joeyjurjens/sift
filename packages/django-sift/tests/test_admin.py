@@ -51,7 +51,7 @@ def test_overview_shows_indexes_and_document_counts(admin_client):
     assert "testapp.article" in content
     assert "from testapp.Article" in content
     assert "3 documents" in content
-    assert "Synonyms" in content, "where the rest of search lives"
+    assert "Recorded searches" in content, "where the rest of search lives"
 
 
 def test_overview_shows_backends_their_health_and_actions(admin_client):

@@ -15,7 +15,6 @@ from urllib.parse import urlencode
 
 from django.db.models import Max, Sum
 from django.http import HttpRequest, HttpResponse
-from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -180,11 +179,6 @@ class Insights(IndexPage):
                 if existing is not None
                 else f"{self.host.url('curation_new', name)}?{urlencode({'q': row.query})}"
             )
-        try:
-            add = reverse("admin:django_sift_synonymrule_add")
-        except NoReverseMatch:
-            return
         if access.has_perm(self.request, "django_sift.add_synonymrule"):
-            row.synonym_url = (
-                f"{add}?{urlencode({'rule': f'{row.query}, ', 'index_name': name})}"
-            )
+            relevance = self.host.url("relevance", name)
+            row.synonym_url = f"{relevance}?{urlencode({'rule': f'{row.query}, '})}"

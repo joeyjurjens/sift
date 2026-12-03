@@ -21,6 +21,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from django_sift import rewrites
+from django_sift.admin.rewrites import IdLinesField
 from django_sift.console import access
 from django_sift.console.base import IndexPage
 from django_sift.console.preview import _title_field
@@ -45,20 +46,8 @@ def _ids(text: str) -> list[str]:
     return list(dict.fromkeys(item for item in found if item))
 
 
-class IdsField(forms.CharField):
-    """Document ids as lines of text, stored as a list."""
-
-    widget = forms.Textarea(attrs={"rows": 4, "spellcheck": "false"})
-
-    def prepare_value(self, value: Any) -> Any:
-        return "\n".join(value) if isinstance(value, list) else value
-
-    def to_python(self, value: Any) -> list[str]:  # ty: ignore[incompatible-method-override]
-        return _ids(super().to_python(value) or "")
-
-
 class CurationForm(forms.ModelForm):
-    pinned = IdsField(
+    pinned = IdLinesField(
         required=False,
         label=gettext_lazy("Pinned ids"),
         help_text=gettext_lazy(
@@ -66,7 +55,7 @@ class CurationForm(forms.ModelForm):
             "when they also match the visitor's filters."
         ),
     )
-    hidden = IdsField(
+    hidden = IdLinesField(
         required=False,
         label=gettext_lazy("Hidden ids"),
         help_text=gettext_lazy("Document ids left out of the results, one per line."),

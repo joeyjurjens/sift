@@ -40,6 +40,7 @@ from django_sift.console.merchandising import (
 )
 from django_sift.console.overview import Overview
 from django_sift.console.preview import Curate, Preview
+from django_sift.console.relevance import Relevance
 from django_sift.console.search_pages import (
     SearchPageBuilder,
     SearchPagePreview,
@@ -143,6 +144,11 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/preview/curate/",
                 view(Curate.as_view(host=self.host)),
                 name="django_sift_searchindex_curate",
+            ),
+            path(
+                "<str:name>/relevance/",
+                view(Relevance.as_view(host=self.host)),
+                name="django_sift_searchindex_relevance",
             ),
             path(
                 "<str:name>/merchandising/",

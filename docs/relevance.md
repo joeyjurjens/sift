@@ -51,7 +51,7 @@ How rules are applied:
 - **Which queries.** Only `Match` text is expanded; phrases, fuzzy and autocomplete queries are searched as typed.
 - **AND.** With `Operator.AND`, every term is still required, through any of its synonyms.
 
-**Django:** add **Synonym rules** in the admin. A rule applies to one index, or to all indexes when the index is left empty. The admin rejects invalid rules and shows what each one does ("“telly” → “tv”, “television”, “telly”").
+**Django:** each index's **Relevance** section in the [search console](django/admin.md#relevance) lists the rules that apply to it, each with what it does ("“telly” → tv, television, telly"), and adds, edits, turns off and deletes them in place. A rule applies to one index or to every index. Invalid rules are refused with the reason. **Try a search** there shows what a search becomes; Insights' **Add synonyms** starts a rule from a search that found nothing.
 
 **Without Django:**
 
@@ -71,7 +71,7 @@ Stopwords are words to leave out of searches ("the, a, of, and"), so they don't 
 - **What's kept.** Phrase searches keep every word, and a search made only of stopwords is kept as typed.
 - **PostgreSQL** already drops its language's stopwords through `config`; lists here add to that.
 
-**Django:** add **Stopword lists** in the admin, for one index or all of them.
+**Django:** each index's **Relevance** section edits the index's own stopwords and shows those for every index (kept as admin **Stopword lists**).
 
 **Without Django:**
 

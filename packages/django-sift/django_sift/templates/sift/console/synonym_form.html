@@ -1,0 +1,13 @@
+{% load i18n %}{% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+<div class="sift-setting">
+  <label class="sift-setting-label" for="{{ form.rule.id_for_label }}">{{ form.rule.label|capfirst }}<small>{{ form.rule.help_text }}</small></label>
+  <div>{{ form.rule }}{{ form.rule.errors }}</div>
+</div>
+<div class="sift-setting" role="radiogroup" aria-labelledby="{{ form.scope.auto_id }}-label">
+  <div class="sift-setting-label" id="{{ form.scope.auto_id }}-label">{{ form.scope.label }}<small>{{ form.scope.help_text }}</small></div>
+  <div><div class="sift-segmented">{% for choice in form.scope %}<label>{{ choice.tag }}{{ choice.choice_label }}</label>{% endfor %}</div></div>
+</div>
+<div class="sift-setting">
+  <label class="sift-setting-label" for="{{ form.note.id_for_label }}">{{ form.note.label|capfirst }}<small>{{ form.note.help_text }}</small></label>
+  <div>{{ form.note }}{{ form.note.errors }}</div>
+</div>

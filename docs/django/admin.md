@@ -9,7 +9,7 @@ Run `manage.py migrate` once. The Django admin then gets a **Sift** section:
 | **Analyzers** | [how text becomes tokens](#analyzers): steps explained, presets, and a “Try it” panel |
 | **Index jobs** | the history of every run: status, documents written, duration, errors, who started it |
 | **Pending index changes** | task mode's outbox: changes waiting to sync, failures with their errors, "Retry now" |
-| **Synonym rules**, **Stopword lists** | [relevance tuning](../relevance.md); curations are an index's **Merchandising** section |
+| **Synonym rules**, **Stopword lists**, **Curations** | the same rows the console's **Relevance** and **Merchandising** sections edit, kept as lists for bulk changes; hidden from the admin index |
 | **Search queries** | [search analytics](#search-analytics) as a list; an index's **Insights** page reads them better |
 
 ## Index pages
@@ -20,6 +20,7 @@ The search console runs inside the admin's frame: its home lists every index, an
 - **Search preview**: search as visitors do, on any search page, with readable results, why each ranks where it does, what the admin's rules changed, and pinning or hiding a result for a search.
 - **Fields**: the [field editor](#managing-fields).
 - **Search pages**: the [search pages builder](#search-pages).
+- **Relevance**: what each kind of search reads (fields, weights, how each matches), [synonyms and stopwords](#relevance) edited in place, and **Try a search** to see what a search becomes.
 - **Merchandising**: hand-picked results per search ([curations](../relevance.md#curations)): a list with what each does and when, a page per curation with a document finder and a preview of what visitors get.
 - **Insights**: what visitors search for and what found nothing ([search analytics](#search-analytics)).
 
@@ -89,6 +90,17 @@ A keyword field's **Value groups** button, on the Fields tab, opens an editor fo
 - **When it applies.** Groups are stored with the documents, so counts are exact (a product in navy and sky blue counts once under Blue); after saving, the index's page offers the rebuild. The default form then offers the groups in the field's facet, under the field's own name (`?color=Blue`); other forms choose groups or raw values per facet, under Search pages.
 
 The [MCP tools](mcp.md) list a field's values (`sift_list_values`) and set groups (`sift_configure_field(..., groups=[...])`).
+
+## Relevance
+
+Each index's **Relevance** section has:
+
+- **Try a search**: type a search and see what it becomes before the engine gets it: words synonyms add, stopwords left out, and curations it triggers.
+- **What searches read**: each kind of search (the index's [profiles](../searching.md): text search, as you type, and any of its own), the fields it reads with their weights and how each matches. A field's weight is changed on its page, which each links to.
+- **Synonyms**: the rules for this index and those for every index, each with what searches become; add, edit, turn off or delete one in place. Invalid rules are refused with the reason.
+- **Stopwords**: this index's own, edited as words; those for every index are listed.
+
+Changes apply at once, without a rebuild; engines that apply synonyms or stopwords themselves (Meilisearch, Typesense) are given the new ones. Editing needs the synonym rules' and stopword lists' own permissions.
 
 ## Merchandising
 
