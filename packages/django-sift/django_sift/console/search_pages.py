@@ -1,0 +1,176 @@
+"""Search pages: the forms visitors search with, and a builder per page.
+
+A search page is a managed form (``managed_forms``): its code decides the
+entries, and the builder adjusts them on top (order, labels, what shows,
+facet sizes, buckets, value groups, widgets and their options) and adds
+filters on other fields. The builder previews the page's filters as they
+stand, saved or not, with real values and counts from the engine, so the
+effect of a change is visible before saving it. Changes apply at once on
+saving, without a rebuild.
+
+Saving goes through ``django_sift.changes``, as the assistant's tools do.
+"""
+
+from typing import Any
+
+from django.contrib import messages
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.template.response import TemplateResponse
+from django.utils.translation import gettext as _
+
+from django_sift import changes, managed_forms
+from django_sift.admin.form_editor import FormEditor
+from django_sift.console import access
+from django_sift.console.base import IndexPage
+from django_sift.forms import FacetField, QueryField, SortField
+from django_sift.models import FormSetting
+from sift.exceptions import SiftError
+
+EDIT_FORMS = (
+    "django_sift.add_formsetting",
+    "django_sift.change_formsetting",
+    "django_sift.delete_formsetting",
+)
+
+
+def _code_path(managed: managed_forms.ManagedForm) -> str:
+    return f"{managed.form_class.__module__}.{managed.form_class.__qualname__}"
+
+
+class SearchPages(IndexPage):
+    tab = "forms"
+    template_name = "sift/console/forms/list.html"
+
+    def get(self, request: HttpRequest, name: str) -> HttpResponse:
+        context = self.context(request)
+        pages = []
+        for managed in managed_forms.forms_for(self.index):
+            form = managed.form_class()
+            adjusted = FormSetting.objects.filter(form=managed.key)
+            pages.append(
+                {
+                    "title": managed.title,
+                    "key": managed.key,
+                    "default": managed.default,
+                    "code": _code_path(managed),
+                    "entries": [str(bound.label) for bound in form],
+                    # Filters added here, and the code's entries adjusted here.
+                    "added": adjusted.exclude(field="").count(),
+                    "changed": adjusted.filter(field="").count(),
+                    "url": self.host.url("form", name, managed.key),
+                }
+            )
+        context.update(
+            title=_("Search pages · %(index)s") % {"index": name}, pages=pages
+        )
+        return self.respond(request, context)
+
+
+class SearchPageBuilder(IndexPage):
+    tab = "forms"
+    template_name = "sift/console/forms/page.html"
+
+    def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
+        super().setup(request, *args, **kwargs)
+        self.key = kwargs["key"]
+
+    def managed(self) -> managed_forms.ManagedForm:
+        found = managed_forms.get(self.index, self.key)
+        if found is None:
+            raise Http404(f"No search page {self.key!r} for {self.index._meta.name}.")
+        return found
+
+    def get(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
+        managed = self.managed()
+        return self._page(request, managed, FormEditor(managed))
+
+    def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
+        if not access.has_perm(request, *EDIT_FORMS):
+            raise PermissionDenied
+        managed = self.managed()
+        editor = FormEditor(managed, request.POST)
+        if editor.is_valid():
+            try:
+                added = editor.save()
+            except changes.ChangeError as exc:
+                messages.error(request, str(exc))
+            else:
+                message = _("Saved %(page)s.") % {"page": managed.title}
+                if added:
+                    message += " " + _("Added: %(names)s.") % {
+                        "names": ", ".join(added)
+                    }
+                messages.success(request, message)
+                return HttpResponseRedirect(self.host.url("form", name, key))
+        else:
+            messages.error(request, _("Some entries need a look; nothing was saved."))
+        return self._page(request, managed, editor)
+
+    def _page(
+        self,
+        request: HttpRequest,
+        managed: managed_forms.ManagedForm,
+        editor: FormEditor,
+    ) -> HttpResponse:
+        context = self.context(request)
+        name = self.index._meta.name
+        context.update(
+            title=f"{managed.title} · {name}",
+            chosen=managed,
+            editor=editor,
+            can_edit=access.has_perm(request, *EDIT_FORMS),
+            code_path=_code_path(managed),
+            pages_url=self.host.url("forms", name),
+            buckets_url=self.host.url("buckets", name),
+            preview_url=self.host.url("form_preview", name, managed.key),
+            try_url=f"{self.host.url('search', name)}?sift_form={managed.key}",
+            preview=page_preview(managed),
+        )
+        return self.respond(request, context)
+
+
+class SearchPagePreview(SearchPageBuilder):
+    """The builder's preview of the page's filters, from the builder's
+    fields as they stand (POST) or as saved (GET): an HTML fragment."""
+
+    template_name = "sift/console/forms/preview.html"
+
+    def get(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
+        return TemplateResponse(
+            request, self.template_name, {"preview": page_preview(self.managed())}
+        )
+
+    def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
+        managed = self.managed()
+        editor = FormEditor(managed, request.POST)
+        if not editor.is_valid():
+            preview = {"error": _("Fix the marked entries to preview them.")}
+        else:
+            with managed_forms.trying(managed.key, editor.tried()):
+                preview = page_preview(managed)
+        return TemplateResponse(request, self.template_name, {"preview": preview})
+
+
+def page_preview(managed: managed_forms.ManagedForm) -> dict[str, Any]:
+    """The page's filters as visitors see them before searching: each with
+    its values and counts from the engine."""
+    form = managed.form_class(data={})
+    try:
+        results = form.get_search(managed.index.search()).cache(False).execute()
+    except (SiftError, ValueError, TypeError) as exc:
+        return {"error": f"{type(exc).__name__}: {exc}", "form": form}
+    form.update_from(results)
+    entries = []
+    for bound in form:
+        field = bound.field
+        if isinstance(field, QueryField):
+            kind = "search"
+        elif isinstance(field, FacetField):
+            kind = "facet"
+        elif isinstance(field, SortField):
+            kind = "sort"
+        else:
+            kind = "other"
+        entries.append({"kind": kind, "field": bound})
+    return {"form": form, "entries": entries, "total": results.total}

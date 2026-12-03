@@ -28,7 +28,7 @@ Jobs run as Django tasks when the tasks framework is available (Django 6+, or th
 
 ## Managing fields
 
-Code defines an index: which objects, which fields, how values are read. An index's **Fields** tab adjusts what it stores and how, and adds fields, without changing code. Code stays the default. How search pages present the fields is set per form, on the [Search forms](#search-forms) tab.
+Code defines an index: which objects, which fields, how values are read. An index's **Fields** tab adjusts what it stores and how, and adds fields, without changing code. Code stays the default. How search pages present the fields is set per page, under [Search pages](#search-pages).
 
 **One table, one Save.** Every field, from the code or added, is a row:
 - **Searched, Filter, Facet, Sort**: "Default (yes)" keeps what the code says (shown in brackets); "Yes" or "No" overrides it.
@@ -48,23 +48,27 @@ Code defines an index: which objects, which fields, how values are read. An inde
 
 Changing fields needs permission to change field settings and added fields; others see the tab read-only. Settings are cached per process and reloaded within a second of a change, in every process.
 
-## Search forms
+## Search pages
 
-The **Search forms** tab lists the forms visitors search with: the index's default form (generated from its fields, used by views with an `index` and no form class), then the forms written in code whose author made them [manageable](forms-and-views.md#managed-forms-adjusted-in-the-admin). Each form's entries are rows, in order:
+The **Search pages** section lists the forms visitors search with: the index's default form (generated from its fields, used by views with an `index` and no form class), then the forms written in code whose author made them [manageable](forms-and-views.md#managed-forms-adjusted-in-the-admin). Each shows its filters, and how many of its entries were adjusted or added here.
 
-- **Label**: empty keeps the form's own (shown greyed).
-- **Shown**: untick to leave an entry out.
-- **Facet size**, for facets; **Buckets**, for number and date entries ([below](#buckets)); **Values**, for keyword facets with [value groups](#value-groups): the groups, or each raw value.
-- **Drag rows** to set the order.
+Opening one gives its builder: the entries in the order visitors see them, and beside them a **preview** of the page's filters with real values and counts from the engine. The preview follows every change before it's saved, so you see what a change does first.
+
+- **Order**: drag an entry, or use its arrows (keyboard), to move it. Without JavaScript each entry has a position number instead.
+- Open an entry for its settings:
+  - **Label**: empty keeps the code's (shown greyed).
+  - **Shown**: untick to leave it out.
+  - **How many values**, for facets; **Value groups**, for keyword facets with [value groups](#value-groups): the groups, or each raw value; **Buckets**, for number and date entries ([below](#buckets)).
+  - **Shown as**: the widget that lists its values, among those that fit the field (checkboxes, one checkbox for a yes/no field, a dropdown, stars for rating buckets, or one the project registers). The widget's own options follow: for checkboxes, **Shown at first** (values before a "Show more") and **Search box** (a box to find values the list leaves out; by default when the list is cut short). Options the code sets show as placeholders.
 - Entries the form's code **locks** (🔒) are shown, not editable.
 
-**Add to this form** adds a facet, or a minimum-and-maximum range, on another index field; such entries can be removed again. Changes apply at once, without a rebuild. Settings left empty follow the form's code, so changes to the code still arrive; a project that subclasses a manageable form in code keeps them.
+**Add a filter** adds a facet, or a minimum-and-maximum range, on another index field; such entries can be removed again. Changes apply at once on saving, without a rebuild. Settings left empty follow the form's code, so changes to the code still arrive; a project that subclasses a manageable form in code keeps them. **Try it in the search preview** opens the page in the Search preview section to search with it.
 
-Changing forms needs permission to add, change and delete search form settings; others see them read-only.
+Changing pages needs permission to add, change and delete search form settings; others see them read-only.
 
 ### Buckets
 
-A number or date entry's **Buckets** button opens an editor below its row, for named ranges shown on configured search pages as checkboxes with counts ("4★ & up (136)", "Under 200 (146)") instead of minimum and maximum inputs.
+A number or date entry's **Buckets** button opens an editor in the entry, for named ranges shown on configured search pages as checkboxes with counts ("4★ & up (136)", "Under 200 (146)") instead of minimum and maximum inputs.
 
 - **Rows of label, from and to.** "From" is included and "to" isn't; leave either empty for an open end. A row without a label is named from its bounds ("Under 200", "200 – 400", "4 & up").
 - **Live counts.** As you type, each bucket shows how many documents fall in it, from the engine, with a bar. The editor also gives the field's range of values ("from 2.5 to 5 in 358 documents") and warns when documents fall in no bucket, so ticking buckets would never find them. For "& up" buckets, which nest, it says so as information instead.
@@ -81,7 +85,7 @@ A keyword field's **Value groups** button, on the Fields tab, opens an editor fo
 - **Every raw value**, with its count and the group it lands in, as the index will group it: the server does the matching. Ungrouped values stand out, with an **Add to…** menu (or **New group**). Filter the list, or show only the ungrouped ones.
 - **What visitors see**: the facet the groups make, with swatches and counts.
 - **Suggest groups.** When the values are colours, colour families with swatches (Blue for blue, navy, marine, teal…; Red for red, burgundy, ruby…), using only the words the values use. For any field, spelling variants of one value ("XL", "xl", "X-L") under the commonest.
-- **When it applies.** Groups are stored with the documents, so counts are exact (a product in navy and sky blue counts once under Blue); after saving, the index's page offers the rebuild. The default form then offers the groups in the field's facet, under the field's own name (`?color=Blue`); other forms choose groups or raw values per facet, on the Search forms tab.
+- **When it applies.** Groups are stored with the documents, so counts are exact (a product in navy and sky blue counts once under Blue); after saving, the index's page offers the rebuild. The default form then offers the groups in the field's facet, under the field's own name (`?color=Blue`); other forms choose groups or raw values per facet, under Search pages.
 
 The [MCP tools](mcp.md) list a field's values (`sift_list_values`) and set groups (`sift_configure_field(..., groups=[...])`).
 

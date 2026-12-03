@@ -29,6 +29,9 @@ PAGES = [
     "fields/category/",
     "fields/size/",
     "add-field/",
+    "forms/",
+    "forms/testapp.article/",
+    "forms/testapp.articles/",
 ]
 
 

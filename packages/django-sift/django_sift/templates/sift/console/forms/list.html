@@ -1,0 +1,36 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block heading %}<h1>{% translate "Search pages" %}</h1><p>{% translate "The forms visitors search with: their filters, in what order, and how each shows its values. Open a page to change it; changes apply at once, without a rebuild." %}</p>{% endblock %}
+
+{% block page %}
+<section class="sift-card">
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead>
+        <tr>
+          <th scope="col">{% translate "Page" %}</th>
+          <th scope="col">{% translate "Filters" %}</th>
+          <th scope="col">{% translate "Changed here" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for page in pages %}
+        <tr>
+          <td>
+            <a class="sift-row-link" href="{{ page.url }}">{{ page.title }}</a>
+            <span class="sift-sub">{% if page.default %}{% translate "Generated from the fields; views with this index and no form use it." %}{% else %}<code>{{ page.code }}</code>{% endif %}</span>
+          </td>
+          <td><div class="sift-chips">{% for label in page.entries %}<span class="sift-chip">{{ label }}</span>{% endfor %}</div></td>
+          <td>
+            {% if page.changed %}<span class="sift-badge">{% blocktranslate count count=page.changed %}{{ count }} adjusted{% plural %}{{ count }} adjusted{% endblocktranslate %}</span>{% endif %}
+            {% if page.added %}<span class="sift-badge sift-badge-accent">{% blocktranslate count count=page.added %}{{ count }} added{% plural %}{{ count }} added{% endblocktranslate %}</span>{% endif %}
+            {% if not page.changed and not page.added %}<span class="sift-sub">{% translate "As the code says" %}</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

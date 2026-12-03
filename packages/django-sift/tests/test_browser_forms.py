@@ -282,11 +282,12 @@ def test_admin_buckets_with_live_counts_reach_the_configured_page(
     )
     configuration.loader.invalidate()
     User.objects.create_superuser("admin", "admin@example.com", "secret")
-    forms = "/admin/django_sift/searchindex/testapp.article/forms/"
+    forms = "/admin/django_sift/searchindex/testapp.article/forms/testapp.article/"
     page.goto(f"{site}/admin/login/?next={forms}")
     page.fill("[name=username]", "admin")
     page.fill("[name=password]", "secret")
     page.press("[name=password]", "Enter")
+    page.locator("[data-sift-entry=views] summary").click()
     page.locator(".sift-buckets-toggle[data-field=views]").click()
     editor = page.locator("#sift-buckets-views")
     editor.get_by_role("button", name="+ Add bucket").click()
@@ -358,24 +359,64 @@ def test_admin_adjusts_a_form_defined_in_code(page: Page, site: str) -> None:
     page.press("[name=password]", "Enter")
     page.get_by_role("link", name="Article search").click()
     expect(page.get_by_text("Defined in code")).to_be_visible()
+    preview = page.locator("[data-sift-builder-preview]")
+    expect(preview.locator("legend", has_text="Category")).to_be_visible()
     # The search box is locked by the code; the rest can be adjusted.
-    expect(page.locator("#sift-rows tr", has_text="q").first).to_contain_text(
-        "Set in code"
-    )
+    expect(page.locator("[data-sift-entry=q]")).to_contain_text("Set in code")
+    page.locator("[data-sift-entry=category] summary").click()
     page.fill("[name=e-category-label]", "Section")
+    # The preview follows before saving.
+    expect(preview.locator("legend", has_text="Section")).to_be_visible()
+    page.locator(
+        "[data-sift-entry=category] .sift-widget-choice", has_text="Dropdown"
+    ).click()
+    expect(preview.locator("select[name=category]")).to_be_visible()
+    page.locator("[data-sift-entry=tags] summary").click()
     page.locator("[name=e-tags-shown]").uncheck()
-    views = page.locator("#sift-rows tr[draggable]", has_text="views")
-    views.drag_to(page.locator("#sift-rows tr[draggable]").first)
+    expect(preview.locator("legend", has_text="Tags")).to_have_count(0)
+    views = page.locator("[data-sift-entry=views]")
+    views.get_by_role("button", name="Move views up").click()
+    views.get_by_role("button", name="Move views up").click()
+    expect(page.locator("[data-sift-entry]").nth(1)).to_have_attribute(
+        "data-sift-entry", "views"
+    )
     page.select_option("[name=add-field]", "topics")
     page.get_by_role("button", name="Save").click()
     expect(page.get_by_text("Saved Article search. Added: topics.")).to_be_visible()
     from django_sift import configuration
+    from django_sift.models import FormSetting
 
+    assert FormSetting.objects.get(name="category").widget == "dropdown"
     configuration.loader.invalidate()
     page.goto(f"{site}/managed/")
     expect(page.get_by_text("Section")).to_be_visible()
     expect(page.locator("legend", has_text="Tags")).to_have_count(0)
     expect(page.locator("legend", has_text="Topics")).to_have_count(1)
+
+
+def test_admin_sets_a_widgets_options(page: Page, site: str) -> None:
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    builder = "/admin/django_sift/searchindex/testapp.article/forms/testapp.articles/"
+    page.goto(f"{site}/admin/login/?next={builder}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    entry = page.locator("[data-sift-entry=category]")
+    entry.locator("summary").click()
+    # Only the chosen widget's options show.
+    expect(entry.get_by_label("Shown at first")).to_be_visible()
+    entry.locator(".sift-widget-choice", has_text="Dropdown").click()
+    expect(entry.get_by_label("Shown at first")).to_be_hidden()
+    entry.locator(".sift-widget-choice", has_text="Checkboxes").click()
+    entry.get_by_label("Shown at first").fill("1")
+    preview = page.locator("[data-sift-builder-preview]")
+    expect(preview.get_by_text("Show 2 more")).to_be_visible()
+    page.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved Article search.")).to_be_visible()
+    from django_sift.models import FormSetting
+
+    saved = FormSetting.objects.get(name="category")
+    assert (saved.widget, saved.widget_options) == ("", {"visible": 1})
 
 
 def test_a_long_facet_finds_the_values_it_left_out(page: Page, site: str) -> None:

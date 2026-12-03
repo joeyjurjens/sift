@@ -51,8 +51,8 @@ class ListOptions(forms.Form):
         help_text=_(
             "A box above the values to find the ones the list leaves out, e.g. "
             "a brand among hundreds. “When the list is cut short”: when the facet "
-            "shows as many values as its size allows. Needs JavaScript "
-            "(``sift.js``); without it the box stays hidden."
+            "shows as many values as its size allows. Needs the page's "
+            "JavaScript (sift.js); without it the box stays hidden."
         ),
     )
 

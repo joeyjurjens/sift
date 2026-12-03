@@ -276,3 +276,59 @@ def test_the_assistant_sets_widget_options(articles):
     )
     category = next(e for e in changed["entries"] if e["name"] == "category")
     assert category["widget_options"] == {"visible": 2}
+
+
+def test_the_builder_previews_changes_without_saving_them(
+    articles, admin_client: Client
+):
+    preview = MANAGED + "preview/"
+    saved = admin_client.get(preview).content.decode()
+    assert (
+        "<legend>Category</legend>" in saved and "documents before filtering" in saved
+    )
+    tried = admin_client.post(
+        preview,
+        form_page_data(
+            **{
+                "e-category-label": "Section",
+                "e-category-widget": "dropdown",
+                "e-tags-shown": None,
+            }
+        ),
+    ).content.decode()
+    assert "Section" in tried and "<select" in tried
+    assert "<legend>Tags</legend>" not in tried
+    assert not FormSetting.objects.exists(), "a preview saves nothing"
+    assert "<legend>Tags</legend>" in admin_client.get(preview).content.decode()
+    bad = admin_client.post(
+        preview, form_page_data(**{"e-category-checkboxes-visible": "0"})
+    ).content.decode()
+    assert "Fix the marked entries" in bad
+
+
+def test_the_builder_saves_widgets_and_their_options(admin_client: Client):
+    admin_client.post(
+        MANAGED,
+        form_page_data(
+            **{
+                "e-category-widget": "",
+                "e-category-checkboxes-visible": "2",
+                "e-category-checkboxes-search": "always",
+            }
+        ),
+    )
+    saved = FormSetting.objects.get(name="category")
+    assert saved.widget_options == {"visible": 2, "search": "always"}
+    # Options left at their defaults aren't stored.
+    admin_client.post(
+        MANAGED,
+        form_page_data(
+            **{
+                "e-category-checkboxes-visible": "",
+                "e-category-checkboxes-search": "auto",
+            }
+        ),
+    )
+    assert not FormSetting.objects.filter(name="category").exists()
+    page = admin_client.get(MANAGED).content.decode()
+    assert "Shown at first" in page and 'value="dropdown"' in page

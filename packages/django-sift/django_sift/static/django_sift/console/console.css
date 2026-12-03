@@ -1380,3 +1380,82 @@ html[data-theme="dark"] .sift-console,
 .sift-star-on {
   color: #d97706;
 }
+
+/* Search pages builder: entries on the left, the page's filters previewed on the right. */
+.sift-builder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: 1.5rem;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .sift-builder { grid-template-columns: minmax(0, 1fr); }
+}
+.sift-builder-preview {
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid var(--sift-border);
+  border-radius: var(--sift-radius);
+  background: var(--sift-surface);
+}
+.sift-builder-preview h2 { margin: 0 0 0.25rem; font-size: 1rem; color: var(--sift-loud); }
+.sift-builder-preview [aria-busy="true"] { opacity: 0.6; transition: opacity 0.2s; }
+.sift-page-preview .sift-facet { margin: 0.75rem 0 0; }
+.sift-page-preview input[type="search"] { width: 100%; box-sizing: border-box; }
+.sift-entries { list-style: none; margin: 0; padding: 0; }
+.sift-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  border-top: 1px solid var(--sift-hairline);
+}
+.sift-entry:first-child { border-top: 0; }
+.sift-entry > details { flex: 1; min-width: 0; }
+.sift-entry > details > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem 0.6rem 0.25rem;
+  cursor: pointer;
+  list-style: none;
+}
+.sift-entry > details > summary::-webkit-details-marker { display: none; }
+.sift-entry > details > summary::after { content: "▸"; margin-left: auto; color: var(--sift-quiet); }
+.sift-entry > details[open] > summary::after { content: "▾"; }
+.sift-entry-name { display: flex; flex-direction: column; min-width: 10rem; }
+.sift-entry-name .sift-sub { font-size: 0.8rem; }
+.sift-entry-handle { cursor: grab; color: var(--sift-quiet); user-select: none; }
+.sift-entry.sift-dragging { opacity: 0.4; }
+.sift-entry-locked > details > summary { color: var(--sift-quiet); }
+.sift-entry-move { display: flex; flex-direction: column; padding: 0.35rem 0 0 0.5rem; }
+.sift-entry-move[hidden] { display: none; }
+.sift-icon-btn {
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 0.15rem 0.35rem;
+  border: 1px solid transparent;
+  border-radius: var(--sift-radius);
+  background: none;
+  color: var(--sift-quiet);
+  cursor: pointer;
+}
+.sift-icon-btn:hover, .sift-icon-btn:focus-visible { border-color: var(--sift-border); color: var(--sift-loud); }
+.sift-entry-body { padding: 0 1rem 1rem 0.25rem; }
+.sift-widget-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.5rem; }
+.sift-widget-choice {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--sift-border);
+  border-radius: var(--sift-radius);
+  cursor: pointer;
+}
+.sift-widget-choice:has(input:checked) { border-color: var(--sift-accent); background: var(--sift-selected); }
+.sift-widget-choice small { display: block; color: var(--sift-quiet); font-size: 0.8rem; margin-top: 0.1rem; }
+.sift-widget-options { margin-left: 1rem; padding-left: 1rem; border-left: 2px solid var(--sift-hairline); }
+.sift-bucket-editor { padding: 0.5rem 0 1rem; overflow-x: auto; }

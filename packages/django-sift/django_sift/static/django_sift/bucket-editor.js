@@ -1,11 +1,12 @@
-// The Fields tab's bucket editor: named ranges for number and date fields,
-// with live counts from the engine. It keeps each field's hidden "buckets"
-// input in step, so the buckets are saved with the rest of the form.
+// The bucket editor: named ranges for number and date fields, with live
+// counts from the engine. It keeps each entry's hidden "buckets" input in
+// step, so the buckets are saved with the rest of the form. Each toggle
+// sits in an entry (a table row, or a builder's [data-sift-entry]).
 (() => {
   "use strict";
 
-  // Started for each table of entries with buckets, whenever one appears.
-  window.sift.start("table[data-buckets-url]", (table) => {
+  // Started for each set of entries with buckets, whenever one appears.
+  window.sift.start("[data-buckets-url]", (table) => {
   const url = table.dataset.bucketsUrl;
   const canEdit = table.dataset.canEdit === "true";
   const numbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
@@ -59,6 +60,10 @@
       toggle.addEventListener("click", () => this.open(this.row.hidden));
     }
 
+    entry() {
+      return this.toggle.closest("tr, [data-sift-entry]") ?? this.toggle.parentElement;
+    }
+
     read() {
       try {
         const value = JSON.parse(this.input.value || "[]");
@@ -70,7 +75,7 @@
 
     // Whether the row's Facet setting is on: "Yes", or "Default (yes)".
     isFacet() {
-      const select = this.toggle.closest("tr").querySelector("select[name$='-facetable']");
+      const select = this.entry().querySelector("select[name$='-facetable']");
       if (!select) return true;
       if (select.value) return select.value === "yes";
       return /\(yes\)/i.test(select.selectedOptions[0]?.textContent ?? "");
@@ -142,14 +147,14 @@
       if (canEdit) {
         const turnOn = element("button", { type: "button", className: "button", textContent: "Make it a facet" });
         turnOn.addEventListener("click", () => {
-          const select = this.toggle.closest("tr").querySelector("select[name$='-facetable']");
+          const select = this.entry().querySelector("select[name$='-facetable']");
           select.value = "yes";
           select.dispatchEvent(new Event("change", { bubbles: true }));
           this.showFacetNote();
         });
         this.facetNote.append(turnOn, element("span", { className: "help", textContent: " Save to apply it; a rebuild then makes the counts exact on every engine." }));
       }
-      this.toggle.closest("tr").querySelector("select[name$='-facetable']")
+      this.entry().querySelector("select[name$='-facetable']")
         ?.addEventListener("change", () => this.showFacetNote());
       cell.append(head, this.facetNote, grid, this.status);
       this.showFacetNote();
@@ -405,7 +410,7 @@
   const editors = [...table.querySelectorAll(".sift-buckets-toggle")].map((toggle) => new Editor(toggle));
   // A field with an error in its buckets opens with the editor showing.
   for (const editor of editors) {
-    if (editor.toggle.closest("tr")?.querySelector(".errornote")) editor.open(true);
+    if (editor.entry().querySelector(".errornote, .errorlist")) editor.open(true);
   }
   });
 })();

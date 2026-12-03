@@ -139,7 +139,7 @@ class ProductSearchForm(SearchForm):
         locked = ["q", "sort"]  # entries the admin can't change
 ```
 
-The admin's [Search forms tab](admin.md#search-forms) then adjusts it on top of the code: hide, relabel, reorder, resize facets, show a number field as buckets or a keyword field's value groups, and add facets for other index fields. What it leaves alone follows the code, so the form's author can keep improving it, and the changes still arrive.
+The admin's [Search pages](admin.md#search-pages) builder then adjusts it on top of the code: hide, relabel, reorder, resize facets, show a number field as buckets or a keyword field's value groups, pick each facet's widget and its options, and add facets for other index fields, with a live preview. What it leaves alone follows the code, so the form's author can keep improving it, and the changes still arrive.
 
 - **Extending in code keeps the settings.** A subclass that inherits the key is the same form, extended: a package's form (say Oscar's product search), subclassed by your project to add an input, keeps what the shop's admins set.
 - **Opt-in.** Forms without `manageable` are never touched. Custom inputs (`SearchInput` subclasses) can be hidden and reordered in the admin, not defined there.

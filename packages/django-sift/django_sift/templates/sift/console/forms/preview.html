@@ -1,0 +1,14 @@
+{% load i18n %}{% comment %}
+The builder's preview: the page's filters as visitors see them before
+searching, with values and counts from the engine. Not clickable here.
+{% endcomment %}{% if preview.error %}<p class="sift-error-text" role="status">{{ preview.error }}</p>{% else %}
+<p class="sift-sub" role="status">{% blocktranslate count count=preview.total %}{{ count }} document before filtering{% plural %}{{ count }} documents before filtering{% endblocktranslate %}</p>
+<div class="sift-page-preview" inert>
+  {% for entry in preview.entries %}
+    {% if entry.kind == "facet" %}{{ entry.field.as_field_group }}
+    {% elif entry.kind == "search" %}<div class="sift-facet"><input type="search" placeholder="{{ entry.field.label }}" aria-label="{{ entry.field.label }}"></div>
+    {% else %}<fieldset class="sift-facet"><legend>{{ entry.field.label }}</legend>{% if entry.field.widget_type == "checkbox" %}<label class="sift-facet-option">{{ entry.field }}<span>{% translate "Yes" %}</span></label>{% else %}<div class="sift-facet-range">{{ entry.field }}</div>{% endif %}</fieldset>{% endif %}
+  {% empty %}<p class="sift-sub">{% translate "Nothing shows on this page." %}</p>
+  {% endfor %}
+</div>
+{% endif %}

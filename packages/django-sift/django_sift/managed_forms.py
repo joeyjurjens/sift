@@ -24,7 +24,9 @@ index's name: views with an ``index`` and no ``form_class`` use it.
 """
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -162,11 +164,33 @@ def index_field_of(field: Any) -> Field[Any] | None:
     return getattr(getattr(field, "param", None), "field", None)
 
 
+_trying: ContextVar[tuple[str, Mapping[str, Any]] | None] = ContextVar(
+    "sift_trying_form", default=None
+)
+
+
+@contextmanager
+def trying(key: str, entries: Mapping[str, Any]) -> Generator[None]:
+    """Forms under ``key`` made inside the block use ``entries`` (by entry
+    name, ``configuration.FormEntry``) instead of the saved settings: the
+    builder's preview of changes not saved yet. Nothing else sees them."""
+    token = _trying.set((key, entries))
+    try:
+        yield
+    finally:
+        _trying.reset(token)
+
+
 def adjust(form: "SearchForm") -> None:
     """Apply the admin's settings for ``form``'s key to its fields."""
     meta = meta_of(form)
     key = getattr(meta, "key", "")
-    entries = configuration.form_settings(key)
+    tried = _trying.get()
+    entries = (
+        tried[1]
+        if tried is not None and tried[0] == key
+        else configuration.form_settings(key)
+    )
     grouped_default = bool(getattr(meta, "grouped_values", False))
     locked = set(getattr(meta, "locked", ()))
     fields = form.index.get_fields()
