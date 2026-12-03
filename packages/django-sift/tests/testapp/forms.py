@@ -34,6 +34,17 @@ class ArticleSearchForm(SearchForm):
         index = ArticleIndex
 
 
+class LongFacetForm(SearchForm):
+    """A facet cut short (three categories, two shown), so it offers a
+    search box for the rest, and shows one before “Show more”."""
+
+    q = QueryField()
+    category = FacetField(ArticleIndex.category, size=2, widget_options={"visible": 1})
+
+    class Meta:
+        index = ArticleIndex
+
+
 class ManagedArticleForm(ArticleSearchForm):
     """The same form, made adjustable in the admin."""
 

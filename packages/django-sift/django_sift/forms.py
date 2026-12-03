@@ -35,7 +35,9 @@ from typing import Any, Protocol
 
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.forms.boundfield import BoundWidget
 from django.http import QueryDict
+from django.template.loader import render_to_string
 from django.utils.functional import Promise
 from django.utils.translation import gettext as _
 
@@ -138,7 +140,9 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
     appended unless ``show_counts=False``. ``widget`` is how the values
     show, by name (``"checkboxes"``, ``"toggle"``,
     ``"dropdown"``; see ``django_sift.widgets``) or as a widget; yes/no
-    fields default to one checkbox. Render the whole facet with
+    fields default to one checkbox. ``widget_options`` sets the widget's
+    options, e.g. ``{"visible": 5, "search": "always"}`` for checkboxes.
+    Render the whole facet with
     ``{{ field.as_field_group }}``. After the search, ``buckets`` holds the
     raw ``Bucket``s for custom rendering.
     """
@@ -153,6 +157,7 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
         show_counts: bool = True,
         max_selected: int = params.MAX_SELECTED,
         param: params.Facet | None = None,
+        widget_options: Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
         if param is None:
@@ -174,6 +179,20 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
         self.template_name = getattr(self.widget, "field_template", None)
         self.show_counts = show_counts
         self.buckets: tuple[Bucket, ...] = ()
+        self.ticked: set[str] = set()
+        """The keys of the values ticked in this request."""
+        if widget_options:
+            try:
+                self.configure_widget(widget_options)
+            except ValidationError as error:
+                raise ImproperlyConfigured(
+                    f"widget_options: {' '.join(error.messages)}"
+                ) from error
+
+    @property
+    def bucketed(self) -> bool:
+        """Whether the values are named ranges (``params.Buckets``)."""
+        return isinstance(self.param, params.Buckets)
 
     @property
     def index_field(self) -> Any:
@@ -199,7 +218,13 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
         return self.param.apply(search, value)
 
     def update_from(self, results: Results[Any], value: Any) -> None:
-        self.buckets = self.param.buckets(results)
+        self.ticked = {self.param.key(item) for item in value or ()}
+        self.show(self.param.buckets(results))
+
+    def show(self, buckets: tuple[Bucket, ...]) -> None:
+        """Offer ``buckets`` as the choices, with their looks: the facet's
+        values after a search, or those a search box found."""
+        self.buckets = buckets
         options = getattr(self.widget, "facet_choices", None)
         self.choices = (
             options(self, self.buckets)
@@ -223,15 +248,40 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
             }
 
     def _default_widget(self) -> str:
-        return sift_widgets.default_for(
-            self.param.field, bucketed=isinstance(self.param, params.Buckets)
-        )
+        return sift_widgets.default_for(self.param.field, bucketed=self.bucketed)
 
     def use_widget(self, name: str) -> None:
         """Show the facet with the widget registered as ``name``."""
         self.widget = sift_widgets.WIDGETS[name]()
         self.template_name = self.widget.field_template
         self.chosen_widget = True
+
+    def configure_widget(
+        self, options: Mapping[str, Any], *, strict: bool = True
+    ) -> None:
+        """Set the widget's options (see ``widgets.clean_options``)."""
+        configure = getattr(self.widget, "configure", None)
+        if configure is not None:
+            configure(
+                sift_widgets.clean_options(type(self.widget), options, strict=strict)
+            )
+
+    def option_html(self, bound: forms.BoundField) -> dict[str, str]:
+        """Each current choice's markup by its value, from the widget's
+        ``option_template``: what a search box adds to the list."""
+        template = getattr(self.widget, "option_template", None)
+        if template is None:
+            return {}
+        # Without ids: the page already has its own options' ids, and each
+        # label wraps its box.
+        choices = (
+            BoundWidget(self.widget, option, bound.form.renderer)
+            for option in self.widget.subwidgets(bound.html_name, bound.value(), {})
+        )
+        return {
+            str(choice.data["value"]): render_to_string(template, {"choice": choice})
+            for choice in choices
+        }
 
     def label_for(self, bucket: Bucket) -> str:
         label = self.param.label(bucket.value)
@@ -606,7 +656,12 @@ class SearchForm(forms.Form):
             if isinstance(field, QueryField):
                 entry.update(kind="query", value=bound.value() or "")
             elif isinstance(field, FacetField):
-                entry.update(kind="facet", widget=getattr(field.widget, "name", ""))
+                entry.update(
+                    kind="facet",
+                    widget=getattr(field.widget, "name", ""),
+                    options=getattr(field.widget, "configured", {}),
+                    searchable=getattr(field.widget, "searchable", False),
+                )
             elif isinstance(field, RangeField):
                 raw = bound.value() or ["", ""]
                 entry.update(

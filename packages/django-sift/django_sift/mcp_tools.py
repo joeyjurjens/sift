@@ -542,8 +542,19 @@ def _entries(managed: managed_forms.ManagedForm) -> list[dict[str, Any]]:
                 "buckets": values.buckets,
                 "values": values.values or None,
                 "widget": values.widget or None,
+                "widget_options": values.widget_options,
                 "widgets": [
-                    w.name
+                    {
+                        "name": w.name,
+                        "options": {
+                            option: str(form_field.help_text)
+                            for option, form_field in (
+                                w.options_form.base_fields.items()
+                                if getattr(w, "options_form", None)
+                                else ()
+                            )
+                        },
+                    }
                     for w in widgets.choices_for(
                         row.source, bucketed=bool(values.buckets)
                     )
@@ -586,6 +597,7 @@ def configure_form(
     buckets: list[BucketSpec] | None = None,
     values: Literal["raw", "grouped", "default"] | None = None,
     widget: str | None = None,
+    widget_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Adjust one entry of a search form (default: the index's default
     form); what isn't given stays. ``label`` "" goes back to the form's.
@@ -595,8 +607,11 @@ def configure_form(
     4}, {"label": "Under 50", "to": 50}] ("from" included, "to" not; dates
     as "2026-01-01"); [] removes them. ``values`` picks a keyword facet's
     value groups or each raw value. ``widget`` is how a facet shows:
-    "checkboxes", "toggle" (one box for a yes/no field), "dropdown", or "" for the form's. Applies
-    at once, without a rebuild."""
+    "checkboxes", "toggle" (one box for a yes/no field), "dropdown", or "" for the form's.
+    ``widget_options`` replaces the widget's options (each widget in the
+    entry's ``widgets`` lists its own), e.g. {"visible": 5, "search":
+    "always"} for checkboxes; {} goes back to the form's. Applies at once,
+    without a rebuild."""
     found = _index(index)
     managed = _form(found, form)
     current = changes.entry_values(managed, entry)
@@ -614,6 +629,8 @@ def configure_form(
         current.values = "" if values == "default" else values
     if widget is not None:
         current.widget = widget
+    if widget_options is not None:
+        current.widget_options = dict(widget_options)
     changes.save_entry(managed, entry, current)
     configuration.loader.invalidate()
     return {"form": managed.key, "entries": _entries(managed)}

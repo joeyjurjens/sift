@@ -15,6 +15,11 @@
  *     so it works with any SearchView template;
  *   - mode "json" fetches `url` (a SearchJsonView or the DRF SearchAPIView)
  *     and calls `render(data, context)`; how results look is up to you.
+ * It also runs the search boxes of long facets (`data-sift-facet-search`,
+ * see the checkboxes widget): typing asks the page for the facet's values
+ * (`?sift_facet=…&sift_facet_q=…`), shows the listed ones that match and
+ * adds the ones the list left out; ticking one searches as usual. Each
+ * answer is also a `sift:facet-values` event, for pages rendering their own.
  * autocomplete() turns an input into an accessible combobox fed by an
  * AutocompleteView.
  */
@@ -44,6 +49,17 @@ function syncForm(form, params) {
       element.value = values[0] ?? "";
     }
   }
+}
+
+function shown(element, visible) {
+  // `hidden` alone loses to a stylesheet's `display`.
+  element.hidden = !visible;
+  element.style.display = visible ? "" : "none";
+}
+
+/** Show the facet search boxes, which stay hidden without JavaScript. */
+function revealFacetSearch(root) {
+  for (const input of root.querySelectorAll("[data-sift-facet-search][hidden]")) input.hidden = false;
 }
 
 function queryOf(form, submitter = null) {
@@ -115,6 +131,11 @@ export function searchForm(form, options = {}) {
           const current = document.querySelector(selector);
           if (fresh && current) current.replaceChildren(...fresh.childNodes);
         }
+        revealFacetSearch(form);
+        for (const selector of targets) {
+          const current = document.querySelector(selector);
+          if (current) revealFacetSearch(current);
+        }
         emit("loaded", { url, document: page });
       }
       if (history && entry !== "none") {
@@ -132,14 +153,87 @@ export function searchForm(form, options = {}) {
     }
   }
 
+  let valuesController = null;
+
+  // A facet's search box: the listed values that match stay, the others
+  // hide (ticked ones still count), and matches the list left out are
+  // added from the server's markup. An empty box shows the list again.
+  async function findValues(input) {
+    const facet = input.closest("[data-sift-facet]");
+    const list = facet?.querySelector("[data-sift-facet-options]");
+    if (!list) return;
+    const none = facet.querySelector("[data-sift-facet-none]");
+    const more = list.querySelector("details");
+    const text = input.value.trim();
+    valuesController?.abort();
+    for (const found of list.querySelectorAll("[data-sift-found]")) {
+      if (!found.querySelector("input:checked")) found.remove();
+    }
+    const options = [...list.querySelectorAll("[data-sift-option]")];
+    if (!text) {
+      for (const option of options) shown(option, true);
+      if (more && more.dataset.siftOpen !== undefined) {
+        more.open = more.dataset.siftOpen === "true";
+        delete more.dataset.siftOpen;
+      }
+      if (none) shown(none, false);
+      return;
+    }
+    valuesController = new AbortController();
+    const params = queryOf(form);
+    params.set("sift_facet", input.dataset.siftFacetSearch);
+    params.set("sift_facet_q", text);
+    const url = new URL(endpoint);
+    url.search = params.toString();
+    try {
+      const response = await fetch(url, {
+        signal: valuesController.signal,
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      const data = await response.json();
+      const keys = new Set(data.values.map((item) => item.key));
+      const listed = new Set();
+      for (const option of list.querySelectorAll("[data-sift-option]")) {
+        const value = option.querySelector("input")?.value;
+        shown(option, keys.has(value));
+        listed.add(value);
+      }
+      for (const item of data.values) {
+        if (listed.has(item.key) || !item.html) continue;
+        const template = document.createElement("template");
+        template.innerHTML = item.html.trim();
+        const option = template.content.firstElementChild;
+        if (!option) continue;
+        option.dataset.siftFound = "";
+        list.append(option);
+      }
+      if (more) {
+        more.dataset.siftOpen ??= String(more.open);
+        more.open = true;
+      }
+      if (none) shown(none, data.values.length === 0);
+      emit("facet-values", { facet: data.facet, values: data.values, input });
+    } catch (error) {
+      if (error.name !== "AbortError") emit("error", { error });
+    }
+  }
+
+  const isFacetSearch = (element) => element.matches("[data-sift-facet-search]");
   const fromForm = () => load(queryOf(form));
   const typed = debounced(() => load(queryOf(form), { typing: true }), debounce);
+  const typedValues = debounced(findValues, Math.min(debounce, 200));
   // Delegated, so listeners survive the swapped markup.
   const onInput = (event) => {
-    if (event.target.matches("input[type=search], input[type=text]")) typed();
+    if (isFacetSearch(event.target)) typedValues(event.target);
+    else if (event.target.matches("input[type=search], input[type=text]")) typed();
   };
   const onChange = (event) => {
     if (!event.target.matches("input[type=search], input[type=text]")) fromForm();
+  };
+  const onKeyDown = (event) => {
+    // Enter in a facet's search box finds values; it doesn't search the page.
+    if (event.key === "Enter" && isFacetSearch(event.target)) event.preventDefault();
   };
   const onSubmit = (event) => {
     event.preventDefault();
@@ -166,8 +260,15 @@ export function searchForm(form, options = {}) {
   // Start from the URL, so a shared or reloaded link shows the same search.
   if (history && location.search) syncForm(form, new URLSearchParams(location.search));
 
+  revealFacetSearch(form);
+  for (const selector of targets) {
+    const element = document.querySelector(selector);
+    if (element) revealFacetSearch(element);
+  }
+
   form.addEventListener("input", onInput);
   form.addEventListener("change", onChange);
+  form.addEventListener("keydown", onKeyDown);
   form.addEventListener("submit", onSubmit);
   document.addEventListener("click", onClick);
   if (history) window.addEventListener("popstate", onPopState);
@@ -178,8 +279,10 @@ export function searchForm(form, options = {}) {
     load: (params) => load(new URLSearchParams(params)),
     destroy() {
       controller?.abort();
+      valuesController?.abort();
       form.removeEventListener("input", onInput);
       form.removeEventListener("change", onChange);
+      form.removeEventListener("keydown", onKeyDown);
       form.removeEventListener("submit", onSubmit);
       document.removeEventListener("click", onClick);
       window.removeEventListener("popstate", onPopState);

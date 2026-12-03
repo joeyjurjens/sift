@@ -259,3 +259,20 @@ def test_the_assistant_adjusts_forms(articles):
     assert any(entry["name"] == "topics" for entry in added["entries"])
     mcp_tools.remove_from_form("testapp.article", "topics", form="testapp.articles")
     assert not FormSetting.objects.filter(name="topics").exists()
+
+
+def test_the_assistant_sets_widget_options(articles):
+    listed = {form["key"]: form for form in mcp_tools.list_forms("testapp.article")}
+    entries = {e["name"]: e for e in listed["testapp.articles"]["entries"]}
+    checkboxes = next(
+        w for w in entries["category"]["widgets"] if w["name"] == "checkboxes"
+    )
+    assert set(checkboxes["options"]) == {"visible", "search"}
+    changed = mcp_tools.configure_form(
+        "testapp.article",
+        "category",
+        form="testapp.articles",
+        widget_options={"visible": 2},
+    )
+    category = next(e for e in changed["entries"] if e["name"] == "category")
+    assert category["widget_options"] == {"visible": 2}

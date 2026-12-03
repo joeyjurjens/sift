@@ -1,5 +1,14 @@
-{% load i18n %}<fieldset class="sift-facet sift-facet-{{ field.field.widget.name }}">
+{% load i18n %}{% comment %}
+Checkboxes for a facet. With "visible", the values past it sit in a
+<details> ("Show more"), opened when one of them is ticked. With a search
+box, sift.js reveals it and fills the list with the values it finds; the
+box has no name, so it never reaches the URL.
+{% endcomment %}{% with widget=field.field.widget %}<fieldset class="sift-facet sift-facet-{{ widget.name }}" data-sift-facet="{{ field.html_name }}">
   <legend>{{ field.label }}</legend>
-  {% for choice in field %}{% include "sift/widgets/option.html" %}{% empty %}<p class="sift-facet-empty">{% translate "No values here." %}</p>{% endfor %}
+  {% if widget.searchable %}<input type="search" class="sift-facet-search" data-sift-facet-search="{{ field.html_name }}" placeholder="{% translate 'Find…' %}" aria-label="{% blocktranslate with field=field.label %}Find a value of {{ field }}{% endblocktranslate %}" autocomplete="off" hidden>{% endif %}
+  <div class="sift-facet-options" data-sift-facet-options>
+  {% for choice in field %}{% if widget.visible and forloop.counter0 == widget.visible %}<details class="sift-facet-more"{% if widget.more_open %} open{% endif %}><summary>{% blocktranslate count counter=forloop.revcounter %}Show {{ counter }} more{% plural %}Show {{ counter }} more{% endblocktranslate %}</summary>{% endif %}{% include "sift/widgets/option.html" %}{% if widget.visible and forloop.last and forloop.counter > widget.visible %}</details>{% endif %}{% empty %}<p class="sift-facet-empty">{% translate "No values here." %}</p>{% endfor %}
+  </div>
+  {% if widget.searchable %}<p class="sift-facet-none" data-sift-facet-none role="status" hidden>{% translate "No values match." %}</p>{% endif %}
   {{ field.errors }}
-</fieldset>
+</fieldset>{% endwith %}

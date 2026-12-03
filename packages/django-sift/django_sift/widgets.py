@@ -7,8 +7,14 @@ and a project can override a widget's templates or register its own.
 A facet picks its widget in code (``FacetField(field, widget="dropdown")``)
 or in the admin, per search page. The JSON a form describes names the
 widget, for front ends rendering in JavaScript.
+
+A widget's options (how many values show before “Show more”, a search box,
+stars out of how many) are a small Django form, ``options_form``, so the
+admin, the assistant and code check them the same way:
+``FacetField(field, widget="checkboxes", widget_options={"visible": 5})``.
 """
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from django import forms
@@ -20,6 +26,85 @@ from sift.query.facets import Bucket
 
 if TYPE_CHECKING:
     from django_sift.forms import FacetField
+
+
+class ListOptions(forms.Form):
+    visible = forms.IntegerField(
+        label=_("Shown at first"),
+        required=False,
+        min_value=1,
+        max_value=100,
+        help_text=_(
+            "How many values show before a “Show more” that opens the rest; "
+            "empty shows them all. Works without JavaScript."
+        ),
+    )
+    search = forms.ChoiceField(
+        label=_("Search box"),
+        required=False,
+        choices=[
+            ("auto", _("When the list is cut short")),
+            ("always", _("Always")),
+            ("never", _("Never")),
+        ],
+        initial="auto",
+        help_text=_(
+            "A box above the values to find the ones the list leaves out, e.g. "
+            "a brand among hundreds. “When the list is cut short”: when the facet "
+            "shows as many values as its size allows. Needs JavaScript "
+            "(``sift.js``); without it the box stays hidden."
+        ),
+    )
+
+    def clean_search(self) -> str:
+        return self.cleaned_data.get("search") or "auto"
+
+
+class StarsOptions(forms.Form):
+    out_of = forms.IntegerField(
+        label=_("Stars"),
+        required=False,
+        min_value=1,
+        max_value=10,
+        help_text=_("How many stars a rating is out of; empty is 5."),
+    )
+
+
+def clean_options(
+    widget: type[Any], options: Mapping[str, Any], *, strict: bool = True
+) -> dict[str, Any]:
+    """``options`` checked by ``widget``'s ``options_form``, without the
+    empty ones. ``strict`` raises ``ValidationError`` naming what's wrong;
+    otherwise wrong ones are left out (stored options a later widget
+    doesn't take)."""
+    form_class = getattr(widget, "options_form", None)
+    if form_class is None:
+        if strict and options:
+            raise forms.ValidationError(
+                _("%(widget)s has no options."), params={"widget": widget.name}
+            )
+        return {}
+    unknown = set(options) - set(form_class.base_fields)
+    if strict and unknown:
+        raise forms.ValidationError(
+            _("%(widget)s has no option %(names)s; it has %(known)s."),
+            params={
+                "widget": widget.name,
+                "names": ", ".join(sorted(unknown)),
+                "known": ", ".join(form_class.base_fields),
+            },
+        )
+    form = form_class(data={k: v for k, v in options.items() if k not in unknown})
+    if strict and not form.is_valid():
+        raise forms.ValidationError(
+            [f"{name}: {' '.join(messages)}" for name, messages in form.errors.items()]
+        )
+    form.is_valid()
+    return {
+        name: value
+        for name, value in form.cleaned_data.items()
+        if name in options and value not in (None, "")
+    }
 
 
 class FacetWidget(forms.CheckboxSelectMultiple):
@@ -34,12 +119,35 @@ class FacetWidget(forms.CheckboxSelectMultiple):
         "image show it beside their label."
     )
     field_template: ClassVar[str] = "sift/widgets/checkboxes.html"
+    option_template: ClassVar[str | None] = "sift/widgets/option.html"
+    """One value's markup, also sent for values a search box finds."""
     shows: ClassVar[tuple[str, ...]] = (COLOUR, IMAGE)
     """The kinds of look (``sift.looks``) shown beside each label."""
+    options_form: ClassVar[type[forms.Form] | None] = ListOptions
+    visible: int | None = None
+    search: str = "auto"
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.looks: dict[str, dict[str, Any]] = {}
+        self.searchable = False
+        """Whether this facet offers a search box over its values, as shown now."""
+        self.more_open = False
+        """Whether a value past ``visible`` is ticked, so “Show more” starts open."""
+
+    def configure(self, options: Mapping[str, Any]) -> None:
+        """Take options as ``clean_options()`` gives them."""
+        for name, value in options.items():
+            setattr(self, name, value)
+
+    @property
+    def configured(self) -> dict[str, Any]:
+        """The options as set, for the JSON a form describes. (Not
+        ``options``: Django's choice widgets use that name.)"""
+        form_class = self.options_form
+        if form_class is None:
+            return {}
+        return {name: getattr(self, name, None) for name in form_class.base_fields}
 
     @classmethod
     def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
@@ -51,6 +159,15 @@ class FacetWidget(forms.CheckboxSelectMultiple):
         self, field: "FacetField", buckets: tuple[Bucket, ...]
     ) -> list[Any]:
         """The ``(value, label)`` choices for the facet's buckets."""
+        size = getattr(field.param, "size", None)
+        self.searchable = not field.bucketed and (
+            self.search == "always"
+            or (self.search == "auto" and size is not None and len(buckets) >= size)
+        )
+        self.more_open = bool(self.visible) and any(
+            field.param.key(bucket.value) in field.ticked
+            for bucket in buckets[self.visible :]
+        )
         return [
             (field.param.key(bucket.value), field.label_for(bucket))
             for bucket in buckets
@@ -79,6 +196,7 @@ class Toggle(FacetWidget):
         "what yes means (set under how values look), ticked for yes."
     )
     field_template = "sift/widgets/toggle.html"
+    options_form = None
 
     @classmethod
     def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
@@ -114,7 +232,9 @@ class Stars(FacetWidget):
         "For ratings in buckets (“4 & up”): each shown as stars from its lower bound."
     )
     field_template = "sift/widgets/stars.html"
+    option_template = None
     shows = ()
+    options_form = StarsOptions
     out_of: int = 5
 
     @classmethod
@@ -155,10 +275,20 @@ class Dropdown(forms.Select):
     title: ClassVar[Any] = _("Dropdown")
     description: ClassVar[Any] = _("Pick one value from a list.")
     field_template: ClassVar[str] = "sift/widgets/dropdown.html"
+    option_template: ClassVar[str | None] = None
+    options_form: ClassVar[type[forms.Form] | None] = None
+    searchable = False
 
     @classmethod
     def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
         return True
+
+    def configure(self, options: Mapping[str, Any]) -> None:
+        pass
+
+    @property
+    def configured(self) -> dict[str, Any]:
+        return {}
 
     def facet_choices(
         self, field: "FacetField", buckets: tuple[Bucket, ...]
@@ -190,8 +320,9 @@ WIDGETS: dict[str, type[Any]] = {}
 
 def register(widget: type[Any]) -> type[Any]:
     """Make a widget choosable by name, in code and in the admin. It needs
-    ``name``, ``title``, ``description``, ``field_template``, ``fits()`` and
-    ``facet_choices()``, like ``FacetWidget``."""
+    ``name``, ``title``, ``description``, ``field_template``,
+    ``options_form``, ``fits()``, ``facet_choices()`` and ``configure()``,
+    like ``FacetWidget``."""
     WIDGETS[widget.name] = widget
     return widget
 

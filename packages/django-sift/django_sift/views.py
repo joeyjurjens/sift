@@ -191,11 +191,102 @@ class SearchMixin(FormMixin):
         return self.get_context_data(**context)
 
 
-class SearchView(ThrottleMixin, SearchMixin, TemplateResponseMixin, View):
+class FacetValuesMixin:
+    """A search box over one facet's values, for facets too long to list:
+    the search views answer ``?sift_facet=brand&sift_facet_q=ad`` (plus the
+    page's own parameters) with ``{"facet": "brand", "values": [{"value",
+    "key", "label", "count", "selected", "html"}]}`` instead of a page. The
+    values have a word starting with ``sift_facet_q``, counted among the
+    page's current matches; the facet's own ticks don't narrow them, other
+    facets' do. ``key`` is the checkbox's value and ``html`` its markup
+    from the widget's option template (without ids), which ``sift.js``
+    adds to the list.
+
+    ``sift_facet`` names a ``FacetField`` of the form; other fields can't
+    be searched. Values match as indexed, not by their labels. These
+    requests count against ``SEARCH_THROTTLE["autocomplete"]``.
+    """
+
+    facet_param: str = "sift_facet"
+    facet_query_param: str = "sift_facet_q"
+    facet_values_max_length: int = 100
+    facet_values_limit: int = 10
+    facet_values_throttle_scope: str | None = "autocomplete"
+    request: HttpRequest
+
+    def get_throttle_scope(self) -> str | None:
+        if self.facet_param in self.request.GET:
+            return self.facet_values_throttle_scope
+        return super().get_throttle_scope()  # ty: ignore[missing-attribute]
+
+    def facet_values_error(self, message: str) -> HttpResponse:
+        return JsonResponse({"error": message}, status=400)
+
+    def _facet_values_request(
+        self, form: SearchForm
+    ) -> tuple[str, FacetField, str] | HttpResponse | None:
+        if self.facet_param not in self.request.GET:
+            return None
+        name = self.request.GET.get(self.facet_param, "")
+        field = form.fields.get(name)
+        if not isinstance(field, FacetField) or field.bucketed:
+            return self.facet_values_error(
+                f"{self.facet_param} must name a facet of this search."
+            )
+        text = self.request.GET.get(self.facet_query_param, "").strip()
+        if len(text) > self.facet_values_max_length:
+            return self.facet_values_error(
+                f"{self.facet_query_param} is longer than "
+                f"{self.facet_values_max_length} characters."
+            )
+        return name, field, text
+
+    def get_facet_values_json(
+        self, form: SearchForm, name: str, field: FacetField, buckets: Sequence[Bucket]
+    ) -> dict[str, Any]:
+        field.show(tuple(buckets))
+        markup = field.option_html(form[name])
+        values = field.param.describe_buckets(buckets)
+        for item, bucket in zip(values, buckets, strict=True):
+            item["key"] = field.param.key(bucket.value)
+            if item["key"] in markup:
+                item["html"] = markup[item["key"]]
+        return {"facet": name, "values": values}
+
+    def facet_values(self, form: SearchForm) -> HttpResponse | None:
+        """The answer when the request asks for a facet's values, else None."""
+        asked = self._facet_values_request(form)
+        if not isinstance(asked, tuple):
+            return asked
+        name, field, text = asked
+        # build_search: from SearchMixin, which the views combine this with.
+        search = self.build_search(form)  # ty: ignore[missing-attribute]
+        buckets = search.facet_values(
+            field.index_field, text, size=self.facet_values_limit
+        )
+        return JsonResponse(self.get_facet_values_json(form, name, field, buckets))
+
+    async def afacet_values(self, form: SearchForm) -> HttpResponse | None:
+        asked = self._facet_values_request(form)
+        if not isinstance(asked, tuple):
+            return asked
+        name, field, text = asked
+        search = self.build_search(form)  # ty: ignore[missing-attribute]
+        buckets = await search.afacet_values(
+            field.index_field, text, size=self.facet_values_limit
+        )
+        return JsonResponse(self.get_facet_values_json(form, name, field, buckets))
+
+
+class SearchView(
+    FacetValuesMixin, ThrottleMixin, SearchMixin, TemplateResponseMixin, View
+):
     """Render search results with a template."""
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         form = self.get_form()
+        if answer := self.facet_values(form):
+            return answer
         if redirect := self.removal_redirect(form):
             return redirect
         results = self.get_search(form).execute()
@@ -214,6 +305,8 @@ class AsyncSearchView(SearchView):
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
         form = self.get_form()
+        if answer := await self.afacet_values(form):
+            return answer
         if redirect := self.removal_redirect(form):
             return redirect
         results = await self.get_search(form).aexecute()
@@ -227,7 +320,7 @@ class AsyncSearchView(SearchView):
         )
 
 
-class SearchJsonView(ThrottleMixin, SearchMixin, View):
+class SearchJsonView(FacetValuesMixin, ThrottleMixin, SearchMixin, View):
     """Results as JSON: hits, totals, paging, facets (with labels) and form errors.
 
     ``document_fields`` must name the document fields to return, or be
@@ -316,6 +409,8 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         form = self.get_form()
+        if answer := self.facet_values(form):
+            return answer
         if redirect := self.removal_redirect(form):
             return redirect
         results = self.get_search(form).execute()
@@ -330,6 +425,8 @@ class AsyncSearchJsonView(SearchJsonView):
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
         form = self.get_form()
+        if answer := await self.afacet_values(form):
+            return answer
         if redirect := self.removal_redirect(form):
             return redirect
         results = await self.get_search(form).aexecute()
@@ -339,80 +436,29 @@ class AsyncSearchJsonView(SearchJsonView):
         return self.finish(form, JsonResponse(self.get_json(form, results)))
 
 
-class FacetValuesView(ThrottleMixin, SearchMixin, View):
-    """A search box over one facet's values, for facets too long to list.
+class FacetValuesView(FacetValuesMixin, ThrottleMixin, SearchMixin, View):
+    """Only the search over one facet's values (``FacetValuesMixin``), at a
+    URL of its own: ``GET ?sift_facet=brand&sift_facet_q=ad`` plus the
+    page's search parameters. Search views answer these themselves."""
 
-    ``GET ?facet=brand&facet_q=ad`` plus the page's own search parameters
-    returns ``{"facet": "brand", "values": [{"value", "label", "count"}]}``:
-    the facet's values with a word starting with ``facet_q``, counted among
-    the page's current matches. ``facet`` names a ``FacetField`` of
-    ``form_class``; other fields can't be searched. Values are matched as
-    indexed, not by their ``labels``.
-    """
-
-    facet_param: str = "facet"
-    query_param: str = "facet_q"
-    max_length: int = 100
-    limit: int = 10
     search_throttle_scope: str | None = "autocomplete"
     throttle_json = True
 
-    def get_facet(self, form: SearchForm) -> tuple[str, FacetField] | HttpResponse:
-        name = self.request.GET.get(self.facet_param, "")
-        field = form.fields.get(name)
-        if not isinstance(field, FacetField):
-            return JsonResponse(
-                {"error": f"{self.facet_param} must name a facet of this search."},
-                status=400,
-            )
-        return name, field
-
-    def get_text(self) -> str | HttpResponse:
-        text = self.request.GET.get(self.query_param, "").strip()
-        if len(text) > self.max_length:
-            return JsonResponse(
-                {
-                    "error": f"{self.query_param} is longer than {self.max_length} characters."
-                },
-                status=400,
-            )
-        return text
-
-    def get_json(
-        self, name: str, field: FacetField, buckets: Sequence[Bucket]
-    ) -> dict[str, Any]:
-        return {"facet": name, "values": field.param.describe_buckets(buckets)}
-
-    def prepare(self) -> tuple[str, FacetField, str, Search[Any]] | HttpResponse:
-        form = self.get_form()
-        facet = self.get_facet(form)
-        if isinstance(facet, HttpResponse):
-            return facet
-        text = self.get_text()
-        if isinstance(text, HttpResponse):
-            return text
-        name, field = facet
-        return name, field, text, self.build_search(form)
-
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-        prepared = self.prepare()
-        if isinstance(prepared, HttpResponse):
-            return prepared
-        name, field, text, search = prepared
-        buckets = search.facet_values(field.index_field, text, size=self.limit)
-        return JsonResponse(self.get_json(name, field, buckets))
+        form = self.get_form()
+        return self.facet_values(form) or self.facet_values_error(
+            f"{self.facet_param} must name a facet of this search."
+        )
 
 
 class AsyncFacetValuesView(FacetValuesView):
     async def get(
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
-        prepared = self.prepare()
-        if isinstance(prepared, HttpResponse):
-            return prepared
-        name, field, text, search = prepared
-        buckets = await search.afacet_values(field.index_field, text, size=self.limit)
-        return JsonResponse(self.get_json(name, field, buckets))
+        form = self.get_form()
+        return await self.afacet_values(form) or self.facet_values_error(
+            f"{self.facet_param} must name a facet of this search."
+        )
 
 
 class AutocompleteView(ThrottleMixin, View):

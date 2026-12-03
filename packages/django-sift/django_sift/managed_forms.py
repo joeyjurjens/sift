@@ -194,6 +194,8 @@ def adjust(form: "SearchForm") -> None:
         entry = entries.get(name) if name not in locked else None
         if entry is not None and entry.widget:
             _use_widget(field, entry.widget)
+        if entry is not None and entry.widget_options:
+            _configure_widget(field, entry.widget_options)
     form.fields = {
         name: _displayed(field, form.index._meta.name)
         for name, (_, _, field) in sorted(placed.items(), key=lambda item: item[1][:2])
@@ -211,6 +213,15 @@ def _use_widget(field: Any, name: str) -> None:
         return
     if chosen.fits(field.param.field, bucketed=isinstance(field.param, params.Buckets)):
         field.use_widget(name)
+
+
+def _configure_widget(field: Any, options: dict[str, Any]) -> None:
+    """The admin's options for a facet's widget; those the widget doesn't
+    take (it may have changed since) are left out."""
+    from django_sift.forms import FacetField
+
+    if isinstance(field, FacetField):
+        field.configure_widget(options, strict=False)
 
 
 def _displayed(field: Any, index_name: str) -> Any:

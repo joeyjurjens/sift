@@ -114,8 +114,13 @@ class ThrottleMixin:
     throttle_json: bool = False
     view_is_async: bool
 
+    def get_throttle_scope(self) -> str | None:
+        """The rate key for this request; views asked for different things
+        (a page, a facet's values) can count them apart."""
+        return self.search_throttle_scope
+
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
-        wait = check(self.search_throttle_scope, request)
+        wait = check(self.get_throttle_scope(), request)
         if wait is not None:
             response = too_many(wait, json=self.throttle_json)
             if self.view_is_async:

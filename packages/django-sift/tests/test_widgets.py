@@ -233,3 +233,98 @@ def test_rating_buckets_show_as_stars():
     keyword = ShopIndex.get_field("colour")
     assert not Stars.fits(keyword, bucketed=False)
     backend.clear(Rated).wait()
+
+
+def test_widget_options_are_checked_in_code():
+    from django.core.exceptions import ImproperlyConfigured
+
+    with pytest.raises(ImproperlyConfigured, match="no option columns"):
+        FacetField(ShopIndex.colour, widget_options={"columns": 2})
+    with pytest.raises(ImproperlyConfigured, match="visible"):
+        FacetField(ShopIndex.colour, widget_options={"visible": 0})
+    with pytest.raises(ImproperlyConfigured, match="toggle has no options"):
+        FacetField(ShopIndex.in_stock, widget_options={"visible": 2})
+
+
+def test_values_past_visible_sit_behind_show_more_open_when_ticked():
+    class ShortForm(SearchForm):
+        colour = FacetField(ShopIndex.colour, widget_options={"visible": 1})
+
+        class Meta:
+            index = ShopIndex
+
+    form = ShortForm({})
+    form.is_valid()
+    form.update_from(form.get_search(ShopIndex.search()).execute())
+    html = str(form["colour"].as_field_group())
+    assert "<summary>Show 1 more</summary>" in html and "<details " in html
+    assert '<details class="sift-facet-more" open>' not in html
+    ticked = ShortForm({"colour": ["blue"]})
+    ticked.is_valid()
+    ticked.update_from(ticked.get_search(ShopIndex.search()).execute())
+    assert '<details class="sift-facet-more" open>' in str(
+        ticked["colour"].as_field_group()
+    )
+
+
+def test_a_search_box_when_the_list_is_cut_short():
+    class CutForm(SearchForm):
+        colour = FacetField(ShopIndex.colour, size=1)
+        never = FacetField(ShopIndex.colour, size=1, widget_options={"search": "never"})
+        always = FacetField(ShopIndex.colour, widget_options={"search": "always"})
+        colour_list = FacetField(ShopIndex.colour, size=1, widget="dropdown")
+
+        class Meta:
+            index = ShopIndex
+
+    form = CutForm({})
+    form.is_valid()
+    form.update_from(form.get_search(ShopIndex.search()).execute())
+    assert "data-sift-facet-search" in str(form["colour"].as_field_group())
+    assert "data-sift-facet-search" not in str(form["never"].as_field_group())
+    assert "data-sift-facet-search" in str(form["always"].as_field_group())
+    assert "data-sift-facet-search" not in str(form["colour_list"].as_field_group())
+    described = form.describe()
+    assert described["colour"]["searchable"] is True
+    assert described["never"]["options"] == {"visible": None, "search": "never"}
+
+
+def test_the_admin_sets_widget_options():
+    managed = next(
+        f for f in managed_forms.forms_for(ShopIndex) if f.key == "widgets-shop"
+    )
+    with pytest.raises(changes.ChangeError, match="no option columns"):
+        changes.save_entry(
+            managed, "colour", changes.EntryValues(widget_options={"columns": 3})
+        )
+    with pytest.raises(changes.ChangeError, match="in_stock's widget has no options"):
+        changes.save_entry(
+            managed, "in_stock", changes.EntryValues(widget_options={"visible": 3})
+        )
+    changes.save_entry(
+        managed,
+        "colour",
+        changes.EntryValues(widget_options={"visible": "1", "search": "always"}),
+    )
+    configuration.loader.invalidate()
+    widget = run().fields["colour"].widget
+    assert (widget.visible, widget.search) == (1, "always")
+    # Options the widget no longer takes are left out, not an error.
+    changes.save_entry(managed, "colour", changes.EntryValues(widget="dropdown"))
+    from django_sift.models import FormSetting
+
+    FormSetting.objects.filter(name="colour").update(widget_options={"visible": 1})
+    configuration.loader.invalidate()
+    assert run().fields["colour"].widget.name == "dropdown"
+
+
+def test_stars_out_of_another_number():
+    from sift import params
+
+    field = FacetField(
+        param=params.Buckets(ShopIndex.colour, [params.Band("Any", 0)]),
+        widget="stars",
+        widget_options={"out_of": 10},
+    )
+    assert field.widget.out_of == 10
+    assert field.widget.configured == {"out_of": 10}

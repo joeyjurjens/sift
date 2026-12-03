@@ -112,6 +112,8 @@ class TestViews:
             "label": "Category",
             "kind": "facet",
             "widget": "checkboxes",
+            "options": {"search": "auto", "visible": None},
+            "searchable": False,
         }
         assert form["views"]["kind"] == "range"
         assert form["views"]["names"] == ["views_min", "views_max"]
@@ -129,33 +131,47 @@ class TestFacetValues:
         return response.status_code, response.json()
 
     def test_values_within_the_search(self):
-        status, data = self.values(facet="category", facet_q="D", q="search")
+        status, data = self.values(sift_facet="category", sift_facet_q="D", q="search")
         assert status == 200
-        assert data == {
-            "facet": "category",
-            "values": [
-                {"value": "dev", "label": "Development", "count": 2, "selected": False}
-            ],
+        assert data["facet"] == "category"
+        [found] = data["values"]
+        html = found.pop("html")
+        assert found == {
+            "value": "dev",
+            "key": "dev",
+            "label": "Development",
+            "count": 2,
+            "selected": False,
         }
+        assert 'value="dev"' in html and "Development (2)" in html
+        assert " id=" not in html, "the page has its own options' ids"
 
     def test_own_selection_is_ignored_others_narrow(self):
-        _, data = self.values(facet="category", facet_q="f", category="dev")
+        _, data = self.values(sift_facet="category", sift_facet_q="f", category="dev")
         assert [v["value"] for v in data["values"]] == ["food"]
-        _, data = self.values(facet="category", facet_q="d", tags="cooking")
+        _, data = self.values(sift_facet="category", sift_facet_q="d", tags="cooking")
         assert data["values"] == []
 
     def test_only_facets_of_the_form(self):
-        status, data = self.values(facet="q", facet_q="d")
+        status, data = self.values(sift_facet="q", sift_facet_q="d")
         assert status == 400
         assert "facet" in data["error"]
-        status, _ = self.values(facet="category", facet_q="x" * 101)
+        status, _ = self.values(sift_facet="category", sift_facet_q="x" * 101)
         assert status == 400
 
+    def test_search_pages_answer_them_too(self):
+        status, data = self.values("/search/", sift_facet="category", sift_facet_q="ho")
+        assert status == 200
+        assert [v["value"] for v in data["values"]] == ["home"]
+        _, data = self.values("/search.json", sift_facet="category", sift_facet_q="ho")
+        assert [v["value"] for v in data["values"]] == ["home"]
+
     def test_async(self):
-        response = Client().get(
-            "/async/facet-values/", {"facet": "category", "facet_q": "ho"}
-        )
-        assert [v["value"] for v in response.json()["values"]] == ["home"]
+        for url in ("/async/facet-values/", "/async/search/"):
+            response = Client().get(
+                url, {"sift_facet": "category", "sift_facet_q": "ho"}
+            )
+            assert [v["value"] for v in response.json()["values"]] == ["home"]
 
 
 class TestSafeguards:

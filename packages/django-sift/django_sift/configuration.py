@@ -14,6 +14,7 @@ failing searches.
 """
 
 import asyncio
+import dataclasses
 import threading
 import time
 from collections.abc import Sequence
@@ -68,6 +69,9 @@ class FormEntry:
     """``raw`` or ``grouped``, for fields with value groups."""
     widget: str = ""
     """A facet's widget by name; see ``django_sift.widgets``."""
+    # dataclasses.field: this class's own ``field`` hides the import here.
+    widget_options: dict[str, Any] = dataclasses.field(default_factory=dict)
+    """The widget's options; see ``widgets.clean_options``."""
 
 
 @dataclass
@@ -220,6 +224,7 @@ def load() -> Loaded:
             buckets=stored_buckets(row.buckets),
             values=row.values,
             widget=row.widget,
+            widget_options=row.widget_options or {},
         )
     for name in {*fields, *added}:
         loaded.settings[name] = IndexSettings(

@@ -96,7 +96,7 @@ The views build on Django's own mixins, so the usual hooks apply: `FormMixin`'s 
 | `SearchView` / `AsyncSearchView` | a rendered template |
 | `AutocompleteView` / `AsyncAutocompleteView` | JSON suggestions: `{"results": [{"id", "label"}]}` |
 | `SearchJsonView` / `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, form errors. Set `document_fields` to a list of fields, or `"__all__"`; with a list, only those fields are fetched ([`only()`](../searching.md#results)). |
-| `FacetValuesView` / `AsyncFacetValuesView` | JSON: one facet's values matching typed text, for a search box over a long facet. See [below](#searching-facet-values). |
+| `FacetValuesView` / `AsyncFacetValuesView` | JSON: one facet's values matching typed text, at a URL of its own; search views answer these too. See [below](#searching-facet-values). |
 
 ## Buckets: named ranges
 
@@ -169,7 +169,19 @@ class ArticleAutocomplete(AutocompleteView):
 
 ## Searching facet values
 
-For a facet with too many values to list, a search box over its values ([how matching and counting work](../searching.md#searching-within-a-facets-values)):
+For a facet with too many values to list, a search box over its values ([how matching and counting work](../searching.md#searching-within-a-facets-values)). The checkboxes widget shows one when the list is cut short (the facet shows as many values as its `size`), and `sift.js` runs it; nothing else to wire:
+
+```python
+class ProductSearchForm(SearchForm):
+    # Five brands, then "Show more"; a search box always, not only when cut short.
+    brand = FacetField(ProductIndex.brand, widget_options={"visible": 5, "search": "always"})
+```
+
+`widget_options` are the widget's own settings, checked by its `options_form` (a Django form): checkboxes take `visible` (values shown before a `<details>` "Show more", opened when a value in it is ticked; works without JavaScript) and `search` (`"auto"`, `"always"`, `"never"`); stars take `out_of`. The admin and the assistant set them per search page (`FormSetting.widget_options`).
+
+The box asks the search page itself: every search view answers `GET ?sift_facet=brand&sift_facet_q=ad&q=running+shoes` (the page's own parameters along, so counts follow the current search) with `{"facet": "brand", "values": [{"value": "adidas", "key": "adidas", "label": "Adidas", "count": 31, "selected": false, "html": "<label …>"}]}`. `key` is the checkbox's value and `html` its markup from the widget's option template, without ids. The facet's own ticks don't narrow its values; other facets' do. `sift_facet` must name a `FacetField` of the form (anything else is a 400), `sift_facet_q` longer than `facet_values_max_length` (100) is a 400, and `facet_values_limit` (10) caps the values. Matching uses the indexed values, not their labels. These requests count against the `autocomplete` rate limit, and `Index.restrict()` applies as on every search. Without JavaScript the box stays hidden.
+
+For a URL of its own (a front end that isn't a search page), `FacetValuesView` answers only these:
 
 ```python
 from django_sift.views import FacetValuesView
@@ -178,8 +190,6 @@ from django_sift.views import FacetValuesView
 class ProductFacetValues(FacetValuesView):
     form_class = ProductSearchForm  # the search page's form
 ```
-
-`GET ?facet=brand&facet_q=ad&q=running+shoes` returns `{"facet": "brand", "values": [{"value": "adidas", "label": "Adidas", "count": 31, "selected": false}]}`. Send the page's own search parameters along, so counts follow the current search. `facet` must name a `FacetField` of the form (anything else is a 400), and `facet_q` longer than `max_length` (100) is a 400; `limit` (10) caps the values. Labels come from the field's `labels`, but matching uses the indexed values. Rate limits use the `autocomplete` scope, and `Index.restrict()` applies as on every search.
 
 ## JavaScript
 

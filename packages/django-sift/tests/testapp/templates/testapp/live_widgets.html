@@ -1,0 +1,14 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<body>
+<form id="search" method="get" action="/live/widgets/">
+  {{ form.q }}
+  <div data-sift-facets>{% for field in form.facet_fields %}{{ field.as_field_group }}{% endfor %}</div>
+  <div data-sift-results><p id="total">{{ results.total }} results</p></div>
+</form>
+<script type="module">
+  import { searchForm } from "{% static 'django_sift/sift.js' %}";
+  searchForm(document.getElementById("search"), { mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"] });
+</script>
+</body>
+</html>

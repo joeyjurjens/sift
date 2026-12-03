@@ -24,8 +24,10 @@ class TopRatedField(SearchInput, forms.BooleanField):
 class ProductSearchForm(SearchForm):
     q = QueryField(label="Search", autocomplete_url=reverse_lazy("autocomplete"))
     category = FacetField(ProductIndex.category)
-    brand = FacetField(ProductIndex.brand)
-    tags = FacetField(ProductIndex.tags, size=12)
+    brand = FacetField(
+        ProductIndex.brand, widget_options={"visible": 5, "search": "always"}
+    )
+    tags = FacetField(ProductIndex.tags, size=12, widget_options={"visible": 6})
     in_stock = FacetField(
         ProductIndex.in_stock,
         label="Availability",

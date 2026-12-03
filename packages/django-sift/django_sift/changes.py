@@ -482,6 +482,8 @@ class EntryValues:
     """``raw`` or ``grouped``, for facets of fields with value groups."""
     widget: str = ""
     """How a facet shows its values, by name; see ``django_sift.widgets``."""
+    widget_options: dict[str, Any] = field(default_factory=dict)
+    """The widget's options, checked by its ``options_form``."""
 
     @classmethod
     def of(cls, row: FormSetting) -> "EntryValues":
@@ -507,6 +509,32 @@ def check_widget(
             f"{name} can't show as {widget}"
             + (f"; it can as {', '.join(fitting)}." if fitting else ".")
         )
+
+
+def checked_widget_options(
+    form: ManagedForm, name: str, values: EntryValues
+) -> dict[str, Any]:
+    """``values.widget_options`` as the entry's widget takes them: the
+    chosen widget's, else the one the form gives the entry."""
+    from django_sift import widgets
+    from django_sift.forms import FacetField
+
+    chosen = widgets.WIDGETS.get(values.widget) if values.widget else None
+    if chosen is None:
+        base = form.form_class.base_fields.get(name)
+        source = entry_source(form, name)
+        if isinstance(base, FacetField) and not values.buckets:
+            chosen = type(base.widget)
+        elif source is not None:
+            chosen = widgets.WIDGETS[
+                widgets.default_for(source, bucketed=bool(values.buckets))
+            ]
+    if chosen is None or getattr(chosen, "options_form", None) is None:
+        raise ChangeError(f"{name}'s widget has no options.")
+    try:
+        return widgets.clean_options(chosen, values.widget_options)
+    except ValidationError as error:
+        raise ChangeError(f"{name}: {' '.join(error.messages)}") from error
 
 
 def entry_values(form: ManagedForm, name: str) -> EntryValues:
@@ -551,6 +579,8 @@ def save_entry(form: ManagedForm, name: str, values: EntryValues) -> None:
         raise ChangeError("values is “raw”, “grouped” or empty.")
     if values.widget:
         check_widget(name, source, values.widget, bucketed=bool(values.buckets))
+    if values.widget_options:
+        values.widget_options = checked_widget_options(form, name, values)
     data = {item.name: getattr(values, item.name) for item in fields(EntryValues)}
     if own and values == EntryValues():
         FormSetting.objects.filter(form=form.key, name=name).delete()

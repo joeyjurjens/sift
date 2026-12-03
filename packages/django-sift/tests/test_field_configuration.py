@@ -280,6 +280,8 @@ def test_views_with_only_an_index_use_the_default_form(client: Client):
         "label": "Length",
         "kind": "facet",
         "widget": "checkboxes",
+        "options": {"search": "auto", "visible": None},
+        "searchable": False,
     }
     assert {b["value"] for b in data["facets"]["size"]} == {"long", "short"}
 

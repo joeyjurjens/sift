@@ -367,3 +367,38 @@ def test_admin_adjusts_a_form_defined_in_code(page: Page, site: str) -> None:
     expect(page.get_by_text("Section")).to_be_visible()
     expect(page.locator("legend", has_text="Tags")).to_have_count(0)
     expect(page.locator("legend", has_text="Topics")).to_have_count(1)
+
+
+def test_a_long_facet_finds_the_values_it_left_out(page: Page, site: str) -> None:
+    page.goto(f"{site}/live/widgets/")
+    not_reloaded(page)
+    box = page.get_by_label("Find a value of Category")
+    expect(page.get_by_label("dev (2)")).to_be_visible()
+    expect(page.get_by_label("food (1)")).to_be_hidden()
+    expect(page.locator("summary")).to_have_text("Show 1 more")
+    expect(page.get_by_label("home (1)")).to_have_count(0)
+    box.fill("ho")
+    expect(page.get_by_label("home (1)")).to_be_visible()
+    expect(page.get_by_label("dev (2)")).to_be_hidden()
+    box.press("Enter")
+    page.get_by_label("home (1)").check()
+    expect(page.locator("#total")).to_have_text("1 results")
+    expect(page.get_by_label("home (1)")).to_be_checked()
+    assert page.locator("input[name=category][value=home]").count() == 1
+    box = page.get_by_label("Find a value of Category")
+    box.fill("zz")
+    expect(page.get_by_text("No values match.")).to_be_visible()
+    box.fill("")
+    expect(page.get_by_label("dev (2)")).to_be_visible()
+    assert still_same_page(page)
+    assert "sift_facet" not in page.url
+
+
+def test_without_javascript_the_box_stays_hidden(browser, site: str) -> None:
+    context = browser.new_context(java_script_enabled=False)
+    page = context.new_page()
+    page.goto(f"{site}/live/widgets/")
+    expect(page.get_by_label("Find a value of Category")).to_be_hidden()
+    page.locator("summary").click()
+    expect(page.get_by_label("food (1)")).to_be_visible()
+    context.close()

@@ -1127,6 +1127,18 @@ class FormSetting(models.Model):
             "form's."
         ),
     )
+    widget_options = models.JSONField(
+        _("widget options"),
+        default=dict,
+        blank=True,
+        help_text=_(
+            "The widget's own settings, as each widget defines them: for "
+            'checkboxes {"visible": 5} (values shown before “Show more”) and '
+            '{"search": "always"} (a box to find values; “auto” when the '
+            'list is cut short, “never”); for stars {"out_of": 10}. Empty keeps '
+            "the form's."
+        ),
+    )
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
