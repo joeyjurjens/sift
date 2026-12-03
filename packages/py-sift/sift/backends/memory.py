@@ -39,6 +39,7 @@ from sift.query.nodes import (
     Compare,
     Comparison,
     DocumentIds,
+    Everything,
     Exists,
     FieldBoost,
     GeoBox,
@@ -332,6 +333,10 @@ class TextCompiler(Compiler[Scorer]):
             )
 
         return score
+
+    @handles(Everything)
+    def everything(self, node: Everything) -> Scorer:
+        return lambda data: 1.0
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> Scorer:

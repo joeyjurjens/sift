@@ -59,6 +59,7 @@ from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.query.nodes import (
     And,
     Autocomplete,
+    Everything,
     FieldBoost,
     Fuzzy,
     Match,
@@ -262,6 +263,10 @@ class TextCompiler(Compiler[TextPart]):
             start=sa.literal(0.0),
         )
         return TextPart(condition, rank)
+
+    @handles(Everything)
+    def everything(self, node: Everything) -> TextPart:
+        return TextPart(sa.true(), sa.literal(0.0))
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> TextPart:

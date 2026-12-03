@@ -97,6 +97,7 @@ from sift.query.nodes import (
     Compare,
     Comparison,
     DocumentIds,
+    Everything,
     Exists,
     FieldBoost,
     Fuzzy,
@@ -565,7 +566,7 @@ class ElementFilterCompiler(FilterCompiler):
 
 def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
     """Search parameters for a spec's text query."""
-    if node is None:
+    if node is None or isinstance(node, Everything):
         return {"q": "*", "query_by": _query_by(index.searchable_fields())}
     if isinstance(node, Pinned):
         pins = ",".join(f"{doc_id}:{n}" for n, doc_id in enumerate(node.ids, 1))

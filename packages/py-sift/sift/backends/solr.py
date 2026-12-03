@@ -57,6 +57,7 @@ from sift.query.nodes import (
     Compare,
     Comparison,
     DocumentIds,
+    Everything,
     Exists,
     FieldBoost,
     Fuzzy,
@@ -580,6 +581,10 @@ class TextCompiler(Compiler[Any]):
             words = " ".join(item.words)
             query += f" -{quoted(words) if item.phrase else escape(words)}"
         return self._edismax(query, node.fields, "AND")
+
+    @handles(Everything)
+    def everything(self, node: Everything) -> Json:
+        return MATCH_ALL
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> Json:

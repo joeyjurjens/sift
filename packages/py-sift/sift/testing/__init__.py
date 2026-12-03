@@ -53,6 +53,7 @@ from sift.query.facets import CalendarInterval, Stats
 from sift.query.nodes import (
     Autocomplete,
     DocumentIds,
+    Everything,
     Fuzzy,
     Match,
     Operator,
@@ -427,6 +428,26 @@ class BackendConformance:
         assert found[:2] == ["3", "2"], "pinned, in their order; 3 doesn't match 'sea'"
         assert sorted(found[2:]) == ["1", "4"]
         assert results.total == 4
+
+    def test_pinned_documents_lead_without_text(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.PINNED)
+        assert search.query(Everything()).execute().total == 4, "like no query"
+        results = search.query(Pinned(("3", "2"), Everything())).execute()
+        found = [hit.id for hit in results]
+        assert found[:2] == ["3", "2"], "a category page's pins, in their order"
+        assert sorted(found[2:]) == ["1", "4"]
+        assert results.total == 4
+        # Pins still have to pass the page's filters.
+        filtered = (
+            search.query(Pinned(("3", "2"), Everything()))
+            .filter(ConformancePlaceIndex.price >= 100)
+            .execute()
+        )
+        found = [hit.id for hit in filtered]
+        assert found[0] == "2" and "3" not in found
+        assert filtered.total == 3
 
     def test_nearest_vectors(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

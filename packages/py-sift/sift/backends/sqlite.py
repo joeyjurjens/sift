@@ -57,6 +57,7 @@ from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.query.nodes import (
     And,
     Autocomplete,
+    Everything,
     FieldBoost,
     Match,
     Nearest,
@@ -219,6 +220,10 @@ class TextCompiler(Compiler[TextPart]):
         return self._subquery(
             node, node.fields or self.default_fields, '"' + " ".join(words) + '"'
         )
+
+    @handles(Everything)
+    def everything(self, node: Everything) -> TextPart:
+        return TextPart(sa.true(), sa.literal(0.0))
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> TextPart:

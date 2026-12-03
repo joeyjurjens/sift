@@ -97,6 +97,7 @@ from sift.query.nodes import (
     Compare,
     Comparison,
     DocumentIds,
+    Everything,
     Exists,
     FieldBoost,
     Fuzzy,
@@ -467,7 +468,7 @@ def _profile_query(node: Node) -> TextNode | None:
 
 def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery:
     """The single query string (plus pinned ids) a spec's text query becomes."""
-    if node is None:
+    if node is None or isinstance(node, Everything):
         return TextQuery()
     if isinstance(node, Pinned):
         inner = text_query(index, node.query, alias)

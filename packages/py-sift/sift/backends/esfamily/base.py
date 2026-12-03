@@ -59,6 +59,7 @@ from sift.query.nodes import (
     Compare,
     Comparison,
     DocumentIds,
+    Everything,
     Exists,
     FieldBoost,
     Fuzzy,
@@ -449,6 +450,10 @@ class TextCompiler(Compiler[Json]):
                 **({"filter": self.filters} if self.filters else {}),
             }
         }
+
+    @handles(Everything)
+    def everything(self, node: Everything) -> Json:
+        return {"match_all": {}}
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> Json:
