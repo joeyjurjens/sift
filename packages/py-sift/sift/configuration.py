@@ -108,6 +108,8 @@ class AddedField:
     analyzer: str | None = None
     options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     variant_of: str = ""
+    normalizer: tuple[str, ...] = ()
+    """For keyword fields: normalizer steps (``sift.normalizers``)."""
 
 
 @dataclass(frozen=True)
@@ -170,10 +172,10 @@ def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
         settings.fields or settings.added or settings.groupings
     ):
         return index._fields
-    from sift import translations
-
     # Translated fields depend on the translation source too.
-    version = f"{settings.version}:{translations.version()}"
+    from sift import dimensions, translations
+
+    version = f"{settings.version}:{translations.version()}:{dimensions.version()}"
     cached = _cache.get(index)
     if cached is not None and cached[0] == version:
         return cached[1]
@@ -291,6 +293,10 @@ def build(
     if kind is None:
         raise ConfigurationError(f"Unknown field type {added.type!r}.")
     inner: Field[Any] = kind(null=True)
+    if added.normalizer and isinstance(inner, KeywordField):
+        from sift.normalizers import Normalizer
+
+        inner.normalizer = Normalizer(*added.normalizer)
     if isinstance(inner, TextField):
         inner.boost = added.boost
     inner.language = added.language

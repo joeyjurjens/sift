@@ -15,6 +15,7 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.http import (
     Http404,
     HttpRequest,
@@ -27,6 +28,7 @@ from django.utils.translation import gettext as _
 
 from django_sift import changes, managed_forms
 from django_sift.admin.form_editor import FormEditor
+from django_sift.admin.form_rules import RuleEditor
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
 from django_sift.forms import FacetField, QueryField, SortField
@@ -37,6 +39,9 @@ EDIT_FORMS = (
     "django_sift.add_formsetting",
     "django_sift.change_formsetting",
     "django_sift.delete_formsetting",
+    "django_sift.add_formrule",
+    "django_sift.change_formrule",
+    "django_sift.delete_formrule",
 )
 
 
@@ -89,16 +94,22 @@ class SearchPageBuilder(IndexPage):
 
     def get(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         managed = self.managed()
-        return self._page(request, managed, FormEditor(managed))
+        return self._page(request, managed, FormEditor(managed), RuleEditor(managed))
 
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         if not access.has_perm(request, *EDIT_FORMS):
             raise PermissionDenied
         managed = self.managed()
         editor = FormEditor(managed, request.POST)
-        if editor.is_valid():
+        rules = RuleEditor(managed, request.POST)
+        # Both validate, so each marks its own mistakes.
+        valid = editor.is_valid()
+        valid = rules.is_valid() and valid
+        if valid:
             try:
-                added = editor.save()
+                with transaction.atomic():
+                    added = editor.save()
+                    rules.save()
             except changes.ChangeError as exc:
                 messages.error(request, str(exc))
             else:
@@ -111,13 +122,14 @@ class SearchPageBuilder(IndexPage):
                 return HttpResponseRedirect(self.host.url("form", name, key))
         else:
             messages.error(request, _("Some entries need a look; nothing was saved."))
-        return self._page(request, managed, editor)
+        return self._page(request, managed, editor, rules)
 
     def _page(
         self,
         request: HttpRequest,
         managed: managed_forms.ManagedForm,
         editor: FormEditor,
+        rules: RuleEditor,
     ) -> HttpResponse:
         context = self.context(request)
         name = self.index._meta.name
@@ -125,6 +137,7 @@ class SearchPageBuilder(IndexPage):
             title=f"{managed.title} · {name}",
             chosen=managed,
             editor=editor,
+            rules=rules,
             can_edit=access.has_perm(request, *EDIT_FORMS),
             code_path=_code_path(managed),
             pages_url=self.host.url("forms", name),
@@ -150,23 +163,32 @@ class SearchPagePreview(SearchPageBuilder):
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         managed = self.managed()
         editor = FormEditor(managed, request.POST)
+        rules = RuleEditor(managed, request.POST)
         tried = QueryDict(request.POST.get("sift_preview", ""))
-        if not editor.is_valid():
+        about = QueryDict(request.POST.get("sift_about", ""))
+        if not editor.is_valid() or not rules.is_valid():
             preview = {"error": _("Fix the marked entries to preview them.")}
         else:
-            with managed_forms.trying(managed.key, editor.tried()):
-                preview = page_preview(managed, tried)
+            with managed_forms.trying(managed.key, editor.tried(), rules.tried()):
+                preview = page_preview(managed, tried, about.dict())
         return TemplateResponse(request, self.template_name, {"preview": preview})
 
 
 def page_preview(
-    managed: managed_forms.ManagedForm, data: QueryDict | None = None
+    managed: managed_forms.ManagedForm,
+    data: QueryDict | None = None,
+    about: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """The page's filters as visitors see them, each with its values and
     counts from the engine; ``data`` is what's ticked and typed in the
-    preview, as a page's query string."""
+    preview, as a page's query string, and ``about`` what the page is
+    about (the form's context), for trying rules."""
     query = data if data is not None else QueryDict()
-    form = managed.form_class(data=query)
+    form = managed.form_class(data=query, context=about or {})
+    for field in form.fields.values():
+        if isinstance(field, FacetField):
+            # The builder shows every facet, empty ones too, to place them.
+            field.hide_empty = False
     try:
         results = form.get_search(console_search(managed.index)).cache(False).execute()
     except (SiftError, ValueError, TypeError) as exc:

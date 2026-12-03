@@ -91,6 +91,7 @@ class FieldOptions(TypedDict, total=False):
     options: Mapping[str, Mapping[str, Any]]
     variant_of: str
     translate: Any
+    per: Any
 
 
 class Record:
@@ -129,6 +130,13 @@ class Field[V]:
     values come from, its fallback (a ``sift.translations.Translation``)."""
     translated_from: tuple[str, str] | None = None
     """For a field a translated one became: its name and language."""
+    per: Any = None
+    """Which dimension the field has a value per (``sift.dimensions``):
+    ``None`` asks the registered sources, a name picks one, ``False`` none."""
+    varying: Any = None
+    """For a varying field as the index uses it: a ``sift.dimensions.Varying``."""
+    varies_from: tuple[str, str, str] | None = None
+    """For a field a varying one became: its name, dimension and key."""
 
     def __init__(
         self,
@@ -144,6 +152,7 @@ class Field[V]:
         options: Mapping[str, Mapping[str, Any]] | None = None,
         variant_of: str | None = None,
         translate: Any = None,
+        per: Any = None,
     ) -> None:
         """
         ``source`` is a dotted attribute path on the source object (defaults
@@ -168,6 +177,7 @@ class Field[V]:
         self.label = label
         self.options = dict(options or {})
         self.translate = translate
+        self.per = per
         if variant_of is not None:
             if source is not None:
                 raise ConfigurationError(
@@ -418,6 +428,7 @@ class KeywordField(Field[_Str], Filterable[str]):
         self: "KeywordField[str]",
         *,
         null: Literal[False] = False,
+        normalizer: Any = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     @overload
@@ -425,10 +436,23 @@ class KeywordField(Field[_Str], Filterable[str]):
         self: "KeywordField[str | None]",
         *,
         null: Literal[True],
+        normalizer: Any = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
-    def __init__(self, *, null: bool = False, **kwargs: Unpack[FieldOptions]) -> None:
+    def __init__(
+        self,
+        *,
+        null: bool = False,
+        normalizer: Any = None,
+        **kwargs: Unpack[FieldOptions],
+    ) -> None:
+        """``normalizer`` (a ``sift.Normalizer``) stores and compares values
+        without case, accents or stray spaces; see ``sift.normalizers``."""
         super().__init__(null=null, **kwargs)
+        self.normalizer = normalizer
+
+    def normalize(self, value: Any) -> Any:
+        return self.normalizer(value) if self.normalizer is not None else value
 
     def startswith(self, value: str) -> StartsWith:
         return StartsWith(self.name, value)
@@ -832,7 +856,7 @@ class ListField[T](Field[list[T]], Filterable[T]):
         return getattr(self.inner, "boost", 1.0)
 
     def normalize(self, value: Any) -> Any:
-        return [] if value is None else list(value)
+        return [] if value is None else [self.inner.normalize(item) for item in value]
 
     def encode(self, value: Any) -> Any:
         return [self.inner.to_json(item) for item in value]

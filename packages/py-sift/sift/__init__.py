@@ -50,6 +50,7 @@ from sift.fields import (
 )
 from sift.index import Document, Index
 from sift.looks import ColourNames, Colours, Images, Labels, Look
+from sift.normalizers import Normalizer
 from sift.objects import NestedField, Object, ObjectField
 from sift.params import InvalidParams, ParamError, SearchParams
 from sift.partitions import Partitions
@@ -92,6 +93,7 @@ from sift.results import Highlights, Hit, Results
 from sift.translations import Translate, Translations
 
 __all__ = [
+    "Normalizer",
     "Partitions",
     "visible_to",
     "Translate",

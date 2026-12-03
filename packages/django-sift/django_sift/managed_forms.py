@@ -24,6 +24,7 @@ index's name: views with an ``index`` and no ``form_class`` use it.
 """
 
 import copy
+import dataclasses
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -31,6 +32,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.datastructures import MultiValueDict
 
 from django_sift import configuration
 from sift import configuration as sift_configuration
@@ -165,17 +167,23 @@ def index_field_of(field: Any) -> Field[Any] | None:
     return getattr(getattr(field, "param", None), "field", None)
 
 
-_trying: ContextVar[tuple[str, Mapping[str, Any]] | None] = ContextVar(
-    "sift_trying_form", default=None
-)
+_trying: ContextVar[
+    tuple[str, Mapping[str, Any], "tuple[configuration.FormRuleEntry, ...] | None"]
+    | None
+] = ContextVar("sift_trying_form", default=None)
 
 
 @contextmanager
-def trying(key: str, entries: Mapping[str, Any]) -> Generator[None]:
+def trying(
+    key: str,
+    entries: Mapping[str, Any],
+    rules: "tuple[configuration.FormRuleEntry, ...] | None" = None,
+) -> Generator[None]:
     """Forms under ``key`` made inside the block use ``entries`` (by entry
-    name, ``configuration.FormEntry``) instead of the saved settings: the
-    builder's preview of changes not saved yet. Nothing else sees them."""
-    token = _trying.set((key, entries))
+    name, ``configuration.FormEntry``) and ``rules`` (the saved ones when
+    None) instead of the saved settings: the builder's preview of changes
+    not saved yet. Nothing else sees them."""
+    token = _trying.set((key, entries, rules))
     try:
         yield
     finally:
@@ -187,11 +195,13 @@ def adjust(form: "SearchForm") -> None:
     meta = meta_of(form)
     key = getattr(meta, "key", "")
     tried = _trying.get()
-    entries = (
-        tried[1]
-        if tried is not None and tried[0] == key
-        else configuration.form_settings(key)
-    )
+    if tried is not None and tried[0] == key:
+        entries = tried[1]
+        rules = tried[2] if tried[2] is not None else configuration.form_rules(key)
+    else:
+        entries = configuration.form_settings(key)
+        rules = configuration.form_rules(key)
+    entries = with_rules(entries, rules, form)
     grouped_default = bool(getattr(meta, "grouped_values", False))
     locked = set(getattr(meta, "locked", ()))
     fields = form.index.get_fields()
@@ -227,6 +237,65 @@ def adjust(form: "SearchForm") -> None:
         name: _displayed(field, form.index._meta.name)
         for name, (_, _, field) in sorted(placed.items(), key=lambda item: item[1][:2])
     }
+
+
+def picked(form: "SearchForm", name: str) -> tuple[str, ...]:
+    """What ``name`` is for ``form``: the page's say (``form.context``,
+    e.g. a category page's category) and the values the visitor picked
+    in the entry of that name."""
+    found: list[str] = []
+    given = form.context.get(name)
+    if given is not None:
+        found += (
+            [str(v) for v in given] if isinstance(given, list | tuple) else [str(given)]
+        )
+    if form.is_bound:
+        key = form.add_prefix(name)
+        data = form.data
+        if isinstance(data, MultiValueDict):
+            found += [str(v) for v in data.getlist(key)]
+        elif key in data:
+            raw = data[key]
+            found += (
+                [str(v) for v in raw] if isinstance(raw, list | tuple) else [str(raw)]
+            )
+    return tuple(found)
+
+
+def with_rules(
+    entries: Mapping[str, configuration.FormEntry],
+    rules: tuple[configuration.FormRuleEntry, ...],
+    form: "SearchForm",
+) -> Mapping[str, configuration.FormEntry]:
+    """``entries`` as the rules that apply to ``form`` change them. Several
+    rules on one entry: showing beats hiding, and the first rule (by value)
+    setting a position, label or size wins."""
+    if not rules:
+        return entries
+    values: dict[str, tuple[str, ...]] = {}
+    applying = []
+    for rule in rules:
+        if rule.when not in values:
+            values[rule.when] = picked(form, rule.when)
+        if rule.equals in values[rule.when]:
+            applying.append(rule)
+    if not applying:
+        return entries
+    merged = dict(entries)
+    shown = {rule.name for rule in applying if rule.show == "show"}
+    set_here: set[tuple[str, str]] = set()
+    for rule in applying:
+        entry = merged.get(rule.name) or configuration.FormEntry(name=rule.name)
+        changes: dict[str, Any] = {}
+        if rule.show:
+            changes["hidden"] = rule.name not in shown
+        for attribute in ("position", "label", "facet_size"):
+            value = getattr(rule, attribute)
+            if value not in (None, "") and (rule.name, attribute) not in set_here:
+                changes[attribute] = value
+                set_here.add((rule.name, attribute))
+        merged[rule.name] = dataclasses.replace(entry, **changes)
+    return merged
 
 
 def _use_widget(field: Any, name: str) -> None:

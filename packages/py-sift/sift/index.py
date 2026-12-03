@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
-from sift import configuration, profiles, translations
+from sift import configuration, dimensions, profiles, translations
 from sift.attributes import Attributes
 from sift.exceptions import ConfigurationError, FieldError
 from sift.fields import Field, ListField, Record, TextField, VectorField
@@ -259,7 +259,7 @@ class Index(Record):
 
     @classmethod
     def _expanded(cls) -> tuple[dict[str, Field[Any]], dict[str, Field[Any]]]:
-        version = translations.version()
+        version = (translations.version(), dimensions.version())
         cached = cls.__dict__.get("_expanded_cache")
         if cached is not None and cached[0] == version:
             return cached[1], cached[2]

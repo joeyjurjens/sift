@@ -20,10 +20,11 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
 5. **[Vector and hybrid search](vectors.md)**
 6. **[Several languages](languages.md)**: translated fields in one document, or an index per language; when to use which.
 7. **[Customer catalogs](customer-catalogs.md)**: each customer its own products, on one shared index or an index per customer.
-8. **[Relevance tuning](relevance.md)**: synonyms, stopwords, curations (pinned and hidden results), custom query rewriters.
-9. **[Search parameters](search-params.md)**: turning request input into a safe search, in any framework.
-10. **[Caching](caching.md)**
-11. **[Security and limits](security.md)**
+8. **[Values per customer group, warehouse or store](dimensions.md)**: prices per group, stock per warehouse, read in the customer's.
+9. **[Relevance tuning](relevance.md)**: synonyms, stopwords, curations (pinned and hidden results), custom query rewriters.
+10. **[Search parameters](search-params.md)**: turning request input into a safe search, in any framework.
+11. **[Caching](caching.md)**
+12. **[Security and limits](security.md)**
 
 ## Django
 

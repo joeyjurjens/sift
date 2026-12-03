@@ -278,7 +278,14 @@ class SearchAPIView(GenericAPIView):
     using: str | None = None
 
     def get_form(self) -> SearchForm:
-        return self.form_class(data=self.request.query_params)
+        return self.form_class(
+            data=self.request.query_params, context=self.get_form_context()
+        )
+
+    def get_form_context(self) -> dict[str, Any]:
+        """What the endpoint is about, for the admin's rules on the form:
+        the URL's values. Override to add more."""
+        return dict(self.kwargs)
 
     def get_queryset(self) -> Any:
         """Empty: search views don't filter a queryset; DRF's tooling asks for one."""

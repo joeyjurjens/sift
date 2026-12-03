@@ -11,7 +11,7 @@ A shop in English and Dutch, a news site in five languages: each language needs 
 | Search across languages | One search | Several searches merged |
 | Ranking, synonyms, suggestions, analytics per language | Shared index settings; synonyms and curations per index | Fully separate per language |
 | Size | Documents grow with each language | Each index stays the size of one language |
-| Engines | Needs per-field languages: Elasticsearch, OpenSearch, Solr, Meilisearch, Typesense; PostgreSQL uses one configuration for the whole table | Any engine |
+| Engines | Needs per-field languages: Elasticsearch, OpenSearch, Solr, Meilisearch, Typesense, PostgreSQL | Any engine |
 
 **Use translated fields when** there are a few languages over one shared catalog: most shops, where price, stock and facets are the same in every language and an untranslated product should still be found. This is also what Shopware moved to from an index per language, for the fallback and the number of indexes.
 

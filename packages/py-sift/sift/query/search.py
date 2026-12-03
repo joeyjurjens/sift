@@ -102,6 +102,9 @@ class SearchSpec:
     """The sort key to continue after (from a cursor), instead of an offset."""
     after_sort: str = ""
     fields: tuple[str, ...] | None = None
+    within: tuple[tuple[str, str], ...] = ()
+    """Keys picked per dimension (``sift.dimensions``): ``(("customer_group",
+    "wholesale"),)``."""
     language: str | None = None
     """The language translated fields are read in (``sift.translations``);
     ``None`` is the active one."""
@@ -486,7 +489,9 @@ class Search[I: "Index"]:
     def _stored(self, name: str) -> str:
         """The stored field a name reads: a translated field's, in this
         search's language."""
-        found = translations.localized(self.index, self.spec.language)
+        found = translations.localized(
+            self.index, self.spec.language, dict(self.spec.within)
+        )
         return found.names.get(name, name) if found is not None else name
 
     def partition(self, value: str) -> Self:
@@ -503,6 +508,13 @@ class Search[I: "Index"]:
         return self.index.in_partition(
             partitions.choose(self.index._meta.name, self.spec.language)
         )
+
+    def within(self, **keys: str) -> Self:
+        """Read varying fields (``sift.dimensions``) for these keys, e.g.
+        ``within(customer_group="wholesale")``: ``price`` reads
+        ``price_wholesale``."""
+        picked = {**dict(self.spec.within), **keys}
+        return self._with(within=tuple(sorted(picked.items())))
 
     def language(self, code: str | None) -> Self:
         """Read translated fields (``sift.translated``) in ``code``, e.g.

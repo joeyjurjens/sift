@@ -144,7 +144,8 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
     appended unless ``show_counts=False``. ``widget`` is how the values
     show, by name (``"checkboxes"``, ``"toggle"``,
     ``"dropdown"``; see ``django_sift.widgets``) or as a widget; yes/no
-    fields default to one checkbox. ``widget_options`` sets the widget's
+    fields default to one checkbox. A facet without values for the search,
+    and nothing ticked, isn't rendered (``hide_empty=False`` shows it). ``widget_options`` sets the widget's
     options, e.g. ``{"visible": 5, "search": "always"}`` for checkboxes.
     Render the whole facet with
     ``{{ field.as_field_group }}``. After the search, ``buckets`` holds the
@@ -162,6 +163,7 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
         max_selected: int = params.MAX_SELECTED,
         param: params.Facet | None = None,
         widget_options: Mapping[str, Any] | None = None,
+        hide_empty: bool = True,
         **kwargs: Any,
     ) -> None:
         if param is None:
@@ -185,6 +187,9 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
         self.buckets: tuple[Bucket, ...] = ()
         self.ticked: set[str] = set()
         """The keys of the values ticked in this request."""
+        self.hide_empty = hide_empty
+        """Leave the facet out when the search has no values for it and
+        nothing in it is ticked, rather than showing it empty."""
         if widget_options:
             try:
                 self.configure_widget(widget_options)
@@ -192,6 +197,12 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
                 raise ImproperlyConfigured(
                     f"widget_options: {' '.join(error.messages)}"
                 ) from error
+
+    @property
+    def shown(self) -> bool:
+        """Whether the facet renders: it has values, something in it is
+        ticked, or it shows even when empty (``hide_empty=False``)."""
+        return not self.hide_empty or bool(self.buckets) or bool(self.ticked)
 
     @property
     def bucketed(self) -> bool:
@@ -441,8 +452,15 @@ class SearchForm(forms.Form):
         if getattr(meta, "manageable", False) and not getattr(meta, "generated", False):
             managed_forms.register(cls)
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(
+        self, *args: Any, context: Mapping[str, Any] | None = None, **kwargs: Any
+    ) -> None:
         super().__init__(*args, **kwargs)
+        self.context: Mapping[str, Any] = context or {}
+        """What the page is about, e.g. ``{"category": "shoes"}`` on a
+        category page: the admin's rules for the form (``models.FormRule``)
+        read it along with what the visitor picked. Views pass their URL's
+        values (``SearchView.get_form_context()``)."""
         if getattr(getattr(self, "Meta", None), "manageable", False):
             managed_forms.adjust(self)
         self.removed = False

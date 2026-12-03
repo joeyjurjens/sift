@@ -9,7 +9,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from sift import indexing
-from tests.testapp.models import Article
+from tests.testapp.models import Article, Topic
 from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.browser
@@ -32,7 +32,11 @@ window.fetch = (input, init) => {
 @pytest.fixture
 def site(live_server, transactional_db, settings) -> str:
     settings.SEARCH_INDEXING = {"mode": "off"}
-    Article.objects.create(title="Django search", category="dev", views=500)
+    # Facets without values stay off pages, so tags and topics get some.
+    django = Article.objects.create(
+        title="Django search", category="dev", tags="python", views=500
+    )
+    django.topics.add(Topic.objects.create(name="web"))
     Article.objects.create(title="Search engines", category="dev", views=50)
     Article.objects.create(title="Search for food", category="food", views=150)
     Article.objects.create(title="Gardening", category="home", views=10)
@@ -547,3 +551,32 @@ def test_admin_tunes_what_text_search_reads(page: Page, site: str) -> None:
     page.get_by_role("button", name="Save").click()
     expect(page.get_by_text("Saved “main”.")).to_be_visible()
     assert [f.field for f in SearchProfile.objects.get().fields.all()] == ["body"]
+
+
+def test_admin_adds_a_rule_and_tries_it_in_the_preview(page: Page, site: str) -> None:
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    builder = "/admin/django_sift/searchindex/testapp.article/forms/testapp.articles/"
+    page.goto(f"{site}/admin/login/?next={builder}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    preview = page.locator("[data-sift-builder-preview]")
+    expect(preview.locator("legend", has_text="Tags")).to_have_count(1)
+    page.fill("[name=rule-0-when]", "category")
+    page.fill("[name=rule-0-equals]", "food")
+    page.select_option("[name=rule-0-name]", "tags")
+    page.select_option("[name=rule-0-show]", "hide")
+    # Elsewhere the page stays; on a page about food, tags go.
+    expect(preview.locator("legend", has_text="Tags")).to_have_count(1)
+    page.fill("#sift-about-name", "category")
+    page.fill("#sift-about-value", "food")
+    expect(preview.locator("legend", has_text="Tags")).to_have_count(0)
+    page.get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved Article search.")).to_be_visible()
+    from django_sift import configuration
+
+    configuration.loader.invalidate()
+    page.goto(f"{site}/managed/c/food/")
+    expect(page.locator("legend", has_text="Tags")).to_have_count(0)
+    page.goto(f"{site}/managed/c/dev/")
+    expect(page.locator("legend", has_text="Tags")).to_have_count(1)

@@ -926,6 +926,16 @@ class FieldConfig(models.Model):
             '{"elasticsearch": {"analyzer": "my_analyzer"}}. Needs a rebuild.'
         ),
     )
+    normalizer = models.JSONField(
+        _("normalizer"),
+        default=list,
+        blank=True,
+        help_text=_(
+            "For added keyword fields: steps that store and compare values without "
+            'case, accents or stray spaces, e.g. ["lowercase", "asciifolding"]. '
+            "Needs a rebuild."
+        ),
+    )
     enabled = models.BooleanField(
         _("enabled"),
         default=True,
@@ -1206,6 +1216,101 @@ class FormSetting(models.Model):
 
     def __str__(self) -> str:
         return f"{self.form}: {self.name}"
+
+
+class FormRule(models.Model):
+    """An entry of a managed search form adjusted on some pages only: when
+    the visitor picked a value, or the page is about it (a category page).
+
+    "When category is shoes, show size first and hide wattage" is two rules.
+    The form's settings (``FormSetting``) stay the default; a rule changes
+    an entry only where it applies, so a size filter hidden everywhere can
+    show on shoe pages alone.
+    """
+
+    class Show(models.TextChoices):
+        SHOW = "show", _("Show")
+        HIDE = "hide", _("Hide")
+
+    form = models.CharField(
+        _("form"),
+        max_length=200,
+        help_text=_(
+            "The form's key, e.g. “shop.products”; an index's name for the "
+            "index's default form."
+        ),
+    )
+    when = models.CharField(
+        _("when"),
+        max_length=100,
+        help_text=_(
+            "What the rule depends on: an entry of the form, e.g. “category”, "
+            "applying when the visitor picked the value; or a name the page "
+            "gives its form (its URL's, e.g. “category” in /c/<category>/), "
+            "applying on pages about the value."
+        ),
+    )
+    equals = models.CharField(
+        _("is"),
+        max_length=200,
+        help_text=_(
+            "The value it applies for, as stored (the value in URLs), e.g. "
+            "“shoes”. Several picked values apply the rules of each."
+        ),
+    )
+    name = models.CharField(
+        _("entry"),
+        max_length=100,
+        help_text=_("The form entry the rule changes, e.g. “size”."),
+    )
+    show = models.CharField(
+        _("show"),
+        max_length=4,
+        blank=True,
+        choices=Show.choices,
+        help_text=_(
+            "Show an entry hidden elsewhere, or hide one shown elsewhere. Empty "
+            "keeps the form's. Where rules disagree, showing wins: a filter "
+            "too many beats one missing."
+        ),
+    )
+    position = models.IntegerField(
+        _("position"),
+        null=True,
+        blank=True,
+        help_text=_(
+            "Order in the form where the rule applies, lowest first (the form's "
+            "entries are 10, 20, 30, …). Empty keeps the form's."
+        ),
+    )
+    label = models.CharField(
+        _("label"),
+        max_length=100,
+        blank=True,
+        help_text=_(
+            "The name visitors see where the rule applies, e.g. “Shoe size”. "
+            "Empty keeps the form's."
+        ),
+    )
+    facet_size = models.PositiveSmallIntegerField(
+        _("facet size"),
+        null=True,
+        blank=True,
+        help_text=_(
+            "How many values the facet shows where the rule applies. Empty "
+            "keeps the form's."
+        ),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["form", "when", "equals", "name"]
+        unique_together = [("form", "when", "equals", "name")]
+        verbose_name = _("search form rule")
+        verbose_name_plural = _("search form rules")
+
+    def __str__(self) -> str:
+        return f"{self.form}: {self.name} when {self.when} is {self.equals}"
 
 
 class ValueLook(models.Model):

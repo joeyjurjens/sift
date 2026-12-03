@@ -437,6 +437,34 @@ def _check_similarity(index: type["Index"], name: str, alias: str) -> None:
         )
 
 
+def _profile_query(node: Node) -> TextNode | None:
+    """A profile mixing ways of matching (``Or`` of the same text over
+    different fields) as the one query Meilisearch takes: every field
+    searched, the last word as a prefix if any field is matched as you type.
+    Meilisearch always tolerates typos, and reads phrases as words here."""
+    if not isinstance(node, Or) or not node.children:
+        return None
+    children = [child for child in node.children if isinstance(child, TextNode)]
+    if len(children) != len(node.children):
+        return None
+    texts = {child.text for child in children}
+    if len(texts) != 1:
+        return None
+    fields = tuple(
+        dict.fromkeys(
+            boost
+            for child in sorted(
+                children, key=lambda c: -max((b.boost for b in c.fields), default=1)
+            )
+            for boost in child.fields
+        )
+    )
+    text = texts.pop()
+    if any(isinstance(child, Autocomplete) for child in children):
+        return Autocomplete(text, fields=fields)
+    return Match(text, fields=fields)
+
+
 def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery:
     """The single query string (plus pinned ids) a spec's text query becomes."""
     if node is None:
@@ -470,6 +498,9 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
         if isinstance(node.vector, Nearest):
             params["vector"] = list(node.vector.vector)
         return replace(text, params=params)
+    merged = _profile_query(node)
+    if merged is not None:
+        node = merged
     if not isinstance(node, TextNode):
         raise UnsupportedFeature(
             f"{type(node).__qualname__} text queries",

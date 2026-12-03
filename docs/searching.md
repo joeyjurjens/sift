@@ -106,7 +106,7 @@ ProductIndex.search().query("AB-123", profile="codes")
 ```
 
 - **`main`** is what plain text searches read; **`autocomplete`** is what `Autocomplete` reads. An index without its own gets them from its fields (searchable ones with their boosts; `autocomplete=True` ones).
-- **Matching:** `WORDS` (any order, the default), `PREFIX` (as you type), `FUZZY` (despite typos), `PHRASE` (together, in order). A profile mixing them searches each way and adds the scores up; Meilisearch and Typesense take one way per search, so they refuse mixed profiles (`manage.py sift check` says so before production does).
+- **Matching:** `WORDS` (any order, the default), `PREFIX` (as you type), `FUZZY` (despite typos), `PHRASE` (together, in order). A profile mixing them searches each way and adds the scores up. Meilisearch and Typesense take one query per search, so there it becomes one query over all the profile's fields: Typesense matches each field as a prefix or not as the profile says; Meilisearch, which always tolerates typos, matches the last word as a prefix in all of them when any is matched as you type. Phrase entries are read as words on both.
 - **Search boxes** read `main`; `QueryField(profile="codes")` (or `params.Text(profile=...)`) picks another.
 - **In Django's admin,** each index's **Relevance** section edits profiles (a profile set there replaces the code's of the same name, or adds one) with results compared before and after, and a search page's builder picks which one its search box reads.
 

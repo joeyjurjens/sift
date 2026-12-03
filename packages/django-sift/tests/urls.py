@@ -21,6 +21,7 @@ urlpatterns = [
     path("paged.json", views.PagedJsonView.as_view()),
     path("configured/", views.ConfiguredSearchView.as_view()),
     path("managed/", views.ManagedSearchView.as_view()),
+    path("managed/c/<category>/", views.ManagedSearchView.as_view()),
     path("managed.json", views.ManagedJsonView.as_view()),
     path("configured.json", views.ConfiguredJsonView.as_view()),
     path("admin/", admin.site.urls),

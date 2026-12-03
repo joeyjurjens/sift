@@ -374,3 +374,114 @@ def test_a_search_box_reads_with_the_profile_its_page_picks(articles):
     assert (
         "Phrase" not in type(form.get_search(ArticleIndex.search()).spec.query).__name__
     )
+
+
+def rule(name: str, when: str = "category", equals: str = "food", **values: Any):
+    return configuration.FormRuleEntry(when=when, equals=equals, name=name, **values)
+
+
+def save_rules(*rules: configuration.FormRuleEntry) -> None:
+    changes.save_rules(managed(), list(rules))
+    configuration.loader.invalidate()
+
+
+def test_rules_change_entries_where_a_value_is_picked():
+    setting("tags", hidden=True)
+    save_rules(
+        rule("tags", show="show", position=1, label="Cuisine"),
+        rule("views", show="hide"),
+    )
+    elsewhere = ManagedArticleForm({"category": ["dev"]})
+    assert "tags" not in elsewhere.fields and "views" in elsewhere.fields
+    food = ManagedArticleForm({"category": ["food"]})
+    assert list(food.fields)[0] == "tags" and "views" not in food.fields
+    assert food.fields["tags"].label == "Cuisine"
+    assert list(ManagedArticleForm().fields) == [
+        "q",
+        "category",
+        "views",
+        "popular",
+        "sort",
+    ], "unbound: no rule applies"
+
+
+def test_a_page_about_a_value_applies_its_rules(articles, client: Client):
+    save_rules(rule("views", show="hide"))
+    assert "views" not in ManagedArticleForm(context={"category": "food"}).fields
+    page = client.get("/managed/c/food/").content.decode()
+    assert 'name="views_min"' not in page
+    assert 'name="views_min"' in client.get("/managed/c/dev/").content.decode()
+
+
+def test_showing_wins_when_picked_values_disagree():
+    save_rules(
+        rule("tags", show="hide"),
+        rule("tags", equals="dev", show="show", label="Topics"),
+    )
+    both = ManagedArticleForm({"category": ["food", "dev"]})
+    assert both.fields["tags"].label == "Topics"
+
+
+def test_rules_are_checked():
+    with pytest.raises(changes.ChangeError, match="no entry 'nope'"):
+        save_rules(rule("nope", show="hide"))
+    with pytest.raises(changes.ChangeError, match="locked"):
+        save_rules(rule("q", show="hide"))
+    with pytest.raises(changes.ChangeError, match="changes nothing"):
+        save_rules(rule("tags"))
+    with pytest.raises(changes.ChangeError, match="keep one"):
+        save_rules(rule("tags", show="hide"), rule("tags", label="Again"))
+
+
+def test_the_builder_saves_and_previews_rules(articles, admin_client: Client):
+    data = form_page_data(
+        **{
+            "rule-0-when": "category",
+            "rule-0-equals": "food",
+            "rule-0-name": "views",
+            "rule-0-show": "hide",
+        }
+    )
+    preview = MANAGED + "preview/"
+    page = admin_client.post(preview, {**data, "sift_preview": "category=food"})
+    assert "<legend>Views</legend>" not in page.content.decode()
+    about = admin_client.post(preview, {**data, "sift_about": "category=food"})
+    assert "<legend>Views</legend>" not in about.content.decode()
+    assert "<legend>Views</legend>" in admin_client.post(preview, data).content.decode()
+    from django_sift.models import FormRule
+
+    assert not FormRule.objects.exists(), "a preview saves nothing"
+    admin_client.post(MANAGED, data)
+    saved = FormRule.objects.get()
+    assert (saved.when, saved.equals, saved.name, saved.show) == (
+        "category",
+        "food",
+        "views",
+        "hide",
+    )
+    builder = admin_client.get(MANAGED).content.decode()
+    assert "Where the page changes" in builder and 'value="food"' in builder
+    bad = admin_client.post(
+        MANAGED,
+        {
+            **data,
+            "rule-1-when": "category",
+            "rule-1-equals": "dev",
+            "rule-1-name": "tags",
+        },
+    ).content.decode()
+    assert "changes nothing" in bad
+
+
+def test_the_assistant_sets_rules():
+    result = mcp_tools.set_form_rules(
+        "testapp.article",
+        [{"when": "category", "equals": "food", "entry": "views", "show": "hide"}],
+        form="testapp.articles",
+    )
+    assert result["rules"][0]["entry"] == "views"
+    assert "views" not in ManagedArticleForm({"category": ["food"]}).fields
+    listed = {form["key"]: form for form in mcp_tools.list_forms("testapp.article")}
+    assert listed["testapp.articles"]["rules"][0]["equals"] == "food"
+    mcp_tools.set_form_rules("testapp.article", [], form="testapp.articles")
+    assert "views" in ManagedArticleForm({"category": ["food"]}).fields

@@ -47,6 +47,8 @@ class VariantRecipe:
     """Whether it relies on per-field analysis (``Feature.ANALYZERS``)."""
     language: bool = False
     """Whether the admin picks a language for it."""
+    normalizer: tuple[str, ...] = ()
+    """For keyword variants: normalizer steps (``sift.normalizers``)."""
 
 
 RECIPES: dict[str, VariantRecipe] = {}
@@ -66,12 +68,14 @@ register(
         "exact",
         _("Exact value"),
         _(
-            "The whole value as one: filters that match it exactly, and sorting "
-            "A to Z by it, e.g. a title list in order."
+            "The whole value as one, case and accents aside: filters that match "
+            "it exactly, and sorting A to Z by it, e.g. a title list in order."
         ),
         "_exact",
         "keyword",
         flags={"filterable": True, "sortable": True},
+        # "Exactly" as people mean it: case, accents and spacing don't matter.
+        normalizer=("lowercase", "asciifolding", "trim", "collapse_spaces"),
     )
 )
 register(

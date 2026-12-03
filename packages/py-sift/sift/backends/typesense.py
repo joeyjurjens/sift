@@ -609,6 +609,9 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
             "vector_query": f"{node.field}:([{values}], k:{node.k})",
             "exclude_fields": node.field,
         }
+    mixed = _profile_params(node)
+    if mixed is not None:
+        return mixed
     if not isinstance(node, TextNode):
         raise UnsupportedFeature(
             f"{type(node).__qualname__} text queries",
@@ -641,6 +644,33 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         elif isinstance(node, Match) and node.operator is Operator.AND:
             params["drop_tokens_threshold"] = 0
     return params
+
+
+def _profile_params(node: Node) -> Json | None:
+    """A profile mixing ways of matching (``Or`` of the same text over
+    different fields) as one Typesense query: each field matched as a
+    prefix or not (``prefix`` per field) and with its weight; fuzzy fields
+    keep Typesense's typo tolerance. Phrases are read as words here."""
+    if not isinstance(node, Or) or not node.children:
+        return None
+    children = [child for child in node.children if isinstance(child, TextNode)]
+    if len(children) != len(node.children) or len({c.text for c in children}) != 1:
+        return None
+    fields: list[FieldBoost] = []
+    prefix: list[str] = []
+    for child in children:
+        for boost in child.fields:
+            if boost.field in (f.field for f in fields):
+                continue
+            fields.append(boost)
+            prefix.append("true" if isinstance(child, Autocomplete) else "false")
+    if not fields:
+        return None
+    return {
+        "q": children[0].text,
+        **_weighted(tuple(fields)),
+        "prefix": ",".join(prefix),
+    }
 
 
 def _query_by(fields: Iterable[FieldBoost]) -> str:

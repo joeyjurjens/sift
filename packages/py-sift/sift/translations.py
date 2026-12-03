@@ -30,12 +30,14 @@ for an index. When to use which: the docs (Languages).
 """
 
 import copy
+import dataclasses
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields, is_dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+from sift import dimensions
 from sift.exceptions import ConfigurationError
 from sift.fields import Field, ListField, TextField
 from sift.query.nodes import FieldBoost, Node, TextNode
@@ -340,7 +342,15 @@ def expand(
     for name, field in declared.items():
         translation = translation_for(index, name, field)
         if translation is None:
-            stored[name] = field
+            varying = dimensions.varying_for(index, name, field)
+            if varying is None:
+                stored[name] = field
+                continue
+            # A value per customer group, warehouse… (sift.dimensions).
+            logical = copy.copy(field)
+            logical.varying = varying
+            translated[name] = logical
+            stored.update(dimensions.key_fields(name, logical, varying))
             continue
         logical = copy.copy(field)
         logical.translation = translation
@@ -421,6 +431,14 @@ class Localized:
     searchable: tuple[FieldBoost, ...] = ()
     """What text nodes without fields of their own read: the index's
     searchable fields, which the search's language narrows."""
+    unpicked: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    """Varying fields whose dimension the search didn't pick a key for, and
+    why that's needed; using one fails, leaving them alone doesn't."""
+
+    def _name(self, name: str) -> str:
+        if name in self.unpicked:
+            raise ConfigurationError(self.unpicked[name])
+        return self.names.get(name, name)
 
     def text_fields(self, boosts: tuple[FieldBoost, ...]) -> tuple[FieldBoost, ...]:
         """Text fields in the search's language, with the default's as a
@@ -462,8 +480,12 @@ class Localized:
         changes: dict[str, Any] = {}
         for item in fields(node):
             value = getattr(node, item.name)
-            if item.name == "field" and isinstance(value, str) and value in self.names:
-                changes["field"] = self.names[value]
+            if (
+                item.name == "field"
+                and isinstance(value, str)
+                and (value in self.names or value in self.unpicked)
+            ):
+                changes["field"] = self._name(value)
             elif item.name == "fields" and isinstance(node, TextNode) and not value:
                 # Every searchable field: narrowed to the search's language.
                 changes["fields"] = self.text_fields(self.searchable)
@@ -499,9 +521,14 @@ class Localized:
         return replace(node, **changes) if changes else node
 
 
-def localized(index: type["Index"], language: str | None) -> Localized | None:
-    """How ``index``'s searches in ``language`` (else the active one) read
-    its translated fields; ``None`` when it has none."""
+def localized(
+    index: type["Index"],
+    language: str | None,
+    within: Mapping[str, str] | None = None,
+) -> Localized | None:
+    """How ``index``'s searches in ``language`` (else the active one), and
+    with ``within``'s keys for dimensions, read its translated and varying
+    fields; ``None`` when it has none."""
     translated_fields = getattr(index, "_translated", {})
     if not translated_fields:
         return None
@@ -509,7 +536,21 @@ def localized(index: type["Index"], language: str | None) -> Localized | None:
     names: dict[str, str] = {}
     fallbacks: dict[str, tuple[str, float]] = {}
     languages: dict[str, str] = {}
+    unpicked: dict[str, str] = {}
     for name, logical in translated_fields.items():
+        if logical.varying is not None:
+            varying = logical.varying
+            for other in varying.keys:
+                languages[varying.field_name(name, other)] = name
+            try:
+                key = dimensions.chosen_key(varying, within or {}, index._meta.name)
+            except ConfigurationError as exc:
+                unpicked[name] = str(exc)
+                continue
+            names[name] = varying.field_name(name, key)
+            for other in varying.keys:
+                languages[varying.field_name(name, other)] = name
+            continue
         translation = logical.translation
         chosen = translation.resolve(requested)
         names[name] = translation.field_name(name, chosen)
@@ -520,7 +561,7 @@ def localized(index: type["Index"], language: str | None) -> Localized | None:
                 translation.field_name(name, translation.default),
                 translation.fallback,
             )
-    return Localized(names, fallbacks, languages, index.searchable_fields())
+    return Localized(names, fallbacks, languages, index.searchable_fields(), unpicked)
 
 
 def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
@@ -529,10 +570,9 @@ def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
     an index of objects that each have one language finds only that
     language's."""
     spec = _one_language(index, spec)
-    found = localized(index, spec.language)
+    found = localized(index, spec.language, dict(spec.within))
     if found is None:
         return spec
-    rename = found.names
     return replace(
         spec,
         query=found.node(spec.query) if spec.query is not None else None,
@@ -540,8 +580,8 @@ def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
         facets=tuple(found.node(f) for f in spec.facets),
         sort=tuple(found.node(s) for s in spec.sort),
         boosts=tuple(found.node(b) for b in spec.boosts),
-        highlight=tuple(rename.get(name, name) for name in spec.highlight),
-        collapse=rename.get(spec.collapse, spec.collapse) if spec.collapse else None,
+        highlight=tuple(found._name(name) for name in spec.highlight),
+        collapse=found._name(spec.collapse) if spec.collapse else None,
         fields=_stored_fields(spec.fields, found),
     )
 
@@ -580,7 +620,7 @@ def delocalize(
     """Results under the translated fields' own names: facets keyed by
     ``category``, documents and highlights carrying ``title`` in the
     search's language (else the default's)."""
-    found = localized(index, spec.language)
+    found = localized(index, spec.language, dict(spec.within))
     if found is None:
         return results
     from sift.results import FacetResults

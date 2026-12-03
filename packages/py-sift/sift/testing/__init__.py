@@ -19,6 +19,7 @@ import datetime as dt
 import os
 import pickle
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -33,6 +34,7 @@ from sift.configuration import AddedField, FieldSettings, IndexSettings
 from sift.exceptions import UnsupportedFeature
 from sift.fields import (
     DateField,
+    FloatField,
     GeoPoint,
     GeoPointField,
     IntegerField,
@@ -294,6 +296,30 @@ class ConformancePartitionedIndex(Index):
     class Meta:
         name = "sift_conformance_parts"
         partitions = Partitions(("en", "nl"), language=True)
+
+
+class ConformancePricedIndex(Index):
+    """A price per customer group (``sift.dimensions``)."""
+
+    name = TextField(searchable=True)
+    price = FloatField(filterable=True, sortable=True, per="customer_group")
+
+    class Meta:
+        name = "sift_conformance_priced"
+
+
+class _GroupPrices:
+    def keys(self) -> list[str]:
+        return ["retail", "wholesale"]
+
+    def default_key(self) -> str:
+        return "retail"
+
+    def varying_fields(self, cls: type) -> tuple[str, ...]:
+        return ()
+
+    def value(self, obj: Any, name: str, key: str) -> Any:
+        return obj["prices"].get(key)
 
 
 def ids(search: Search[ConformancePlaceIndex]) -> list[str]:
@@ -1125,6 +1151,37 @@ class BackendConformance:
             for part in parts:
                 backend.clear(part).wait()
 
+    def test_dimensions(self, backend: BaseBackend, alias: str) -> None:
+        """A value per customer group: each group's price filters and sorts,
+        a group without its own price has the default's."""
+        from sift import dimensions
+
+        dimensions.register("customer_group", _GroupPrices())
+        index = ConformancePricedIndex
+        try:
+            backend.setup(index)
+            backend.clear(index).wait()
+            rows = [
+                {
+                    "id": "kettle",
+                    "name": "Kettle",
+                    "prices": {"retail": 40, "wholesale": 30},
+                },
+                {"id": "lamp", "name": "Lamp", "prices": {"retail": 25}},
+            ]
+            backend.upsert(index, index.prepare_many(rows)).wait()
+            wholesale = index.search().using(alias).within(customer_group="wholesale")
+            cheap = wholesale.filter(index.price < 28).execute()
+            assert [hit.id for hit in cheap] == ["lamp"]
+            ordered = wholesale.order_by(index.price.desc()).execute()
+            assert [hit.id for hit in ordered] == ["kettle", "lamp"]
+            assert ordered.hits[0].doc.price == 30
+            retail = index.search().using(alias).filter(index.price < 28).execute()
+            assert [hit.id for hit in retail] == ["lamp"]
+        finally:
+            backend.clear(index).wait()
+            dimensions.register("customer_group", None)
+
     def test_profiles(self, backend: BaseBackend, alias: str) -> None:
         """Profiles choose what a kind of search reads: the main one the
         title and tag words, the typing one prefixes of the title."""
@@ -1142,24 +1199,25 @@ class BackendConformance:
             assert sorted(hit.id for hit in typed) == ["kettle", "pan"]
             by_name = search.query("cop", profile="typing").execute()
             assert by_name.total == 2
-            try:
-                either = search.query("kettle", profile=index.either).execute()
-            except UnsupportedFeature:
-                pass  # engines with one text query per search
-            else:
-                assert sorted(hit.id for hit in either) == ["kettle", "stand"]
+            # Mixed: the title as words and its variant as you type, on every
+            # engine (one query over both, where an engine takes one).
+            either = search.query("kettle", profile=index.either).execute()
+            assert sorted(hit.id for hit in either) == ["kettle", "stand"]
+            started = search.query("cop", profile=index.either).execute()
+            assert sorted(hit.id for hit in started) == ["kettle", "pan"]
         finally:
             backend.clear(index).wait()
 
     def test_text_in_its_language(self, backend: BaseBackend, alias: str) -> None:
-        """Dutch stemming: "fietsen" (cycling) finds "fiets" (bike)."""
+        """Dutch stemming: "katten" (cats) finds "kat" (cat). (Stemmers
+        differ per engine: PostgreSQL's keeps "fietsen" and "fiets" apart.)"""
         _requires(backend, Feature.TEXT_LANGUAGE)
         index = ConformanceDutchIndex
         backend.setup(index)
         backend.clear(index).wait()
         backend.upsert(index, index.prepare_many(DUTCH)).wait()
-        found = index.search("fietsen").using(alias).execute()
-        assert [hit.id for hit in found] == ["bike"]
+        found = index.search("katten").using(alias).execute()
+        assert [hit.id for hit in found] == ["cat"]
         backend.clear(index).wait()
 
     def test_custom_analyzers(self, backend: BaseBackend, alias: str) -> None:

@@ -85,11 +85,28 @@ class FormEntry:
     """The widget's options; see ``widgets.clean_options``."""
 
 
+@dataclass(frozen=True)
+class FormRuleEntry:
+    """An entry adjusted where ``when`` is ``equals``; see ``models.FormRule``.
+    Empty values keep what the form says there."""
+
+    when: str
+    equals: str
+    name: str
+    show: str = ""
+    """``show``, ``hide`` or empty."""
+    position: int | None = None
+    label: str = ""
+    facet_size: int | None = None
+
+
 @dataclass
 class Loaded:
     settings: dict[str, IndexSettings] = field(default_factory=dict)
     forms: dict[str, dict[str, FormEntry]] = field(default_factory=dict)
     """Admin adjustments per managed form key, by entry name."""
+    rules: dict[str, tuple[FormRuleEntry, ...]] = field(default_factory=dict)
+    """Admin rules per managed form key."""
     looks: dict[tuple[str, str], dict[str, dict[str, str]]] = field(
         default_factory=dict
     )
@@ -177,6 +194,7 @@ def added_field(row: Any) -> AddedField:
         analyzer=row.analyzer_name,
         options=row.options or {},
         variant_of=row.variant_of,
+        normalizer=tuple(row.normalizer or ()),
     )
 
 
@@ -184,6 +202,7 @@ def load() -> Loaded:
     from django_sift.models import (
         Analyzer,
         FieldConfig,
+        FormRule,
         FormSetting,
         SearchProfile,
         ValueLook,
@@ -242,6 +261,20 @@ def load() -> Loaded:
             widget_options=row.widget_options or {},
             profile=row.profile,
         )
+    rules: dict[str, list[FormRuleEntry]] = {}
+    for rule in FormRule.objects.all():
+        rules.setdefault(rule.form, []).append(
+            FormRuleEntry(
+                when=rule.when,
+                equals=rule.equals,
+                name=rule.name,
+                show=rule.show,
+                position=rule.position,
+                label=rule.label,
+                facet_size=rule.facet_size,
+            )
+        )
+    loaded.rules = {key: tuple(found) for key, found in rules.items()}
     profiles: dict[str, dict[str, ProfileSettings]] = {}
     for profile in SearchProfile.objects.prefetch_related("fields"):
         profiles.setdefault(profile.index_name, {})[profile.key] = ProfileSettings(
@@ -342,6 +375,11 @@ def look_sources(index_name: str, field: str) -> list[str]:
 def form_settings(key: str) -> dict[str, FormEntry]:
     """The admin's adjustments to the managed form ``key``, by entry name."""
     return loader.get().forms.get(key, {})
+
+
+def form_rules(key: str) -> tuple[FormRuleEntry, ...]:
+    """The admin's rules for the managed form ``key``."""
+    return loader.get().rules.get(key, ())
 
 
 def _add_grouping(
@@ -544,6 +582,7 @@ def connect() -> None:
         Analyzer,
         AnalyzerStep,
         FieldConfig,
+        FormRule,
         FormSetting,
         ProfileField,
         SearchProfile,
@@ -558,6 +597,7 @@ def connect() -> None:
         Analyzer,
         AnalyzerStep,
         FormSetting,
+        FormRule,
         ValueLook,
         ValueLookSource,
     ):

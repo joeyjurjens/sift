@@ -58,7 +58,7 @@ One table holds every index: `index_name`, `doc_id`, `data` (the document as JSO
 
 **What sift chooses, and what you can change:**
 
-- **Language analysis.** Stemming and stopwords come from `config`, one per backend. To index another language, configure a second backend with another `config` and put those indexes on it. Per-field configurations aren't supported.
+- **Language analysis.** Each text field is analysed in its own `language`, with PostgreSQL's configuration for it (`"nl"` uses `dutch`); fields without one, or in a language PostgreSQL ships no configuration for, use `config`. The stored vector holds each field's words stemmed its own way, and searches are analysed the same way per field. Stemmers differ per engine: PostgreSQL's Dutch keeps "fietsen" and "fiets" apart, where Elasticsearch's doesn't.
 - **Ranking.** The score is the sum, over the searched fields, of `boost × rank(field, query)`, with `rank` being `ts_rank` or `ts_rank_cd`. sift uses no length normalisation (PostgreSQL's default). That isn't configurable, nor are the `tsvector` weight classes (A–D).
 - **Typo tolerance.** `Fuzzy` matches words with a trigram word similarity above `pg_trgm.word_similarity_threshold` (PostgreSQL's default is 0.6). Change it with `SET` or `ALTER DATABASE ... SET pg_trgm.word_similarity_threshold = 0.5`. `Fuzzy`'s `distance` has no trigram equivalent and is ignored.
 - **Matching uses the `search` column**, which the GIN index serves. With `fields=`, sift builds `to_tsvector` per field at query time; that's still exact, but not index-backed, so it's slower on big tables.

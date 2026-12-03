@@ -119,6 +119,7 @@ def test_tools_follow_the_admin_permissions():
             "sift_configure_form",
             "sift_add_to_form",
             "sift_remove_from_form",
+            "sift_set_form_rules",
             "sift_configure_profile",
         }
     )

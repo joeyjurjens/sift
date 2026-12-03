@@ -34,7 +34,7 @@ class ProductIndex(sift.ModelIndex):
 - **Selections, not customers.** List assortments ("contract-a", "dealers-eu") on products, not customer ids: a product sold to 10,000 customers then has a few values, and a customer's searches filter by a few. `customer_selections(request)` is yours: from the user's company, contract or group.
 - **`sift.visible_to(field, selections)`** matches the customer's selections and the products everyone may see (`"*"`, `sift.catalogs.EVERYONE`). A visitor without selections sees only those.
 - **One place:** `Index.restrict()` runs for every request-driven search (views, forms, autocomplete, facet value search, the DRF view and filters), so customers can't reach other catalogs by any of them. Results are cached per filter, so cached results never cross customers.
-- **Prices per customer group** belong in fields per group (`price_wholesale`) or are applied when showing results, not in an index per price list.
+- **Prices per customer group:** a [dimension](dimensions.md): a price per group in the same document, read in the customer's group.
 
 **Costs.** A filter on every search; engines answer these from their indexes, cheaply.
 

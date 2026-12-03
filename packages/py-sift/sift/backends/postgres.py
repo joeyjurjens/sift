@@ -29,7 +29,7 @@ runs on a Django database instead.
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +38,7 @@ from sqlalchemy.dialects import postgresql as pg
 from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.types import UserDefinedType
 
+from sift import languages
 from sift.backends import highlight
 from sift.backends.compiler import Compiler, handles
 from sift.backends.features import Feature, Features
@@ -124,46 +125,73 @@ class TextCompiler(Compiler[TextPart]):
         self.backend = backend
         self.index = index
         self.candidates = candidates
-        self.config = sa.cast(sa.literal(backend.config, sa.Text()), pg.REGCONFIG)
         self.default_fields = index.searchable_fields()
+
+    def _config(self, name: str | None = None) -> Expr:
+        """A field's text search configuration: its language's, else the
+        backend's ``config``."""
+        chosen = self.backend.config_for(self.index, name)
+        return sa.cast(sa.literal(chosen, sa.Text()), pg.REGCONFIG)
 
     def _vector(self, name: str) -> Expr:
         return sa.func.to_tsvector(
-            self.config, sa.func.coalesce(self.backend.scalar(name), "")
+            self._config(name), sa.func.coalesce(self.backend.scalar(name), "")
         )
 
     def _text(
-        self, node: Node, fields: tuple[FieldBoost, ...], query: Expr
+        self,
+        node: Node,
+        fields: tuple[FieldBoost, ...],
+        query_in: Callable[[Expr], Expr],
     ) -> TextPart:
+        """``query_in(config)`` builds the query in one configuration: each
+        field is matched with a query analysed as it was."""
         table = self.backend.table
         if not fields:
             return TextPart(sa.false(), sa.literal(0.0))
+        queries = {boost.field: query_in(self._config(boost.field)) for boost in fields}
         if getattr(node, "fields", ()):
             condition = sa.or_(
                 *(
-                    self._vector(boost.field).op("@@", is_comparison=True)(query)
+                    self._vector(boost.field).op("@@", is_comparison=True)(
+                        queries[boost.field]
+                    )
                     for boost in fields
                 )
             )
         else:
+            # The stored vector holds every field, each in its configuration.
+            configs = {
+                self.backend.config_for(self.index, boost.field) for boost in fields
+            }
+            combined = [
+                query_in(sa.cast(sa.literal(c, sa.Text()), pg.REGCONFIG))
+                for c in sorted(configs)
+            ]
+            query = combined[0]
+            for part in combined[1:]:
+                query = sa.cast(query.op("||")(part).self_group(), pg.TSQUERY)
             condition = table.c.search.op("@@", is_comparison=True)(query)
         rank = sum(
             (
                 boost.boost
                 * getattr(sa.func, self.backend.rank)(
-                    self._vector(boost.field), query, self.backend.rank_normalization
+                    self._vector(boost.field),
+                    queries[boost.field],
+                    self.backend.rank_normalization,
                 )
                 for boost in fields
             ),
             start=sa.literal(0.0),
         )
-        return TextPart(condition, rank, lambda name: self._headline(name, query))
+        return TextPart(condition, rank, lambda name: self._headline(name, query_in))
 
-    def _headline(self, name: str, query: Expr) -> Expr:
+    def _headline(self, name: str, query_in: Callable[[Expr], Expr]) -> Expr:
+        config = self._config(name)
         return sa.func.ts_headline(
-            self.config,
+            config,
             sa.func.coalesce(self.backend.scalar(name), ""),
-            query,
+            query_in(config),
             _HEADLINE_OPTIONS,
         )
 
@@ -175,20 +203,25 @@ class TextCompiler(Compiler[TextPart]):
         words = _WORD.findall(node.text)
         if not words:
             return TextPart(sa.false(), sa.literal(0.0))
-        if node.operator is Operator.AND:
-            query: Expr = sa.func.plainto_tsquery(self.config, node.text)
-        else:
-            parts = [sa.func.plainto_tsquery(self.config, word) for word in words]
+
+        def query_in(config: Expr) -> Expr:
+            if node.operator is Operator.AND:
+                return sa.func.plainto_tsquery(config, node.text)
+            parts = [sa.func.plainto_tsquery(config, word) for word in words]
             query = parts[0]
             for part in parts[1:]:
                 query = query.op("||")(part)
-            query = sa.cast(query.self_group(), pg.TSQUERY)
-        return self._text(node, self._fields(node), query)
+            return sa.cast(query.self_group(), pg.TSQUERY)
+
+        return self._text(node, self._fields(node), query_in)
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> TextPart:
-        query = sa.func.phraseto_tsquery(self.config, node.text)
-        return self._text(node, self._fields(node), query)
+        return self._text(
+            node,
+            self._fields(node),
+            lambda config: sa.func.phraseto_tsquery(config, node.text),
+        )
 
     @handles(Autocomplete)
     def autocomplete(self, node: Autocomplete) -> TextPart:
@@ -200,8 +233,11 @@ class TextCompiler(Compiler[TextPart]):
         if not words:
             return TextPart(sa.false(), sa.literal(0.0))
         terms = [f"'{word}'" for word in words[:-1]] + [f"'{words[-1]}':*"]
-        query = sa.func.to_tsquery(self.config, " & ".join(terms))
-        return self._text(node, self._fields(node), query)
+        return self._text(
+            node,
+            self._fields(node),
+            lambda config: sa.func.to_tsquery(config, " & ".join(terms)),
+        )
 
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> TextPart:
@@ -306,6 +342,7 @@ class PostgresBackend(SqlBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.TEXT_LANGUAGE,
                 Feature.PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
@@ -601,27 +638,53 @@ class PostgresBackend(SqlBackend):
         )
         return f" WITH ({options})"
 
-    @staticmethod
-    def search_text(index: type["Index"], data: Mapping[str, Any]) -> str:
-        values: list[str] = []
+    def config_for(self, index: type["Index"], name: str | None) -> str:
+        """The text search configuration for a field: its language's, where
+        PostgreSQL ships one, else ``config``."""
+        if name is not None:
+            declared = index.get_fields().get(name)
+            inner = getattr(declared, "inner", declared)
+            found = languages.get(getattr(inner, "language", None))
+            if found is not None and found.postgres:
+                return found.postgres
+        return self.config
+
+    def search_texts(
+        self, index: type["Index"], data: Mapping[str, Any]
+    ) -> dict[str, str]:
+        """The searchable text, by configuration: each field's in its own."""
+        texts: dict[str, list[str]] = {}
         for boost in index.searchable_fields():
             value = data.get(boost.field)
+            found = texts.setdefault(self.config_for(index, boost.field), [])
             if isinstance(value, list | tuple):
-                values.extend(str(item) for item in value if item is not None)
+                found.extend(str(item) for item in value if item is not None)
             elif value is not None:
-                values.append(str(value))
-        return "\n".join(values)
+                found.append(str(value))
+        return {config: "\n".join(values) for config, values in texts.items()}
 
     def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
         table = self.table
+        # One vector per configuration in play, concatenated: each field's
+        # words stemmed in its language.
+        configs = sorted(
+            {self.config_for(index, b.field) for b in index.searchable_fields()}
+        ) or [self.config]
+        vectors = [
+            sa.func.to_tsvector(
+                sa.cast(sa.literal(config, sa.Text()), pg.REGCONFIG),
+                sa.bindparam(f"text_{n}", type_=sa.Text()),
+            )
+            for n, config in enumerate(configs)
+        ]
+        search = vectors[0]
+        for vector in vectors[1:]:
+            search = search.op("||")(vector)
         statement = pg.insert(table).values(
             index_name=sa.bindparam("index_name", type_=sa.Text()),
             doc_id=sa.bindparam("doc_id", type_=sa.Text()),
             data=sa.cast(sa.bindparam("data", type_=sa.Text()), pg.JSONB()),
-            search=sa.func.to_tsvector(
-                sa.cast(sa.bindparam("config", type_=sa.Text()), pg.REGCONFIG),
-                sa.bindparam("text", type_=sa.Text()),
-            ),
+            search=search,
         )
         statement = statement.on_conflict_do_update(
             index_elements=[table.c.index_name, table.c.doc_id],
@@ -632,10 +695,13 @@ class PostgresBackend(SqlBackend):
                 "index_name": name,
                 "doc_id": doc.id,
                 "data": json.dumps(index.to_json(doc.data)),
-                "config": self.config,
-                "text": self.search_text(index, doc.data),
+                **{
+                    f"text_{n}": texts.get(config, "")
+                    for n, config in enumerate(configs)
+                },
             }
             for doc in docs
+            for texts in [self.search_texts(index, doc.data)]
         ]
         with self.connection.atomic():
             return self.connection.executemany(statement, rows)

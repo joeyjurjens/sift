@@ -64,6 +64,9 @@ class SearchMixin(FormMixin):
     noindex``): there are endlessly many, and crawlers shouldn't spend a
     site's search capacity on them."""
     using: str | None = None
+    form_context: dict[str, Any] = {}  # noqa: RUF012 - read, never changed
+    """What every page of this view is about, e.g. ``{"category": "shoes"}``,
+    for the admin's rules on the form."""
     index: type[Index] | None = None
     """Without a ``form_class``: search this index with its default form."""
     load_objects: bool = False
@@ -84,7 +87,14 @@ class SearchMixin(FormMixin):
             "initial": self.get_initial(),
             "prefix": self.get_prefix(),
             "data": self.request.GET,
+            "context": self.get_form_context(),
         }
+
+    def get_form_context(self) -> dict[str, Any]:
+        """What the page is about, for the admin's rules on the form: the
+        URL's values (``category`` in ``c/<slug:category>/``) and
+        ``form_context``. Override to add what the URL doesn't hold."""
+        return {**getattr(self, "kwargs", {}), **self.form_context}
 
     def get_form(self, form_class: type[Any] | None = None) -> SearchForm:
         form = super().get_form(form_class)

@@ -30,10 +30,12 @@ def register_rewriter(rewriter: Rewriter) -> Rewriter:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
+    from sift.normalizers import normalize_spec
     from sift.translations import localize
 
-    # Always: translated fields are read in the search's language.
-    spec = localize(index, _user_syntax(spec, backend))
+    # Always: translated fields are read in the search's language, and
+    # normalized fields compared with normalized values.
+    spec = normalize_spec(index, localize(index, _user_syntax(spec, backend)))
     if not spec.rewrite:
         return spec
     for rewriter in rewriters:

@@ -64,6 +64,8 @@ def test_a_variant_is_added_filled_and_searched(admin_client, settings):
     indexing.update(ArticleIndex)
     found = ArticleIndex.search().filter(title_exact="Copper kettle").execute()
     assert found.total == 1
+    sloppy = ArticleIndex.search().filter(title_exact="  COPPER   kettle").execute()
+    assert sloppy.total == 1, "exactly, case and spacing aside"
     page = admin_client.get(FIELDS + "title/").content.decode()
     assert (
         'href="/admin/django_sift/searchindex/testapp.article/fields/title_exact/"'

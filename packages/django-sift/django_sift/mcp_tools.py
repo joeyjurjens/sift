@@ -68,6 +68,11 @@ EDIT_FORMS = (
     "django_sift.change_formsetting",
     "django_sift.delete_formsetting",
 )
+EDIT_RULES = (
+    "django_sift.add_formrule",
+    "django_sift.change_formrule",
+    "django_sift.delete_formrule",
+)
 RUN = "django_sift.add_indexjob"
 
 Tri = Literal["yes", "no", "default"]
@@ -84,6 +89,16 @@ class GroupSpec(TypedDict, total=False):
     label: str
     values: list[str]
     contains: list[str]
+
+
+class RuleSpec(TypedDict, total=False):
+    when: str
+    equals: str
+    entry: str
+    show: Literal["show", "hide", ""]
+    position: int | None
+    label: str
+    facet_size: int | None
 
 
 class ProfileFieldSpec(TypedDict, total=False):
@@ -590,9 +605,59 @@ def list_forms(index: str) -> list[dict[str, Any]]:
             "default": managed.default,
             "code": f"{managed.form_class.__module__}.{managed.form_class.__qualname__}",
             "entries": _entries(managed),
+            "rules": _rules(managed),
         }
         for managed in managed_forms.forms_for(found)
     ]
+
+
+def _rules(managed: managed_forms.ManagedForm) -> list[dict[str, Any]]:
+    from django_sift.models import FormRule
+
+    return [
+        {
+            "when": rule.when,
+            "equals": rule.equals,
+            "entry": rule.name,
+            "show": rule.show,
+            "position": rule.position,
+            "label": rule.label,
+            "facet_size": rule.facet_size,
+        }
+        for rule in FormRule.objects.filter(form=managed.key)
+    ]
+
+
+def set_form_rules(
+    index: str, rules: list[RuleSpec], form: str | None = None
+) -> dict[str, Any]:
+    """Replace a search form's rules: entries adjusted on some pages only.
+    Each rule applies when ``when`` (an entry of the form, or a name the
+    page's URL gives, e.g. "category" in /c/<category>/) is ``equals`` (the
+    stored value, e.g. "shoes"), and changes ``entry``: ``show`` "show" or
+    "hide", a ``position`` (entries are 10, 20, …), a ``label``, a
+    ``facet_size``. E.g. [{"when": "category", "equals": "shoes", "entry":
+    "size", "show": "show", "position": 5}]. Where rules disagree, showing
+    wins. [] removes them all. Applies at once, without a rebuild."""
+    found = _index(index)
+    managed = _form(found, form)
+    changes.save_rules(
+        managed,
+        [
+            configuration.FormRuleEntry(
+                when=rule.get("when", ""),
+                equals=rule.get("equals", ""),
+                name=rule.get("entry", ""),
+                show=rule.get("show", ""),
+                position=rule.get("position"),
+                label=rule.get("label", ""),
+                facet_size=rule.get("facet_size"),
+            )
+            for rule in rules
+        ],
+    )
+    configuration.loader.invalidate()
+    return {"form": managed.key, "rules": _rules(managed)}
 
 
 def configure_form(
@@ -869,6 +934,7 @@ for fn, permissions, read_only, destructive in [
     (configure_form, (VIEW, *EDIT_FORMS), False, False),
     (add_to_form, (VIEW, *EDIT_FORMS), False, False),
     (remove_from_form, (VIEW, *EDIT_FORMS), False, True),
+    (set_form_rules, (VIEW, *EDIT_RULES), False, True),
     (configure_profile, (VIEW, *EDIT_PROFILES), False, False),
     (run_index_job, (VIEW, RUN), False, True),
 ]:

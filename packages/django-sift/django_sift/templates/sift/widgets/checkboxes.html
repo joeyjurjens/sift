@@ -3,7 +3,7 @@ Checkboxes for a facet. With "visible", the values past it sit in a
 <details> ("Show more"), opened when one of them is ticked. With a search
 box, sift.js reveals it and fills the list with the values it finds; the
 box has no name, so it never reaches the URL.
-{% endcomment %}{% with widget=field.field.widget %}<fieldset class="sift-facet sift-facet-{{ widget.name }}" data-sift-facet="{{ field.html_name }}">
+{% endcomment %}{% if field.field.shown %}{% with widget=field.field.widget %}<fieldset class="sift-facet sift-facet-{{ widget.name }}" data-sift-facet="{{ field.html_name }}">
   <legend>{{ field.label }}</legend>
   {% if widget.searchable %}<input type="search" class="sift-facet-search" data-sift-facet-search="{{ field.html_name }}" placeholder="{% translate 'Find…' %}" aria-label="{% blocktranslate with field=field.label %}Find a value of {{ field }}{% endblocktranslate %}" autocomplete="off" hidden>{% endif %}
   <div class="sift-facet-options" data-sift-facet-options>
@@ -11,4 +11,4 @@ box has no name, so it never reaches the URL.
   </div>
   {% if widget.searchable %}<p class="sift-facet-none" data-sift-facet-none role="status" hidden>{% translate "No values match." %}</p>{% endif %}
   {{ field.errors }}
-</fieldset>{% endwith %}
+</fieldset>{% endwith %}{% endif %}

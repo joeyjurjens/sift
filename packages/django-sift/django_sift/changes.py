@@ -20,6 +20,7 @@ from django_sift.models import (
     Analyzer,
     AnalyzerStep,
     FieldConfig,
+    FormRule,
     FormSetting,
     ProfileField,
     SearchProfile,
@@ -651,6 +652,76 @@ def remove_entry(form: ManagedForm, name: str) -> None:
         raise ChangeError(f"The form {form.key!r} has no settings for {name!r}.")
 
 
+def entry_names(form: ManagedForm) -> list[str]:
+    """The form's entries: its code's, then those the admin added."""
+    added = FormSetting.objects.filter(form=form.key).exclude(field="")
+    return [
+        *form.form_class.base_fields,
+        *(
+            name
+            for name in added.values_list("name", flat=True)
+            if name not in form.form_class.base_fields
+        ),
+    ]
+
+
+def check_rule(
+    form: ManagedForm, rule: configuration.FormRuleEntry, names: list[str]
+) -> None:
+    """Refuse a rule that can't apply: an unknown or locked entry, nothing
+    to change, no condition."""
+    if not rule.when or not rule.equals:
+        raise ChangeError("A rule needs what it depends on and the value it's for.")
+    if rule.name not in names:
+        raise ChangeError(f"The form {form.key!r} has no entry {rule.name!r}.")
+    if rule.name in getattr(form.meta, "locked", ()):
+        raise ChangeError(f"{rule.name} is locked by the form's code.")
+    if rule.show not in ("", "show", "hide"):
+        raise ChangeError("show is “show”, “hide” or empty.")
+    if (
+        not rule.show
+        and rule.position is None
+        and not rule.label
+        and rule.facet_size is None
+    ):
+        raise ChangeError(
+            f"The rule for {rule.name} when {rule.when} is {rule.equals} changes "
+            "nothing: show or hide it, or set a position, label or size."
+        )
+
+
+@transaction.atomic
+def save_rules(form: ManagedForm, rules: list[configuration.FormRuleEntry]) -> None:
+    """Replace the form's rules with ``rules``."""
+    names = entry_names(form)
+    seen: set[tuple[str, str, str]] = set()
+    for rule in rules:
+        check_rule(form, rule, names)
+        key = (rule.when, rule.equals, rule.name)
+        if key in seen:
+            raise ChangeError(
+                f"Two rules for {rule.name} when {rule.when} is {rule.equals}; "
+                "keep one."
+            )
+        seen.add(key)
+    FormRule.objects.filter(form=form.key).delete()
+    FormRule.objects.bulk_create(
+        FormRule(
+            form=form.key,
+            when=rule.when,
+            equals=rule.equals,
+            name=rule.name,
+            show=rule.show,
+            position=rule.position,
+            label=rule.label,
+            facet_size=rule.facet_size,
+        )
+        for rule in rules
+    )
+    # bulk_create sends no signals: tell every process the rules changed.
+    transaction.on_commit(configuration.loader.invalidate)
+
+
 @dataclass
 class ProfileEntry:
     """One field a profile reads: its weight and how it matches."""
@@ -779,6 +850,7 @@ def add_variant(
         label=label,
         analyzer_preset=found.analyzer,
         language=language if found.language else "",
+        normalizer=list(found.normalizer),
         boost=1.0,
         **flags,
     )

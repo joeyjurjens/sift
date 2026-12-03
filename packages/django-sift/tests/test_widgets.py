@@ -330,3 +330,25 @@ def test_stars_out_of_another_number():
     )
     assert field.widget.out_of == 10
     assert field.widget.configured == {"out_of": 10}
+
+
+def test_facets_without_values_are_left_out_unless_ticked():
+    form = run({"q": "nothing matches this"})
+    assert str(form["colour"].as_field_group()).strip() == ""
+    colour = form.fields["colour"]
+    assert isinstance(colour, FacetField) and colour.shown is False
+    ticked = run({"q": "nothing matches this", "colour": ["red"]})
+    assert "<legend>Colour</legend>" in str(ticked["colour"].as_field_group())
+
+
+def test_a_facet_can_show_even_when_empty():
+    class Always(SearchForm):
+        colour = FacetField(ShopIndex.colour, hide_empty=False)
+
+        class Meta:
+            index = ShopIndex
+
+    form = Always({"colour": []})
+    form.is_valid()
+    form.update_from(form.get_search(ShopIndex.search().query("nothing")).execute())
+    assert "No values here." in str(form["colour"].as_field_group())

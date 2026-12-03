@@ -24,6 +24,7 @@ class Titled(sift.Index):
     main = sift.Profile(
         sift.Searched(title, boost=2),
         sift.Searched(title_typed, match=sift.Matching.PREFIX),
+        sift.Searched(body, match=sift.Matching.FUZZY),
     )
 
     class Meta:
@@ -70,15 +71,12 @@ def test_behave_like_must_name_a_backend():
 
 
 def test_checks_find_searches_the_engine_would_refuse():
-    # Meilisearch can't mix matching kinds in one profile (words and prefix).
+    # Meilisearch can't tolerate typos in one field of a profile and not in others.
     found = checks.check([Titled], handler(behave_like=MEILISEARCH).__getitem__)
     errors = [issue for issue in found if issue.id == "sift.E101"]
     assert errors and "profile 'main'" in errors[0].message
+    assert "text.fuzzy" in errors[0].message
     assert all("checks_titled" in issue.message for issue in errors)
-    # Without behave_like, the memory backend takes it.
-    assert not [
-        i for i in checks.check([Titled], handler().__getitem__) if i.id == "sift.E101"
-    ]
 
 
 def test_checks_report_field_settings_a_backend_ignores():

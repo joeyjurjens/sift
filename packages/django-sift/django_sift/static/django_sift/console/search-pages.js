@@ -98,6 +98,12 @@
             if (typeof value === "string" && value !== "") tried.append(name, value);
           }
           body.set("sift_preview", tried.toString());
+          const aboutName = document.getElementById("sift-about-name")?.value.trim();
+          if (aboutName) {
+            const about = new URLSearchParams();
+            about.set(aboutName, document.getElementById("sift-about-value").value.trim());
+            body.set("sift_about", about.toString());
+          }
           const response = await fetch(builder.dataset.previewUrl, {
             method: "POST",
             body,
@@ -128,6 +134,7 @@
       }
     });
     form.addEventListener("submit", number);
+    document.querySelector("[data-sift-preview-about]")?.addEventListener("input", () => refresh());
     tryForm.addEventListener("change", refresh);
     tryForm.addEventListener("input", (event) => {
       if (event.target.matches("input[type=search], input[type=text], input[type=number]")) refresh();
