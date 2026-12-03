@@ -46,9 +46,10 @@ function syncForm(form, params) {
   }
 }
 
-function queryOf(form) {
+function queryOf(form, submitter = null) {
   const params = new URLSearchParams();
-  for (const [name, value] of new FormData(form)) {
+  // With the button that submitted, e.g. a filter's "sift_remove" button.
+  for (const [name, value] of new FormData(form, submitter)) {
     if (typeof value === "string" && value !== "") params.append(name, value);
   }
   return params;
@@ -97,6 +98,12 @@ export function searchForm(form, options = {}) {
         headers: { Accept: mode === "json" ? "application/json" : "text/html" },
       });
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      if (response.redirected) {
+        // The server's clean URL of what's left (after a "sift_remove"
+        // button): the form and the address follow it.
+        params = new URL(response.url).searchParams;
+        syncForm(form, params);
+      }
       if (mode === "json") {
         const data = await response.json();
         render(data, { form, url });
@@ -136,7 +143,7 @@ export function searchForm(form, options = {}) {
   };
   const onSubmit = (event) => {
     event.preventDefault();
-    fromForm();
+    load(queryOf(form, event.submitter));
   };
   // Pagination and other links that point at the search page itself,
   // inside the swapped targets or the form.

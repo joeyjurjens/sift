@@ -91,6 +91,13 @@ class Preview(IndexPage):
             if key not in OWN:
                 data.setlist(key, request.GET.getlist(key))
         form = chosen.form_class(data=data)
+        if form.removed:
+            # A filter's remove button: the clean address of what's left.
+            clean = form.query()
+            for key in OWN:
+                if key in request.GET:
+                    clean.setlist(key, request.GET.getlist(key))
+            return HttpResponseRedirect(f"{request.path}?{clean.urlencode()}")
         text = str(data.get("q", "")).strip()
         results, error, request_json, raw = None, "", "", ""
         try:

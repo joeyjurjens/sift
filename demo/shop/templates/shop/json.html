@@ -141,12 +141,16 @@
   function render(data, { url }) {
     if (!built) { buildControls(data.form); built = true; }
     renderFacets(data.form, data.facets);
-    // Active filters: each a link to the search without it.
-    const chips = data.selected.map((chip) => el("a", {
-      className: "sift-selected-chip", href: chip.remove, ariaLabel: `Remove ${chip.field}: ${chip.label}`,
+    // Active filters: buttons of the form, not links; the server drops
+    // what a "sift_remove" button names and answers for what's left.
+    const chips = data.selected.map((chip) => el("button", {
+      type: "submit", name: "sift_remove", value: chip.remove,
+      className: "sift-selected-chip", ariaLabel: `Remove ${chip.field}: ${chip.label}`,
     }, ...(chip.label === chip.field ? [] : [el("span", { className: "sift-selected-field", textContent: `${chip.field}:` }), " "]),
       chip.label, el("span", { className: "sift-selected-x", ariaHidden: "true", textContent: "×" })));
-    if (chips.length > 1) chips.push(el("a", { className: "sift-selected-clear", href: data.clear, textContent: "Clear all" }));
+    if (chips.length > 1) {
+      chips.push(el("button", { type: "submit", name: "sift_remove", value: data.clear.remove, className: "sift-selected-clear", textContent: "Clear all" }));
+    }
     $("selected").replaceChildren(...chips);
     const query = data.form.q?.value;
     $("summary").textContent = `${data.total} product${data.total === 1 ? "" : "s"}${query ? ` for “${query}”` : ""}`;

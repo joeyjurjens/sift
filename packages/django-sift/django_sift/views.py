@@ -20,7 +20,13 @@ from typing import Any, Literal, cast
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Page, Paginator
-from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponseRedirect,
+    JsonResponse,
+)
 from django.views.generic import View
 from django.views.generic.base import TemplateResponseMixin
 from django.views.generic.edit import FormMixin
@@ -28,7 +34,7 @@ from django.views.generic.edit import FormMixin
 from asgiref.sync import sync_to_async
 
 from django_sift import analytics, managed_forms
-from django_sift.forms import FacetField, SearchForm
+from django_sift.forms import CLEAR, FacetField, SearchForm
 from django_sift.throttling import ThrottleMixin
 from sift.fields import Field
 from sift.index import Index
@@ -53,6 +59,10 @@ class SearchMixin(FormMixin):
     paginator_class: type[Paginator] = Paginator
     page_kwarg: str = "page"
     max_results: int = 10_000
+    noindex_filtered: bool = True
+    """Ask search engines not to index filtered pages (``X-Robots-Tag:
+    noindex``): there are endlessly many, and crawlers shouldn't spend a
+    site's search capacity on them."""
     using: str | None = None
     index: type[Index] | None = None
     """Without a ``form_class``: search this index with its default form."""
@@ -86,6 +96,19 @@ class SearchMixin(FormMixin):
 
     def get_paginate_by(self) -> int:
         return self.paginate_by
+
+    def removal_redirect(self, form: SearchForm) -> HttpResponse | None:
+        """After a ``sift_remove`` button: the clean URL of what's left, so
+        the address can be shared and never carries the button."""
+        if not form.removed:
+            return None
+        query = form.query().urlencode()
+        return HttpResponseRedirect(self.request.path + (f"?{query}" if query else ""))
+
+    def finish(self, form: SearchForm, response: HttpResponse) -> HttpResponse:
+        if self.noindex_filtered and form.selected():
+            response["X-Robots-Tag"] = "noindex"
+        return response
 
     def get_base_search(self, form: SearchForm) -> Search[Any]:
         """The search before form fields apply: ``index.restrict()``ed to the request."""
@@ -173,12 +196,17 @@ class SearchView(ThrottleMixin, SearchMixin, TemplateResponseMixin, View):
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         form = self.get_form()
+        if redirect := self.removal_redirect(form):
+            return redirect
         results = self.get_search(form).execute()
         self.check_page(results)
         self.after_search(results)
         form.update_from(results)
         objects = results.objects() if self.load_objects else None
-        return self.render_to_response(self.get_search_context(form, results, objects))
+        return self.finish(
+            form,
+            self.render_to_response(self.get_search_context(form, results, objects)),
+        )
 
 
 class AsyncSearchView(SearchView):
@@ -186,12 +214,17 @@ class AsyncSearchView(SearchView):
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
         form = self.get_form()
+        if redirect := self.removal_redirect(form):
+            return redirect
         results = await self.get_search(form).aexecute()
         self.check_page(results)
         await self.aafter_search(results)
         form.update_from(results)
         objects = await results.aobjects() if self.load_objects else None
-        return self.render_to_response(self.get_search_context(form, results, objects))
+        return self.finish(
+            form,
+            self.render_to_response(self.get_search_context(form, results, objects)),
+        )
 
 
 class SearchJsonView(ThrottleMixin, SearchMixin, View):
@@ -263,22 +296,33 @@ class SearchJsonView(ThrottleMixin, SearchMixin, View):
                             item[kind] = found
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
         data["form"] = form.describe()
+        # Each with ``remove``, the value of a ``sift_remove`` button that
+        # drops it, and ``params``, the query without it.
+        reset = (self.page_kwarg, self.cursor_kwarg)
         data["selected"] = [
-            {"name": s.name, "field": s.field, "label": s.label, "remove": s.remove}
-            for s in form.selected(reset=(self.page_kwarg, "cursor"))
+            {
+                "name": chip.name,
+                "field": chip.field,
+                "label": chip.label,
+                "remove": chip.remove,
+                "params": chip.params,
+            }
+            for chip in form.selected(reset=reset)
         ]
-        data["clear"] = form.clear_filters(reset=(self.page_kwarg, "cursor"))
+        data["clear"] = {"remove": CLEAR, "params": form.clear_filters(reset=reset)}
         if self.filterset is not None and self.filterset.is_bound:
             data["errors"] |= self.filterset.errors.get_json_data()
         return data
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         form = self.get_form()
+        if redirect := self.removal_redirect(form):
+            return redirect
         results = self.get_search(form).execute()
         self.check_page(results)
         self.after_search(results)
         form.update_from(results)
-        return JsonResponse(self.get_json(form, results))
+        return self.finish(form, JsonResponse(self.get_json(form, results)))
 
 
 class AsyncSearchJsonView(SearchJsonView):
@@ -286,11 +330,13 @@ class AsyncSearchJsonView(SearchJsonView):
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
         form = self.get_form()
+        if redirect := self.removal_redirect(form):
+            return redirect
         results = await self.get_search(form).aexecute()
         self.check_page(results)
         await self.aafter_search(results)
         form.update_from(results)
-        return JsonResponse(self.get_json(form, results))
+        return self.finish(form, JsonResponse(self.get_json(form, results)))
 
 
 class FacetValuesView(ThrottleMixin, SearchMixin, View):

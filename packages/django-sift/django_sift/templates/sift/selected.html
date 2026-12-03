@@ -1,9 +1,11 @@
-{% load i18n %}{# The active filters, each a link that drops it: {% include "sift/selected.html" %} with ``form`` in the context. #}
-{% with chips=form.selected %}{% if chips %}
-<div class="sift-selected" role="region" aria-label="{% translate 'Active filters' %}">
-  <ul class="sift-selected-list">
-    {% for chip in chips %}<li><a class="sift-selected-chip" href="{{ chip.remove }}" rel="nofollow" aria-label="{% blocktranslate with field=chip.field value=chip.label %}Remove {{ field }}: {{ value }}{% endblocktranslate %}">{% if chip.label != chip.field %}<span class="sift-selected-field">{{ chip.field }}:</span> {% endif %}{{ chip.label }}<span class="sift-selected-x" aria-hidden="true">×</span></a></li>{% endfor %}
-  </ul>
-  {% if chips|length > 1 %}<a class="sift-selected-clear" href="{{ form.clear_filters }}" rel="nofollow">{% translate "Clear all" %}</a>{% endif %}
+{% load i18n %}{% comment %}
+The active filters, each a button that drops it. Buttons of the search form,
+not links: crawlers following links never reach filtered pages, and it works
+without JavaScript. Include it inside the form, or pass the form's id:
+{% include "sift/selected.html" with form_id="search-form" %}
+{% endcomment %}{% with chips=form.selected %}{% if chips %}
+<div class="sift-selected" role="group" aria-label="{% translate 'Active filters' %}">
+  {% for chip in chips %}<button type="submit" class="sift-selected-chip" name="sift_remove" value="{{ chip.remove }}"{% if form_id %} form="{{ form_id }}"{% endif %} aria-label="{% blocktranslate with field=chip.field value=chip.label %}Remove {{ field }}: {{ value }}{% endblocktranslate %}">{% if chip.label != chip.field %}<span class="sift-selected-field">{{ chip.field }}:</span> {% endif %}{{ chip.label }}<span class="sift-selected-x" aria-hidden="true">×</span></button>{% endfor %}
+  {% if chips|length > 1 %}<button type="submit" class="sift-selected-clear" name="sift_remove" value="*"{% if form_id %} form="{{ form_id }}"{% endif %}>{% translate "Clear all" %}</button>{% endif %}
 </div>
 {% endif %}{% endwith %}

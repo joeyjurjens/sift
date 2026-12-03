@@ -9,23 +9,24 @@
     let timer = null;
     let ticket = 0;
 
-    const url = () => {
+    const url = (submitter = null) => {
       const target = new URL(form.getAttribute("action") || location.href, location.href);
       const params = new URLSearchParams();
-      for (const [key, value] of new FormData(form)) {
+      for (const [key, value] of new FormData(form, submitter)) {
         if (value !== "") params.append(key, value);
       }
       target.search = params.toString();
       return target;
     };
 
-    async function refresh() {
+    async function refresh(submitter = null) {
       const mine = ++ticket;
-      const target = url();
+      let target = url(submitter);
       const results = form.querySelector("[data-sift-region=results]");
       results?.setAttribute("aria-busy", "true");
       try {
         const response = await fetch(target, { credentials: "same-origin" });
+        if (response.redirected) target = new URL(response.url); // a filter removed
         const page = new DOMParser().parseFromString(await response.text(), "text/html");
         if (mine !== ticket) return;
         for (const name of ["results", "facets", "curate"]) {
@@ -39,9 +40,9 @@
       }
     }
 
-    const soon = (delay) => {
+    const soon = (delay, submitter = null) => {
       clearTimeout(timer);
-      timer = setTimeout(refresh, delay);
+      timer = setTimeout(() => refresh(submitter), delay);
     };
 
     form.addEventListener("input", (event) => {
@@ -52,7 +53,7 @@
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      soon(0);
+      soon(0, event.submitter);
     });
   });
 })();

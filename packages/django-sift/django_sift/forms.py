@@ -350,12 +350,25 @@ class SortField(SearchInput, forms.ChoiceField):
 @dataclass(frozen=True)
 class Selected:
     """One active filter, as visitors see it above the results: “Colour:
-    Blue ×”. ``remove`` is the query string without it."""
+    Blue ×”. ``remove`` is what a ``sift_remove`` button sends to drop it;
+    ``params`` the query string without it, for front ends that build their
+    own requests."""
 
     name: str
     field: str
     label: str
     remove: str
+    params: str
+
+
+REMOVE = "sift_remove"
+"""A submit button's name for dropping filters: ``color=Blue`` drops one
+value, ``price`` a whole filter, ``*`` all of them. Buttons rather than
+links, so crawlers following links never find filtered pages."""
+CLEAR = "*"
+RESET = ("page", "cursor")
+"""Paging that starts over when filters change."""
+MAX_FILTERS = 30
 
 
 class SearchForm(forms.Form):
@@ -378,6 +391,79 @@ class SearchForm(forms.Form):
         super().__init__(*args, **kwargs)
         if getattr(getattr(self, "Meta", None), "manageable", False):
             managed_forms.adjust(self)
+        self.removed = False
+        """Whether the request dropped filters (``sift_remove``): views then
+        redirect to the clean URL, ``self.data``."""
+        if self.is_bound and REMOVE in self.data:
+            self.data = self._without_removed(self.query())
+            self.removed = True
+
+    @property
+    def max_filters(self) -> int:
+        """How many filter values one request may set (``Meta.max_filters``,
+        default 30): crafted URLs with hundreds can't make every search costly."""
+        return int(getattr(getattr(self, "Meta", None), "max_filters", MAX_FILTERS))
+
+    def _filter_keys(self, name: str, field: Any) -> list[str]:
+        """The query keys a filter field reads, with the form's prefix."""
+        key = self.add_prefix(name)
+        if isinstance(field, RangeField):
+            return [f"{key}_min", f"{key}_max"]
+        return [key]
+
+    def _filters(self) -> dict[str, Any]:
+        return {
+            name: field
+            for name, field in self.fields.items()
+            if isinstance(field, FacetField | RangeField)
+        }
+
+    def _without_removed(self, data: QueryDict) -> QueryDict:
+        for token in data.getlist(REMOVE):
+            name, _sep, key = token.partition("=")
+            dropped = self._filters() if token == CLEAR else {}
+            if name in self._filters() and token != CLEAR:
+                dropped = {name: self.fields[name]}
+            for each, field in dropped.items():
+                for query_key in self._filter_keys(each, field):
+                    kept = (
+                        [v for v in data.getlist(query_key) if v != key]
+                        if key and isinstance(field, FacetField)
+                        else []
+                    )
+                    if kept:
+                        data.setlist(query_key, kept)
+                    else:
+                        data.pop(query_key, None)
+        data.pop(REMOVE, None)
+        for key in RESET:
+            data.pop(key, None)
+        # A plain form submission sends every empty input; the clean URL doesn't.
+        for key in list(data):
+            kept = [value for value in data.getlist(key) if value != ""]
+            if kept:
+                data.setlist(key, kept)
+            else:
+                data.pop(key)
+        return data
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        filters = self._filters()
+        count = sum(
+            len(value) if isinstance(value, list) else 1
+            for name, value in cleaned.items()
+            if name in filters and value
+        )
+        if count > self.max_filters:
+            for name in filters:
+                cleaned.pop(name, None)
+            raise ValidationError(
+                _("Too many filters at once (%(count)d); at most %(limit)d."),
+                code="max_filters",
+                params={"count": count, "limit": self.max_filters},
+            )
+        return cleaned
 
     @property
     def index(self) -> type[Index]:
@@ -401,18 +487,18 @@ class SearchForm(forms.Form):
                 search = field.apply(search, values.get(name))
         return search
 
-    def selected(self, *, reset: Sequence[str] = ("page", "cursor")) -> list[Selected]:
+    def selected(self, *, reset: Sequence[str] = RESET) -> list[Selected]:
         """The active filters: every picked facet value and every range,
-        each with the link that drops just it. Paging (``reset``) starts over
-        when a filter goes. Render them with ``sift/selected.html``."""
+        each with what drops just it. Paging (``reset``) starts over when a
+        filter goes. Render them with ``sift/selected.html``, or your own."""
         if not self.is_bound:
             return []
         values = self.search_values()
         found: list[Selected] = []
-        for name, field in self.fields.items():
+        for name, field in self._filters().items():
             label = str(self[name].label)
             if isinstance(field, FacetField):
-                keys = [k for k in self._query().getlist(name) if k != ""]
+                keys = [k for k in self.query().getlist(self.add_prefix(name)) if k]
                 chip = getattr(field.widget, "chip", None)
                 for value in values.get(name) or ():
                     key = field.param.key(value)
@@ -422,10 +508,14 @@ class SearchForm(forms.Form):
                             name,
                             label,
                             str(shown),
-                            self._without(reset, {name: [k for k in keys if k != key]}),
+                            f"{name}={key}",
+                            self._params(
+                                reset,
+                                {self.add_prefix(name): [k for k in keys if k != key]},
+                            ),
                         )
                     )
-            elif isinstance(field, RangeField) and values.get(name):
+            elif values.get(name):
                 lower, upper = values[name]
                 shown = (
                     f"{lower} – {upper}"
@@ -439,26 +529,26 @@ class SearchForm(forms.Form):
                         name,
                         label,
                         shown,
-                        self._without(reset, dict.fromkeys(field.param.keys(), [])),
+                        name,
+                        self._params(
+                            reset, dict.fromkeys(self._filter_keys(name, field), [])
+                        ),
                     )
                 )
         return found
 
-    def clear_filters(self, *, reset: Sequence[str] = ("page", "cursor")) -> str:
+    def clear_filters(self, *, reset: Sequence[str] = RESET) -> str:
         """The query string with no filters: the search and sorting stay."""
-        kept = {
-            name
-            for name, field in self.fields.items()
-            if isinstance(field, QueryField | SortField)
-        }
-        given = self._query()
-        data = QueryDict(mutable=True)
-        for key in given:
-            if key in kept:
-                data.setlist(key, given.getlist(key))
-        return "?" + data.urlencode()
+        return self._params(
+            reset,
+            {
+                key: []
+                for name, field in self._filters().items()
+                for key in self._filter_keys(name, field)
+            },
+        )
 
-    def _query(self) -> QueryDict:
+    def query(self) -> QueryDict:
         """The bound data as a query, whatever it was given as."""
         if isinstance(self.data, QueryDict):
             return self.data.copy()
@@ -469,8 +559,8 @@ class SearchForm(forms.Form):
             )
         return data
 
-    def _without(self, reset: Sequence[str], changes: dict[str, list[str]]) -> str:
-        data = self._query()
+    def _params(self, reset: Sequence[str], changes: dict[str, list[str]]) -> str:
+        data = self.query()
         for key in reset:
             data.pop(key, None)
         for key, kept in changes.items():

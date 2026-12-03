@@ -1,6 +1,9 @@
 """Facet widgets: how a facet shows its values, chosen in code or in the
 admin, each rendering the whole facet."""
 
+import json
+
+from django.http import HttpResponse, QueryDict
 from django.template.loader import render_to_string
 
 import pytest
@@ -108,20 +111,73 @@ def test_an_image_must_be_an_address():
         changes.save_looks(ShopIndex, "colour", "image", {"red": "javascript:x"})
 
 
-def test_active_filters_each_link_to_the_search_without_them():
+def test_active_filters_are_buttons_that_drop_them():
     changes.save_looks(ShopIndex, "in_stock", "label", {"True": "In stock"})
     configuration.loader.invalidate()
-    from django.http import QueryDict
-
     data = QueryDict("q=pan&colour=red&colour=blue&in_stock=True&page=3")
     form = ShopForm(data)
-    chips = {(chip.field, chip.label): chip.remove for chip in form.selected()}
+    chips = {(chip.field, chip.label): chip for chip in form.selected()}
     assert set(chips) == {
         ("Colour", "red"),
         ("Colour", "blue"),
         ("In stock", "In stock"),
     }
-    assert chips[("Colour", "red")] == "?q=pan&colour=blue&in_stock=True"
+    red = chips[("Colour", "red")]
+    assert red.remove == "colour=red"
+    assert red.params == "?q=pan&colour=blue&in_stock=True"
     assert form.clear_filters() == "?q=pan"
     html = render_to_string("sift/selected.html", {"form": form})
-    assert "Remove Colour: blue" in html and "Clear all" in html
+    assert 'name="sift_remove" value="colour=red"' in html
+    assert 'value="*"' in html and "<a " not in html, "no links for crawlers"
+
+
+@pytest.mark.parametrize(
+    ("remove", "left"),
+    [
+        ("colour=red", "q=pan&colour=blue&in_stock=True"),
+        ("in_stock", "q=pan&colour=red&colour=blue"),
+        ("*", "q=pan"),
+    ],
+)
+def test_a_remove_button_drops_what_it_names(remove, left):
+    data = QueryDict(
+        f"q=pan&colour=red&colour=blue&in_stock=True&page=3&colour_list=&sift_remove={remove}"
+    )
+    form = ShopForm(data)
+    assert form.removed and form.query().urlencode() == left
+    assert form.is_valid()
+
+
+def test_too_many_filters_at_once_are_refused():
+    """Each facet caps its own values; the form caps them all together."""
+
+    class Small(ShopForm):
+        class Meta(ShopForm.Meta):
+            max_filters = 3
+            manageable = False
+
+    form = Small(QueryDict("q=pan&colour=a&colour=b&colour=c&in_stock=True"))
+    assert not form.is_valid()
+    assert "Too many filters at once (4); at most 3." in str(form.errors)
+    assert "colour" not in form.search_values(), "the search runs without them"
+
+
+def test_views_redirect_after_a_removal_and_ask_not_to_index_filters(rf):
+    from django_sift.views import SearchJsonView
+
+    class View(SearchJsonView):
+        form_class = ShopForm
+        document_fields = ("name",)
+
+    view = View.as_view()
+    response = view(
+        rf.get("/s", {"colour": ["red", "blue"], "sift_remove": "colour=red"})
+    )
+    assert response.status_code == 302 and response["Location"] == "/s?colour=blue"
+    filtered = view(rf.get("/s", {"colour": "red"}))
+    assert filtered["X-Robots-Tag"] == "noindex"
+    assert isinstance(filtered, HttpResponse)
+    data = json.loads(filtered.content)
+    assert data["selected"][0]["remove"] == "colour=red"
+    assert data["clear"] == {"remove": "*", "params": "?"}
+    assert "X-Robots-Tag" not in view(rf.get("/s", {"q": "pan"}))

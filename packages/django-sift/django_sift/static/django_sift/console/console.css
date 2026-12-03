@@ -1120,9 +1120,10 @@ html[data-theme="dark"] .sift-console,
   gap: 0.4rem;
   margin: 0 0 0.8rem;
 }
-.sift-selected-list,
-.sift-selected-list li {
-  display: contents;
+.sift-selected-chip,
+.sift-selected-clear {
+  font: inherit;
+  cursor: pointer;
 }
 .sift-selected-chip {
   display: inline-flex;
@@ -1154,7 +1155,12 @@ html[data-theme="dark"] .sift-console,
   background: var(--sift-hairline);
 }
 .sift-selected-clear {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sift-link);
   font-size: 0.85rem;
+  text-decoration: underline;
 }
 .sift-results-head {
   display: flex;
