@@ -24,6 +24,7 @@ from sift.backends.features import (
     WriteVisibility,
 )
 from sift.backends.highlight import Snippets
+from sift.catalogs import visible_to
 from sift.exceptions import (
     ConfigurationError,
     FieldError,
@@ -51,6 +52,7 @@ from sift.index import Document, Index
 from sift.looks import ColourNames, Colours, Images, Labels, Look
 from sift.objects import NestedField, Object, ObjectField
 from sift.params import InvalidParams, ParamError, SearchParams
+from sift.partitions import Partitions
 from sift.profiles import Matching, Profile, Searched
 from sift.query.facets import (
     Bucket,
@@ -90,6 +92,8 @@ from sift.results import Highlights, Hit, Results
 from sift.translations import translated
 
 __all__ = [
+    "Partitions",
+    "visible_to",
     "translated",
     "ColourNames",
     "Colours",

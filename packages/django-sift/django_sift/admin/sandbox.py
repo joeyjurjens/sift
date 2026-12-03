@@ -8,6 +8,7 @@ from typing import Any
 
 from django.http import QueryDict
 
+from django_sift.console.base import console_search
 from django_sift.forms import SearchForm, searchform_factory
 from sift.backends.handler import backends
 from sift.exceptions import SiftError
@@ -97,7 +98,9 @@ class Sandbox:
 
     def run(self) -> None:
         try:
-            search = self.form.get_search(self.index.search()).using(self.backend)
+            search = self.form.get_search(console_search(self.index)).using(
+                self.backend
+            )
             search = search.filter(*parse_filters(self.index, self.filters))
             search = search.page(1, size=self.size)
             backend = backends[self.backend]

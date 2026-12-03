@@ -52,4 +52,29 @@ with sift.translations.using("nl"):
 
 ## An index per language
 
-Partitions, one physical index per language from one index class: coming next, with how to choose a partition per request.
+One index class, stored as an index per language: **partitions**.
+
+```python
+class ProductIndex(sift.ModelIndex):
+    title = sift.TextField(searchable=True)
+    description = sift.TextField(searchable=True)
+    price = sift.DecimalField(filterable=True, sortable=True)
+
+    class Meta:
+        partitions = sift.Partitions(("en", "nl", "de"), language=True)
+```
+
+- **What's stored:** `shop.product__en`, `shop.product__nl` and `shop.product__de`, each with the same fields, its text analysed in its language. Each partition is an index of its own in the engine: its own settings, statistics and storage.
+- **Where values come from:** each partition's documents are prepared with its language active, so fields read the value for it:
+  - In Django the language is activated (`translation.override`), so django-modeltranslation and similar packages' fields (`product.title`) give that language's value.
+  - `Field(source="title_{partition}")` reads a column per language.
+  - `prepare_<field>(self, obj)` methods see `self.partition`.
+- **Searching:** a search reads one partition: `search.partition("nl")`, else the search's language (`search.language()`), else the active one (in Django, the request's), else the first. `ProductIndex.in_partition("nl")` is that partition's index class.
+- **Writing:** `sift.indexing.update`, `rebuild`, `delete` and `clear`, Django's automatic syncing, jobs and `manage.py sift` write every partition; each object is prepared once per partition.
+- **The console** counts every partition's documents. Admin settings (fields, profiles, synonyms) apply to all partitions alike.
+
+**Costs.** Every change is written once per language, and each partition is an index to run: shards and memory on Elasticsearch and OpenSearch, an index on Meilisearch and Typesense. A value not translated yet isn't there unless your preparation fills it in.
+
+## Wagtail and other one-object-per-language models
+
+Wagtail's localized pages (and similar models) keep each translation as an object of its own with a `locale`. Index them as they are, with the locale as a field, and filter searches by it (`search.filter(PageIndex.locale == "nl")`, in `restrict()` for the request's language); or partition by language and give each partition only its locale's objects.

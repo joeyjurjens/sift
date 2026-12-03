@@ -23,7 +23,7 @@ from django.utils.translation import gettext_lazy
 from django_sift import rewrites
 from django_sift.admin.rewrites import IdLinesField
 from django_sift.console import access
-from django_sift.console.base import IndexPage
+from django_sift.console.base import IndexPage, console_search
 from django_sift.console.preview import _title_field
 from django_sift.models import Curation
 from sift.exceptions import SiftError
@@ -147,7 +147,7 @@ def titles(index: Any, ids: list[str]) -> dict[str, str]:
         return {}
     try:
         results = (
-            index.search()
+            console_search(index)
             .filter(DocumentIds(tuple(ids)))
             .without_rewrites()
             .page(1, size=len(ids))
@@ -275,7 +275,7 @@ def preview(index: Any, pk: int | None, draft: core.Curation | None) -> dict[str
     try:
         with rewrites.trying_curation(index._meta.name, pk, draft):
             results = (
-                index.search()
+                console_search(index)
                 .query(text)
                 .page(1, size=PREVIEW_SIZE)
                 .cache(False)
@@ -332,7 +332,7 @@ class CurationFind(IndexPage):
             try:
                 # Without curations: a hidden document must stay findable.
                 results = (
-                    self.index.search()
+                    console_search(self.index, request)
                     .query(text)
                     .without_rewrites()
                     .page(1, size=FOUND_SIZE)

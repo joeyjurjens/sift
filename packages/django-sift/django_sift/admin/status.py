@@ -24,7 +24,11 @@ def backend_status(index: type[Index], alias: str) -> BackendStatus:
     try:
         backend = backends[alias]
         status.features = backend.features.as_dict()
-        status.documents = index.search().using(alias).page(1, size=1).execute().total
+        # Every partition's documents (sift.partitions).
+        status.documents = sum(
+            stored.search().using(alias).page(1, size=1).execute().total
+            for stored in index.partitions()
+        )
     except Exception as exc:  # noqa: BLE001 - shown to the admin as the backend's state
         status.error = f"{type(exc).__name__}: {exc}"
     return status

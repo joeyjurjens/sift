@@ -11,6 +11,7 @@ from collections import Counter
 from typing import Any
 
 from django_sift import configuration
+from django_sift.console.base import console_search
 from sift.grouping import Grouping, normalized
 from sift.index import Index
 from sift.looks import FAMILIES
@@ -31,7 +32,7 @@ def raw_values(
     declared = index.get_fields()[name]
     if declared.facetable:
         results = (
-            index.search()
+            console_search(index)
             .using(backend)
             .cache(False)
             .page(1, size=1)

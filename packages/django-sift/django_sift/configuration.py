@@ -286,7 +286,9 @@ def trying_profile(
 
 
 def provider(index: type["Index"]) -> IndexSettings | None:
-    """The admin's settings for ``index``, without parts that no longer fit."""
+    """The admin's settings for ``index``, without parts that no longer fit.
+    A partition (``sift.partitions``) has its index's settings."""
+    index = index._partition_of or index
     settings = loader.get().settings.get(index._meta.name)
     tried = _trying_profile.get()
     if tried is not None and tried[0] == index._meta.name:

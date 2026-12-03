@@ -44,6 +44,7 @@ from sift.fields import (
 from sift.grouping import Grouping, ValueGroup
 from sift.index import Index
 from sift.objects import NestedField, Object, ObjectField
+from sift.partitions import Partitions
 from sift.profiles import Matching, Profile, Searched
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import CalendarInterval, Stats
@@ -283,6 +284,16 @@ TRANSLATED = [
         "category_nl": "Tuin",
     },
 ]
+
+
+class ConformancePartitionedIndex(Index):
+    """An index per language (``sift.Partitions``)."""
+
+    title = TextField(searchable=True, source="title_{partition}")
+
+    class Meta:
+        name = "sift_conformance_parts"
+        partitions = Partitions(("en", "nl"), language=True)
 
 
 def ids(search: Search[ConformancePlaceIndex]) -> list[str]:
@@ -1089,6 +1100,30 @@ class BackendConformance:
             }
         finally:
             backend.clear(index).wait()
+
+    def test_partitions(self, backend: BaseBackend, alias: str) -> None:
+        """A partitioned index is an index per partition: each stores its
+        own documents, under a name of its own, and searches read one."""
+        _requires(backend, Feature.TEXT_MATCH)
+        index = ConformancePartitionedIndex
+        parts = index.partitions()
+        for part in parts:
+            backend.setup(part)
+            backend.clear(part).wait()
+        rows = [
+            {"id": "kettle", "title_en": "Copper kettle", "title_nl": "Koperen ketel"}
+        ]
+        for part in parts:
+            backend.upsert(part, part.prepare_many(rows)).wait()
+        try:
+            search = index.search().using(alias)
+            dutch = search.partition("nl").query("koperen").execute()
+            assert [hit.doc.title for hit in dutch] == ["Koperen ketel"]
+            assert search.partition("en").query("koperen").execute().total == 0
+            assert search.language("nl").query("koperen").execute().total == 1
+        finally:
+            for part in parts:
+                backend.clear(part).wait()
 
     def test_profiles(self, backend: BaseBackend, alias: str) -> None:
         """Profiles choose what a kind of search reads: the main one the

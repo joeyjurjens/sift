@@ -122,3 +122,36 @@ class IndexPage(View):
         self, request: HttpRequest, context: dict[str, Any]
     ) -> TemplateResponse:
         return TemplateResponse(request, self.template_name, context)
+
+
+def console_search(index: type[Index], request: HttpRequest | None = None) -> Any:
+    """A search the console can run on any index. A partitioned one
+    (``sift.partitions``) reads the partition the page picked
+    (``?sift_partition=``), else its default, else its first; language
+    partitions follow the language, as visitors' searches do."""
+    search = index.search()
+    partitions = index._meta.partitions
+    if partitions is None or partitions.language:
+        return search
+    values = partitions.all()
+    if not values:
+        return search
+    wanted = request.GET.get("sift_partition", "") if request is not None else ""
+    return search.partition(
+        wanted if wanted in values else (partitions.default or values[0])
+    )
+
+
+def partition_choices(index: type[Index], request: HttpRequest) -> dict[str, Any]:
+    """For pages that search: the partitions to pick from, and the one picked."""
+    partitions = index._meta.partitions
+    if partitions is None or partitions.language:
+        return {"partitions": [], "partition": ""}
+    values = list(partitions.all())
+    wanted = request.GET.get("sift_partition", "")
+    return {
+        "partitions": values,
+        "partition": wanted
+        if wanted in values
+        else (partitions.default or (values[0] if values else "")),
+    }

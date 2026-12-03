@@ -28,7 +28,7 @@ from django.utils.translation import gettext as _
 from django_sift import changes, managed_forms
 from django_sift.admin.form_editor import FormEditor
 from django_sift.console import access
-from django_sift.console.base import IndexPage
+from django_sift.console.base import IndexPage, console_search
 from django_sift.forms import FacetField, QueryField, SortField
 from django_sift.models import FormSetting
 from sift.exceptions import SiftError
@@ -168,7 +168,7 @@ def page_preview(
     query = data if data is not None else QueryDict()
     form = managed.form_class(data=query)
     try:
-        results = form.get_search(managed.index.search()).cache(False).execute()
+        results = form.get_search(console_search(managed.index)).cache(False).execute()
     except (SiftError, ValueError, TypeError) as exc:
         return {"error": f"{type(exc).__name__}: {exc}", "form": form}
     form.update_from(results)

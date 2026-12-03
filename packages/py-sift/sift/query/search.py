@@ -437,14 +437,14 @@ class Search[I: "Index"]:
         searchable fields). Use it when a search finds little or nothing.
         """
         return self.get_backend().suggest(
-            self.index, text, self._suggest_fields(fields)
+            self.stored_index(), text, self._suggest_fields(fields)
         )
 
     async def asuggest(
         self, text: str, *, fields: Sequence[Field[Any]] | None = None
     ) -> "Suggestion | None":
         return await self.get_backend().asuggest(
-            self.index, text, self._suggest_fields(fields)
+            self.stored_index(), text, self._suggest_fields(fields)
         )
 
     def _suggest_fields(self, fields: Sequence[Field[Any]] | None) -> list[str]:
@@ -465,7 +465,11 @@ class Search[I: "Index"]:
         """
         self._require_flag(field.name, "facetable")
         return self.get_backend().facet_values(
-            self.index, self.rewritten(), self._stored(field.name), prefix, size
+            self.stored_index(),
+            self.rewritten(),
+            self._stored(field.name),
+            prefix,
+            size,
         )
 
     async def afacet_values(
@@ -476,7 +480,7 @@ class Search[I: "Index"]:
             await asyncio.to_thread(self.rewritten) if rewriters else self.rewritten()
         )
         return await self.get_backend().afacet_values(
-            self.index, spec, self._stored(field.name), prefix, size
+            self.stored_index(), spec, self._stored(field.name), prefix, size
         )
 
     def _stored(self, name: str) -> str:
@@ -484,6 +488,21 @@ class Search[I: "Index"]:
         search's language."""
         found = translations.localized(self.index, self.spec.language)
         return found.names.get(name, name) if found is not None else name
+
+    def partition(self, value: str) -> Self:
+        """Read one partition of a partitioned index (``sift.partitions``):
+        a language, a customer's catalog."""
+        return replace(self, index=self.index.in_partition(value))
+
+    def stored_index(self) -> type[I]:
+        """The index the backend reads: the search's partition, chosen if
+        the search didn't pick one (``sift.partitions``)."""
+        partitions = self.index._meta.partitions
+        if partitions is None or self.index.partition is not None:
+            return self.index
+        return self.index.in_partition(
+            partitions.choose(self.index._meta.name, self.spec.language)
+        )
 
     def language(self, code: str | None) -> Self:
         """Read translated fields (``sift.translated``) in ``code``, e.g.
@@ -497,11 +516,11 @@ class Search[I: "Index"]:
 
     def rewritten(self) -> SearchSpec:
         """The spec as the backend will see it, after rewriters."""
-        return rewrite(self.index, self.spec, self.get_backend())
+        return rewrite(self.stored_index(), self.spec, self.get_backend())
 
     def execute(self) -> "Results[I]":
         backend = self.get_backend()
-        results = backend.execute(self.index, self.rewritten())
+        results = backend.execute(self.stored_index(), self.rewritten())
         return self._annotate(results, backend.alias)
 
     async def aexecute(self) -> "Results[I]":
@@ -510,7 +529,9 @@ class Search[I: "Index"]:
             await asyncio.to_thread(self.rewritten) if rewriters else self.rewritten()
         )
         backend = self.get_backend()
-        return self._annotate(await backend.aexecute(self.index, spec), backend.alias)
+        return self._annotate(
+            await backend.aexecute(self.stored_index(), spec), backend.alias
+        )
 
     def _annotate(self, results: "Results[I]", alias: str) -> "Results[I]":
         """Remember the backend and the typed text, for ``results.suggest()``;

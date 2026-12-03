@@ -1,13 +1,15 @@
 import asyncio
+import copy
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 from sift import configuration, profiles, translations
 from sift.attributes import Attributes
 from sift.exceptions import ConfigurationError, FieldError
 from sift.fields import Field, ListField, Record, TextField, VectorField
 from sift.objects import Composite, NestedField, ObjectField, is_leaf
+from sift.partitions import Partitions
 from sift.profiles import Profile
 from sift.query.nodes import FieldBoost
 
@@ -65,6 +67,10 @@ class IndexOptions:
             getattr(meta, "backends", None)
             or (inherited.backends if inherited else ("default",))
         )
+        self.partitions: Partitions | None = getattr(meta, "partitions", None) or (
+            inherited.partitions if inherited else None
+        )
+        """Stored as an index per value (``sift.partitions``)."""
         if not self.abstract and not self.name:
             raise ConfigurationError(f"{index.__qualname__} needs Meta.name.")
 
@@ -86,6 +92,10 @@ class Index(Record):
     _profiles: ClassVar[dict[str, Profile]]
     _translated: ClassVar[dict[str, Field[Any]]]
     """Translated fields by their own name (``sift.translated``)."""
+    partition: ClassVar[str | None] = None
+    """For one partition of a partitioned index (``sift.partitions``): its value."""
+    _partition_of: ClassVar["type[Index] | None"] = None
+    _partition_indexes: ClassVar[dict[str, "type[Index]"]]
 
     def __init_subclass__(cls, *, abstract: bool = False, **kwargs: Any) -> None:
         """``class Base(Index, abstract=True)`` declares a reusable, unregistrable base."""
@@ -175,6 +185,39 @@ class Index(Record):
                 f"{cls._meta.name or cls.__qualname__} has no field {name!r}. "
                 f"Fields: {', '.join(fields) or 'none'}."
             ) from None
+
+    @classmethod
+    def in_partition(cls, value: str) -> type[Self]:
+        """The index of one partition (``sift.partitions``): the same fields
+        and documents, stored under ``<name>__<value>``."""
+        base = cls._partition_of or cls
+        partitions = base._meta.partitions
+        if partitions is None:
+            raise ConfigurationError(f"{base._meta.name} isn't partitioned.")
+        if value not in partitions.all():
+            raise ConfigurationError(
+                f"{base._meta.name} has no partition {value!r}; "
+                f"partitions: {', '.join(partitions.all())}."
+            )
+        made = base.__dict__.get("_partition_indexes")
+        if made is None:
+            made = {}
+            base._partition_indexes = made
+        if value not in made:
+            made[value] = _partition_index(base, value)
+        return made[value]
+
+    @classmethod
+    def partitions(cls) -> list[type[Self]]:
+        """Where the index's documents are stored: an index per partition,
+        or the index itself."""
+        base = cls._partition_of or cls
+        if base._meta.partitions is None:
+            return [cls]
+        return [
+            cast(type[Self], base.in_partition(value))
+            for value in base._meta.partitions.all()
+        ]
 
     @classmethod
     def public_fields(cls) -> dict[str, Field[Any]]:
@@ -351,7 +394,13 @@ class Index(Record):
         backends to embed when writing (their engine, or the embedder):
         ``sift.indexing`` does that, so engines that embed get text.
         """
-        docs = [cls._prepare_one(obj) for obj in objs]
+        base = cls._partition_of
+        if base is not None and base._meta.partitions is not None:
+            assert cls.partition is not None
+            with base._meta.partitions.preparing(cls.partition):
+                docs = [cls._prepare_one(obj) for obj in objs]
+        else:
+            docs = [cls._prepare_one(obj) for obj in objs]
         return cls.embed_documents(docs) if embed else docs
 
     @classmethod
@@ -530,3 +579,40 @@ def check_variants(owner: str, fields: Mapping[str, Field[Any]]) -> None:
                 f"{owner}.{name} holds one value but {target} holds several: "
                 f"declare it as a ListField."
             )
+
+
+def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
+    """``base``'s index for the partition ``value``: its own name, and its
+    own copies of the fields, in the partition's language for language
+    partitions, reading ``{partition}`` sources for this one."""
+    partitions = base._meta.partitions
+    assert partitions is not None
+    meta = type(
+        "Meta",
+        (),
+        {"name": f"{base._meta.name}__{value}", "backends": base._meta.backends},
+    )
+    made = type(
+        f"{base.__name__}_{value}",
+        (base,),
+        {
+            "Meta": meta,
+            "__module__": base.__module__,
+            "__qualname__": f"{base.__qualname__}[{value}]",
+        },
+    )
+    made = cast(type[I], made)
+    made.partition = value
+    made._partition_of = base
+    made._meta.partitions = None
+    fields = {}
+    for name, declared in made._fields.items():
+        own = copy.deepcopy(declared)
+        inner = own.inner if isinstance(own, ListField) else own
+        if partitions.language and isinstance(inner, TextField) and not inner.language:
+            inner.language = value
+        if own.source and "{partition}" in own.source:
+            own.source = own.source.format(partition=value)
+        fields[name] = own
+    made._fields = fields
+    return made

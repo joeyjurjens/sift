@@ -189,8 +189,9 @@ def list_indexes() -> list[dict[str, Any]]:
         statuses = []
         for alias in index._meta.backends:
             try:
-                documents: int | str = (
-                    index.search().using(alias).page(1, size=1).execute().total
+                documents: int | str = sum(
+                    stored.search().using(alias).page(1, size=1).execute().total
+                    for stored in index.partitions()
                 )
             except Exception as exc:  # noqa: BLE001 - reported per backend
                 documents = f"unavailable: {type(exc).__name__}: {exc}"

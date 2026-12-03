@@ -23,7 +23,7 @@ from django.utils.translation import gettext_lazy
 
 from django_sift import changes, configuration, rewrites
 from django_sift.console import access
-from django_sift.console.base import IndexPage
+from django_sift.console.base import IndexPage, console_search
 from django_sift.console.preview import _title_field
 from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
 from sift import params
@@ -503,7 +503,7 @@ class ProfilePreview(IndexPage):
         title = _title_field(self.index)
         try:
             results = (
-                self.index.search()
+                console_search(self.index, self.request)
                 .query(text, profile=key)
                 .page(1, size=self.size)
                 .cache(False)

@@ -27,6 +27,11 @@ class SiftConfig(AppConfig):
         from sift import translations
 
         translations.current = translation.get_language
+        # Language partitions prepare documents with their language active,
+        # so translated model fields give that language's value.
+        from sift import partitions
+
+        partitions.activate = translation.override
         # Only cursors this site issued are accepted (see sift.query.cursor).
         cursor.set_secret(settings.SECRET_KEY)
         backends.cache_factory = result_cache

@@ -1,4 +1,5 @@
-"""Writing documents to every backend an index is assigned to."""
+"""Writing documents to every backend an index is assigned to, and to each
+of its partitions (``sift.partitions``)."""
 
 from collections.abc import Callable, Iterable, Sequence
 from itertools import batched
@@ -7,6 +8,14 @@ from typing import Any
 from sift.backends.base import WriteResult
 from sift.backends.handler import backends
 from sift.index import Index
+
+
+def setup(index: type[Index], *, using: Sequence[str] | None = None) -> None:
+    """Create or update storage for ``index`` (each of its partitions) on
+    each backend in ``using`` or its Meta.backends."""
+    for stored in index.partitions():
+        for alias in using or index._meta.backends:
+            backends[alias].setup(stored)
 
 
 def update(
@@ -24,14 +33,16 @@ def update(
     """
     source = index.get_documents() if objs is None else objs
     aliases = tuple(using or index._meta.backends)
-    for alias in aliases:
-        backends[alias].setup(index)
+    stored = index.partitions()
+    setup(index, using=aliases)
     results: list[WriteResult] = []
     for batch in batched(source, batch_size):
-        docs = index.prepare_many(batch, embed=False)
-        results.extend(backends[alias].upsert(index, docs) for alias in aliases)
+        # Each partition prepares its own documents (its language active).
+        for target in stored:
+            docs = target.prepare_many(batch, embed=False)
+            results.extend(backends[alias].upsert(target, docs) for alias in aliases)
         if progress is not None:
-            progress(len(docs))
+            progress(len(batch))
     return results
 
 
@@ -53,14 +64,24 @@ def rebuild(
     aliases = tuple(using or index._meta.backends)
     # No setup() here: a rebuild creates its own storage, so it can also fix
     # storage that setup() would refuse to change (e.g. a changed mapping).
-    rebuilds = {alias: backends[alias].start_rebuild(index) for alias in aliases}
+    stored = index.partitions()
+    rebuilds = {
+        (target, alias): backends[alias].start_rebuild(target)
+        for target in stored
+        for alias in aliases
+    }
     results: list[WriteResult] = []
     try:
         for batch in batched(source, batch_size):
-            docs = index.prepare_many(batch, embed=False)
-            results.extend(rebuild.upsert(docs) for rebuild in rebuilds.values())
+            for target in stored:
+                docs = target.prepare_many(batch, embed=False)
+                results.extend(
+                    rebuild.upsert(docs)
+                    for (owner, _alias), rebuild in rebuilds.items()
+                    if owner is target
+                )
             if progress is not None:
-                progress(len(docs))
+                progress(len(batch))
     except BaseException:
         for rebuild in rebuilds.values():
             rebuild.abort()
@@ -74,11 +95,17 @@ def delete(
     index: type[Index], ids: Sequence[str], *, using: Sequence[str] | None = None
 ) -> list[WriteResult]:
     return [
-        backends[alias].delete(index, ids) for alias in (using or index._meta.backends)
+        backends[alias].delete(stored, ids)
+        for stored in index.partitions()
+        for alias in (using or index._meta.backends)
     ]
 
 
 def clear(
     index: type[Index], *, using: Sequence[str] | None = None
 ) -> list[WriteResult]:
-    return [backends[alias].clear(index) for alias in (using or index._meta.backends)]
+    return [
+        backends[alias].clear(stored)
+        for stored in index.partitions()
+        for alias in (using or index._meta.backends)
+    ]

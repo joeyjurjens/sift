@@ -20,7 +20,7 @@ from django.utils.translation import gettext as _
 
 from django_sift import analytics, rewrites
 from django_sift.console import access
-from django_sift.console.base import IndexPage
+from django_sift.console.base import IndexPage, console_search
 from django_sift.models import Curation, SearchQueryDay
 from sift.exceptions import SiftError
 from sift.query.synonyms import words
@@ -159,7 +159,7 @@ class Insights(IndexPage):
                 row.rules.append(_("curated"))
             try:
                 row.finds_now = (
-                    self.index.search()
+                    console_search(self.index, self.request)
                     .query(row.query)
                     .page(1, size=1)
                     .cache(False)

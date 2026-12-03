@@ -173,7 +173,10 @@ class Command(BaseCommand):
         )
         for alias in aliases:
             try:
-                total = index.search().using(alias).page(1, size=1).execute().total
+                total = sum(
+                    stored.search().using(alias).page(1, size=1).execute().total
+                    for stored in index.partitions()
+                )
             except Exception as exc:  # noqa: BLE001 - status reports any backend failure
                 self.stdout.write(
                     f"  {alias}: {self.style.ERROR(f'{type(exc).__name__}: {exc}')}"
@@ -185,7 +188,7 @@ class Command(BaseCommand):
         self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
     ) -> None:
         for alias in aliases:
-            backends[alias].setup(index)
+            indexing.setup(index, using=[alias])
             configuration.record_applied(index, alias, first_only=True)
             self.stdout.write(f"Set up {index._meta.name} on {alias}.")
 
@@ -206,7 +209,10 @@ class Command(BaseCommand):
         self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
     ) -> None:
         for alias in aliases:
-            removed = backends[alias].clear(index).wait().count
+            removed = sum(
+                result.wait().count or 0
+                for result in indexing.clear(index, using=[alias])
+            )
             self.stdout.write(
                 f"Removed {removed} {index._meta.name} documents from {alias}."
             )

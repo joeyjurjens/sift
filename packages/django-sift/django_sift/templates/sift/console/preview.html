@@ -17,6 +17,11 @@
     <label class="sift-preview-choice">{% translate "Page" %}
       <select name="sift_form">{% for item in forms %}<option value="{{ item.key }}"{% if item.key == chosen.key %} selected{% endif %}>{{ item.title }}</option>{% endfor %}</select>
     </label>
+    {% if partitions %}
+    <label class="sift-preview-choice">{% translate "Partition" %}
+      <select name="sift_partition">{% for value in partitions %}<option{% if value == partition %} selected{% endif %}>{{ value }}</option>{% endfor %}</select>
+    </label>
+    {% endif %}
     {% if backends|length > 1 %}
     <label class="sift-preview-choice">{% translate "Backend" %}
       <select name="sift_backend">{% for alias in backends %}<option{% if alias == backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select>

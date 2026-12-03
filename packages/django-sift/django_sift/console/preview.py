@@ -24,7 +24,7 @@ from django.utils.translation import gettext as _
 
 from django_sift import managed_forms, rewrites
 from django_sift.console import access
-from django_sift.console.base import IndexPage
+from django_sift.console.base import IndexPage, console_search, partition_choices
 from django_sift.forms import FacetField, SortField
 from django_sift.models import Curation
 from django_sift.views import describe_facet_values
@@ -34,7 +34,7 @@ from sift.fields import ListField, TextField
 from sift.query.synonyms import words
 
 PAGE_SIZE = 20
-OWN = ("sift_form", "sift_backend", "sift_facet", "sift_facet_q")
+OWN = ("sift_form", "sift_backend", "sift_partition", "sift_facet", "sift_facet_q")
 """The preview's own controls, kept apart from the form's fields."""
 
 
@@ -110,7 +110,11 @@ class Preview(IndexPage):
         text = str(data.get("q", "")).strip()
         results, error, request_json, raw = None, "", "", ""
         try:
-            search = form.get_search(self.index.search()).using(backend).cache(False)
+            search = (
+                form.get_search(console_search(self.index, request))
+                .using(backend)
+                .cache(False)
+            )
             searched = [
                 declared
                 for declared in self.index.get_fields().values()
@@ -159,6 +163,7 @@ class Preview(IndexPage):
             chosen=chosen,
             backends=aliases,
             backend=backend,
+            **partition_choices(self.index, request),
             form=form,
             text=text,
             results=results,
@@ -184,7 +189,11 @@ class Preview(IndexPage):
         if not isinstance(field, FacetField) or field.bucketed:
             return JsonResponse({"error": "sift_facet must name a facet."}, status=400)
         text = request.GET.get("sift_facet_q", "").strip()[:100]
-        search = form.get_search(self.index.search()).using(backend).cache(False)
+        search = (
+            form.get_search(console_search(self.index, request))
+            .using(backend)
+            .cache(False)
+        )
         try:
             buckets = search.facet_values(field.index_field, text, size=10)
         except SiftError as exc:

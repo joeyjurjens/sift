@@ -196,13 +196,15 @@ def sync(name: str, changes: Changes) -> None:
         present = list(index.get_queryset().filter(pk__in=keys))
         present_keys = {str(obj.pk) for obj in present}
         gone = [changes[key] for key in keys if key not in present_keys]
-        documents = index.prepare_many(present, embed=False)
-        for alias in index._meta.backends:
-            backend = backends[alias]
-            if documents:
-                backend.upsert(index, documents)
-            if gone:
-                backend.delete(index, gone)
+        # Each partition prepares its own documents (sift.partitions).
+        for stored in index.partitions():
+            documents = stored.prepare_many(present, embed=False)
+            for alias in index._meta.backends:
+                backend = backends[alias]
+                if documents:
+                    backend.upsert(stored, documents)
+                if gone:
+                    backend.delete(stored, gone)
 
 
 def _on_save(

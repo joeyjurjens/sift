@@ -12,6 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 from django_sift import configuration
+from django_sift.console.base import console_search
 from sift.fields import Field
 from sift.index import Index
 from sift.query.facets import RangeFacet, StatsFacet
@@ -49,7 +50,7 @@ def label_for(declared: Field[Any], lower: Any, upper: Any) -> str:
 
 
 def _search(index: type[Index], backend: str) -> Any:
-    return index.search().using(backend).cache(False).page(1, size=1)
+    return console_search(index).using(backend).cache(False).page(1, size=1)
 
 
 def preview(
