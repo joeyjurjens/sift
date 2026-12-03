@@ -14,6 +14,8 @@ django-mcp-tools = { workspace = true }
 test = [
     "axe-playwright-python>=0.1.10",
     "django-filter>=25",
+    "django-modeltranslation>=0.20.6",
+    "django-parler>=2.4",
     "djangorestframework>=3.16",
     "elasticsearch[async]>=9.0,<10",
     "httpx>=0.27",

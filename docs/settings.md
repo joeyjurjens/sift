@@ -64,6 +64,10 @@ Rate limits for the search views. Off until set; see [Security in Django](django
 
 Views can use another rate key with `search_throttle_scope = "..."`, or opt out with `None`.
 
+### `SEARCH_TRANSLATIONS`
+
+The project's translation source ([languages](languages.md#where-languages-come-from-translation-sources)): a dotted path to a class or instance. Unset: adapters for django-modeltranslation, django-parler and Wagtail when installed, else the site's `LANGUAGES` with a column per language.
+
 ### `SEARCH_ANALYTICS`
 
 Recording what visitors search for; see [Admin](django/admin.md#search-analytics).

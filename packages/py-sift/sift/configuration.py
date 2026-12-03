@@ -170,7 +170,10 @@ def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
         settings.fields or settings.added or settings.groupings
     ):
         return index._fields
-    version = settings.version
+    from sift import translations
+
+    # Translated fields depend on the translation source too.
+    version = f"{settings.version}:{translations.version()}"
     cached = _cache.get(index)
     if cached is not None and cached[0] == version:
         return cached[1]

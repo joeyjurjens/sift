@@ -1,37 +1,40 @@
-"""Translated fields: every language's value in the same document.
+"""Languages: a field per language in one document, from a translation
+source the project's i18n package provides.
+
+Projects keep translations their own way: a column per language
+(``title_nl``, as django-modeltranslation and many in-house packages do),
+a translations table (django-parler), an object per language (Wagtail).
+The package that owns that registers a **translation source** once
+(``register()``), and indexes follow it: a field whose source attribute
+the source says is translated is stored per language, ``title_en``,
+``title_nl``…, each analysed in its language, without the index naming a
+language::
 
     class ProductIndex(sift.ModelIndex):
-        title = sift.translated(
-            sift.TextField(searchable=True), languages=("en", "nl", "de")
-        )
-        category = sift.translated(
-            sift.KeywordField(filterable=True, facetable=True), languages=("en", "nl")
-        )
-
-The index stores ``title_en``, ``title_nl`` and ``title_de``, each a field
-of its own in its language (stemming, stopwords), read from the object's
-``title_en``, ``title_nl``… by default (columns per language, as
-django-modeltranslation and similar packages make them; ``source=`` takes
-another pattern, or a function of the object and the language).
+        title = sift.TextField(searchable=True)          # per language, if translated
+        sku = sift.KeywordField(filterable=True)
+        slogan = sift.TextField(translate=sift.Translate(languages=("en", "nl")))
+        internal = sift.TextField(translate=False)        # never
 
 Code keeps using ``ProductIndex.title``: a search runs in one language
-(``search.language("nl")``, else the active one: Django's for the
-request), and everything naming ``title``, text, filters, facets, sorting,
-highlights, reads ``title_nl``. Text also reads the default language at a
+(``search.language("nl")``, else the source's active one: the request's),
+and everything naming ``title`` (text, filters, facets, sorting,
+highlights) reads ``title_nl``. Text also reads the default language at a
 lower weight (``fallback``), so a product without a Dutch title is still
-found; results carry ``title`` in the search's language, falling back to
-the default's.
+found; results carry ``title`` in the search's language, else the
+default's.
 
-The other way to serve several languages is an index per language; see
-the docs (Languages) for when to use which.
+``Meta.translations = sift.Translations("partitions")`` stores an index per
+language instead (``sift.partitions``), and ``None`` turns translations off
+for an index. When to use which: the docs (Languages).
 """
 
 import copy
-from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields, is_dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from sift.exceptions import ConfigurationError
 from sift.fields import Field, ListField, TextField
@@ -43,19 +46,175 @@ if TYPE_CHECKING:
     from sift.results import Results
 
 type Source = str | Callable[[Any, str], Any]
-"""Where each language's value comes from: a pattern of ``{name}`` and
-``{language}`` (an attribute path), or a function of the object and the
-language."""
+"""Where a field's value in one language comes from: a pattern of
+``{name}`` and ``{language}`` (an attribute path), or a function of the
+object and the language."""
+
+
+@runtime_checkable
+class TranslationSource(Protocol):
+    """What a project's i18n package tells sift, once (``register()``)."""
+
+    def languages(self) -> Sequence[str]:
+        """Every language the site has, e.g. ``("en", "nl")``."""
+        ...
+
+    def default_language(self) -> str:
+        """What other languages fall back to."""
+        ...
+
+    def active_language(self) -> str | None:
+        """The language of what's happening now (the request's)."""
+        ...
+
+    def translated_fields(self, cls: type) -> Collection[str]:
+        """The attributes of ``cls``'s objects that hold a value per
+        language (``title``); none for classes it doesn't translate."""
+        ...
+
+    def value(self, obj: Any, name: str, language: str) -> Any:
+        """``obj``'s attribute ``name`` in ``language``, without falling back."""
+        ...
+
+
+@runtime_checkable
+class ObjectLanguages(Protocol):
+    """For i18n packages keeping an object per language (Wagtail's locales):
+    each object's language. Indexes then store it, and searches find only
+    the search's language's objects."""
+
+    def language_of(self, obj: Any) -> str | None: ...
+
+
+@runtime_checkable
+class Activates(Protocol):
+    """For sources whose objects read the active language themselves
+    (``obj.title`` in Django's active language): make ``language`` active
+    while an index per language prepares its documents."""
+
+    def activate(self, language: str) -> AbstractContextManager[Any]: ...
+
+
+class Columns:
+    """The plain translation source: a column per language, ``title_nl``.
+
+    ``languages`` are the site's; ``fields`` names the translated attributes
+    per class (``{Product: ("title", "description")}``), or a function of the
+    class; ``active`` gives the current language (django-sift: Django's).
+    """
+
+    def __init__(
+        self,
+        languages: Iterable[str],
+        *,
+        default: str | None = None,
+        fields: Mapping[type, Collection[str]]
+        | Callable[[type], Collection[str]]
+        | None = None,
+        pattern: str = "{name}_{language}",
+        active: Callable[[], str | None] | None = None,
+    ) -> None:
+        self._languages = tuple(languages)
+        if not self._languages:
+            raise ConfigurationError(
+                "A translation source needs at least one language."
+            )
+        self._default = default or self._languages[0]
+        self._fields = fields
+        self._pattern = pattern
+        self._active = active
+
+    def languages(self) -> Sequence[str]:
+        return self._languages
+
+    def default_language(self) -> str:
+        return self._default
+
+    def active_language(self) -> str | None:
+        return self._active() if self._active is not None else None
+
+    def translated_fields(self, cls: type) -> Collection[str]:
+        given = self._fields
+        if given is None:
+            return ()
+        if isinstance(given, Mapping):
+            return next(
+                (names for owner, names in given.items() if issubclass(cls, owner)), ()
+            )
+        return given(cls)
+
+    def value(self, obj: Any, name: str, language: str) -> Any:
+        return _read(obj, self._pattern.format(name=name, language=language))
+
+
+def _read(obj: Any, path: str) -> Any:
+    value = obj
+    for part in path.split("."):
+        if value is None:
+            return None
+        value = (
+            value.get(part)
+            if isinstance(value, Mapping)
+            else getattr(value, part, None)
+        )
+    return value
+
+
+_source: TranslationSource | None = None
+_version = 0
+
+
+def register(source: TranslationSource | None) -> None:
+    """Make ``source`` the project's translation source (``None``: none).
+    i18n packages call it when they load (Django: in ``AppConfig.ready``)."""
+    global _source, _version
+    _source = source
+    _version += 1
+
+
+def source() -> TranslationSource | None:
+    return _source
+
+
+def version() -> int:
+    """Changes whenever the source does, so indexes work their fields out again."""
+    return _version
+
+
+@dataclass(frozen=True)
+class Translate:
+    """A field's languages, where the source's don't fit: ``languages``
+    (default: the source's), ``default``, ``source`` (a pattern such as
+    ``"{name}__{language}"`` or a function of object and language; default:
+    the translation source's), ``fallback``."""
+
+    languages: tuple[str, ...] | None = None
+    default: str | None = None
+    source: Source | None = None
+    fallback: float = 0.5
+
+
+@dataclass(frozen=True)
+class Translations:
+    """How an index stores languages (``Meta.translations``): ``"fields"``,
+    a field per language in one document (the default), or
+    ``"partitions"``, an index per language. ``languages`` limits them;
+    ``fallback`` is the default language's weight in other languages' text."""
+
+    strategy: Literal["fields", "partitions"] = "fields"
+    languages: tuple[str, ...] | None = None
+    fallback: float = 0.5
 
 
 @dataclass(frozen=True)
 class Translation:
+    """A translated field as an index uses it."""
+
     languages: tuple[str, ...]
     default: str
-    source: Source = "{name}_{language}"
+    source: Source | None = None
+    """``None``: the translation source reads the values."""
     fallback: float = 0.5
-    """The weight of the default language's text, relative to the search's
-    language, when they differ; 0 searches only the search's language."""
 
     def field_name(self, name: str, language: str) -> str:
         return f"{name}_{language}"
@@ -73,38 +232,68 @@ class Translation:
         return self.default
 
 
-def translated[F: Field[Any]](
-    field: F,
-    *,
-    languages: Iterable[str],
-    default: str | None = None,
-    source: Source = "{name}_{language}",
-    fallback: float = 0.5,
-) -> F:
-    """``field`` in each of ``languages``; see the module docs. ``default``
-    (the first language unless given) is what searches in other languages
-    fall back to."""
-    codes = tuple(languages)
-    if not codes:
-        raise ConfigurationError("A translated field needs at least one language.")
-    chosen = default or codes[0]
-    if chosen not in codes:
+def settings_of(index: type["Index"]) -> Translations | None:
+    """The index's ``Meta.translations``: ``None`` when it turned them off."""
+    return index._meta.translations
+
+
+def translation_for(
+    index: type["Index"], name: str, declared: Field[Any]
+) -> Translation | None:
+    """Whether, and how, ``declared`` is stored per language in ``index``."""
+    if declared.translate is False or declared.variant_of is not None:
+        return None
+    settings = settings_of(index)
+    if settings is None and declared.translate is None:
+        return None
+    current = source()
+    explicit = declared.translate if isinstance(declared.translate, Translate) else None
+    if declared.translate is None:
+        cls = index.translated_class()
+        attribute = (declared.source or name).split(".")[0]
+        if (
+            current is None
+            or cls is None
+            or attribute not in current.translated_fields(cls)
+        ):
+            return None
+    languages = (
+        (explicit.languages if explicit else None)
+        or (settings.languages if settings else None)
+        or (tuple(current.languages()) if current is not None else ())
+    )
+    if not languages:
         raise ConfigurationError(
-            f"The default language {chosen!r} isn't one of {', '.join(codes)}."
+            f"{index._meta.name}.{name} is translated, but no languages are known: "
+            "register a translation source, or give sift.Translate(languages=...)."
         )
-    if field.variant_of is not None:
-        raise ConfigurationError("A variant can't be translated; translate its field.")
-    field.translation = Translation(codes, chosen, source, fallback)
-    return field
+    default = (explicit.default if explicit else None) or (
+        current.default_language() if current is not None else None
+    )
+    if default not in languages:
+        default = languages[0]
+    # Where values come from: the field's own pattern or function, else the
+    # translation source, else a column per language.
+    given = explicit.source if explicit else None
+    if given is None and current is None:
+        given = "{name}_{language}"
+    return Translation(
+        tuple(languages),
+        default,
+        given,
+        explicit.fallback if explicit else (settings.fallback if settings else 0.5),
+    )
 
 
-def language_fields(name: str, logical: Field[Any]) -> dict[str, Field[Any]]:
+def language_fields(
+    name: str, logical: Field[Any], translation: Translation
+) -> dict[str, Field[Any]]:
     """The stored fields a translated field becomes, by name."""
-    translation = logical.translation
-    assert translation is not None
     made: dict[str, Field[Any]] = {}
+    attribute = logical.source or name
     for language in translation.languages:
         stored = copy.deepcopy(logical)
+        stored.translate = False
         stored.translation = None
         stored.name = translation.field_name(name, language)
         stored.translated_from = (name, language)
@@ -113,24 +302,90 @@ def language_fields(name: str, logical: Field[Any]) -> dict[str, Field[Any]]:
         inner = stored.inner if isinstance(stored, ListField) else stored
         if isinstance(inner, TextField) and not inner.language:
             inner.language = language
-        if callable(translation.source):
-            read = translation.source
-
-            def extract(obj: Any, read: Any = read, language: str = language) -> Any:
-                return read(obj, language)
-
-            stored.extract = extract
+        given = translation.source
+        if isinstance(given, str):
+            stored.source = given.format(name=name, language=language)
         else:
-            stored.source = translation.source.format(name=name, language=language)
+            stored.source = None
+            stored.extract = reader(given, attribute, language)  # ty: ignore[invalid-assignment]
         made[stored.name] = stored
     return made
 
 
-_language: ContextVar[str | None] = ContextVar("sift_language", default=None)
+def reader(
+    reader: Callable[[Any, str], Any] | None, attribute: str, language: str
+) -> Callable[[Any], Any]:
+    def extract(obj: Any) -> Any:
+        if reader is not None:
+            return reader(obj, language)
+        current = source()
+        if current is None:
+            raise ConfigurationError("The translation source is gone; register one.")
+        return current.value(obj, attribute, language)
 
-current: Callable[[], str | None] | None = None
-"""The active language where nothing set one: integrations point it at
-theirs (django-sift: the request's, ``get_language()``)."""
+    return extract
+
+
+def expand(
+    index: type["Index"], declared: Mapping[str, Field[Any]]
+) -> tuple[dict[str, Field[Any]], dict[str, Field[Any]]]:
+    """``index``'s stored fields, and its translated fields by their own
+    name: each translated field becomes a field per language (unless the
+    index stores an index per language, which reads one language each)."""
+    settings = settings_of(index)
+    if settings is not None and settings.strategy == "partitions":
+        return dict(declared), {}
+    stored: dict[str, Field[Any]] = {}
+    translated: dict[str, Field[Any]] = {}
+    for name, field in declared.items():
+        translation = translation_for(index, name, field)
+        if translation is None:
+            stored[name] = field
+            continue
+        logical = copy.copy(field)
+        logical.translation = translation
+        translated[name] = logical
+        stored.update(language_fields(name, logical, translation))
+    language = _language_field(index, stored)
+    if language is not None:
+        stored[language.name] = language
+    return stored, translated
+
+
+LANGUAGE_FIELD = "language"
+"""Where indexes of objects that each have one language store it."""
+
+
+def _language_field(
+    index: type["Index"], stored: Mapping[str, Field[Any]]
+) -> Field[Any] | None:
+    """For sources keeping an object per language: a field holding each
+    object's language, unless the index has one by that name."""
+    current = source()
+    cls = index.translated_class()
+    if (
+        not isinstance(current, ObjectLanguages)
+        or cls is None
+        or LANGUAGE_FIELD in stored
+        or settings_of(index) is None
+        or not _per_object(current, cls)
+    ):
+        return None
+    from sift.fields import KeywordField
+
+    field = KeywordField(null=True, filterable=True)
+    field.name = LANGUAGE_FIELD
+    field.extract = lambda obj: current.language_of(obj)
+    setattr(field, "object_language", True)  # noqa: B010 - marks the field for localize()
+    return field
+
+
+def _per_object(current: Any, cls: type) -> bool:
+    check = getattr(current, "has_object_languages", None)
+    return bool(check(cls)) if callable(check) else True
+
+
+_language: ContextVar[str | None] = ContextVar("sift_language", default=None)
 
 
 @contextmanager
@@ -144,8 +399,12 @@ def using(language: str | None) -> Generator[None]:
 
 
 def active() -> str | None:
-    """The language searches run in when they don't name one."""
-    return _language.get() or (current() if current is not None else None)
+    """The language searches run in when they don't name one: ``using()``'s,
+    else the translation source's."""
+    current = source()
+    return _language.get() or (
+        current.active_language() if current is not None else None
+    )
 
 
 @dataclass(frozen=True)
@@ -266,7 +525,10 @@ def localized(index: type["Index"], language: str | None) -> Localized | None:
 
 def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
     """``spec`` reading translated fields in its language: names of
-    translated fields become the stored field of that language, everywhere."""
+    translated fields become the stored field of that language, everywhere;
+    an index of objects that each have one language finds only that
+    language's."""
+    spec = _one_language(index, spec)
     found = localized(index, spec.language)
     if found is None:
         return spec
@@ -282,6 +544,18 @@ def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
         collapse=rename.get(spec.collapse, spec.collapse) if spec.collapse else None,
         fields=_stored_fields(spec.fields, found),
     )
+
+
+def _one_language(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
+    field = index._fields.get(LANGUAGE_FIELD)
+    current = source()
+    if field is None or not getattr(field, "object_language", False) or current is None:
+        return spec
+    from sift.query.nodes import AnyOf
+
+    known = Translation(tuple(current.languages()), current.default_language())
+    chosen = known.resolve(spec.language or active())
+    return replace(spec, filters=(*spec.filters, AnyOf(LANGUAGE_FIELD, (chosen,))))
 
 
 def _stored_fields(
@@ -333,3 +607,48 @@ def delocalize(
             replace(hit, highlights={**hit.highlights, **named}) if named else hit
         )
     return replace(results, facets=facets, hits=type(results.hits)(hits))
+
+
+class Combined:
+    """Several translation sources as one, for projects with more than one
+    i18n package (django-modeltranslation for products, Wagtail for pages):
+    each class is translated by the first source that translates it; the
+    first source gives the languages."""
+
+    def __init__(self, *sources: TranslationSource) -> None:
+        if not sources:
+            raise ConfigurationError("Combined() needs at least one source.")
+        self.sources = sources
+
+    def languages(self) -> Sequence[str]:
+        return self.sources[0].languages()
+
+    def default_language(self) -> str:
+        return self.sources[0].default_language()
+
+    def active_language(self) -> str | None:
+        return self.sources[0].active_language()
+
+    def _owner(self, cls: type) -> TranslationSource | None:
+        return next((s for s in self.sources if s.translated_fields(cls)), None)
+
+    def translated_fields(self, cls: type) -> Collection[str]:
+        owner = self._owner(cls)
+        return owner.translated_fields(cls) if owner is not None else ()
+
+    def value(self, obj: Any, name: str, language: str) -> Any:
+        # Fields no source translates (marked translate=True) read the last's.
+        owner = self._owner(type(obj)) or self.sources[-1]
+        return owner.value(obj, name, language)
+
+    def language_of(self, obj: Any) -> str | None:
+        for found in self.sources:
+            if isinstance(found, ObjectLanguages) and _per_object(found, type(obj)):
+                return found.language_of(obj)
+        return None
+
+    def has_object_languages(self, cls: type) -> bool:
+        return any(
+            isinstance(found, ObjectLanguages) and _per_object(found, cls)
+            for found in self.sources
+        )

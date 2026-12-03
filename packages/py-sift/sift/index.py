@@ -67,12 +67,45 @@ class IndexOptions:
             getattr(meta, "backends", None)
             or (inherited.backends if inherited else ("default",))
         )
-        self.partitions: Partitions | None = getattr(meta, "partitions", None) or (
-            inherited.partitions if inherited else None
+        self._partitions: Partitions | None = getattr(meta, "partitions", None) or (
+            inherited._partitions if inherited else None
         )
-        """Stored as an index per value (``sift.partitions``)."""
+        self.translations: translations.Translations | None = (
+            getattr(meta, "translations", None)
+            if hasattr(meta, "translations")
+            else (inherited.translations if inherited else translations.Translations())
+        )
+        """How languages are stored (``sift.translations``); ``None``: not at all."""
+        self.partitioned = True
+        """Whether ``partitions`` applies: a partition's own index isn't partitioned."""
         if not self.abstract and not self.name:
             raise ConfigurationError(f"{index.__qualname__} needs Meta.name.")
+
+    @property
+    def partitions(self) -> Partitions | None:
+        """Stored as an index per value (``sift.partitions``): declared, or
+        an index per language (``Meta.translations``)."""
+        if not self.partitioned:
+            return None
+        if self._partitions is not None:
+            return self._partitions
+        if self.translations is not None and self.translations.strategy == "partitions":
+            languages = self.translations.languages
+            if languages is None:
+                current = translations.source()
+                languages = tuple(current.languages()) if current is not None else ()
+            return Partitions(tuple(languages), language=True)
+        return None
+
+
+class _Expanded:
+    """An index's stored or translated fields, worked out on first use."""
+
+    def __init__(self, part: int) -> None:
+        self.part = part
+
+    def __get__(self, instance: object, owner: type) -> dict[str, Field[Any]]:
+        return owner._expanded()[self.part]  # ty: ignore[missing-attribute]
 
 
 class Index(Record):
@@ -86,12 +119,16 @@ class Index(Record):
 
     options_class: ClassVar[type[IndexOptions]] = IndexOptions
     _meta: ClassVar[IndexOptions]
-    _fields: ClassVar[dict[str, Field[Any]]]
+    _declared_fields: ClassVar[dict[str, Field[Any]]]
+    """The fields as the code declares them."""
     _objects: ClassVar[dict[str, Composite[Any]]]
     _attributes: ClassVar[dict[str, Attributes]]
     _profiles: ClassVar[dict[str, Profile]]
-    _translated: ClassVar[dict[str, Field[Any]]]
-    """Translated fields by their own name (``sift.translated``)."""
+    _fields = _Expanded(0)
+    """The fields stored: the declared ones, translated ones a field per
+    language (``sift.translations``), worked out when first used."""
+    _translated = _Expanded(1)
+    """Translated fields by their own name (``sift.translations``)."""
     partition: ClassVar[str | None] = None
     """For one partition of a partitioned index (``sift.partitions``): its value."""
     _partition_of: ClassVar["type[Index] | None"] = None
@@ -104,7 +141,6 @@ class Index(Record):
         objects: dict[str, Composite[Any]] = {}
         attributes: dict[str, Attributes] = {}
         profiles: dict[str, Profile] = {}
-        translated: dict[str, Field[Any]] = {}
         for klass in reversed(cls.__mro__):
             for attr, value in vars(klass).items():
                 if isinstance(value, Profile):
@@ -116,9 +152,6 @@ class Index(Record):
                     profiles[attr] = value
                 elif isinstance(value, Attributes):
                     attributes[attr] = value
-                elif isinstance(value, Field) and value.translation is not None:
-                    translated[attr] = value
-                    fields.update(translations.language_fields(attr, value))
                 elif isinstance(value, Field):
                     fields[attr] = value
                 elif isinstance(value, Composite):
@@ -130,10 +163,9 @@ class Index(Record):
         check_variants(cls.__qualname__, fields)
         for profile in profiles.values():
             # Profiles name translated fields by their own name.
-            profile.check(cls.__qualname__, {**fields, **translated})
+            profile.check(cls.__qualname__, fields)
         cls._profiles = profiles
-        cls._translated = translated
-        cls._fields = fields
+        cls._declared_fields = fields
         cls._objects = objects
         cls._attributes = attributes
         parent = next(
@@ -218,6 +250,22 @@ class Index(Record):
             cast(type[Self], base.in_partition(value))
             for value in base._meta.partitions.all()
         ]
+
+    @classmethod
+    def translated_class(cls) -> type | None:
+        """The class of the objects indexed, which the translation source
+        is asked about (``sift.translations``); ``ModelIndex``: the model."""
+        return None
+
+    @classmethod
+    def _expanded(cls) -> tuple[dict[str, Field[Any]], dict[str, Field[Any]]]:
+        version = translations.version()
+        cached = cls.__dict__.get("_expanded_cache")
+        if cached is not None and cached[0] == version:
+            return cached[1], cached[2]
+        stored, translated = translations.expand(cls, cls._declared_fields)
+        cls._expanded_cache = (version, stored, translated)
+        return stored, translated
 
     @classmethod
     def public_fields(cls) -> dict[str, Field[Any]]:
@@ -604,15 +652,30 @@ def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
     made = cast(type[I], made)
     made.partition = value
     made._partition_of = base
-    made._meta.partitions = None
+    made._meta.partitioned = False
     fields = {}
-    for name, declared in made._fields.items():
+    for name, declared in made._declared_fields.items():
         own = copy.deepcopy(declared)
         inner = own.inner if isinstance(own, ListField) else own
         if partitions.language and isinstance(inner, TextField) and not inner.language:
             inner.language = value
         if own.source and "{partition}" in own.source:
             own.source = own.source.format(partition=value)
+        translation = (
+            translations.translation_for(base, name, declared)
+            if partitions.language
+            else None
+        )
+        if translation is not None:
+            # An index per language: each reads its language's value.
+            own.translate = False
+            if isinstance(translation.source, str):
+                own.source = translation.source.format(name=name, language=value)
+            else:
+                own.source = None
+                own.extract = translations.reader(  # ty: ignore[invalid-assignment]
+                    translation.source, declared.source or name, value
+                )
         fields[name] = own
-    made._fields = fields
+    made._declared_fields = fields
     return made

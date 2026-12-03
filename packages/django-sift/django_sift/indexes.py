@@ -57,6 +57,12 @@ class ModelIndex(Index, abstract=True):
         return cast(ModelIndexOptions, cls._meta)
 
     @classmethod
+    def translated_class(cls) -> type | None:
+        """The model: the translation source says which of its fields are
+        translated (``sift.translations``)."""
+        return cls.get_model()
+
+    @classmethod
     def get_model(cls) -> "type[Model]":
         model = cls.options().model
         if model is None:

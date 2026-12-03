@@ -90,6 +90,7 @@ class FieldOptions(TypedDict, total=False):
     label: str
     options: Mapping[str, Mapping[str, Any]]
     variant_of: str
+    translate: Any
 
 
 class Record:
@@ -119,9 +120,13 @@ class Field[V]:
     """For a variant holding its field's values grouped: the
     ``sift.grouping.Grouping`` applied (configuration adds these)."""
 
+    translate: Any = None
+    """Whether the field is stored per language (``sift.translations``):
+    ``None`` asks the project's translation source, ``True`` or a
+    ``sift.Translate(...)`` always, ``False`` never."""
     translation: Any = None
-    """For a translated field (``sift.translated``): its languages; the
-    index stores a field per language instead (``sift.translations``)."""
+    """For a translated field as the index uses it: its languages, where
+    values come from, its fallback (a ``sift.translations.Translation``)."""
     translated_from: tuple[str, str] | None = None
     """For a field a translated one became: its name and language."""
 
@@ -138,6 +143,7 @@ class Field[V]:
         label: str = "",
         options: Mapping[str, Mapping[str, Any]] | None = None,
         variant_of: str | None = None,
+        translate: Any = None,
     ) -> None:
         """
         ``source`` is a dotted attribute path on the source object (defaults
@@ -147,6 +153,10 @@ class Field[V]:
         facets); the name is used when empty. ``options`` holds per-backend
         settings keyed by backend family, e.g. ``{"elasticsearch":
         {"analyzer": "dutch"}}``; they never leak into the common API.
+        ``translate`` stores the field per language: ``None`` (the default)
+        when the project's translation source says the source object's
+        attribute is translated, ``True`` or ``sift.Translate(...)`` always,
+        ``False`` never (``sift.translations``).
         """
         self.null = null
         self.searchable = searchable
@@ -157,6 +167,7 @@ class Field[V]:
         self.description = description
         self.label = label
         self.options = dict(options or {})
+        self.translate = translate
         if variant_of is not None:
             if source is not None:
                 raise ConfigurationError(

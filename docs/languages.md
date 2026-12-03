@@ -17,22 +17,46 @@ A shop in English and Dutch, a news site in five languages: each language needs 
 
 **Use an index per language when** languages are separate catalogs or need their own ranking, there are many languages (or Chinese and Japanese, which need their own tokenizers), the catalog is very large, or analytics and suggestions must be per language. Algolia and Meilisearch recommend this as their default for large or many-language data.
 
+## Where languages come from: translation sources
+
+How a project keeps translations is up to its i18n package: a column per language (`title_nl`, as django-modeltranslation and many in-house packages do), a translations table (django-parler), an object per language (Wagtail). That package tells sift, once, through a **translation source**, and indexes follow it without naming a language:
+
+```python
+class TranslationSource(Protocol):  # sift.translations
+    def languages(self) -> Sequence[str]: ...  # the site's
+    def default_language(self) -> str: ...  # what others fall back to
+    def active_language(self) -> str | None: ...  # the request's
+    def translated_fields(
+        self, cls: type
+    ) -> Collection[str]: ...  # attributes per language
+    def value(self, obj, name: str, language: str): ...  # one language's value
+    # Optional, for an object per language (Wagtail):
+    def language_of(self, obj) -> str | None: ...
+```
+
+- **Registering:** `sift.translations.register(MySource())`, e.g. in the i18n package's `AppConfig.ready()`. An in-house package ships its source with itself; nothing in sift changes.
+- **Django picks one by itself:** `SEARCH_TRANSLATIONS = "path.to.Source"` if set; else an adapter for each package installed, combined (`django_sift.translations.ModelTranslation`, `Parler`, `WagtailLocales`); else the plain source, `django_sift.translations.DjangoColumns`: the site's `LANGUAGES`, the request's language and a column per language.
+- **Several packages at once** (modeltranslation for products, Wagtail for pages): `sift.translations.Combined(...)` asks each in turn; Django combines the installed ones.
+- **Without i18n** nothing changes: no field is translated unless marked.
+
 ## Translated fields
 
 ```python
 class ProductIndex(sift.ModelIndex):
-    title = sift.translated(
-        sift.TextField(searchable=True), languages=("en", "nl", "de")
-    )
-    category = sift.translated(
-        sift.KeywordField(filterable=True, facetable=True), languages=("en", "nl", "de")
-    )
+    title = sift.TextField(searchable=True)  # per language when the source says so
+    category = sift.KeywordField(filterable=True, facetable=True)
     price = sift.DecimalField(filterable=True, sortable=True)
+    slogan = sift.TextField(translate=True)  # always, in the source's languages
+    internal = sift.TextField(translate=False)  # never
+    code = sift.TextField(
+        translate=sift.Translate(languages=("en", "de"), source="{name}__{language}")
+    )
 ```
 
-- **What's stored:** `title_en`, `title_nl` and `title_de`, each a field of its own with its language set, so engines stem and stop each language its own way. Other fields (`price`) are stored once.
-- **Where values come from:** the object's `title_en`, `title_nl`… by default: columns per language, as django-modeltranslation and similar packages make them. `source="{name}__{language}"` takes another pattern (an attribute path); `source=lambda obj, language: obj.translations[language].title` reads them any way.
-- **The default language** (`default=`, else the first) is what other languages fall back to. A value missing in another language is normal: those fields may be empty.
+- **Which fields:** a model index asks the source which of its model's attributes are translated (`translated_class()`; other indexes override it, or mark fields). `translate=None` (the default) follows the source, `True` always, `False` never; `sift.Translate(...)` sets the field's own languages, `default`, `source` (a pattern such as `"{name}__{language}"`, or a function of object and language) and `fallback`.
+- **What's stored:** `title_en`, `title_nl`…, each a field of its own with its language set, so engines stem and stop each language its own way. Other fields (`price`) are stored once.
+- **Where values come from:** the source reads them (`value()`); a field's own `source` pattern or function wins. A value missing in a language is normal: those fields may be empty.
+- **Per index:** `Meta.translations = sift.Translations("fields")` is the default; `sift.Translations("partitions")` stores an index per language instead ([below](#an-index-per-language)); `languages=` limits them; `None` turns translations off for the index.
 
 **Searching.** Code keeps naming the field as declared: `ProductIndex.title`, `ProductIndex.category == "Keuken"`, `ProductIndex.category.terms()`, `order_by(ProductIndex.category.asc())`. A search runs in one language, and everything naming a translated field reads that language's:
 
@@ -57,18 +81,15 @@ One index class, stored as an index per language: **partitions**.
 ```python
 class ProductIndex(sift.ModelIndex):
     title = sift.TextField(searchable=True)
-    description = sift.TextField(searchable=True)
     price = sift.DecimalField(filterable=True, sortable=True)
 
     class Meta:
-        partitions = sift.Partitions(("en", "nl", "de"), language=True)
+        translations = sift.Translations("partitions")  # the source's languages
 ```
 
-- **What's stored:** `shop.product__en`, `shop.product__nl` and `shop.product__de`, each with the same fields, its text analysed in its language. Each partition is an index of its own in the engine: its own settings, statistics and storage.
-- **Where values come from:** each partition's documents are prepared with its language active, so fields read the value for it:
-  - In Django the language is activated (`translation.override`), so django-modeltranslation and similar packages' fields (`product.title`) give that language's value.
-  - `Field(source="title_{partition}")` reads a column per language.
-  - `prepare_<field>(self, obj)` methods see `self.partition`.
+- **What's stored:** `shop.product__en`, `shop.product__nl`…, each with the same fields, its text analysed in its language. Each partition is an index of its own in the engine: its own settings, statistics and storage.
+- **Where values come from:** each partition reads its language's value of the translated fields through the source; while its documents are prepared, its language is active (in Django, `translation.override`), and `prepare_<field>(self, obj)` methods see `self.partition`.
+- **Without a source:** `Meta.partitions = sift.Partitions(("en", "nl"), language=True)` with `Field(source="title_{partition}")`.
 - **Searching:** a search reads one partition: `search.partition("nl")`, else the search's language (`search.language()`), else the active one (in Django, the request's), else the first. `ProductIndex.in_partition("nl")` is that partition's index class.
 - **Writing:** `sift.indexing.update`, `rebuild`, `delete` and `clear`, Django's automatic syncing, jobs and `manage.py sift` write every partition; each object is prepared once per partition.
 - **The console** counts every partition's documents. Admin settings (fields, profiles, synonyms) apply to all partitions alike.
@@ -77,4 +98,4 @@ class ProductIndex(sift.ModelIndex):
 
 ## Wagtail and other one-object-per-language models
 
-Wagtail's localized pages (and similar models) keep each translation as an object of its own with a `locale`. Index them as they are, with the locale as a field, and filter searches by it (`search.filter(PageIndex.locale == "nl")`, in `restrict()` for the request's language); or partition by language and give each partition only its locale's objects.
+Wagtail's localized pages (and similar models) keep each translation as an object of its own with a locale. A source that knows each object's language (`language_of()`; Django's `WagtailLocales` for `TranslatableMixin` models) makes the index store it in a `language` field, and every search then finds only its language's objects: the request's, `search.language()`'s, else the default's. No fields per language and no partitions: each object is already in one language.

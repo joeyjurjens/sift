@@ -60,7 +60,7 @@ from sift.query.nodes import (
 )
 from sift.query.search import Search
 from sift.query.sorting import score
-from sift.translations import translated
+from sift.translations import Translate
 
 PLACES: list[dict[str, object]] = [
     {
@@ -259,9 +259,9 @@ TITLED = [
 class ConformanceTranslatedIndex(Index):
     """Every language in one document (``sift.translated``)."""
 
-    title = translated(TextField(searchable=True), languages=("en", "nl"))
-    category = translated(
-        KeywordField(filterable=True, facetable=True), languages=("en", "nl")
+    title = TextField(searchable=True, translate=Translate(languages=("en", "nl")))
+    category = KeywordField(
+        filterable=True, facetable=True, translate=Translate(languages=("en", "nl"))
     )
 
     class Meta:

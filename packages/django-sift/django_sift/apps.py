@@ -21,12 +21,12 @@ class SiftConfig(AppConfig):
         from sift.query.rewrite import register_rewriter
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
-        # Translated fields are read in the request's language (LocaleMiddleware).
+        # The project's i18n package, so translated fields follow it.
         from django.utils import translation
 
-        from sift import translations
+        from django_sift.translations import install
 
-        translations.current = translation.get_language
+        install()
         # Language partitions prepare documents with their language active,
         # so translated model fields give that language's value.
         from sift import partitions

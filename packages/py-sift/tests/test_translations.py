@@ -10,12 +10,14 @@ from sift.exceptions import ConfigurationError
 
 
 class Shop(sift.Index):
-    title = sift.translated(
-        sift.TextField(searchable=True), languages=("en", "nl"), default="en"
+    title = sift.TextField(
+        searchable=True, translate=sift.Translate(languages=("en", "nl"), default="en")
     )
-    category = sift.translated(
-        sift.KeywordField(filterable=True, facetable=True, sortable=True),
-        languages=("en", "nl"),
+    category = sift.KeywordField(
+        filterable=True,
+        facetable=True,
+        sortable=True,
+        translate=sift.Translate(languages=("en", "nl")),
     )
     sku = sift.KeywordField(filterable=True)
 
@@ -66,6 +68,7 @@ def test_a_field_per_language_read_from_its_columns():
     assert "title" not in fields, "the declared field isn't stored"
     assert fields["title_nl"].language == "nl"
     assert Shop.get_field("title").translation.languages == ("en", "nl")
+    assert Shop.get_field("sku").translation is None
     doc = Shop.prepare(PRODUCTS[0])
     assert doc.data["title_nl"] == "Koperen ketel"
     assert doc.data["category_en"] == "Kitchen"
@@ -99,18 +102,24 @@ def test_the_active_language_applies_when_a_search_names_none(shop):
 
 
 def test_translated_fields_need_languages():
-    with pytest.raises(ConfigurationError, match="at least one language"):
-        sift.translated(sift.TextField(), languages=())
-    with pytest.raises(ConfigurationError, match="isn't one of"):
-        sift.translated(sift.TextField(), languages=("en",), default="nl")
+    class Bare(sift.Index):
+        title = sift.TextField(translate=True)
+
+        class Meta:
+            name = "translations_bare"
+
+    with pytest.raises(ConfigurationError, match="no languages are known"):
+        Bare.get_fields()
 
 
 def test_a_function_reads_each_language():
     class Docs(sift.Index):
-        body = sift.translated(
-            sift.TextField(searchable=True),
-            languages=("en", "de"),
-            source=lambda obj, language: obj["texts"].get(language),
+        body = sift.TextField(
+            searchable=True,
+            translate=sift.Translate(
+                languages=("en", "de"),
+                source=lambda obj, language: obj["texts"].get(language),
+            ),
         )
 
         class Meta:

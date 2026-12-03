@@ -1,6 +1,7 @@
 SECRET_KEY = "test-secret-key-for-testing-only"
 
 INSTALLED_APPS = [
+    "modeltranslation",  # before the admin, as it asks
     "django.contrib.admin",
     "django.contrib.contenttypes",
     "django.contrib.auth",
@@ -13,7 +14,16 @@ INSTALLED_APPS = [
     "oauth2_provider",
     "django_mcp_tools",
     "tests.testapp",
+    "parler",
+    "tests.i18napp",
 ]
+
+LANGUAGE_CODE = "en"
+LANGUAGES = [("en", "English"), ("nl", "Dutch")]
+PARLER_LANGUAGES = {
+    None: ({"code": "en"}, {"code": "nl"}),
+    "default": {"fallbacks": ["en"]},
+}
 
 DATABASES = {
     "default": {
