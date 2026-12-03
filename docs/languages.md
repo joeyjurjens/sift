@@ -19,25 +19,154 @@ A shop in English and Dutch, a news site in five languages: each language needs 
 
 ## Where languages come from: translation sources
 
-How a project keeps translations is up to its i18n package: a column per language (`title_nl`, as django-modeltranslation and many in-house packages do), a translations table (django-parler), an object per language (Wagtail). That package tells sift, once, through a **translation source**, and indexes follow it without naming a language:
+How a project keeps translations is up to its i18n package: a column per language (`title_nl`, as django-modeltranslation and many in-house packages do), a translations table (django-parler), an object per language (Wagtail). That package tells sift about it once, through a **translation source**, and every index follows it without naming a language.
+
+### Example: an in-house package with a column per language
+
+Say a project's own package, `shop_i18n`, marks which model fields are translated and adds a column per language for them:
 
 ```python
-class TranslationSource(Protocol):  # sift.translations
-    def languages(self) -> Sequence[str]: ...  # the site's
-    def default_language(self) -> str: ...  # what others fall back to
-    def active_language(self) -> str | None: ...  # the request's
-    def translated_fields(
-        self, cls: type
-    ) -> Collection[str]: ...  # attributes per language
-    def value(self, obj, name: str, language: str): ...  # one language's value
-    # Optional, for an object per language (Wagtail):
-    def language_of(self, obj) -> str | None: ...
+# shop_i18n/registry.py: the package's own API
+TRANSLATED: dict[type, tuple[str, ...]] = {}
+
+
+def translatable(*names):
+    """@translatable("title", "description") on a model: a column per language."""
+
+    def mark(model):
+        TRANSLATED[model] = names
+        return model
+
+    return mark
 ```
 
-- **Registering:** `sift.translations.register(MySource())`, e.g. in the i18n package's `AppConfig.ready()`. An in-house package ships its source with itself; nothing in sift changes.
-- **Django picks one by itself:** `SEARCH_TRANSLATIONS = "path.to.Source"` if set; else an adapter for each package installed, combined (`django_sift.translations.ModelTranslation`, `Parler`, `WagtailLocales`); else the plain source, `django_sift.translations.DjangoColumns`: the site's `LANGUAGES`, the request's language and a column per language.
-- **Several packages at once** (modeltranslation for products, Wagtail for pages): `sift.translations.Combined(...)` asks each in turn; Django combines the installed ones.
-- **Without i18n** nothing changes: no field is translated unless marked.
+```python
+# catalogue/models.py: the project's models, columns per language
+@translatable("title", "category")
+class Product(models.Model):
+    sku = models.CharField(max_length=20)
+    title_en = models.CharField(max_length=200)
+    title_nl = models.CharField(max_length=200, blank=True)
+    title_de = models.CharField(max_length=200, blank=True)
+    category_en = models.CharField(max_length=100)
+    category_nl = models.CharField(max_length=100, blank=True)
+    category_de = models.CharField(max_length=100, blank=True)
+```
+
+The package tells sift what it knows by implementing a translation source: five methods.
+
+```python
+# shop_i18n/search.py
+from django.conf import settings
+from django.utils import translation
+
+from shop_i18n.registry import TRANSLATED
+
+
+class ShopI18nSource:
+    def languages(self):
+        return [code for code, _name in settings.LANGUAGES]  # ["en", "nl", "de"]
+
+    def default_language(self):
+        return "en"  # what a missing translation falls back to
+
+    def active_language(self):
+        return translation.get_language()  # the request's, from LocaleMiddleware
+
+    def translated_fields(self, cls):
+        return TRANSLATED.get(cls, ())  # Product → ("title", "category")
+
+    def value(self, obj, name, language):
+        return getattr(obj, f"{name}_{language}", None)  # product.title_nl
+```
+
+```python
+# shop_i18n/apps.py: registered once, when the package loads
+class ShopI18nConfig(AppConfig):
+    name = "shop_i18n"
+
+    def ready(self):
+        import sift.translations
+        from shop_i18n.search import ShopI18nSource
+
+        sift.translations.register(ShopI18nSource())
+```
+
+The index says nothing about languages:
+
+```python
+# catalogue/sift.py
+@sift.register
+class ProductIndex(sift.ModelIndex):
+    title = sift.TextField(searchable=True)
+    category = sift.KeywordField(filterable=True, facetable=True)
+    sku = sift.KeywordField(filterable=True)
+
+    class Meta:
+        model = Product
+```
+
+Because the source says `Product.title` and `Product.category` are translated, the index stores them per language (text analysed in its language), and `sku` once:
+
+```python
+>>> list(ProductIndex.get_fields())
+['title_en', 'title_nl', 'title_de', 'category_en', 'category_nl', 'category_de', 'sku']
+>>> ProductIndex.prepare(product).data
+{'title_en': 'Copper kettle', 'title_nl': 'Koperen ketel', 'title_de': '',
+ 'category_en': 'Kitchen', 'category_nl': 'Keuken', 'category_de': '', 'sku': 'K1'}
+```
+
+Code and searches keep saying `title` and `category`; a search reads the request's language, and results carry them in it, falling back to English where a translation is missing:
+
+```python
+# In a view, for a Dutch visitor (/nl/zoeken/?q=ketel):
+results = ProductIndex.search().query("ketel").execute()
+results.hits[0].doc.title  # 'Koperen ketel'
+
+kitchen = ProductIndex.search().filter(ProductIndex.category == "Keuken")  # category_nl
+facets = ProductIndex.search().facet(ProductIndex.category.terms()).execute().facets
+facets[ProductIndex.category]  # Dutch values: Keuken, Tuin…
+
+ProductIndex.search().language("de").query("kessel")  # another language, explicitly
+```
+
+Mark another model `@translatable(...)` and every index of that model is translated too, with no change to sift or the indexes; models the package doesn't mark are indexed as before.
+
+### Other shapes of i18n
+
+The source's five methods fit any way of keeping translations; only `translated_fields` and `value` change:
+
+```python
+class JsonTranslations:  # values in a JSON field: product.i18n == {"nl": {"title": "…"}}
+    ...
+
+    def translated_fields(self, cls):
+        return getattr(cls, "translated", ())  # a class attribute the package sets
+
+    def value(self, obj, name, language):
+        return (obj.i18n or {}).get(language, {}).get(name)
+```
+
+For an object per language (Wagtail's pages, one per locale), the source also says each object's language; the index then stores it, and searches find only their language's objects:
+
+```python
+class PerObject:
+    ...
+
+    def translated_fields(self, cls):
+        return ()  # nothing per language inside one object
+
+    def language_of(self, obj):
+        return obj.locale.language_code
+```
+
+### Which source is used
+
+- **A package registers one** (`sift.translations.register(...)`, as above): that one.
+- **Else `SEARCH_TRANSLATIONS = "path.to.Source"`** in Django settings.
+- **Else django-sift picks for you:** adapters for the i18n packages installed (`django_sift.translations.ModelTranslation`, `Parler`, `WagtailLocales`, combined when there are several), or, with none, `DjangoColumns`: the site's `LANGUAGES` and a column per language, for fields marked `translate=True`.
+- **Several packages at once** (modeltranslation for products, Wagtail for pages): `sift.translations.Combined(ModelTranslationSource(), WagtailSource())` asks each in turn which classes it translates.
+- **No i18n:** nothing changes; no field is translated unless an index marks it.
 
 ## Translated fields
 
