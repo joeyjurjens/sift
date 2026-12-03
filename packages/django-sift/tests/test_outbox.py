@@ -124,7 +124,7 @@ def test_admin_shows_the_backlog_and_retries(
     client.force_login(User.objects.create_superuser("admin", "a@example.com", "x"))
     settings.SEARCH_BACKENDS = MEMORY
     overview = client.get("/admin/django_sift/searchindex/").content.decode()
-    assert "1 failing" in overview
+    assert "1 change failed to sync" in overview
     change = PendingChange.objects.get()
     response = client.post(
         "/admin/django_sift/pendingchange/",

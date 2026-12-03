@@ -68,7 +68,7 @@ def test_console_pages_have_no_axe_violations(browser, site: str, scheme: str) -
     log_in(page, site)
     axe = Axe()
     found = {}
-    for path in PAGES:
+    for path in ["..", *PAGES]:
         page.goto(f"{site}{INDEX}{path}")
         page.wait_for_load_state("networkidle")
         # Only the console's own content: the admin's frame isn't ours to fix.

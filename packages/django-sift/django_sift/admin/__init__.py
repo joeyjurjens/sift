@@ -20,7 +20,6 @@ from django.http import (
     HttpResponseRedirect,
     JsonResponse,
 )
-from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
 
 from django_sift import changes, configuration
@@ -29,8 +28,8 @@ from django_sift.admin import buckets as bucket_editor
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
 from django_sift.admin import value_groups
-from django_sift.admin.status import backend_status
 from django_sift.console.fields import AddFieldPage, FieldList, FieldPage
+from django_sift.console.home import Home
 from django_sift.console.hosts import Host, admin_host
 from django_sift.console.overview import Overview
 from django_sift.console.preview import Curate, Preview
@@ -79,7 +78,9 @@ class SearchIndexAdmin(admin.ModelAdmin):
         view = self.admin_site.admin_view
         return [
             path(
-                "", view(self.overview_view), name="django_sift_searchindex_changelist"
+                "",
+                view(Home.as_view(host=self.host)),
+                name="django_sift_searchindex_changelist",
             ),
             path(
                 "<str:name>/",
@@ -143,56 +144,12 @@ class SearchIndexAdmin(admin.ModelAdmin):
             ),
         ]
 
-    def _context(
-        self, request: HttpRequest, title: str, **extra: Any
-    ) -> dict[str, Any]:
-        return {
-            **self.host.context(request),
-            "opts": self.model._meta,
-            "title": title,
-            "can_run": has_perm(request, RUN_PERMISSION),
-            **extra,
-        }
-
     def _index(self, request: HttpRequest, name: str) -> type[Index]:
         if not self.has_view_permission(request):
             raise PermissionDenied
         if name not in registry:
             raise Http404(f"No search index {name!r}.")
         return registry.get(name)
-
-    @staticmethod
-    def _source_label(index: type[Index]) -> str:
-        get_model = getattr(index, "get_model", None)
-        return get_model()._meta.label if callable(get_model) else ""
-
-    def overview_view(self, request: HttpRequest) -> HttpResponse:
-        if not self.has_view_permission(request):
-            raise PermissionDenied
-        rows = []
-        for index in sorted(registry, key=lambda index: index._meta.name):
-            name = index._meta.name
-            rows.append(
-                {
-                    "name": name,
-                    "description": index._meta.description,
-                    "source": self._source_label(index),
-                    "backends": [
-                        backend_status(index, alias) for alias in index._meta.backends
-                    ],
-                    "last_job": IndexJob.objects.filter(index_name=name).first(),
-                    "pending": PendingChange.objects.filter(index_name=name).count(),
-                    "failing": PendingChange.objects.filter(
-                        index_name=name, attempts__gt=0
-                    ).count(),
-                    "url": reverse("admin:django_sift_searchindex_detail", args=[name]),
-                }
-            )
-        return TemplateResponse(
-            request,
-            "admin/django_sift/searchindex/overview.html",
-            self._context(request, "Search indexes", rows=rows),
-        )
 
     @property
     def host(self) -> Host:

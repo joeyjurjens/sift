@@ -49,8 +49,9 @@ def test_overview_shows_indexes_and_document_counts(admin_client):
     indexing.update(ArticleIndex)
     content = admin_client.get("/admin/django_sift/searchindex/").content.decode()
     assert "testapp.article" in content
-    assert "testapp.Article" in content
+    assert "from testapp.Article" in content
     assert "3 documents" in content
+    assert "Synonyms" in content, "where the rest of search lives"
 
 
 def test_overview_shows_backends_their_health_and_actions(admin_client):

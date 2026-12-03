@@ -1460,3 +1460,16 @@ html[data-theme="dark"] .sift-console,
 .sift-widget-choice small { display: block; color: var(--sift-quiet); font-size: 0.8rem; margin-top: 0.1rem; }
 .sift-widget-options { margin-left: 1rem; padding-left: 1rem; border-left: 2px solid var(--sift-hairline); }
 .sift-bucket-editor { padding: 0.5rem 0 1rem; overflow-x: auto; }
+
+/* The console's home: a card per index. */
+.sift-index-card h2 a { color: inherit; text-decoration: none; }
+.sift-index-card h2 a:hover { text-decoration: underline; }
+.sift-index-backends { list-style: none; margin: 0 0 0.75rem; padding: 0; display: grid; gap: 0.35rem; }
+.sift-index-backends li { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
+.sift-index-links { align-items: center; }
+.sift-console .sift-index-links a.sift-chip { text-decoration: none !important; }
+.sift-home-elsewhere { margin-top: 1.5rem; padding: 0 0.75rem; }
+.sift-home-elsewhere ul { list-style: none; margin: 0.35rem 0 0; padding: 0; display: grid; gap: 0.35rem; }
+.sift-home-elsewhere li { list-style: none; margin: 0; padding: 0; }
+.sift-console .sift-home-elsewhere a { font-size: 0.9rem; text-decoration: none !important; }
+.sift-console .sift-home-elsewhere a:hover { text-decoration: underline !important; }
