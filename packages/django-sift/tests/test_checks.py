@@ -47,7 +47,8 @@ def test_each_search_form_is_checked():
     assert "search page 'testapp.articles'" in names
     assert "search page 'testapp.article'" in names, "the default form"
     assert "form tests.testapp.forms.RankedArticleForm" in names
-    assert not any("<locals>" in name for name in names)
+    assert not any("<locals>" in name for name in names), "only forms pages use"
+    assert not any("ParamsForm" in name for name in names)
 
 
 def test_a_form_the_engine_would_refuse_is_an_error():

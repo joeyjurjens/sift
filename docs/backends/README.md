@@ -129,7 +129,7 @@ An unsupported feature fails loudly, but at the moment a search uses it: in prod
 **Checks over the searches you run.** `manage.py check` (a system check, tag `search`) and `manage.py sift check` make the searches the project is known to run and ask each backend an index is routed to whether it would take them. Nothing is sent: the backend validates each search and builds its request where it can without connecting. The searches are:
 
 - each index's text search, each [search profile](../searching.md) and autocomplete;
-- every search form, with nothing typed and with text: the managed ones (the default form included, with the admin's adjustments when the database can be read) and other `SearchForm`s in code, found through the URLconf's views.
+- every search form, with nothing typed and with text: the managed ones (the default form included, with the admin's adjustments when the database can be read) and the forms of the URLconf's views (their `form_class`).
 
 Errors (`django_sift.E101`: a search the backend would refuse) fail the command; warnings (`W101`, `W102`: an analyzer or a field language the engine can't honour, so it's ignored) are worth reading. `sift check` exits non-zero on errors (`--strict`: on warnings too), so it fits CI:
 

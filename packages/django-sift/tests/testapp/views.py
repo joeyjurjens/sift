@@ -9,7 +9,12 @@ from django_sift.views import (
     SearchView,
 )
 from tests.testapp.filters import ArticleFilterSet
-from tests.testapp.forms import ArticleSearchForm, LongFacetForm, ManagedArticleForm
+from tests.testapp.forms import (
+    ArticleSearchForm,
+    LongFacetForm,
+    ManagedArticleForm,
+    RankedArticleForm,
+)
 from tests.testapp.sift import ArticleIndex
 
 
@@ -60,6 +65,10 @@ class FilteredJsonView(SearchJsonView):
 
 class LiveSearchView(ArticleSearchView):
     template_name = "testapp/live.html"
+
+
+class RankedSearchView(ArticleSearchView):
+    form_class = RankedArticleForm
 
 
 class LiveWidgetsView(ArticleSearchView):

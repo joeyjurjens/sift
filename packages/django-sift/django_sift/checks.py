@@ -3,7 +3,8 @@ the searches the project runs (``sift.checks``), so an unsupported feature
 fails ``manage.py check`` instead of a visitor's request.
 
 The searches are each index's (profiles, autocomplete) and each search
-form's, with the admin's adjustments when the database can be read: a form
+form's the project serves (managed forms, and the forms of the URLconf's
+views), with the admin's adjustments when the database can be read: a form
 with nothing typed, and with text. Run ``manage.py check`` (or
 ``manage.py sift check``) with production's settings in CI; a development
 backend with ``OPTIONS["behave_like"]`` checks as production's engine.
@@ -44,46 +45,56 @@ def check_backends(app_configs: Any = None, **kwargs: Any) -> list[checks.CheckM
     return messages
 
 
-def _subclasses(cls: type) -> Iterator[type]:
-    for sub in cls.__subclasses__():
-        yield sub
-        yield from _subclasses(sub)
+def _views(patterns: Any) -> Iterator[Any]:
+    """Every view class the URLconf routes to."""
+    for pattern in patterns:
+        nested = getattr(pattern, "url_patterns", None)
+        if nested is not None:
+            yield from _views(nested)
+            continue
+        callback = getattr(pattern, "callback", None)
+        view = getattr(callback, "view_class", None) or getattr(callback, "cls", None)
+        if view is not None:
+            yield view
 
 
-def _load_pages() -> None:
-    """Import the URLconf, and through its views the project's forms, so
-    they're known before Django's own URL check gets to it."""
+def _page_forms() -> list[type[Any]]:
+    """The search forms the URLconf's views use (``form_class``)."""
     from django.urls import get_resolver
 
+    from django_sift.forms import SearchForm
+
     try:
-        get_resolver().url_patterns  # noqa: B018 - imported for its side effect
-    except Exception:  # noqa: BLE001, S110 - Django's URL check reports a broken URLconf
-        pass
+        patterns = get_resolver().url_patterns
+    except Exception:  # noqa: BLE001 - Django's URL check reports a broken URLconf
+        return []
+    found = []
+    for view in _views(patterns):
+        form_class = getattr(view, "form_class", None)
+        if (
+            isinstance(form_class, type)
+            and issubclass(form_class, SearchForm)
+            and form_class not in found
+        ):
+            found.append(form_class)
+    return found
 
 
 def search_forms(index: type[Index]) -> Iterator[tuple[str, type[Any]]]:
-    """The forms searching ``index``: its managed ones (default included,
-    with the admin's adjustments), then other forms written in code, found
-    through the URLconf's views (and anything else imported by then)."""
+    """The forms searching ``index`` that the project serves: its managed
+    ones (default included, with the admin's adjustments), then the forms of
+    the URLconf's views."""
     from django_sift import managed_forms
-    from django_sift.forms import SearchForm
 
-    _load_pages()
+    # First: importing the URLconf's views registers their managed forms.
+    pages = _page_forms()
     seen = set()
     for managed in managed_forms.forms_for(index):
         seen.add(managed.form_class)
         yield f"search page {managed.key!r}", managed.form_class
-    for form_class in _subclasses(SearchForm):
+    for form_class in pages:
         meta = getattr(form_class, "Meta", None)
-        if (
-            form_class in seen
-            or getattr(meta, "index", None) is not index
-            or getattr(meta, "manageable", False)
-            # Forms made at runtime (generated, or inside functions) aren't
-            # the project's pages.
-            or form_class.__module__.startswith("django_sift.")
-            or "<locals>" in form_class.__qualname__
-        ):
+        if form_class in seen or getattr(meta, "index", None) is not index:
             continue
         seen.add(form_class)
         yield f"form {form_class.__module__}.{form_class.__qualname__}", form_class
