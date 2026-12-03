@@ -1346,3 +1346,31 @@ html[data-theme="dark"] .sift-console,
   padding: 0.65rem 1.1rem;
   border-top: 1px solid var(--sift-hairline);
 }
+
+/* Look sources: switches above the values, and what they work out. */
+.sift-display-sources fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sift-display-sources legend {
+  padding: 0;
+  margin-bottom: 0.4rem;
+}
+.sift-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-right: 1.2rem;
+}
+.sift-display-derived {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--sift-quiet);
+  font-size: 0.8rem;
+}
+.sift-display-sources legend small {
+  display: block;
+  margin-top: 0.15rem;
+}

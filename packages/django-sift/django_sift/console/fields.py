@@ -334,6 +334,20 @@ class FieldPage(IndexPage):
             initial=display.rows(self.index, self.field_name, values.groups or []),
         )
 
+    def _sources(self, data: Any = None) -> Any:
+        declared, _code, _added = self._load()
+        if not can_have_looks(declared):
+            return None
+        return display.SourcesForm(
+            data,
+            prefix="looks",
+            initial={
+                "sources": configuration.look_sources(
+                    self.index._meta.name, self.field_name
+                )
+            },
+        )
+
     def _form(self, data: Any = None) -> FieldForm:
         declared, code, added = self._load()
         values = changes.field_values(self.index, self.field_name)
@@ -384,9 +398,18 @@ class FieldPage(IndexPage):
             if "display-TOTAL_FORMS" in request.POST
             else None
         )
-        if form.is_valid() and (shown is None or shown.is_valid()):
+        sources = self._sources(request.POST) if shown is not None else None
+        if (
+            form.is_valid()
+            and (shown is None or shown.is_valid())
+            and (sources is None or sources.is_valid())
+        ):
             try:
                 with transaction.atomic():
+                    if sources is not None:
+                        changes.save_look_sources(
+                            self.index, self.field_name, sources.cleaned_data["sources"]
+                        )
                     if shown is not None:
                         for kind, values in display.submitted(shown).items():
                             changes.save_looks(
@@ -399,7 +422,7 @@ class FieldPage(IndexPage):
                 configuration.loader.invalidate()
                 messages.success(request, _("Saved %(field)s.") % {"field": field})
                 return HttpResponseRedirect(here)
-        return self._page(request, form, shown or self._display())
+        return self._page(request, form, shown or self._display(), sources)
 
     def _save(self, form: FieldForm) -> None:
         declared, code, added = self._load()
@@ -425,7 +448,11 @@ class FieldPage(IndexPage):
         changes.save_field(self.index, self.field_name, values)
 
     def _page(
-        self, request: HttpRequest, form: FieldForm, shown: Any = None
+        self,
+        request: HttpRequest,
+        form: FieldForm,
+        shown: Any = None,
+        sources: Any = None,
     ) -> HttpResponse:
         declared, code, added = self._load()
         inner = _inner(declared)
@@ -446,6 +473,7 @@ class FieldPage(IndexPage):
                 "customized": setting is not None,
                 "form": form,
                 "display": shown,
+                "sources": sources if sources is not None else self._sources(),
                 "is_text": isinstance(inner, TextField),
                 "groupable": changes.can_have_groups(declared),
                 "field_pending": self.field_name in pending

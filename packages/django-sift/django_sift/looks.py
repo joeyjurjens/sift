@@ -98,6 +98,42 @@ register(
 )
 
 
+@dataclass(frozen=True)
+class LookSource:
+    """Looks worked out for every value at once, instead of set per value:
+    colours from colour names, flags from country codes. A field turns
+    sources on (``models.ValueLookSource``); values set by hand still win."""
+
+    name: str
+    title: Any
+    help: Any
+    kind: str
+    """The kind of look it gives, e.g. ``"colour"``."""
+    look: Callable[[], core.Look]
+
+
+SOURCES: dict[str, LookSource] = {}
+
+
+def register_source(source: LookSource) -> LookSource:
+    SOURCES[source.name] = source
+    return source
+
+
+register_source(
+    LookSource(
+        "colour_names",
+        _("Colours from colour names"),
+        _(
+            "Each value that names a colour gets it: “Sky blue”, “Navy”, "
+            "“Burgundy”. CSS's named colours first, then colour families."
+        ),
+        core.COLOUR,
+        core.ColourNames,
+    )
+)
+
+
 def can_have_looks(declared: Field[Any]) -> bool:
     """Fields whose facets list values one by one: words, yes/no, whole numbers."""
     inner = declared.inner if isinstance(declared, ListField) else declared

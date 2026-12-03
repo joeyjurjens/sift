@@ -462,7 +462,11 @@ def configure_field(
 
 
 def set_value_looks(
-    index: str, field: str, values: list[ValueLook], replace: bool = False
+    index: str,
+    field: str,
+    values: list[ValueLook] | None = None,
+    replace: bool = False,
+    sources: list[str] | None = None,
 ) -> dict[str, Any]:
     """How a field's values look on every search page, per value: a
     ``label`` instead of the stored value, a ``colour`` (#1e40af) for the
@@ -472,13 +476,18 @@ def set_value_looks(
     A value is a raw value (yes/no fields: "True", "False") or a value
     group's label. Works on word, yes/no and whole-number fields. Applies
     at once, no rebuild. Kinds not given for a value keep what they have
-    unless ``replace``; "" clears one. Returns every value's looks."""
+    unless ``replace``; "" clears one. ``sources`` works looks out for
+    every value instead, e.g. ["colour_names"] gives "Sky blue" and "Navy"
+    their colours; values set by hand keep theirs; [] turns sources off.
+    Returns every value's looks and the field's sources."""
     found = _index(index)
     current = configuration.value_looks(found._meta.name, field)
     by_kind: dict[str, dict[str, str]] = {
         kind: {} if replace else dict(current.get(kind, {})) for kind in KINDS
     }
-    for item in values:
+    if sources is not None:
+        changes.save_look_sources(found, field, sources)
+    for item in values or ():
         given: dict[str, Any] = dict(item)
         value = str(given.get("value", ""))
         for kind in KINDS:
@@ -491,6 +500,7 @@ def set_value_looks(
     now = configuration.value_looks(found._meta.name, field)
     return {
         "field": field,
+        "sources": configuration.look_sources(found._meta.name, field),
         "values": [
             {
                 "value": value,

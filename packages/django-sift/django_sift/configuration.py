@@ -79,6 +79,8 @@ class Loaded:
         default_factory=dict
     )
     """How values look, per (index, field): kind → value → data."""
+    sources: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    """Look sources a field uses, per (index, field)."""
 
 
 class Loader:
@@ -144,7 +146,13 @@ def _load_closing() -> Loaded:
 
 def load() -> Loaded:
     from django_sift.models import AddedField as AddedRow
-    from django_sift.models import Analyzer, FieldSetting, FormSetting, ValueLook
+    from django_sift.models import (
+        Analyzer,
+        FieldSetting,
+        FormSetting,
+        ValueLook,
+        ValueLookSource,
+    )
 
     loaded = Loaded()
     fields: dict[str, dict[str, FieldSettings]] = {}
@@ -191,6 +199,10 @@ def load() -> Loaded:
                 analyzer=row.analyzer_name,
                 options=row.options or {},
             )
+        )
+    for row in ValueLookSource.objects.all():
+        loaded.sources.setdefault((row.index_name, row.field_name), []).append(
+            row.source
         )
     for look in ValueLook.objects.all():
         loaded.looks.setdefault((look.index_name, look.field_name), {}).setdefault(
@@ -249,13 +261,24 @@ def value_looks(index_name: str, field: str) -> dict[str, dict[str, str]]:
 def stored_looks(index_name: str, field: str) -> tuple[Any, ...]:
     """The admin's looks for a field, as ``sift.looks`` looks; kinds no
     longer registered are left out."""
-    from django_sift.looks import KINDS
+    from django_sift.looks import KINDS, SOURCES
 
-    return tuple(
+    set_by_hand = tuple(
         KINDS[kind].look(values)
         for kind, values in value_looks(index_name, field).items()
         if kind in KINDS and values
     )
+    worked_out = tuple(
+        SOURCES[name].look()
+        for name in look_sources(index_name, field)
+        if name in SOURCES
+    )
+    return (*set_by_hand, *worked_out)
+
+
+def look_sources(index_name: str, field: str) -> list[str]:
+    """The look sources a field uses, by name."""
+    return loader.get().sources.get((index_name, field), [])
 
 
 def form_settings(key: str) -> dict[str, FormEntry]:
@@ -454,6 +477,7 @@ def connect() -> None:
         FieldSetting,
         FormSetting,
         ValueLook,
+        ValueLookSource,
     )
 
     for model in (
@@ -463,6 +487,7 @@ def connect() -> None:
         AnalyzerStep,
         FormSetting,
         ValueLook,
+        ValueLookSource,
     ):
         post_save.connect(
             _changed, sender=model, dispatch_uid=f"sift-config-save-{model.__name__}"

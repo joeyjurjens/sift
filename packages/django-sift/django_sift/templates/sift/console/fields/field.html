@@ -93,6 +93,15 @@
       <h2 id="sift-display">{% translate "How values look" %}</h2>
       <p>{% translate "What visitors see for each value, on every search page: a label, and what widgets that draw them show, like a swatch's colour or an image. Applies at once, no rebuild." %}{% if not declared.facetable %} {% translate "The field isn't a facet, so visitors see none of this until it is." %}{% endif %}</p>
     </header>
+    {% if sources %}
+    <div class="sift-card-body sift-display-sources">
+      <fieldset>
+        <legend class="sift-setting-label">{% translate "Worked out for every value" %}<small>{% translate "Values set by hand below keep theirs." %}</small></legend>
+        {% for choice in sources.sources %}<label class="sift-check" title="{{ choice.data.attrs.title }}">{{ choice.tag }} {{ choice.choice_label }}</label>{% endfor %}
+        {{ sources.sources.errors }}
+      </fieldset>
+    </div>
+    {% endif %}
     {{ display.management_form }}
     {% if display.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ display.non_form_errors }}</div>{% endif %}
     <table class="sift-list sift-display">
@@ -108,7 +117,7 @@
             {{ row.value.errors }}
           </th>
           {% for cell in row.cells %}
-          <td class="sift-display-{{ cell.kind.name }}">{% if cell.toggle %}<span class="sift-display-colour">{{ cell.toggle }}{{ cell.input }}</span>{% else %}{{ cell.input }}{% endif %}{{ cell.input.errors }}</td>
+          <td class="sift-display-{{ cell.kind.name }}">{% if cell.toggle %}<span class="sift-display-colour">{{ cell.toggle }}{{ cell.input }}{% if cell.derived and not cell.toggle.value %}<span class="sift-display-derived" title="{% translate 'From the field’s look source' %}"><span class="sift-facet-colour" style="--sift-colour: {{ cell.derived }}" aria-hidden="true"></span>{% translate "auto" %}</span>{% endif %}</span>{% else %}{{ cell.input }}{% if cell.derived %}<small class="sift-sub">{% blocktranslate with value=cell.derived %}auto: {{ value }}{% endblocktranslate %}</small>{% endif %}{% endif %}{{ cell.input.errors }}</td>
           {% endfor %}
         </tr>
         {% endfor %}

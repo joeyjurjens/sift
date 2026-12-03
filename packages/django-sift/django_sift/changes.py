@@ -23,6 +23,7 @@ from django_sift.models import (
     FieldSetting,
     FormSetting,
     ValueLook,
+    ValueLookSource,
     validate_buckets,
     validate_groups,
 )
@@ -155,6 +156,30 @@ def save_looks(
             for value, row in existing.items():
                 if value not in tidy:
                     row.delete()
+
+
+def save_look_sources(index: type[Index], name: str, sources: list[str]) -> None:
+    """The look sources a field uses (``django_sift.looks.SOURCES``), all of
+    them: the ones not given are turned off."""
+    from django_sift.looks import SOURCES, can_have_looks
+
+    declared = index.get_fields().get(name)
+    if declared is None or not can_have_looks(declared):
+        raise ChangeError(
+            f"{name} isn't a field of {index._meta.name} whose values can have looks."
+        )
+    unknown = [source for source in sources if source not in SOURCES]
+    if unknown:
+        raise ChangeError(
+            f"There's no look source {unknown[0]!r}; sources: {', '.join(SOURCES)}."
+        )
+    key = {"index_name": index._meta.name, "field_name": name}
+    with transaction.atomic():
+        ValueLookSource.objects.filter(**key).exclude(source__in=sources).delete()
+        for source in dict.fromkeys(sources):
+            ValueLookSource.objects.get_or_create(
+                index_name=index._meta.name, field_name=name, source=source
+            )
 
 
 def _group_colours(index: type[Index], name: str, groups: list[dict[str, Any]]) -> None:
@@ -371,6 +396,9 @@ def remove_added_field(index: type[Index], name: str) -> None:
     if not deleted:
         raise ChangeError(f"{index._meta.name} has no added field {name!r}.")
     ValueLook.objects.filter(index_name=index._meta.name, field_name=name).delete()
+    ValueLookSource.objects.filter(
+        index_name=index._meta.name, field_name=name
+    ).delete()
 
 
 def analyzer_steps(steps: list[dict[str, Any]]) -> list[AnalyzerStep]:

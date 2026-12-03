@@ -181,3 +181,17 @@ def test_views_redirect_after_a_removal_and_ask_not_to_index_filters(rf):
     assert data["selected"][0]["remove"] == "colour=red"
     assert data["clear"] == {"remove": "*", "params": "?"}
     assert "X-Robots-Tag" not in view(rf.get("/s", {"q": "pan"}))
+
+
+def test_a_look_source_works_colours_out_and_hand_set_ones_win():
+    changes.save_look_sources(ShopIndex, "colour", ["colour_names"])
+    changes.save_looks(ShopIndex, "colour", "colour", {"red": "#aa0000"})
+    configuration.loader.invalidate()
+    html = str(run()["colour"].as_field_group())
+    assert "--sift-colour: #aa0000" in html, "set by hand"
+    assert "--sift-colour: #0000ff" in html, "CSS blue, worked out"
+    with pytest.raises(changes.ChangeError, match="no look source 'flags'"):
+        changes.save_look_sources(ShopIndex, "colour", ["flags"])
+    changes.save_look_sources(ShopIndex, "colour", [])
+    configuration.loader.invalidate()
+    assert "#0000ff" not in str(run()["colour"].as_field_group())

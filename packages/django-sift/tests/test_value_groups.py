@@ -263,3 +263,22 @@ def test_the_assistant_sets_how_values_look(articles):
         mcp_tools.set_value_looks(
             "testapp.article", "body", [{"value": "1", "label": "One"}]
         )
+
+
+def test_the_field_page_turns_look_sources_on(articles, admin_client: Client):
+    indexing.update(ArticleIndex)
+    page = admin_client.get(FIELDS + "category/").content.decode()
+    assert "Colours from colour names" in page
+    data = field_data("category")
+    data.update(
+        {
+            "display-TOTAL_FORMS": "1",
+            "display-INITIAL_FORMS": "0",
+            "looks-sources": ["colour_names"],
+        }
+    )
+    assert admin_client.post(FIELDS + "category/", data).status_code == 302
+    reload()
+    assert configuration.look_sources("testapp.article", "category") == ["colour_names"]
+    shown = mcp_tools.set_value_looks("testapp.article", "category", sources=[])
+    assert shown["sources"] == []

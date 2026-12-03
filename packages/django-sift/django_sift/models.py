@@ -1184,6 +1184,32 @@ class ValueLook(models.Model):
         return f"{self.index_name}.{self.field_name} {self.kind}: {self.value}"
 
 
+class ValueLookSource(models.Model):
+    """A source of looks a field uses for all its values, e.g. colours from
+    colour names (``django_sift.looks.SOURCES``). Values with a look set by
+    hand keep theirs."""
+
+    index_name = models.CharField(_("index"), max_length=200)
+    field_name = models.CharField(
+        _("field"), max_length=100, help_text=_("The field, e.g. “color”.")
+    )
+    source = models.CharField(
+        _("source"),
+        max_length=60,
+        help_text=_("Which source, e.g. “colour_names”: colours from colour names."),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["index_name", "field_name", "source"]
+        unique_together = [("index_name", "field_name", "source")]
+        verbose_name = _("value look source")
+        verbose_name_plural = _("value look sources")
+
+    def __str__(self) -> str:
+        return f"{self.index_name}.{self.field_name}: {self.source}"
+
+
 class AppliedSchema(models.Model):
     """The field configuration a backend's documents were last built with."""
 

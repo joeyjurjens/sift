@@ -16,9 +16,10 @@ from django.utils.translation import gettext_lazy as _
 
 from django_sift import configuration
 from django_sift.admin.value_groups import raw_values
-from django_sift.looks import KINDS
+from django_sift.looks import KINDS, SOURCES
 from sift.grouping import Grouping
 from sift.index import Index
+from sift.looks import first
 
 logger = logging.getLogger(__name__)
 
@@ -91,9 +92,20 @@ class DisplayForm(forms.Form):
                 if f"has_{kind.name}" in self.fields
                 else None,
                 "input": self[kind.name],
+                "derived": self.initial.get("derived", {}).get(kind.name),
             }
             for kind in KINDS.values()
         ]
+
+
+class SourcesForm(forms.Form):
+    """Which look sources the field uses: looks worked out for every value."""
+
+    sources = forms.MultipleChoiceField(
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        choices=[(source.name, source.title) for source in SOURCES.values()],
+    )
 
 
 DisplayFormSet = formset_factory(DisplayForm, extra=1, max_num=MAX_ROWS * 3)
@@ -119,12 +131,23 @@ def rows(
     for values in set_.values():
         for value in values:
             counts.setdefault(value, -1)
+    worked_out = [
+        SOURCES[source].look()
+        for source in configuration.look_sources(index._meta.name, name)
+        if source in SOURCES
+    ]
     found = []
     for value, count in counts.items():
         row: dict[str, Any] = {
             "value": value,
             "count": count if count >= 0 else None,
             "group": value in grouped,
+            # What the field's sources give it, shown where nothing is set by hand.
+            "derived": {
+                kind: first(worked_out, kind, value)
+                for kind in KINDS
+                if first(worked_out, kind, value) is not None
+            },
         }
         for kind in KINDS.values():
             data = set_.get(kind.name, {}).get(value, "")
