@@ -30,7 +30,7 @@ The permissions are the ones the admin uses for the same pages, so a user's assi
 | `sift_sample_attributes` | the keys an index's attribute sources find on its documents, with examples, a guessed type, and whether a field already reads each | also "use sandbox" (it shows document data) |
 | `sift_list_values` | a keyword field's raw values with counts and the group each lands in, under the current groups or ones to try, and the facet they make | also "use sandbox" |
 | `sift_search` | a search as the admin's sandbox runs it: text, form values (facets, ranges, sort) and filter lines; hits with their documents, and facets | also "use sandbox" |
-| `sift_configure_field` | change some of a field's settings, what the index stores and how, leaving the rest; `"default"` or `""` go back to the code's. Includes [value groups](admin.md#value-groups) for keyword fields | also change field settings, and add, change and delete added fields |
+| `sift_configure_field` | change some of a field's settings, what the index stores and how, leaving the rest; `"default"` or `""` go back to the code's. Includes [value groups](admin.md#value-groups) for keyword fields | also add, change and delete field configurations |
 | `sift_list_forms` | the search forms visitors use (the default form and manageable code forms), with their entries | view index jobs |
 | `sift_configure_form`, `sift_add_to_form`, `sift_remove_from_form` | adjust a form's entry (label, shown, order, facet size, [buckets](admin.md#buckets), grouped or raw values), add a facet or range on another field, or remove one | also add, change and delete search form settings |
 | `sift_add_field`, `sift_remove_added_field` | add a field read from an attribute source, or remove one | the same |

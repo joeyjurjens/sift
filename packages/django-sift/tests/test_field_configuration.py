@@ -7,9 +7,10 @@ import pytest
 from django_sift import configuration
 from django_sift.forms import SortField
 from django_sift.managed_forms import default_form
-from django_sift.models import AddedField, AppliedSchema, FieldSetting
+from django_sift.models import AppliedSchema, FieldConfig
 from sift import indexing
 from sift.backends.handler import backends
+from tests.helpers import added_field
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
@@ -47,11 +48,11 @@ def titles(search):
 
 
 def test_settings_override_the_code():
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="body", searchable=False
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="body", searchable=False
     )
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="category", label="Section"
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="category", label="Section"
     )
     reload()
     assert ArticleIndex.get_field("body").searchable is False
@@ -61,7 +62,7 @@ def test_settings_override_the_code():
 
 
 def test_added_fields_index_attributes():
-    AddedField.objects.create(
+    added_field(
         index_name="testapp.article",
         name="size",
         source="meta",
@@ -81,12 +82,8 @@ def test_added_fields_index_attributes():
 
 
 def test_broken_added_fields_are_left_out_and_reported():
-    AddedField.objects.create(
-        index_name="testapp.article", name="gone", source="nowhere", key="x"
-    )
-    AddedField.objects.create(
-        index_name="testapp.article", name="title", source="meta", key="size"
-    )
+    added_field(index_name="testapp.article", name="gone", source="nowhere", key="x")
+    added_field(index_name="testapp.article", name="title", source="meta", key="size")
     reload()
     indexing.update(ArticleIndex)
     assert "gone" not in ArticleIndex.get_fields()
@@ -96,15 +93,13 @@ def test_broken_added_fields_are_left_out_and_reported():
 
 
 def test_code_changes_under_an_override_are_noticed():
-    FieldSetting.objects.create(
+    FieldConfig.objects.create(
         index_name="testapp.article",
-        field_name="category",
+        name="category",
         facetable=False,
         code_defaults={"facetable": False},  # what the code said back then
     )
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="removed_field"
-    )
+    FieldConfig.objects.create(index_name="testapp.article", name="removed_field")
     notices = {notice.subject: notice for notice in configuration.notices(ArticleIndex)}
     assert notices["category"].kind == "changed"
     assert "facetable" in notices["category"].message
@@ -114,18 +109,16 @@ def test_code_changes_under_an_override_are_noticed():
 def test_pending_changes_until_a_rebuild():
     configuration.record_applied(ArticleIndex, "default")
     assert configuration.pending_changes(ArticleIndex, "default") == []
-    AddedField.objects.create(
-        index_name="testapp.article", name="size", source="meta", key="size"
-    )
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="category", filterable=False
+    added_field(index_name="testapp.article", name="size", source="meta", key="size")
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="category", filterable=False
     )
     reload()
     changes = configuration.pending_changes(ArticleIndex, "default")
     assert "size: added" in changes
     assert "category: filterable changed" in changes
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="title", label="Headline"
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="title", label="Headline"
     )
     reload()
     assert len(configuration.pending_changes(ArticleIndex, "default")) == 2, (
@@ -136,9 +129,7 @@ def test_pending_changes_until_a_rebuild():
 def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
     indexing.update(ArticleIndex)
     configuration.record_applied(ArticleIndex, "default")
-    AddedField.objects.create(
-        index_name="testapp.article", name="size", source="meta", key="size"
-    )
+    added_field(index_name="testapp.article", name="size", source="meta", key="size")
     reload()
     overview = admin_client.get(DETAIL).content.decode()
     assert "1 change waiting" in overview and "size: added" in overview
@@ -152,9 +143,7 @@ def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
 
 def test_rebuilding_from_the_admin_applies_the_configuration(admin_client: Client):
     configuration.record_applied(ArticleIndex, "default")
-    AddedField.objects.create(
-        index_name="testapp.article", name="size", source="meta", key="size"
-    )
+    added_field(index_name="testapp.article", name="size", source="meta", key="size")
     reload()
     admin_client.post(f"{DETAIL}run/", {"action": "rebuild", "backend": "default"})
     assert configuration.pending_changes(ArticleIndex, "default") == []
@@ -166,26 +155,31 @@ def test_rebuilding_from_the_admin_applies_the_configuration(admin_client: Clien
 
 def test_field_setting_form_validates_against_the_code(admin_client: Client):
     response = admin_client.post(
-        "/admin/django_sift/fieldsetting/add/",
+        "/admin/django_sift/fieldconfig/add/",
         {
             "index_name": "testapp.article",
-            "field_name": "nope",
+            "name": "nope",
+            "origin": "code",
             "options": "{}",
+            "groups": "[]",
         },
     )
     assert "has no field nope" in response.content.decode()
     form = admin_client.get(
-        "/admin/django_sift/fieldsetting/add/?index_name=testapp.article&field_name=category"
+        "/admin/django_sift/fieldconfig/add/?index_name=testapp.article&name=category"
     ).content.decode()
     assert "Code default (yes)" in form
 
 
 def test_saving_a_setting_records_the_code_defaults(admin_client: Client):
     admin_client.post(
-        "/admin/django_sift/fieldsetting/add/",
+        "/admin/django_sift/fieldconfig/add/",
         {
             "index_name": "testapp.article",
-            "field_name": "category",
+            "name": "category",
+            "origin": "code",
+            "groups": "[]",
+            "enabled": "on",
             "facetable": "false",
             "searchable": "unknown",
             "filterable": "unknown",
@@ -193,26 +187,28 @@ def test_saving_a_setting_records_the_code_defaults(admin_client: Client):
             "options": "{}",
         },
     )
-    setting = FieldSetting.objects.get(field_name="category")
+    setting = FieldConfig.objects.get(name="category")
     assert setting.facetable is False
     assert setting.code_defaults["facetable"] is True
 
 
 def test_added_field_form_refuses_clashes_and_unknown_sources(admin_client: Client):
     response = admin_client.post(
-        "/admin/django_sift/addedfield/add/",
+        "/admin/django_sift/fieldconfig/add/",
         {
             "index_name": "testapp.article",
             "name": "title",
+            "origin": "attribute",
             "source": "meta",
             "key": "size",
             "type": "keyword",
             "boost": 1,
             "options": "{}",
+            "groups": "[]",
         },
     )
     assert "already has a field with this name" in response.content.decode()
-    assert not AddedField.objects.exists()
+    assert not FieldConfig.objects.exclude(origin="code").exists()
 
 
 def test_the_backends_see_added_fields(settings):
@@ -222,7 +218,7 @@ def test_the_backends_see_added_fields(settings):
         "sqlite": {"BACKEND": "django_sift.backends.sqlite.SQLiteBackend"},
     }
     backends.close_all()
-    AddedField.objects.create(
+    added_field(
         index_name="testapp.article",
         name="size",
         source="meta",
@@ -250,7 +246,7 @@ def test_default_form_defaults():
 def test_default_form_is_rebuilt_when_the_fields_change():
     first = default_form(ArticleIndex)
     assert default_form(ArticleIndex) is first
-    AddedField.objects.create(
+    added_field(
         index_name="testapp.article",
         name="size",
         source="meta",
@@ -264,7 +260,7 @@ def test_default_form_is_rebuilt_when_the_fields_change():
 
 def test_views_with_only_an_index_use_the_default_form(client: Client):
     indexing.update(ArticleIndex)
-    AddedField.objects.create(
+    added_field(
         index_name="testapp.article",
         name="size",
         source="meta",
@@ -296,7 +292,7 @@ def field_data(name, **changed):
     from django_sift import changes
 
     values = changes.field_values(ArticleIndex, name)
-    added = AddedField.objects.filter(name=name).exists()
+    added = FieldConfig.objects.exclude(origin="code").filter(name=name).exists()
 
     def tri(value):
         if value is None:
@@ -324,8 +320,8 @@ def test_editing_a_field_saves_only_what_changed(admin_client: Client):
         FIELDS + "category/", field_data("category", facetable="no", label="Section")
     )
     assert response.status_code == 302
-    setting = FieldSetting.objects.get()
-    assert (setting.field_name, setting.facetable, setting.label) == (
+    setting = FieldConfig.objects.get()
+    assert (setting.name, setting.facetable, setting.label) == (
         "category",
         False,
         "Section",
@@ -337,10 +333,10 @@ def test_editing_a_field_saves_only_what_changed(admin_client: Client):
 def test_back_to_defaults_or_reset_removes_the_setting(admin_client: Client):
     admin_client.post(FIELDS + "category/", field_data("category", facetable="no"))
     admin_client.post(FIELDS + "category/", field_data("category", facetable=""))
-    assert not FieldSetting.objects.exists(), "nothing left but the code's values"
+    assert not FieldConfig.objects.exists(), "nothing left but the code's values"
     admin_client.post(FIELDS + "category/", field_data("category", label="Section"))
     admin_client.post(FIELDS + "category/", {"action": "reset"})
-    assert not FieldSetting.objects.exists()
+    assert not FieldConfig.objects.exists()
 
 
 def test_engine_options_are_checked_and_saved(admin_client: Client):
@@ -348,12 +344,12 @@ def test_engine_options_are_checked_and_saved(admin_client: Client):
         FIELDS + "title/", field_data("title", options='{"elasticsearch": 1}')
     )
     assert "Options are per engine" in response.content.decode()
-    assert not FieldSetting.objects.exists()
+    assert not FieldConfig.objects.exists()
     admin_client.post(
         FIELDS + "title/",
         field_data("title", options='{"elasticsearch": {"index_options": "offsets"}}'),
     )
-    assert FieldSetting.objects.get().options == {
+    assert FieldConfig.objects.get().options == {
         "elasticsearch": {"index_options": "offsets"}
     }
 
@@ -371,11 +367,11 @@ def test_adding_and_removing_attribute_fields(admin_client: Client):
         },
     )
     assert response["Location"] == FIELDS + "size/", "on to the new field's page"
-    added = AddedField.objects.get()
+    added = FieldConfig.objects.exclude(origin="code").get()
     assert (added.name, added.label, added.facetable) == ("size", "Length", True)
     assert ArticleIndex.field("size").facetable
     admin_client.post(FIELDS + "size/", {"action": "remove"})
-    assert not AddedField.objects.exists()
+    assert not FieldConfig.objects.exclude(origin="code").exists()
 
 
 def test_a_taken_name_adds_nothing(admin_client: Client):
@@ -391,7 +387,7 @@ def test_a_taken_name_adds_nothing(admin_client: Client):
     )
     assert response.status_code == 200
     assert "already has a field" in response.content.decode()
-    assert not AddedField.objects.exists()
+    assert not FieldConfig.objects.exclude(origin="code").exists()
 
 
 def test_viewers_cant_change_fields():

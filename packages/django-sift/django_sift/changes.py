@@ -17,10 +17,9 @@ from django.db import transaction
 from django_sift import configuration, managed_forms
 from django_sift.managed_forms import ManagedForm
 from django_sift.models import (
-    AddedField,
     Analyzer,
     AnalyzerStep,
-    FieldSetting,
+    FieldConfig,
     FormSetting,
     ValueLook,
     ValueLookSource,
@@ -68,7 +67,7 @@ class FieldValues:
     """Per-engine options, for experts: ``{"elasticsearch": {...}}``."""
 
     @classmethod
-    def of(cls, row: FieldSetting | AddedField) -> "FieldValues":
+    def of(cls, row: FieldConfig) -> "FieldValues":
         return cls(**{item.name: getattr(row, item.name) for item in fields(cls)})
 
 
@@ -259,26 +258,21 @@ def resolve_analyzer(name: str | None) -> tuple[Analyzer | None, str]:
 def field_values(index: type[Index], name: str) -> FieldValues:
     """A field's current settings, code field or added."""
     index_name = index._meta.name
-    added = AddedField.objects.filter(index_name=index_name, name=name).first()
-    if added is not None:
-        return FieldValues.of(added)
+    row = FieldConfig.objects.filter(index_name=index_name, name=name).first()
+    if row is not None and row.added:
+        return FieldValues.of(row)
     if name not in index._fields or not configuration.editable(index._fields[name]):
         raise ChangeError(f"{index_name} has no configurable field {name!r}.")
-    setting = FieldSetting.objects.filter(
-        index_name=index_name, field_name=name
-    ).first()
-    if setting is not None:
-        return FieldValues.of(setting)
-    return FieldValues()
+    return FieldValues.of(row) if row is not None else FieldValues()
 
 
 def save_field(index: type[Index], name: str, values: FieldValues) -> None:
     """Store a field's settings. A code field left with nothing but its
     defaults loses its row, so the code applies again."""
     index_name = index._meta.name
-    added = AddedField.objects.filter(index_name=index_name, name=name).first()
-    if added is not None:
-        _save_added(added, values, index)
+    row = FieldConfig.objects.filter(index_name=index_name, name=name).first()
+    if row is not None and row.added:
+        _save_added(row, values, index)
         return
     declared = index._fields.get(name)
     if declared is None or not configuration.editable(declared):
@@ -289,14 +283,15 @@ def save_field(index: type[Index], name: str, values: FieldValues) -> None:
     raw_groups = values.groups
     values.groups = checked_groups(index, declared, values.groups)
     _group_colours(index, name, raw_groups)
-    existing = FieldSetting.objects.filter(index_name=index_name, field_name=name)
+    existing = FieldConfig.objects.filter(index_name=index_name, name=name)
     if _all_defaults(values):
         existing.delete()
         return
-    FieldSetting.objects.update_or_create(
+    FieldConfig.objects.update_or_create(
         index_name=index_name,
-        field_name=name,
+        name=name,
         defaults={
+            "origin": FieldConfig.Origin.CODE,
             **{item.name: getattr(values, item.name) for item in fields(FieldValues)},
             "code_defaults": configuration.code_defaults(declared),
         },
@@ -308,7 +303,7 @@ def _is_text(declared: Field[Any]) -> bool:
     return isinstance(inner, TextField)
 
 
-def _save_added(row: AddedField, values: FieldValues, index: type[Index]) -> None:
+def _save_added(row: FieldConfig, values: FieldValues, index: type[Index]) -> None:
     declared = index.get_fields().get(row.name)
     if values.groups and declared is None:
         raise ChangeError(
@@ -323,7 +318,7 @@ def _save_added(row: AddedField, values: FieldValues, index: type[Index]) -> Non
         setattr(row, flag, bool(getattr(values, flag)))
     if row.many:
         row.sortable = False
-    text = row.type == AddedField.Type.TEXT
+    text = row.type == FieldConfig.Type.TEXT
     row.label = values.label
     if values.boost is not None:
         row.boost = values.boost
@@ -356,28 +351,29 @@ def add_field(
     type: str,
     many: bool = False,
     label: str = "",
-) -> AddedField:
+) -> FieldConfig:
     """Add a field read from an attribute source: facetable and filterable,
     or searchable for text, like ticking it on the Fields tab."""
     index_name = index._meta.name
     if source not in index._attributes:
         known = ", ".join(index._attributes) or "none"
         raise ChangeError(f"{index_name} has no attribute source {source!r} ({known}).")
-    if type not in AddedField.Type.values:
-        raise ChangeError(f"Type must be one of {', '.join(AddedField.Type.values)}.")
+    if type not in FieldConfig.Type.values:
+        raise ChangeError(f"Type must be one of {', '.join(FieldConfig.Type.values)}.")
     if not NAME.match(name):
         raise ChangeError(
             "Names are lowercase letters, digits and underscores, starting with a letter."
         )
     if (
         name in index._fields
-        or AddedField.objects.filter(index_name=index_name, name=name).exists()
+        or FieldConfig.objects.filter(index_name=index_name, name=name).exists()
     ):
         raise ChangeError(f"{index_name} already has a field {name!r}.")
-    text = type == AddedField.Type.TEXT
-    return AddedField.objects.create(
+    text = type == FieldConfig.Type.TEXT
+    return FieldConfig.objects.create(
         index_name=index_name,
         name=name,
+        origin=FieldConfig.Origin.ATTRIBUTE,
         label=label,
         source=source,
         key=key,
@@ -386,13 +382,17 @@ def add_field(
         facetable=not text,
         filterable=not text,
         searchable=text,
+        sortable=False,
+        boost=1.0,
     )
 
 
 def remove_added_field(index: type[Index], name: str) -> None:
-    deleted, _ = AddedField.objects.filter(
-        index_name=index._meta.name, name=name
-    ).delete()
+    deleted, _ = (
+        FieldConfig.objects.filter(index_name=index._meta.name, name=name)
+        .exclude(origin=FieldConfig.Origin.CODE)
+        .delete()
+    )
     if not deleted:
         raise ChangeError(f"{index._meta.name} has no added field {name!r}.")
     ValueLook.objects.filter(index_name=index._meta.name, field_name=name).delete()

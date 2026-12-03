@@ -1,4 +1,4 @@
-"""Index configuration from the admin: ``FieldSetting`` and ``AddedField`` rows.
+"""Index configuration from the admin: ``FieldConfig`` rows and the rest.
 
 The rows become ``sift.configuration`` settings, so every index's
 effective fields follow the admin (see ``sift.configuration``). Like the
@@ -148,11 +148,30 @@ def _load_closing() -> Loaded:
         close_old_connections()
 
 
+def _added_field(row: Any) -> AddedField:
+    """The core's description of a field the admin added (a ``FieldConfig``)."""
+    return AddedField(
+        name=row.name,
+        type=row.type,
+        source=row.source,
+        key=row.key,
+        many=row.many,
+        searchable=bool(row.searchable),
+        filterable=bool(row.filterable),
+        facetable=bool(row.facetable),
+        sortable=bool(row.sortable) and not row.many,
+        boost=row.boost if row.boost is not None else 1.0,
+        language=row.language or None,
+        label=row.label,
+        analyzer=row.analyzer_name,
+        options=row.options or {},
+    )
+
+
 def load() -> Loaded:
-    from django_sift.models import AddedField as AddedRow
     from django_sift.models import (
         Analyzer,
-        FieldSetting,
+        FieldConfig,
         FormSetting,
         ValueLook,
         ValueLookSource,
@@ -166,11 +185,17 @@ def load() -> Loaded:
         analyzers[analyzer.name] = analyzer.to_spec()
     used: dict[str, set[str]] = {}
     groupings: dict[str, dict[str, Grouping]] = {}
-    for row in FieldSetting.objects.select_related("analyzer"):
-        _add_grouping(groupings, row.index_name, row.field_name, row.groups)
+    added: dict[str, list[AddedField]] = {}
+    for row in FieldConfig.objects.select_related("analyzer"):
+        if row.added and not row.enabled:
+            continue
+        _add_grouping(groupings, row.index_name, row.name, row.groups)
         if row.analyzer_name is not None:
             used.setdefault(row.index_name, set()).add(row.analyzer_name)
-        fields.setdefault(row.index_name, {})[row.field_name] = FieldSettings(
+        if row.added:
+            added.setdefault(row.index_name, []).append(_added_field(row))
+            continue
+        fields.setdefault(row.index_name, {})[row.name] = FieldSettings(
             searchable=row.searchable,
             filterable=row.filterable,
             facetable=row.facetable,
@@ -180,29 +205,6 @@ def load() -> Loaded:
             label=row.label,
             analyzer=row.analyzer_name,
             options=row.options or {},
-        )
-    added: dict[str, list[AddedField]] = {}
-    for row in AddedRow.objects.filter(enabled=True).select_related("analyzer"):
-        _add_grouping(groupings, row.index_name, row.name, row.groups)
-        if row.analyzer_name is not None:
-            used.setdefault(row.index_name, set()).add(row.analyzer_name)
-        added.setdefault(row.index_name, []).append(
-            AddedField(
-                name=row.name,
-                type=row.type,
-                source=row.source,
-                key=row.key,
-                many=row.many,
-                searchable=row.searchable,
-                filterable=row.filterable,
-                facetable=row.facetable,
-                sortable=row.sortable and not row.many,
-                boost=row.boost,
-                language=row.language or None,
-                label=row.label,
-                analyzer=row.analyzer_name,
-                options=row.options or {},
-            )
         )
     for row in ValueLookSource.objects.all():
         loaded.sources.setdefault((row.index_name, row.field_name), []).append(
@@ -378,18 +380,19 @@ class Notice:
 
 def notices(index: type["Index"]) -> list[Notice]:
     """Where the admin's configuration and the code have drifted apart."""
-    from django_sift.models import AddedField as AddedRow
-    from django_sift.models import FieldSetting
+    from django_sift.models import FieldConfig
 
     found = []
     name = index._meta.name
-    for row in FieldSetting.objects.filter(index_name=name):
-        declared = index._fields.get(row.field_name)
+    for row in FieldConfig.objects.filter(
+        index_name=name, origin=FieldConfig.Origin.CODE
+    ):
+        declared = index._fields.get(row.name)
         if declared is None:
             found.append(
                 Notice(
                     "removed",
-                    row.field_name,
+                    row.name,
                     "The code no longer has this field; its settings do nothing.",
                 )
             )
@@ -404,12 +407,14 @@ def notices(index: type["Index"]) -> list[Notice]:
                 found.append(
                     Notice(
                         "changed",
-                        row.field_name,
+                        row.name,
                         f"The code changed {setting} from {before!r} to "
                         f"{now[setting]!r}; this setting still says {mine!r}.",
                     )
                 )
-    for row in AddedRow.objects.filter(index_name=name, enabled=True):
+    for row in FieldConfig.objects.filter(index_name=name, enabled=True).exclude(
+        origin=FieldConfig.Origin.CODE
+    ):
         problem = added_problem(
             index, AddedField(row.name, row.type, row.source, row.key)
         )
@@ -475,19 +480,17 @@ def pending_changes(index: type["Index"], alias: str) -> list[str]:
 def connect() -> None:
     from django.db.models.signals import post_delete, post_save
 
-    from django_sift.models import AddedField as AddedRow
     from django_sift.models import (
         Analyzer,
         AnalyzerStep,
-        FieldSetting,
+        FieldConfig,
         FormSetting,
         ValueLook,
         ValueLookSource,
     )
 
     for model in (
-        FieldSetting,
-        AddedRow,
+        FieldConfig,
         Analyzer,
         AnalyzerStep,
         FormSetting,

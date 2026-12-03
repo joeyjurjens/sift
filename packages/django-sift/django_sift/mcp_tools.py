@@ -18,8 +18,9 @@ from django_mcp_tools import add_instructions, current_user, tool
 from django_sift import changes, configuration, managed_forms, widgets
 from django_sift.admin import value_groups
 from django_sift.admin.sandbox import Sandbox
+from django_sift.console import access
 from django_sift.looks import KINDS
-from django_sift.models import AddedField, Analyzer, FieldSetting
+from django_sift.models import Analyzer, FieldConfig
 from sift.analysis import FILTERS, PRESETS, TOKENIZERS
 from sift.analysis import Analyzer as Spec
 from sift.attributes import sample
@@ -55,12 +56,7 @@ form order apply at once.
 
 VIEW = "django_sift.view_indexjob"
 SANDBOX = "django_sift.use_sandbox"
-EDIT_FIELDS = (
-    "django_sift.change_fieldsetting",
-    "django_sift.add_addedfield",
-    "django_sift.change_addedfield",
-    "django_sift.delete_addedfield",
-)
+EDIT_FIELDS = access.EDIT_FIELDS
 EDIT_ANALYZERS = ("django_sift.add_analyzer", "django_sift.change_analyzer")
 EDIT_FORMS = (
     "django_sift.add_formsetting",
@@ -210,14 +206,9 @@ def describe_index(index: str) -> dict[str, Any]:
     each comes from, and any drift between the admin's settings and the code."""
     found = _index(index)
     name = found._meta.name
-    added = set(
-        AddedField.objects.filter(index_name=name).values_list("name", flat=True)
-    )
-    configured = set(
-        FieldSetting.objects.filter(index_name=name).values_list(
-            "field_name", flat=True
-        )
-    )
+    rows = FieldConfig.objects.filter(index_name=name)
+    added = {row.name for row in rows if row.added}
+    configured = {row.name for row in rows if not row.added}
     fields = []
     for field_name, declared in found.get_fields().items():
         origin = (
@@ -254,7 +245,9 @@ def sample_attributes(index: str, limit: int = 100) -> dict[str, Any]:
     found = _index(index)
     used = {
         (row.source, row.key): row.name
-        for row in AddedField.objects.filter(index_name=found._meta.name)
+        for row in FieldConfig.objects.filter(index_name=found._meta.name).exclude(
+            origin=FieldConfig.Origin.CODE
+        )
     }
     result: dict[str, Any] = {}
     for source_name, source in found._attributes.items():
@@ -739,7 +732,9 @@ def _changed(index: type[Index], field: str) -> dict[str, Any]:
     declared = index.get_fields().get(field)
     origin = (
         "added"
-        if AddedField.objects.filter(index_name=index._meta.name, name=field).exists()
+        if FieldConfig.objects.filter(index_name=index._meta.name, name=field)
+        .exclude(origin=FieldConfig.Origin.CODE)
+        .exists()
         else "configured"
     )
     return {

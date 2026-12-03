@@ -22,7 +22,7 @@ from django_sift.admin.status import suggested_name
 from django_sift.console import access, display
 from django_sift.console.base import IndexPage, pending_fields
 from django_sift.looks import can_have_looks
-from django_sift.models import AddedField, Analyzer, FieldSetting
+from django_sift.models import Analyzer, FieldConfig
 from sift import configuration as sift_configuration
 from sift.analysis import PRESETS
 from sift.attributes import sample
@@ -75,13 +75,9 @@ class FieldList(IndexPage):
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         index_name = self.index._meta.name
-        customized = {
-            row.field_name: row
-            for row in FieldSetting.objects.filter(index_name=index_name)
-        }
-        added = {
-            row.name: row for row in AddedField.objects.filter(index_name=index_name)
-        }
+        rows = FieldConfig.objects.filter(index_name=index_name)
+        customized = {row.name: row for row in rows if not row.added}
+        added = {row.name: row for row in rows if row.added}
         effective = self.index.get_fields()
         summaries = []
         for field_name, declared in self.index._fields.items():
@@ -129,7 +125,7 @@ class FieldList(IndexPage):
         origin: str,
         *,
         changed: set[str],
-        row: AddedField | None = None,
+        row: FieldConfig | None = None,
     ) -> FieldSummary:
         url = self.host.url("field", self.index._meta.name, field_name)
         if current is None:  # an added field the index can't take right now
@@ -302,11 +298,13 @@ class FieldPage(IndexPage):
         super().setup(request, *args, **kwargs)
         self.field_name = kwargs["field"]
 
-    def _load(self) -> tuple[Field[Any], dict[str, Any] | None, AddedField | None]:
+    def _load(self) -> tuple[Field[Any], dict[str, Any] | None, FieldConfig | None]:
         index_name = self.index._meta.name
-        added = AddedField.objects.filter(
-            index_name=index_name, name=self.field_name
-        ).first()
+        added = (
+            FieldConfig.objects.filter(index_name=index_name, name=self.field_name)
+            .exclude(origin=FieldConfig.Origin.CODE)
+            .first()
+        )
         if added is not None:
             declared = self.index.get_fields().get(self.field_name)
             if declared is None:
@@ -376,7 +374,9 @@ class FieldPage(IndexPage):
         action = request.POST.get("action", "save")
         here = self.host.url("field", name, field)
         if action == "reset":
-            FieldSetting.objects.filter(index_name=name, field_name=field).delete()
+            FieldConfig.objects.filter(
+                index_name=name, name=field, origin=FieldConfig.Origin.CODE
+            ).delete()
             configuration.loader.invalidate()
             messages.success(
                 request, _("%(field)s follows the code again.") % {"field": field}
@@ -457,8 +457,10 @@ class FieldPage(IndexPage):
         declared, code, added = self._load()
         inner = _inner(declared)
         data = self.context(request)
-        setting = FieldSetting.objects.filter(
-            index_name=self.index._meta.name, field_name=self.field_name
+        setting = FieldConfig.objects.filter(
+            index_name=self.index._meta.name,
+            name=self.field_name,
+            origin=FieldConfig.Origin.CODE,
         ).first()
         pending = pending_fields(data)
         data["crumbs"][-1]["url"] = self.host.url("fields", self.index._meta.name)
@@ -504,7 +506,7 @@ class NewFieldForm(forms.Form):
     label = forms.CharField(required=False, max_length=100)
     type = forms.ChoiceField(
         choices=[
-            (value, label.split(":")[0]) for value, label in AddedField.Type.choices
+            (value, label.split(":")[0]) for value, label in FieldConfig.Type.choices
         ]
     )
     many = forms.BooleanField(required=False)
@@ -521,7 +523,9 @@ class AddFieldPage(IndexPage):
     def _candidates(self, data: Any = None) -> tuple[list[dict[str, Any]], list[str]]:
         used = {
             (row.source, row.key)
-            for row in AddedField.objects.filter(index_name=self.index._meta.name)
+            for row in FieldConfig.objects.filter(
+                index_name=self.index._meta.name
+            ).exclude(origin=FieldConfig.Origin.CODE)
         }
         found, errors = [], []
         for source_name, source in self.index._attributes.items():

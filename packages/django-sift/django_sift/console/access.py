@@ -3,7 +3,7 @@
 Viewing needs ``django_sift.view_indexjob``; running jobs needs
 ``django_sift.add_indexjob``; the search sandbox, which shows every
 stored field, needs ``django_sift.use_sandbox``; changing fields needs
-the field-setting and added-field permissions.
+the field configuration permissions.
 """
 
 from django.contrib.auth.models import AnonymousUser, PermissionsMixin
@@ -13,10 +13,9 @@ VIEW = "django_sift.view_indexjob"
 RUN = "django_sift.add_indexjob"
 SANDBOX = "django_sift.use_sandbox"
 EDIT_FIELDS = (
-    "django_sift.change_fieldsetting",
-    "django_sift.add_addedfield",
-    "django_sift.change_addedfield",
-    "django_sift.delete_addedfield",
+    "django_sift.add_fieldconfig",
+    "django_sift.change_fieldconfig",
+    "django_sift.delete_fieldconfig",
 )
 
 

@@ -6,7 +6,7 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
-from django_sift.models import Analyzer, AnalyzerStep, FieldSetting
+from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
 from sift.analysis import PRESETS, Stage
 from sift.backends.features import Feature
 from sift.backends.handler import backends
@@ -61,8 +61,8 @@ def test_an_analyzer_becomes_the_portable_definition():
 def test_fields_get_analyzers_and_changes_need_a_rebuild():
     configuration.record_applied(ArticleIndex, "default")
     analyzer = prefixes()
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="title", analyzer=analyzer
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="title", analyzer=analyzer
     )
     reload()
     assert ArticleIndex.get_field("title").analyzer.name == "typing"
@@ -80,21 +80,21 @@ def test_fields_get_analyzers_and_changes_need_a_rebuild():
 def test_the_fields_tab_picks_analyzers(admin_client: Client):
     prefixes()
     admin_client.post(FIELDS + "title/", field_data("title", analyzer="typing"))
-    assert FieldSetting.objects.get(field_name="title").analyzer.name == "typing"
+    assert FieldConfig.objects.get(name="title").analyzer.name == "typing"
     page = admin_client.get(FIELDS + "title/").content.decode()
     assert '<option value="typing" selected>Typing</option>' in page
 
 
 def test_built_in_analyzers_need_no_copy(admin_client: Client):
     admin_client.post(FIELDS + "title/", field_data("title", analyzer="names"))
-    setting = FieldSetting.objects.get(field_name="title")
+    setting = FieldConfig.objects.get(name="title")
     assert (setting.analyzer, setting.analyzer_preset) == (None, "names")
     reload()
     assert ArticleIndex.get_field("title").analyzer == PRESETS["names"]
     page = admin_client.get(FIELDS + "title/").content.decode()
     assert '<option value="names" selected>Names</option>' in page
     admin_client.post(FIELDS + "title/", field_data("title", analyzer=""))
-    assert not FieldSetting.objects.filter(field_name="title").exists(), (
+    assert not FieldConfig.objects.filter(name="title").exists(), (
         "back to the code's: nothing left to store"
     )
 

@@ -14,7 +14,7 @@ import pytest
 from django_sift import changes, configuration, managed_forms, mcp_tools
 from django_sift.admin.form_editor import FormEditor
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm
-from django_sift.models import FieldSetting, FormSetting
+from django_sift.models import FieldConfig, FormSetting
 from sift import indexing, params
 from tests.testapp.forms import ManagedArticleForm
 from tests.testapp.models import Article
@@ -154,8 +154,8 @@ def test_locked_entries_ignore_settings():
 
 
 def test_buckets_replace_a_range_on_the_page(articles, client: Client):
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="views", facetable=True
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="views", facetable=True
     )
     setting(
         "views",
@@ -185,9 +185,9 @@ def test_added_entries_are_facets_on_other_index_fields(articles, client: Client
 
 
 def test_value_groups_are_offered_by_choice(articles):
-    FieldSetting.objects.create(
+    FieldConfig.objects.create(
         index_name="testapp.article",
-        field_name="category",
+        name="category",
         groups=[{"label": "Tech", "values": ["dev"], "contains": []}],
     )
     configuration.loader.invalidate()

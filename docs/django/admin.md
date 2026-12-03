@@ -48,7 +48,7 @@ Code defines an index: which objects, which fields, how values are read. An inde
 - a setting is for a field the code no longer has;
 - an added field no longer fits the code (its source was removed, or a code field took its name). It's left out of the index rather than breaking searches.
 
-Changing fields needs permission to change field settings and added fields; others see the tab read-only. Settings are cached per process and reloaded within a second of a change, in every process.
+Changing fields needs permission to add, change and delete field configurations (`FieldConfig`, one row per field the admin configured or added); others see the pages read-only. Settings are cached per process and reloaded within a second of a change, in every process.
 
 ## Search pages
 

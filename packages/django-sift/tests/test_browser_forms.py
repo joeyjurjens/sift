@@ -273,12 +273,12 @@ def test_admin_buckets_with_live_counts_reach_the_configured_page(
     page: Page, site: str
 ) -> None:
     from django_sift import configuration
-    from django_sift.models import FieldSetting
+    from django_sift.models import FieldConfig
 
     # Buckets count values: views is made a facet (data), then shown as
     # buckets on the index's default form (presentation).
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="views", facetable=True
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="views", facetable=True
     )
     configuration.loader.invalidate()
     User.objects.create_superuser("admin", "admin@example.com", "secret")

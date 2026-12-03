@@ -718,19 +718,89 @@ class AnalyzerStep(models.Model):
         return Step(self.kind, options)
 
 
-class FieldSetting(models.Model):
-    """How one field of an index is used, overriding what its code says."""
+class FieldConfig(models.Model):
+    """One field of an index as the admin configures it: a field of the
+    index's code with settings over the code's, or a field the admin added,
+    read from one of the index's attribute sources.
+
+    For the code's fields, empty settings follow the code, so changes to the
+    code still arrive; for added fields every setting is the admin's.
+    """
+
+    class Origin(models.TextChoices):
+        CODE = "code", _("Defined in code")
+        ATTRIBUTE = "attribute", _("Read from an attribute source")
+
+    class Type(models.TextChoices):
+        KEYWORD = "keyword", _("Keyword: exact values (colors, brands, sizes)")
+        TEXT = "text", _("Text: words to search in")
+        INTEGER = "integer", _("Whole number")
+        FLOAT = "float", _("Number with decimals")
+        DECIMAL = "decimal", _("Exact decimal (prices)")
+        BOOLEAN = "boolean", _("Yes/no")
+        DATE = "date", _("Date")
+        DATETIME = "datetime", _("Date and time")
 
     index_name = models.CharField(
         _("index"),
         max_length=200,
         help_text=_("The search index the field belongs to."),
     )
-    field_name = models.CharField(
-        _("field"),
+    name = models.CharField(
+        _("name"),
         max_length=200,
         help_text=_(
-            "The field, as named in the index (sub-fields like “author.name”)."
+            "The field's name in the index (sub-fields like “author.name”). An "
+            "added field's is lowercase letters, digits and underscores, e.g. "
+            "“color”, and can't be a name the code uses."
+        ),
+    )
+    origin = models.CharField(
+        _("origin"),
+        max_length=20,
+        choices=Origin.choices,
+        default=Origin.CODE,
+        help_text=_(
+            "Where the field comes from: the index's code, or an attribute source, "
+            "added here."
+        ),
+    )
+    source = models.CharField(
+        _("attribute source"),
+        max_length=100,
+        blank=True,
+        help_text=_(
+            "For added fields: where the values come from, one of the index's "
+            "attribute sources declared in its code (e.g. a JSON field or an "
+            "attribute table)."
+        ),
+    )
+    key = models.CharField(
+        _("attribute"),
+        max_length=200,
+        blank=True,
+        help_text=_(
+            "For added fields: the attribute to read from the source, e.g. "
+            "“color”. The index's fields page lists the attributes found in its "
+            "documents."
+        ),
+    )
+    type = models.CharField(
+        _("type"),
+        max_length=20,
+        choices=Type.choices,
+        blank=True,
+        help_text=_(
+            "For added fields: how values are stored and compared. Values that "
+            "don't fit (text in a number field) are left out of that document."
+        ),
+    )
+    many = models.BooleanField(
+        _("several values"),
+        default=False,
+        help_text=_(
+            "For added fields: whether a document can have several values (e.g. "
+            "several colors). Such fields can't be sorted on."
         ),
     )
     searchable = models.BooleanField(
@@ -776,7 +846,8 @@ class FieldSetting(models.Model):
         blank=True,
         help_text=_(
             "For text fields: how much a match here weighs against other fields, "
-            "e.g. 3 for a title. Empty keeps the code's. Applies at once."
+            "e.g. 3 for a title. Empty keeps the code's (1 for added fields). "
+            "Applies at once."
         ),
     )
     language = models.CharField(
@@ -845,193 +916,21 @@ class FieldSetting(models.Model):
             '{"elasticsearch": {"analyzer": "my_analyzer"}}. Needs a rebuild.'
         ),
     )
+    enabled = models.BooleanField(
+        _("enabled"),
+        default=True,
+        help_text=_(
+            "For added fields: turn the field off without deleting it. Adding or "
+            "removing a field takes effect for documents after a rebuild."
+        ),
+    )
     code_defaults = models.JSONField(
         _("code defaults when saved"),
         default=dict,
         editable=False,
         help_text=_(
-            "What the code said when this was last saved, to notice when the code "
-            "changes under an override."
-        ),
-    )
-    updated_at = models.DateTimeField(_("updated"), auto_now=True)
-
-    class Meta:
-        ordering = ["index_name", "field_name"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["index_name", "field_name"], name="sift_field_setting_unique"
-            )
-        ]
-        verbose_name = _("field setting")
-        verbose_name_plural = _("field settings")
-
-    def __str__(self) -> str:
-        return f"{self.index_name}.{self.field_name}"
-
-    @property
-    def analyzer_name(self) -> str | None:
-        """The analyzer in use: your own, else a built-in one, else none."""
-        if self.analyzer is not None:
-            return self.analyzer.name
-        return self.analyzer_preset or None
-
-
-class AddedField(models.Model):
-    """A field added to an index from one of its attribute sources."""
-
-    class Type(models.TextChoices):
-        KEYWORD = "keyword", _("Keyword: exact values (colors, brands, sizes)")
-        TEXT = "text", _("Text: words to search in")
-        INTEGER = "integer", _("Whole number")
-        FLOAT = "float", _("Number with decimals")
-        DECIMAL = "decimal", _("Exact decimal (prices)")
-        BOOLEAN = "boolean", _("Yes/no")
-        DATE = "date", _("Date")
-        DATETIME = "datetime", _("Date and time")
-
-    index_name = models.CharField(
-        _("index"),
-        max_length=200,
-        help_text=_("The search index the field is added to."),
-    )
-    name = models.SlugField(
-        _("name"),
-        max_length=63,
-        help_text=_(
-            "The field's name in the index and in URLs (lowercase letters, digits "
-            "and underscores), e.g. “color”. It can't be a name the code uses."
-        ),
-    )
-    analyzer = models.ForeignKey(
-        Analyzer,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="+",
-        verbose_name=_("analyzer"),
-        help_text=_(
-            "For text fields, on engines with custom analysis (Elasticsearch, "
-            "OpenSearch, Solr): your analyzer for how the text becomes tokens. "
-            "Empty: the built-in one below, the language's or the code's. "
-            "Needs a rebuild."
-        ),
-    )
-    analyzer_preset = models.CharField(
-        _("built-in analyzer"),
-        max_length=40,
-        blank=True,
-        choices=_preset_choices,
-        help_text=_(
-            "A built-in analyzer, used as it is, when no analyzer of your own is "
-            "chosen above: e.g. “Names”, so accents don't matter. Needs a rebuild."
-        ),
-    )
-    label = models.CharField(
-        _("label"),
-        max_length=100,
-        blank=True,
-        help_text=_("The name people see, e.g. “Color”. Empty: the name."),
-    )
-    source = models.CharField(
-        _("attribute source"),
-        max_length=100,
-        help_text=_(
-            "Where the values come from: one of the index's attribute sources, "
-            "declared in its code (e.g. a JSON field or an attribute table)."
-        ),
-    )
-    key = models.CharField(
-        _("attribute"),
-        max_length=200,
-        help_text=_(
-            "The attribute to read from the source, e.g. “color”. The index's page "
-            "lists the attributes found in its documents."
-        ),
-    )
-    type = models.CharField(
-        _("type"),
-        max_length=20,
-        choices=Type.choices,
-        default=Type.KEYWORD,
-        help_text=_(
-            "How values are stored and compared. Values that don't fit (text in a "
-            "number field) are left out of that document."
-        ),
-    )
-    many = models.BooleanField(
-        _("several values"),
-        default=False,
-        help_text=_(
-            "Whether a document can have several values (e.g. several colors). "
-            "Such fields can't be sorted on."
-        ),
-    )
-    searchable = models.BooleanField(
-        _("searchable"),
-        default=False,
-        help_text=_("Whether search text is matched against this field."),
-    )
-    filterable = models.BooleanField(
-        _("filterable"),
-        default=True,
-        help_text=_("Whether searches can be filtered by this field."),
-    )
-    facetable = models.BooleanField(
-        _("facetable"),
-        default=True,
-        help_text=_(
-            "Whether the field's values can be counted as a facet, and shown as one "
-            "in search forms."
-        ),
-    )
-    sortable = models.BooleanField(
-        _("sortable"),
-        default=False,
-        help_text=_(
-            "Whether results can be sorted by this field (single values only)."
-        ),
-    )
-    boost = models.FloatField(
-        _("boost"),
-        default=1.0,
-        help_text=_("For searchable text: how much a match here weighs, e.g. 2."),
-    )
-    language = models.CharField(
-        _("language"),
-        max_length=10,
-        blank=True,
-        choices=_language_choices,
-        help_text=_("For text: the language whose stemming and stopwords apply."),
-    )
-    groups = models.JSONField(
-        _("value groups"),
-        default=list,
-        blank=True,
-        validators=[validate_groups],
-        help_text=_(
-            "For keyword fields: raw values shown as one facet value, e.g. "
-            "“navy”, “marine blue” and “sky blue” as “Blue”. Each is "
-            '{"label": …, "values": […], "contains": […]}: '
-            "exact values, then words a value contains. Values in no group "
-            "stay as they are. Needs a rebuild."
-        ),
-    )
-    options = models.JSONField(
-        _("engine options"),
-        default=dict,
-        blank=True,
-        help_text=_(
-            'Settings per engine, for experts: e.g. {"elasticsearch": {"analyzer": '
-            '"my_analyzer"}}.'
-        ),
-    )
-    enabled = models.BooleanField(
-        _("enabled"),
-        default=True,
-        help_text=_(
-            "Turn the field off without deleting it. Adding or removing a field "
-            "takes effect for documents after a rebuild."
+            "For the code's fields: what the code said when this was last saved, "
+            "to notice when the code changes under the settings."
         ),
     )
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
@@ -1040,14 +939,18 @@ class AddedField(models.Model):
         ordering = ["index_name", "name"]
         constraints = [
             models.UniqueConstraint(
-                fields=["index_name", "name"], name="sift_added_field_unique"
+                fields=["index_name", "name"], name="sift_field_config_unique"
             )
         ]
-        verbose_name = _("added field")
-        verbose_name_plural = _("added fields")
+        verbose_name = _("field configuration")
+        verbose_name_plural = _("field configurations")
 
     def __str__(self) -> str:
         return f"{self.index_name}.{self.name}"
+
+    @property
+    def added(self) -> bool:
+        return self.origin != self.Origin.CODE
 
     @property
     def analyzer_name(self) -> str | None:

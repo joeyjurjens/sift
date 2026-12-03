@@ -12,7 +12,7 @@ from mcp import Client
 from django_mcp_tools import registry
 from django_mcp_tools.context import Caller, calling_as
 from django_sift import configuration, mcp_tools
-from django_sift.models import AddedField, Analyzer, FieldSetting
+from django_sift.models import Analyzer, FieldConfig
 from sift import indexing
 from sift.backends.handler import backends
 from tests.test_analyzers import ExplainingBackend
@@ -101,10 +101,9 @@ def test_tools_follow_the_admin_permissions():
     editor = staff(
         "editor",
         "view_indexjob",
-        "change_fieldsetting",
-        "add_addedfield",
-        "change_addedfield",
-        "delete_addedfield",
+        "add_fieldconfig",
+        "change_fieldconfig",
+        "delete_fieldconfig",
     )
     assert sift_tools(editor) == LOOKING | EDITING
     everything = User.objects.create_superuser("root")
@@ -144,8 +143,8 @@ def test_a_tool_answers_through_the_protocol():
 
 
 def test_describe_shows_where_each_field_comes_from():
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="category", label="Section"
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="category", label="Section"
     )
     configuration.loader.invalidate()
     described = mcp_tools.describe_index("testapp.article")
@@ -162,7 +161,7 @@ def test_configuring_a_field_changes_only_what_is_given():
     changed = mcp_tools.configure_field(
         "testapp.article", "title", analyzer="names", facetable="no"
     )
-    setting = FieldSetting.objects.get(field_name="title")
+    setting = FieldConfig.objects.get(name="title")
     assert (setting.label, setting.analyzer_preset, setting.facetable) == (
         "Headline",
         "names",
@@ -173,7 +172,7 @@ def test_configuring_a_field_changes_only_what_is_given():
     mcp_tools.configure_field(
         "testapp.article", "title", label="", analyzer="", facetable="default"
     )
-    assert not FieldSetting.objects.filter(field_name="title").exists(), (
+    assert not FieldConfig.objects.filter(name="title").exists(), (
         "back to the code's, like the Fields tab"
     )
 
@@ -190,7 +189,7 @@ def test_attributes_are_sampled_and_added_as_fields(articles):
     mcp_tools.add_field(
         "testapp.article", source="meta", key="size", name="size", type="keyword"
     )
-    added = AddedField.objects.get(name="size")
+    added = FieldConfig.objects.exclude(origin="code").get(name="size")
     assert (added.facetable, added.searchable) == (True, False)
     sampled = mcp_tools.sample_attributes("testapp.article")
     assert next(e for e in sampled["meta"] if e["key"] == "size")["field"] == "size"
@@ -199,7 +198,7 @@ def test_attributes_are_sampled_and_added_as_fields(articles):
             "testapp.article", source="meta", key="size", name="size", type="keyword"
         )
     mcp_tools.remove_added_field("testapp.article", "size")
-    assert not AddedField.objects.exists()
+    assert not FieldConfig.objects.exclude(origin="code").exists()
 
 
 def test_analyzers_are_tried_before_they_are_saved(explaining):

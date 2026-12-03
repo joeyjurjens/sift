@@ -11,7 +11,7 @@ import pytest
 from django_sift import changes, configuration, mcp_tools
 from django_sift.forms import FacetField, searchform_factory
 from django_sift.managed_forms import default_form
-from django_sift.models import FieldSetting, FormSetting
+from django_sift.models import FieldConfig, FormSetting
 from sift import indexing, params
 from tests.test_field_configuration import API, reload
 from tests.test_managed_forms import form_page_data
@@ -44,8 +44,8 @@ def articles(settings) -> None:
 
 def configure(buckets):
     """views as a facet (data), shown as buckets on the default form."""
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="views", facetable=True
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="views", facetable=True
     )
     FormSetting.objects.create(form="testapp.article", name="views", buckets=buckets)
     reload()
@@ -54,8 +54,8 @@ def configure(buckets):
 @pytest.fixture
 def faceted_views() -> None:
     """views is filterable and sortable in the code, not a facet."""
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="views", facetable=True
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="views", facetable=True
     )
     reload()
 
@@ -132,8 +132,8 @@ def test_the_forms_tab_saves_buckets_and_refuses_bad_ones(admin_client: Client):
         forms, form_page_data(**{"e-views-buckets": json.dumps(POPULARITY)})
     )
     assert "has to be a facet" in refused.content.decode()
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="views", facetable=True
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="views", facetable=True
     )
     reload()
     admin_client.post(

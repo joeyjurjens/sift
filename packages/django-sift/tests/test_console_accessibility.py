@@ -11,8 +11,8 @@ from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import Page
 
 from django_sift import configuration
-from django_sift.models import AddedField
 from sift import indexing
+from tests.helpers import added_field
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
@@ -44,7 +44,7 @@ def site(live_server, transactional_db, settings) -> str:
     settings.SEARCH_INDEXING = {"mode": "off"}
     Article.objects.create(title="Django search", category="dev", views=500)
     Article.objects.create(title="Gardening", category="home", views=10)
-    AddedField.objects.create(
+    added_field(
         index_name="testapp.article",
         name="size",
         source="meta",

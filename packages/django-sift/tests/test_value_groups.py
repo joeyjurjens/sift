@@ -11,7 +11,7 @@ import pytest
 from django_sift import changes, configuration, mcp_tools
 from django_sift.forms import FacetField
 from django_sift.managed_forms import default_form
-from django_sift.models import FieldSetting
+from django_sift.models import FieldConfig
 from sift import indexing
 from tests.test_field_configuration import API, FIELDS, field_data, reload
 from tests.testapp.models import Article
@@ -46,8 +46,8 @@ def articles(settings) -> None:
 
 
 def group(groups=COLOURS) -> None:
-    FieldSetting.objects.create(
-        index_name="testapp.article", field_name="category", groups=groups
+    FieldConfig.objects.create(
+        index_name="testapp.article", name="category", groups=groups
     )
     reload()
 
@@ -103,7 +103,7 @@ def test_the_field_page_saves_groups_and_a_rebuild_is_due(admin_client: Client):
     admin_client.post(
         FIELDS + "category/", field_data("category", groups=json.dumps(COLOURS))
     )
-    assert FieldSetting.objects.get(field_name="category").groups == COLOURS
+    assert FieldConfig.objects.get(name="category").groups == COLOURS
     reload()
     assert "category_grouped: added" in configuration.pending_changes(
         ArticleIndex, "default"
@@ -170,7 +170,7 @@ def test_the_assistant_lists_values_and_groups_them(articles):
         "red",
         "RED",
     }
-    assert not FieldSetting.objects.exists(), "trying doesn't save"
+    assert not FieldConfig.objects.exists(), "trying doesn't save"
     changed = mcp_tools.configure_field("testapp.article", "category", groups=COLOURS)
     assert changed["field"]["groups"] == COLOURS
     assert mcp_tools.list_values("testapp.article", "category")["ungrouped"] == 2
@@ -198,7 +198,7 @@ def test_suggested_colours_go_to_the_colour_look(articles, admin_client: Client)
     admin_client.post(
         FIELDS + "category/", field_data("category", groups=json.dumps(suggested))
     )
-    assert FieldSetting.objects.get(field_name="category").groups == COLOURS
+    assert FieldConfig.objects.get(name="category").groups == COLOURS
     reload()
     assert configuration.value_looks("testapp.article", "category") == {
         "colour": {"Blue": "#2563eb", "Red": "#ff0000"}
