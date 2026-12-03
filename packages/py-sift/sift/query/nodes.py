@@ -230,6 +230,16 @@ class DocumentIds(Node):
 
 
 @dataclass(frozen=True)
+class Everything(Node):
+    """Every document, equally relevant: what a search without text finds.
+
+    Only useful inside ``Pinned``, for pins on pages nobody typed into (a
+    category page, a landing page): ``Pinned(ids, Everything())`` puts
+    ``ids`` first and the rest after, in the search's order.
+    """
+
+
+@dataclass(frozen=True)
 class Pinned(Node):
     """``ids`` first, in that order, then the results of ``query``.
 
