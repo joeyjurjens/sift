@@ -276,6 +276,11 @@ export function searchForm(form, options = {}) {
   return {
     /** Search with the form as it is, updating the current history entry. */
     refresh: () => load(queryOf(form), { history: "replace" }),
+    /**
+     * Search with what the address says: for pages whose controls come
+     * from the first answer (json mode), so a shared link keeps its filters.
+     */
+    start: () => load(new URLSearchParams(location.search), { history: "replace" }),
     load: (params) => load(new URLSearchParams(params)),
     destroy() {
       controller?.abort();

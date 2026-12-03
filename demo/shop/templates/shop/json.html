@@ -95,12 +95,14 @@
           const id = `id_${name}_${n}`;
           const box = el("input", { type: "checkbox", name, id, value: String(bucket.value), checked: bucket.selected });
           const label = el("label", { htmlFor: id, textContent: bucket.label });
-          if (field.widget === "swatches" && bucket.colour) {
-            box.style.setProperty("--sift-swatch", bucket.colour);
-            box.dataset.swatch = bucket.colour;
-          }
-          if (field.widget === "images" && bucket.image) {
+          // A value's colour and image (its looks) beside the checkbox.
+          if (bucket.image) {
             label.prepend(el("img", { src: bucket.image, alt: "", className: "sift-facet-image" }), " ");
+          }
+          if (bucket.colour) {
+            const dot = el("span", { className: "sift-facet-colour", ariaHidden: "true" });
+            dot.style.setProperty("--sift-colour", bucket.colour);
+            label.prepend(dot, " ");
           }
           return el("li", {}, box, " ", label);
         });
@@ -163,7 +165,8 @@
     $("q-errors").hidden = !errors.length;
   }
 
-  searchForm(form, { mode: "json", url: "{% url 'search-json' %}", render }).refresh();
+  // start(): from the address, since the facets only exist after the first answer.
+  searchForm(form, { mode: "json", url: "{% url 'search-json' %}", render }).start();
 
   // The same suggestions as the HTML page.
   const colors = { Kitchen: "#f59e0b", Outdoor: "#10b981", Home: "#6366f1", Audio: "#ef4444", Garden: "#84cc16" };

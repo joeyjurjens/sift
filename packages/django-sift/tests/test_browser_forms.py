@@ -145,6 +145,15 @@ def test_json_form_is_built_from_the_description(page: Page, site: str) -> None:
     expect(page.locator("[name=views_min]")).to_be_visible()
 
 
+def test_json_form_starts_from_the_address(page: Page, site: str) -> None:
+    # The facets only exist after the first answer; a shared link keeps them.
+    page.goto(f"{site}/live-form-json/?category=food&views_min=100")
+    expect(page.locator("#total")).to_have_text("1 results")
+    expect(page.get_by_label("food (1)")).to_be_checked()
+    expect(page.locator("[name=views_min]")).to_have_value("100")
+    assert "category=food" in page.url and "views_min=100" in page.url
+
+
 def test_json_multi_select_facets_keep_their_alternatives(
     page: Page, site: str
 ) -> None:

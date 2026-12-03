@@ -210,12 +210,12 @@ class ProductFacetValues(FacetValuesView):
 - `"html"` fetches your normal `SearchView` page and swaps the elements matching `targets`. Your templates stay the single source of markup, and the page also works without JavaScript.
 - `"json"` fetches `url` (a `SearchJsonView` or the DRF `SearchAPIView`) and calls `render(data, {form, url})`, so you render however you like.
 
-Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, and pagination links inside the targets or the form load in place. The form gets a `sift-loading` class while loading and dispatches `sift:loading`, `sift:loaded` and `sift:error` events. It returns `{refresh(), load(params), destroy()}`.
+Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, and pagination links inside the targets or the form load in place. The form gets a `sift-loading` class while loading and dispatches `sift:loading`, `sift:loaded` and `sift:error` events. It returns `{refresh(), start(), load(params), destroy()}`. A facet's search box (see [above](#searching-facet-values)) also dispatches `sift:facet-values`.
 
 **The URL and back/forward** (`history`, on by default):
 - Typing updates the current history entry, so a typed query is one step back, not one per keystroke. Picking a facet, a sort or a page adds an entry.
 - Back and forward put the form's values (text, checkboxes, selects, ranges) back and reload the results.
-- On load, the form takes its values from the URL, so shared and reloaded links show the same search. In JSON mode, call `refresh()` once to render the first results; it doesn't add a history entry.
+- On load, the form takes its values from the URL, so shared and reloaded links show the same search. In JSON mode, call `start()` once to render the first results: it searches with what the URL says, since controls built from the answer (facets) don't exist yet, and doesn't add a history entry. `refresh()` searches with the form as it is.
 
 **Rendering a JSON form.** `SearchJsonView`'s response includes `form`: every field's `label`, `kind` (`query`, `facet`, `range`, `sort`, `boolean`), current `value`, a range's input `names` and a sort's `choices`. A JavaScript page can build the whole form from it; the demo's JSON page does.
 
