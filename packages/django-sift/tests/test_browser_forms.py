@@ -381,6 +381,15 @@ def test_admin_adjusts_a_form_defined_in_code(page: Page, site: str) -> None:
         "data-sift-entry", "views"
     )
     page.select_option("[name=add-field]", "topics")
+    expect(preview.locator("legend", has_text="Topics")).to_be_visible()
+    # The preview can be tried: ticking a value narrows the counts.
+    expect(preview.get_by_text("4 documents before filtering")).to_be_visible()
+    preview.locator("fieldset", has_text="Popular").get_by_label("Yes").check()
+    expect(preview.get_by_text("2 documents match")).to_be_visible()
+    # The entry's heading follows its label.
+    expect(page.locator("[data-sift-entry=category] summary strong")).to_have_text(
+        "Section"
+    )
     page.get_by_role("button", name="Save").click()
     expect(page.get_by_text("Saved Article search. Added: topics.")).to_be_visible()
     from django_sift import configuration
@@ -452,3 +461,31 @@ def test_without_javascript_the_box_stays_hidden(browser, site: str) -> None:
     page.locator("summary").click()
     expect(page.get_by_label("food (1)")).to_be_visible()
     context.close()
+
+
+def test_the_console_preview_runs_facet_search_boxes(page: Page, site: str) -> None:
+    from django_sift import configuration
+    from django_sift.models import FormSetting
+
+    FormSetting.objects.create(
+        form="testapp.articles", name="category", widget_options={"search": "always"}
+    )
+    configuration.loader.invalidate()
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    preview = "/admin/django_sift/searchindex/testapp.article/search/?sift_form=testapp.articles"
+    page.goto(
+        f"{site}/admin/login/?next={preview.replace('?', '%3F').replace('=', '%3D')}"
+    )
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.goto(f"{site}{preview}")
+    box = page.get_by_label("Find a value of Category")
+    box.fill("ho")
+    expect(page.get_by_label("home (1)")).to_be_visible()
+    expect(page.get_by_label("Development (2)")).to_be_hidden()
+    page.get_by_label("home (1)").check()
+    expect(page.locator(".sift-result")).to_have_count(1)
+    # After the swap, the box runs again.
+    page.get_by_label("Find a value of Category").fill("fo")
+    expect(page.get_by_label("food (1)")).to_be_visible()

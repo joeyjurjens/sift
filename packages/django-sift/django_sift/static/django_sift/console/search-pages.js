@@ -5,9 +5,12 @@
 (() => {
   "use strict";
 
-  window.sift.start("[data-sift-builder]", (form) => {
+  window.sift.start("[data-sift-builder]", (builder) => {
+    const form = builder.querySelector("form[data-sift-dirty]");
     const list = form.querySelector("[data-sift-entries]");
-    const preview = form.querySelector("[data-sift-builder-preview]");
+    const preview = builder.querySelector("[data-sift-builder-preview]");
+    // The preview's own fields: what's ticked and typed there, to try the page.
+    const tryForm = builder.querySelector("[data-sift-preview-form]");
     const canEdit = form.dataset.canEdit === "true";
     const entries = () => [...list.querySelectorAll(":scope > [data-sift-entry]")];
 
@@ -89,9 +92,15 @@
         number();
         preview.setAttribute("aria-busy", "true");
         try {
-          const response = await fetch(form.dataset.previewUrl, {
+          const body = new FormData(form);
+          const tried = new URLSearchParams();
+          for (const [name, value] of new FormData(tryForm)) {
+            if (typeof value === "string" && value !== "") tried.append(name, value);
+          }
+          body.set("sift_preview", tried.toString());
+          const response = await fetch(builder.dataset.previewUrl, {
             method: "POST",
-            body: new FormData(form),
+            body,
             signal: controller.signal,
             headers: { Accept: "text/html" },
           });
@@ -112,7 +121,20 @@
     });
     form.addEventListener("input", (event) => {
       if (event.target.matches("input[type=text], input[type=number]")) refresh();
+      // An entry's heading follows its label as it's typed.
+      if (event.target.matches("input[name$='-label']")) {
+        const heading = event.target.closest("[data-sift-entry]")?.querySelector(".sift-entry-name strong");
+        if (heading) heading.textContent = event.target.value || event.target.placeholder;
+      }
     });
     form.addEventListener("submit", number);
+    tryForm.addEventListener("change", refresh);
+    tryForm.addEventListener("input", (event) => {
+      if (event.target.matches("input[type=search], input[type=text], input[type=number]")) refresh();
+    });
+    tryForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      refresh();
+    });
   });
 })();

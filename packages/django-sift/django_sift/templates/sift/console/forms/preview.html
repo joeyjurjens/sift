@@ -1,12 +1,14 @@
 {% load i18n %}{% comment %}
 The builder's preview: the page's filters as visitors see them before
-searching, with values and counts from the engine. Not clickable here.
+searching, with values and counts from the engine. Ticking values tries
+them; the builder sends the preview's own fields as ``sift_preview``.
 {% endcomment %}{% if preview.error %}<p class="sift-error-text" role="status">{{ preview.error }}</p>{% else %}
-<p class="sift-sub" role="status">{% blocktranslate count count=preview.total %}{{ count }} document before filtering{% plural %}{{ count }} documents before filtering{% endblocktranslate %}</p>
-<div class="sift-page-preview" inert>
+<p class="sift-sub" role="status">{% if preview.filtered %}{% blocktranslate count count=preview.total %}{{ count }} document matches{% plural %}{{ count }} documents match{% endblocktranslate %}{% else %}{% blocktranslate count count=preview.total %}{{ count }} document before filtering{% plural %}{{ count }} documents before filtering{% endblocktranslate %}{% endif %}</p>
+<div class="sift-page-preview">
   {% for entry in preview.entries %}
     {% if entry.kind == "facet" %}{{ entry.field.as_field_group }}
-    {% elif entry.kind == "search" %}<div class="sift-facet"><input type="search" placeholder="{{ entry.field.label }}" aria-label="{{ entry.field.label }}"></div>
+    {% elif entry.kind == "search" %}<div class="sift-facet"><label class="sift-visually-hidden" for="{{ entry.field.id_for_label }}">{{ entry.field.label }}</label>{{ entry.field }}</div>
+    {% elif entry.kind == "sort" %}<div class="sift-facet"><label class="sift-facet-heading" for="{{ entry.field.id_for_label }}">{{ entry.field.label }}</label>{{ entry.field }}</div>
     {% else %}<fieldset class="sift-facet"><legend>{{ entry.field.label }}</legend>{% if entry.field.widget_type == "checkbox" %}<label class="sift-facet-option">{{ entry.field }}<span>{% translate "Yes" %}</span></label>{% else %}<div class="sift-facet-range">{{ entry.field }}</div>{% endif %}</fieldset>{% endif %}
   {% empty %}<p class="sift-sub">{% translate "Nothing shows on this page." %}</p>
   {% endfor %}

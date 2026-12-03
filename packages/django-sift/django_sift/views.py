@@ -191,6 +191,21 @@ class SearchMixin(FormMixin):
         return self.get_context_data(**context)
 
 
+def describe_facet_values(
+    form: SearchForm, name: str, field: FacetField, buckets: Sequence[Bucket]
+) -> dict[str, Any]:
+    """A facet's found values as JSON, each with ``key`` (its checkbox's
+    value) and ``html`` (its markup from the widget's option template)."""
+    field.show(tuple(buckets))
+    markup = field.option_html(form[name])
+    values = field.param.describe_buckets(buckets)
+    for item, bucket in zip(values, buckets, strict=True):
+        item["key"] = field.param.key(bucket.value)
+        if item["key"] in markup:
+            item["html"] = markup[item["key"]]
+    return {"facet": name, "values": values}
+
+
 class FacetValuesMixin:
     """A search box over one facet's values, for facets too long to list:
     the search views answer ``?sift_facet=brand&sift_facet_q=ad`` (plus the
@@ -244,14 +259,7 @@ class FacetValuesMixin:
     def get_facet_values_json(
         self, form: SearchForm, name: str, field: FacetField, buckets: Sequence[Bucket]
     ) -> dict[str, Any]:
-        field.show(tuple(buckets))
-        markup = field.option_html(form[name])
-        values = field.param.describe_buckets(buckets)
-        for item, bucket in zip(values, buckets, strict=True):
-            item["key"] = field.param.key(bucket.value)
-            if item["key"] in markup:
-                item["html"] = markup[item["key"]]
-        return {"facet": name, "values": values}
+        return describe_facet_values(form, name, field, buckets)
 
     def facet_values(self, form: SearchForm) -> HttpResponse | None:
         """The answer when the request asks for a facet's values, else None."""

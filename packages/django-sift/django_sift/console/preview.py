@@ -12,22 +12,29 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, QueryDict
+from django.http import (
+    HttpRequest,
+    HttpResponse,
+    HttpResponseRedirect,
+    JsonResponse,
+    QueryDict,
+)
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 
 from django_sift import managed_forms, rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage
-from django_sift.forms import SortField
+from django_sift.forms import FacetField, SortField
 from django_sift.models import Curation
+from django_sift.views import describe_facet_values
 from sift.backends.handler import backends
 from sift.exceptions import SiftError
 from sift.fields import ListField, TextField
 from sift.query.synonyms import words
 
 PAGE_SIZE = 20
-OWN = ("sift_form", "sift_backend")
+OWN = ("sift_form", "sift_backend", "sift_facet", "sift_facet_q")
 """The preview's own controls, kept apart from the form's fields."""
 
 
@@ -91,6 +98,8 @@ class Preview(IndexPage):
             if key not in OWN:
                 data.setlist(key, request.GET.getlist(key))
         form = chosen.form_class(data=data)
+        if "sift_facet" in request.GET:
+            return self._facet_values(request, form, backend)
         if form.removed:
             # A filter's remove button: the clean address of what's left.
             clean = form.query()
@@ -165,6 +174,22 @@ class Preview(IndexPage):
             curation=self._curation(text),
         )
         return self.respond(request, context)
+
+    def _facet_values(
+        self, request: HttpRequest, form: Any, backend: str
+    ) -> HttpResponse:
+        """A facet's search box, as search pages answer it (``FacetValuesMixin``)."""
+        name = request.GET.get("sift_facet", "")
+        field = form.fields.get(name)
+        if not isinstance(field, FacetField) or field.bucketed:
+            return JsonResponse({"error": "sift_facet must name a facet."}, status=400)
+        text = request.GET.get("sift_facet_q", "").strip()[:100]
+        search = form.get_search(self.index.search()).using(backend).cache(False)
+        try:
+            buckets = search.facet_values(field.index_field, text, size=10)
+        except SiftError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        return JsonResponse(describe_facet_values(form, name, field, buckets))
 
     def _cards(self, results: Any, pinned: set[str]) -> list[ResultCard]:
         title_field = _title_field(self.index)

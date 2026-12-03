@@ -392,4 +392,14 @@ class FormEditor:
                 widget=data["widget"] if row.facet else "",
                 widget_options=row.widget_options() if row.facet else {},
             )
+        added = (
+            self.add_form.cleaned_data.get("field") if self.add_form.is_valid() else ""
+        )
+        if added and added not in entries and added not in self.form_class.base_fields:
+            entries[added] = configuration.FormEntry(
+                name=added,
+                field=added,
+                kind=self.add_form.cleaned_data["kind"],
+                label=self.add_form.cleaned_data["label"],
+            )
         return entries

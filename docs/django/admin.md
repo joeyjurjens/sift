@@ -52,7 +52,7 @@ Changing fields needs permission to change field settings and added fields; othe
 
 The **Search pages** section lists the forms visitors search with: the index's default form (generated from its fields, used by views with an `index` and no form class), then the forms written in code whose author made them [manageable](forms-and-views.md#managed-forms-adjusted-in-the-admin). Each shows its filters, and how many of its entries were adjusted or added here.
 
-Opening one gives its builder: the entries in the order visitors see them, and beside them a **preview** of the page's filters with real values and counts from the engine. The preview follows every change before it's saved, so you see what a change does first.
+Opening one gives its builder: the entries in the order visitors see them, and beside them a **preview** of the page's filters with real values and counts from the engine. The preview follows every change before it's saved, a filter being added included, so you see what a change does first; tick values or search in it to try the page.
 
 - **Order**: drag an entry, or use its arrows (keyboard), to move it. Without JavaScript each entry has a position number instead.
 - Open an entry for its settings:

@@ -62,6 +62,110 @@ function revealFacetSearch(root) {
   for (const input of root.querySelectorAll("[data-sift-facet-search][hidden]")) input.hidden = false;
 }
 
+const isFacetSearch = (element) => element.matches?.("[data-sift-facet-search]");
+
+/**
+ * Run the search boxes of long facets inside `root` (`data-sift-facet-search`,
+ * see the checkboxes widget). Typing asks `url` for the facet's values,
+ * with the page's current search, then shows the listed values that match
+ * (ticked ones still count) and adds those the list left out, from the
+ * server's markup; an empty box shows the list again. Each answer is also
+ * a `sift:facet-values` event on `root`. searchForm() runs it for you.
+ *
+ * @param {HTMLElement} root A form, or an element whose markup gets swapped.
+ * @param {object} options
+ * @param {string|URL} options.url A search page (or a FacetValuesView).
+ * @param {() => URLSearchParams} options.query The page's current search.
+ * @param {number} [options.debounce=200]
+ * @returns {{reveal(): void, destroy(): void}} Call reveal() after swapping
+ *   new markup in: the boxes are hidden until JavaScript runs them.
+ */
+export function facetSearch(root, { url, query, debounce = 200 } = {}) {
+  let controller = null;
+
+  async function find(input) {
+    const facet = input.closest("[data-sift-facet]");
+    const list = facet?.querySelector("[data-sift-facet-options]");
+    if (!list) return;
+    const none = facet.querySelector("[data-sift-facet-none]");
+    const more = list.querySelector("details");
+    const text = input.value.trim();
+    controller?.abort();
+    for (const found of list.querySelectorAll("[data-sift-found]")) {
+      if (!found.querySelector("input:checked")) found.remove();
+    }
+    if (!text) {
+      for (const option of list.querySelectorAll("[data-sift-option]")) shown(option, true);
+      if (more && more.dataset.siftOpen !== undefined) {
+        more.open = more.dataset.siftOpen === "true";
+        delete more.dataset.siftOpen;
+      }
+      if (none) shown(none, false);
+      return;
+    }
+    controller = new AbortController();
+    const params = query();
+    params.set("sift_facet", input.dataset.siftFacetSearch);
+    params.set("sift_facet_q", text);
+    const target = new URL(url, location.href);
+    target.search = params.toString();
+    try {
+      const response = await fetch(target, {
+        signal: controller.signal,
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      const data = await response.json();
+      const keys = new Set(data.values.map((item) => item.key));
+      const listed = new Set();
+      for (const option of list.querySelectorAll("[data-sift-option]")) {
+        const value = option.querySelector("input")?.value;
+        shown(option, keys.has(value));
+        listed.add(value);
+      }
+      for (const item of data.values) {
+        if (listed.has(item.key) || !item.html) continue;
+        const template = document.createElement("template");
+        template.innerHTML = item.html.trim();
+        const option = template.content.firstElementChild;
+        if (!option) continue;
+        option.dataset.siftFound = "";
+        list.append(option);
+      }
+      if (more) {
+        more.dataset.siftOpen ??= String(more.open);
+        more.open = true;
+      }
+      if (none) shown(none, data.values.length === 0);
+      root.dispatchEvent(
+        new CustomEvent("sift:facet-values", { detail: { facet: data.facet, values: data.values, input } }),
+      );
+    } catch (error) {
+      if (error.name !== "AbortError") root.dispatchEvent(new CustomEvent("sift:error", { detail: { error } }));
+    }
+  }
+
+  const typed = debounced(find, debounce);
+  const onInput = (event) => {
+    if (isFacetSearch(event.target)) typed(event.target);
+  };
+  // Enter in a facet's search box finds values; it doesn't submit the form.
+  const onKeyDown = (event) => {
+    if (event.key === "Enter" && isFacetSearch(event.target)) event.preventDefault();
+  };
+  root.addEventListener("input", onInput);
+  root.addEventListener("keydown", onKeyDown);
+  revealFacetSearch(root);
+  return {
+    reveal: () => revealFacetSearch(root),
+    destroy() {
+      controller?.abort();
+      root.removeEventListener("input", onInput);
+      root.removeEventListener("keydown", onKeyDown);
+    },
+  };
+}
+
 function queryOf(form, submitter = null) {
   const params = new URLSearchParams();
   // With the button that submitted, e.g. a filter's "sift_remove" button.
@@ -131,7 +235,7 @@ export function searchForm(form, options = {}) {
           const current = document.querySelector(selector);
           if (fresh && current) current.replaceChildren(...fresh.childNodes);
         }
-        revealFacetSearch(form);
+        values.reveal();
         for (const selector of targets) {
           const current = document.querySelector(selector);
           if (current) revealFacetSearch(current);
@@ -153,87 +257,22 @@ export function searchForm(form, options = {}) {
     }
   }
 
-  let valuesController = null;
+  const values = facetSearch(form, {
+    url: endpoint,
+    query: () => queryOf(form),
+    debounce: Math.min(debounce, 200),
+  });
 
-  // A facet's search box: the listed values that match stay, the others
-  // hide (ticked ones still count), and matches the list left out are
-  // added from the server's markup. An empty box shows the list again.
-  async function findValues(input) {
-    const facet = input.closest("[data-sift-facet]");
-    const list = facet?.querySelector("[data-sift-facet-options]");
-    if (!list) return;
-    const none = facet.querySelector("[data-sift-facet-none]");
-    const more = list.querySelector("details");
-    const text = input.value.trim();
-    valuesController?.abort();
-    for (const found of list.querySelectorAll("[data-sift-found]")) {
-      if (!found.querySelector("input:checked")) found.remove();
-    }
-    const options = [...list.querySelectorAll("[data-sift-option]")];
-    if (!text) {
-      for (const option of options) shown(option, true);
-      if (more && more.dataset.siftOpen !== undefined) {
-        more.open = more.dataset.siftOpen === "true";
-        delete more.dataset.siftOpen;
-      }
-      if (none) shown(none, false);
-      return;
-    }
-    valuesController = new AbortController();
-    const params = queryOf(form);
-    params.set("sift_facet", input.dataset.siftFacetSearch);
-    params.set("sift_facet_q", text);
-    const url = new URL(endpoint);
-    url.search = params.toString();
-    try {
-      const response = await fetch(url, {
-        signal: valuesController.signal,
-        headers: { Accept: "application/json" },
-      });
-      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-      const data = await response.json();
-      const keys = new Set(data.values.map((item) => item.key));
-      const listed = new Set();
-      for (const option of list.querySelectorAll("[data-sift-option]")) {
-        const value = option.querySelector("input")?.value;
-        shown(option, keys.has(value));
-        listed.add(value);
-      }
-      for (const item of data.values) {
-        if (listed.has(item.key) || !item.html) continue;
-        const template = document.createElement("template");
-        template.innerHTML = item.html.trim();
-        const option = template.content.firstElementChild;
-        if (!option) continue;
-        option.dataset.siftFound = "";
-        list.append(option);
-      }
-      if (more) {
-        more.dataset.siftOpen ??= String(more.open);
-        more.open = true;
-      }
-      if (none) shown(none, data.values.length === 0);
-      emit("facet-values", { facet: data.facet, values: data.values, input });
-    } catch (error) {
-      if (error.name !== "AbortError") emit("error", { error });
-    }
-  }
-
-  const isFacetSearch = (element) => element.matches("[data-sift-facet-search]");
   const fromForm = () => load(queryOf(form));
   const typed = debounced(() => load(queryOf(form), { typing: true }), debounce);
-  const typedValues = debounced(findValues, Math.min(debounce, 200));
-  // Delegated, so listeners survive the swapped markup.
+  // Delegated, so listeners survive the swapped markup. Facet search boxes
+  // are facetSearch()'s.
   const onInput = (event) => {
-    if (isFacetSearch(event.target)) typedValues(event.target);
-    else if (event.target.matches("input[type=search], input[type=text]")) typed();
+    if (isFacetSearch(event.target)) return;
+    if (event.target.matches("input[type=search], input[type=text]")) typed();
   };
   const onChange = (event) => {
     if (!event.target.matches("input[type=search], input[type=text]")) fromForm();
-  };
-  const onKeyDown = (event) => {
-    // Enter in a facet's search box finds values; it doesn't search the page.
-    if (event.key === "Enter" && isFacetSearch(event.target)) event.preventDefault();
   };
   const onSubmit = (event) => {
     event.preventDefault();
@@ -260,7 +299,6 @@ export function searchForm(form, options = {}) {
   // Start from the URL, so a shared or reloaded link shows the same search.
   if (history && location.search) syncForm(form, new URLSearchParams(location.search));
 
-  revealFacetSearch(form);
   for (const selector of targets) {
     const element = document.querySelector(selector);
     if (element) revealFacetSearch(element);
@@ -268,7 +306,6 @@ export function searchForm(form, options = {}) {
 
   form.addEventListener("input", onInput);
   form.addEventListener("change", onChange);
-  form.addEventListener("keydown", onKeyDown);
   form.addEventListener("submit", onSubmit);
   document.addEventListener("click", onClick);
   if (history) window.addEventListener("popstate", onPopState);
@@ -284,10 +321,9 @@ export function searchForm(form, options = {}) {
     load: (params) => load(new URLSearchParams(params)),
     destroy() {
       controller?.abort();
-      valuesController?.abort();
+      values.destroy();
       form.removeEventListener("input", onInput);
       form.removeEventListener("change", onChange);
-      form.removeEventListener("keydown", onKeyDown);
       form.removeEventListener("submit", onSubmit);
       document.removeEventListener("click", onClick);
       window.removeEventListener("popstate", onPopState);

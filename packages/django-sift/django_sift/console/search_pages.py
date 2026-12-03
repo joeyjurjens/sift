@@ -15,7 +15,13 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponseRedirect,
+    QueryDict,
+)
 from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
 
@@ -144,18 +150,23 @@ class SearchPagePreview(SearchPageBuilder):
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         managed = self.managed()
         editor = FormEditor(managed, request.POST)
+        tried = QueryDict(request.POST.get("sift_preview", ""))
         if not editor.is_valid():
             preview = {"error": _("Fix the marked entries to preview them.")}
         else:
             with managed_forms.trying(managed.key, editor.tried()):
-                preview = page_preview(managed)
+                preview = page_preview(managed, tried)
         return TemplateResponse(request, self.template_name, {"preview": preview})
 
 
-def page_preview(managed: managed_forms.ManagedForm) -> dict[str, Any]:
-    """The page's filters as visitors see them before searching: each with
-    its values and counts from the engine."""
-    form = managed.form_class(data={})
+def page_preview(
+    managed: managed_forms.ManagedForm, data: QueryDict | None = None
+) -> dict[str, Any]:
+    """The page's filters as visitors see them, each with its values and
+    counts from the engine; ``data`` is what's ticked and typed in the
+    preview, as a page's query string."""
+    query = data if data is not None else QueryDict()
+    form = managed.form_class(data=query)
     try:
         results = form.get_search(managed.index.search()).cache(False).execute()
     except (SiftError, ValueError, TypeError) as exc:
@@ -173,4 +184,15 @@ def page_preview(managed: managed_forms.ManagedForm) -> dict[str, Any]:
         else:
             kind = "other"
         entries.append({"kind": kind, "field": bound})
-    return {"form": form, "entries": entries, "total": results.total}
+    return {
+        "form": form,
+        "entries": entries,
+        "total": results.total,
+        # Anything ticked or typed in the preview; sorting isn't filtering.
+        "filtered": any(
+            value
+            for name, values in query.lists()
+            if not isinstance(form.fields.get(name), SortField)
+            for value in values
+        ),
+    }

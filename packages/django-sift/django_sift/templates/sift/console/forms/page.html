@@ -10,8 +10,8 @@
 {% block actions %}<a class="sift-btn" href="{{ try_url }}">{% translate "Try it in the search preview" %}</a>{% endblock %}
 
 {% block page %}
-<form method="post" id="sift-builder-form" class="sift-builder" data-sift-dirty data-sift-builder data-preview-url="{{ preview_url }}" data-buckets-url="{{ buckets_url }}" data-can-edit="{{ can_edit|yesno:'true,false' }}">{% csrf_token %}
-  <div class="sift-builder-main">
+<div class="sift-builder" data-sift-builder data-preview-url="{{ preview_url }}">
+  <form method="post" id="sift-builder-form" class="sift-builder-main" data-sift-dirty data-buckets-url="{{ buckets_url }}" data-can-edit="{{ can_edit|yesno:'true,false' }}">{% csrf_token %}
     <section class="sift-card" aria-labelledby="sift-entries-title">
       <header>
         <h2 id="sift-entries-title">{% translate "What the page offers" %}</h2>
@@ -133,12 +133,14 @@
     {% else %}
     <p class="sift-sub">{% translate "You can look at this page; changing it needs permission to add, change and delete search form settings." %}</p>
     {% endif %}
-  </div>
+  </form>
 
   <aside class="sift-builder-preview" aria-labelledby="sift-builder-preview-title">
     <h2 id="sift-builder-preview-title">{% translate "Preview" %}</h2>
-    <p class="sift-sub">{% translate "The page's filters as visitors see them, with changes you haven't saved." %}</p>
-    <div data-sift-builder-preview aria-busy="false">{% include "sift/console/forms/preview.html" %}</div>
+    <p class="sift-sub">{% translate "The page's filters as visitors see them, with changes you haven't saved. Tick values or search to try them." %}</p>
+    <form data-sift-preview-form>
+      <div data-sift-builder-preview aria-busy="false">{% include "sift/console/forms/preview.html" %}</div>
+    </form>
   </aside>
-</form>
+</div>
 {% endblock %}

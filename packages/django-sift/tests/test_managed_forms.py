@@ -2,6 +2,7 @@
 top (hide, relabel, reorder, resize, buckets, grouped values, added
 facets), and the code stays the default for whatever the admin leaves."""
 
+import re
 from typing import Any
 
 from django.contrib.auth.models import Permission, User
@@ -332,3 +333,16 @@ def test_the_builder_saves_widgets_and_their_options(admin_client: Client):
     assert not FormSetting.objects.filter(name="category").exists()
     page = admin_client.get(MANAGED).content.decode()
     assert "Shown at first" in page and 'value="dropdown"' in page
+
+
+def test_the_preview_tries_ticks_and_filters_being_added(
+    articles, admin_client: Client
+):
+    preview = MANAGED + "preview/"
+    data = form_page_data(**{"add-field": "topics"})
+    data["sift_preview"] = "category=food"
+    page = admin_client.post(preview, data).content.decode()
+    assert "1 document matches" in page
+    assert re.search(r'value="food"[^>]*checked', page)
+    assert "<legend>Topics</legend>" in page, "the filter being added shows"
+    assert not FormSetting.objects.exists()

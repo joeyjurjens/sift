@@ -210,7 +210,7 @@ class ProductFacetValues(FacetValuesView):
 - `"html"` fetches your normal `SearchView` page and swaps the elements matching `targets`. Your templates stay the single source of markup, and the page also works without JavaScript.
 - `"json"` fetches `url` (a `SearchJsonView` or the DRF `SearchAPIView`) and calls `render(data, {form, url})`, so you render however you like.
 
-Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, and pagination links inside the targets or the form load in place. The form gets a `sift-loading` class while loading and dispatches `sift:loading`, `sift:loaded` and `sift:error` events. It returns `{refresh(), start(), load(params), destroy()}`. A facet's search box (see [above](#searching-facet-values)) also dispatches `sift:facet-values`.
+Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, and pagination links inside the targets or the form load in place. The form gets a `sift-loading` class while loading and dispatches `sift:loading`, `sift:loaded` and `sift:error` events. It returns `{refresh(), start(), load(params), destroy()}`. A facet's search box (see [above](#searching-facet-values)) also dispatches `sift:facet-values`. `searchForm()` runs facets' search boxes itself; for pages that swap their own markup, `facetSearch(root, {url, query})` runs them alone (call its `reveal()` after a swap).
 
 **The URL and back/forward** (`history`, on by default):
 - Typing updates the current history entry, so a typed query is one step back, not one per keystroke. Picking a facet, a sort or a page adds an entry.

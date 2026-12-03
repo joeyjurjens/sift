@@ -1405,6 +1405,7 @@ html[data-theme="dark"] .sift-console,
 .sift-builder-preview [aria-busy="true"] { opacity: 0.6; transition: opacity 0.2s; }
 .sift-page-preview .sift-facet { margin: 0.75rem 0 0; }
 .sift-page-preview input[type="search"] { width: 100%; box-sizing: border-box; }
+.sift-page-preview .sift-facet-heading { display: block; font-weight: 600; margin-bottom: 0.25rem; }
 .sift-entries { list-style: none; margin: 0; padding: 0; }
 .sift-entry {
   display: flex;
