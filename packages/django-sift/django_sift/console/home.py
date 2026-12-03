@@ -84,7 +84,7 @@ class Home(View):
         }
         return TemplateResponse(request, self.template_name, context)
 
-    def _elsewhere(self, request: HttpRequest) -> list[dict[str, str]]:
+    def _elsewhere(self, request: HttpRequest) -> list[dict[str, Any]]:
         links = []
         for model, label in ELSEWHERE:
             if not access.has_perm(request, f"django_sift.view_{model}"):
