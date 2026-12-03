@@ -300,7 +300,8 @@ class StopwordList(models.Model):
 
 
 class Curation(models.Model):
-    """Hand-picked results for a query: documents pinned to the top, or hidden."""
+    """Hand-picked results: documents pinned to the top of, or hidden from, a
+    search, a category's pages, or both; or a search sent to a page."""
 
     class MatchType(models.TextChoices):
         EXACT = "exact", _("Query is exactly")
@@ -314,9 +315,37 @@ class Curation(models.Model):
     query = models.CharField(
         _("query"),
         max_length=200,
+        blank=True,
         help_text=_(
             "The search text this curation is for, e.g. “summer sale”. Case and "
-            "punctuation are ignored."
+            "punctuation are ignored. Empty: pages without search text, such as "
+            "a category page (with “where”), or every listing."
+        ),
+    )
+    when_field = models.CharField(
+        _("where field"),
+        max_length=100,
+        blank=True,
+        help_text=_(
+            "Only where the results are narrowed to one value of this field, by "
+            "the page (a category page) or a ticked filter, e.g. “category”. "
+            "Empty: wherever the search is."
+        ),
+    )
+    when_value = models.CharField(
+        _("where value"),
+        max_length=200,
+        blank=True,
+        help_text=_("The field's value, as stored, e.g. “shoes”."),
+    )
+    redirect = models.CharField(
+        _("redirect to"),
+        max_length=500,
+        blank=True,
+        help_text=_(
+            "Send visitors who search this to a page instead of results, e.g. "
+            "“/returns/” for “returns”, or a full URL. JSON responses carry it "
+            "as “redirect”, for the page's script to follow."
         ),
     )
     match_type = models.CharField(
@@ -375,16 +404,44 @@ class Curation(models.Model):
         verbose_name_plural = _("curations")
 
     def __str__(self) -> str:
-        return f"{self.query} ({self.index_name})"
+        return f"{self.described} ({self.index_name})"
+
+    @property
+    def described(self) -> str:
+        """What it's for, in words: “summer sale”, “category: shoes”,
+        “summer sale · category: shoes”, or “pages without search text”."""
+        from sift.query.synonyms import words
+
+        parts = [f"“{self.query}”"] if words(self.query) else []
+        if self.when_field:
+            parts.append(f"{self.when_field}: {self.when_value}")
+        return " · ".join(parts) or str(_("pages without search text"))
 
     def clean(self) -> None:
         from sift.query.synonyms import words
 
         errors = {}
-        if not words(self.query):
-            errors["query"] = _("Enter at least one word.")
-        if not self.pinned and not self.hidden:
-            errors["pinned"] = _("Pin or hide at least one document.")
+        if self.query.strip() and not words(self.query):
+            errors["query"] = _(
+                "Enter at least one word, or leave it empty for pages without "
+                "search text."
+            )
+        if bool(self.when_field) != bool(self.when_value):
+            errors["when_value"] = _("Give both the field and its value, or neither.")
+        if self.redirect:
+            if not words(self.query):
+                errors["redirect"] = _("A redirect needs the search it's for.")
+            elif self.when_field:
+                errors["redirect"] = _(
+                    "A redirect is for a search wherever it's typed; leave “where” "
+                    "empty."
+                )
+            elif not self.redirect.startswith(("/", "https://", "http://")):
+                errors["redirect"] = _(
+                    "A path on this site (“/returns/”) or a full URL."
+                )
+        elif not self.pinned and not self.hidden:
+            errors["pinned"] = _("Pin or hide at least one document, or redirect.")
         overlap = set(self.pinned) & set(self.hidden)
         if overlap:
             errors["hidden"] = _("Pinned and hidden at once: %(ids)s") % {
@@ -411,7 +468,8 @@ class Curation(models.Model):
 
 
 class SearchQuery(models.Model):
-    """How often a query was searched, and how often it found nothing.
+    """How often a query was searched, how often it found nothing, and how
+    often (and how far down) a result was clicked.
 
     Recorded only with ``SEARCH_ANALYTICS = {"enabled": True}``. Queries are
     normalised (lowercase words) and nothing identifies who searched.
@@ -433,6 +491,23 @@ class SearchQuery(models.Model):
         default=0,
         help_text=_(
             "How often it found nothing: candidates for a synonym rule or a curation."
+        ),
+    )
+    clicks = models.PositiveIntegerField(
+        _("clicks"),
+        default=0,
+        help_text=_(
+            "How often a result was clicked after this search (results marked "
+            "with data-sift-hit): with searches, how often it found what people "
+            "wanted."
+        ),
+    )
+    click_positions = models.PositiveIntegerField(
+        _("clicked positions"),
+        default=0,
+        help_text=_(
+            "The clicked results' positions added up (1 for the first): over "
+            "clicks, how far down people found it."
         ),
     )
     first_seen = models.DateTimeField(
@@ -484,6 +559,16 @@ class SearchQueryDay(models.Model):
         _("no results"),
         default=0,
         help_text=_("How often it found nothing that day."),
+    )
+    clicks = models.PositiveIntegerField(
+        _("clicks"),
+        default=0,
+        help_text=_("How often a result was clicked after it that day."),
+    )
+    click_positions = models.PositiveIntegerField(
+        _("clicked positions"),
+        default=0,
+        help_text=_("The clicked results' positions that day, added up."),
     )
 
     class Meta:

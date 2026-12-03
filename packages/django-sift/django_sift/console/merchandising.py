@@ -13,7 +13,7 @@ from typing import Any
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.utils import timezone
@@ -66,6 +66,9 @@ class CurationForm(forms.ModelForm):
         fields = [
             "query",
             "match_type",
+            "when_field",
+            "when_value",
+            "redirect",
             "pinned",
             "hidden",
             "enabled",
@@ -83,43 +86,68 @@ class CurationForm(forms.ModelForm):
             "match_type": forms.RadioSelect,
         }
 
-    def __init__(self, *args: Any, index_name: str, **kwargs: Any) -> None:
+    def __init__(
+        self, *args: Any, index_name: str, index: Any = None, **kwargs: Any
+    ) -> None:
         super().__init__(*args, **kwargs)
         self.instance.index_name = index_name
+        if index is not None:
+            # Fields a page can be narrowed to one value of: filterable ones.
+            self.fields["when_field"] = forms.ChoiceField(
+                label=self.fields["when_field"].label,
+                help_text=self.fields["when_field"].help_text,
+                required=False,
+                choices=[
+                    ("", gettext_lazy("Wherever the search is")),
+                    *(
+                        (name, name)
+                        for name, declared in index.public_fields().items()
+                        if declared.filterable and declared.type_name == "keyword"
+                    ),
+                ],
+            )
         for name in ("active_from", "active_until"):
             moment = self.fields[name]
             assert isinstance(moment, forms.DateTimeField)
             moment.input_formats = ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S"]
 
-    def clean_query(self) -> str:
-        """One curation per search and match: a second would fight the first."""
-        query = self.cleaned_data["query"]
-        typed = words(query)
-        match = self.data.get("match_type") or Curation.MatchType.EXACT
+    def clean(self) -> dict[str, Any]:
+        """One curation per search, match and place: a second would fight
+        the first."""
+        cleaned = super().clean() or {}
+        typed = words(cleaned.get("query") or "")
+        match = cleaned.get("match_type") or Curation.MatchType.EXACT
+        where = (cleaned.get("when_field") or "", cleaned.get("when_value") or "")
         others = Curation.objects.filter(
-            index_name=self.instance.index_name, match_type=match
+            index_name=self.instance.index_name,
+            match_type=match,
+            when_field=where[0],
+            when_value=where[1],
         ).exclude(pk=self.instance.pk)
         if any(words(other.query) == typed for other in others):
-            raise ValidationError(
-                _("There's already a curation for “%(q)s”; change that one instead.")
-                % {"q": " ".join(typed)}
+            self.add_error(
+                "query",
+                _("There's already a curation for this; change that one instead."),
             )
-        return query
+        return cleaned
 
-    def draft(self) -> core.Curation | None:
-        """The curation as the form stands, for the preview; None until it has
-        a query."""
+    def draft(self) -> core.Curation:
+        """The curation as the form stands, for the preview."""
         data = self.cleaned_data if hasattr(self, "cleaned_data") else {}
         query = data.get("query") or self.data.get("query", "")
-        if not words(str(query)):
-            return None
         match = data.get("match_type") or self.data.get("match_type") or "exact"
+        field = str(self.data.get("when_field", "") or "")
+        value = str(self.data.get("when_value", "") or "").strip()
         return core.Curation(
             str(query),
             core.MatchType(match),
             tuple(_ids(self.data.get("pinned", ""))),
             tuple(_ids(self.data.get("hidden", ""))),
+            (field, value) if field and value else None,
         )
+
+    def redirect(self) -> str:
+        return str(self.data.get("redirect", "") or "").strip()
 
 
 @dataclass
@@ -206,7 +234,7 @@ class CurationPage(IndexPage):
     def get(
         self, request: HttpRequest, name: str, pk: int | None = None
     ) -> HttpResponse:
-        form = CurationForm(instance=self.curation(), index_name=name)
+        form = CurationForm(instance=self.curation(), index_name=name, index=self.index)
         return self._page(request, form)
 
     def post(
@@ -218,14 +246,16 @@ class CurationPage(IndexPage):
         if request.POST.get("action") == "delete" and found.pk:
             found.delete()
             messages.success(
-                request, _("Deleted the curation for “%(q)s”.") % {"q": found.query}
+                request, _("Deleted the curation for %(q)s.") % {"q": found.described}
             )
             return HttpResponseRedirect(self.host.url("merchandising", name))
-        form = CurationForm(request.POST, instance=found, index_name=name)
+        form = CurationForm(
+            request.POST, instance=found, index_name=name, index=self.index
+        )
         if form.is_valid():
             saved = form.save()
             messages.success(
-                request, _("Saved the curation for “%(q)s”.") % {"q": saved.query}
+                request, _("Saved the curation for %(q)s.") % {"q": saved.described}
             )
             return HttpResponseRedirect(self.host.url("curation", name, saved.pk))
         return self._page(request, form)
@@ -252,40 +282,52 @@ class CurationPage(IndexPage):
                 self.index,
                 instance.pk,
                 form.draft() if form.is_bound else _saved(instance),
+                form.redirect() if form.is_bound else instance.redirect,
             ),
         )
         return self.respond(request, context)
 
 
-def _saved(row: Curation) -> core.Curation | None:
-    if not words(row.query):
-        return None
+def _saved(row: Curation) -> core.Curation:
     return core.Curation(
-        row.query, core.MatchType(row.match_type), tuple(row.pinned), tuple(row.hidden)
+        row.query,
+        core.MatchType(row.match_type),
+        tuple(row.pinned),
+        tuple(row.hidden),
+        (row.when_field, row.when_value) if row.when_field else None,
     )
 
 
-def preview(index: Any, pk: int | None, draft: core.Curation | None) -> dict[str, Any]:
-    """The first results for the curation's search, with the curation as
-    ``draft`` says, saved or not, as if it were active now."""
-    if draft is None:
-        return {"empty": True}
+def preview(
+    index: Any, pk: int | None, draft: core.Curation, redirect: str = ""
+) -> dict[str, Any]:
+    """The first results where the curation applies (its search, on its
+    value's pages), with the curation as ``draft`` says, saved or not, as
+    if it were active now."""
+    if redirect:
+        return {"redirect": redirect, "query": draft.query}
     title = _title_field(index)
     text = draft.query
+    search = console_search(index)
+    if text.strip():
+        search = search.query(text)
+    if draft.when is not None:
+        field, value = draft.when
+        declared = index.public_fields().get(field)
+        if declared is None or not declared.filterable:
+            return {
+                "error": _("%(field)s isn't a filter of this index.") % {"field": field}
+            }
+        search = search.filter(declared == value)
     try:
         with rewrites.trying_curation(index._meta.name, pk, draft):
-            results = (
-                console_search(index)
-                .query(text)
-                .page(1, size=PREVIEW_SIZE)
-                .cache(False)
-                .execute()
-            )
+            results = search.page(1, size=PREVIEW_SIZE).cache(False).execute()
     except (SiftError, ValueError, TypeError) as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
     pinned = set(draft.pinned)
     return {
         "query": text,
+        "when": draft.when,
         "total": results.total,
         "hidden": len(draft.hidden),
         "hits": [
@@ -308,10 +350,13 @@ class CurationPreview(IndexPage):
 
     def post(self, request: HttpRequest, name: str) -> HttpResponse:
         pk = request.POST.get("pk") or None
-        form = CurationForm(request.POST, index_name=name)
+        form = CurationForm(request.POST, index_name=name, index=self.index)
         form.is_valid()
         result = preview(
-            self.index, int(pk) if pk and pk.isdigit() else None, form.draft()
+            self.index,
+            int(pk) if pk and pk.isdigit() else None,
+            form.draft(),
+            form.redirect(),
         )
         return TemplateResponse(request, self.template_name, {"preview": result})
 

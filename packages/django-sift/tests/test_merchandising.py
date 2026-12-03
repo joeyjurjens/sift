@@ -80,7 +80,7 @@ def test_a_curation_is_made_from_ids_and_refuses_duplicates(admin_client):
     page = admin_client.get(f"{BASE}{saved.pk}/").content.decode()
     assert "Gardening" in page, "pinned documents show by title"
     again = admin_client.post(BASE + "new/", form(query="Search!", pinned=gardening))
-    assert "already a curation for “search”" in again.content.decode()
+    assert "already a curation for this" in again.content.decode()
     empty = admin_client.post(BASE + "new/", form(query="garden"))
     assert "Pin or hide at least one document" in empty.content.decode()
 
@@ -124,3 +124,65 @@ def test_viewing_and_editing_need_their_permissions():
     outsider.user_permissions.set(Permission.objects.filter(codename="view_indexjob"))
     client.force_login(outsider)
     assert client.get(BASE).status_code == 403
+
+
+def curate(**values) -> Curation:
+    from django_sift import rewrites
+
+    row = Curation.objects.create(index_name="testapp.article", **values)
+    rewrites.loader.invalidate()
+    return row
+
+
+def test_pins_lead_a_categorys_pages_without_search_text(client):
+    Article.objects.create(title="Soup", category="food", views=1)
+    indexing.update(ArticleIndex)
+    gardening = ids("Gardening")[0]
+    curate(query="", when_field="category", when_value="dev", pinned=[gardening])
+    dev = ArticleIndex.search().filter(ArticleIndex.category == "dev").execute()
+    assert [hit.id for hit in dev][0] == gardening and dev.total == 3
+    food = ArticleIndex.search().filter(ArticleIndex.category == "food").execute()
+    assert gardening not in [hit.id for hit in food], "only on dev's pages"
+    ticked = client.get("/managed.json", {"category": "dev"}).json()
+    assert ticked["hits"][0]["id"] == gardening, "a ticked value counts too"
+
+
+def test_a_search_can_be_sent_to_a_page(client):
+    curate(query="returns", redirect="/help/returns/")
+    page = client.get("/managed/", {"q": "Returns"})
+    assert page.status_code == 302 and page["Location"] == "/help/returns/"
+    assert client.get("/managed.json", {"q": "returns"}).json() == {
+        "redirect": "/help/returns/"
+    }
+    typing = client.get("/managed.json", {"q": "returns", "sift_typing": "1"})
+    assert "hits" in typing.json(), "while typing, results show"
+    filtered = client.get("/managed/", {"q": "returns", "category": "dev"})
+    assert filtered.status_code == 200, "someone filtering wants results"
+
+
+def test_a_redirect_doesnt_shadow_pins_for_the_same_search():
+    curate(query="search", redirect="/elsewhere/")
+    gardening = ids("Gardening")[0]
+    curate(query="search", match_type="contains", pinned=[gardening])
+    found = ArticleIndex.search("search").execute()
+    assert [hit.id for hit in found][0] == gardening
+
+
+def test_the_page_edits_where_a_curation_applies_and_redirects(admin_client):
+    gardening = ids("Gardening")[0]
+    data = form(query="", when_field="category", when_value="dev", pinned=gardening)
+    preview = admin_client.post(BASE + "preview/", data).content.decode()
+    assert "results without search text" in preview and "category: dev" in preview
+    assert preview.index("Gardening") < preview.index("Django search")
+    admin_client.post(BASE + "new/", data)
+    saved = Curation.objects.get()
+    assert (saved.query, saved.when_field, saved.when_value) == ("", "category", "dev")
+    listing = admin_client.get(BASE).content.decode()
+    assert "category: dev" in listing
+    again = admin_client.post(BASE + "new/", data).content.decode()
+    assert "already a curation for this" in again
+    redirect = form(query="returns", redirect="/help/returns/")
+    shown = admin_client.post(BASE + "preview/", redirect).content.decode()
+    assert "go to <code>/help/returns/</code>" in shown
+    bad = admin_client.post(BASE + "new/", form(query="", redirect="/x/")).content
+    assert "A redirect needs the search" in bad.decode()

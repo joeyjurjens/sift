@@ -88,13 +88,17 @@ A curation changes the results for one query:
 - **Pinned documents** come first, in the order given, as long as they pass the search's filters.
 - **Hidden documents** are left out.
 
-It matches when the query is **exactly** its words, or **contains** them in order.
+It matches when the query is **exactly** its words, or **contains** them in order. A curation with **no query** is for pages nobody typed into: a category page, a landing page, every listing.
+
+**Where:** a curation can be limited to where the results are narrowed to one value of a field, `when=("category", "shoes")`: the shoe category's pages (a filter the view applies) and searches where the visitor ticked "shoes". Pins for a category page are a curation with no query and a `when`; one with a `when` wins over one without. Pinning without text uses `Pinned(ids, Everything())`, which every backend supports.
+
+**Redirects** (Django): a curation can send a search to a page instead of results, "returns" to `/help/returns/`. Search views answer with a redirect, JSON views with `{"redirect": url}` (sift.js follows it); searches made while typing (`sift_typing`) and searches with filters ticked still show results. `SearchView.follow_redirects = False` turns it off.
 
 **Django:** each index's **Merchandising** section in the [search console](django/admin.md#merchandising) lists its curations, active, scheduled, ended or off, and edits one per page:
-- **Finding documents:** search the index and pin or hide what you find, instead of typing ids; pinned ones move up and down. (Without JavaScript, the ids are edited as lines.)
+- **Finding documents:** search the index and pin or hide what you find, instead of typing ids; pinned ones are dragged into order or moved with their arrows. (Without JavaScript, the ids are edited as lines.)
 - **Preview:** the first results for the search with the curation as it stands, saved or not, as if it were active now.
 - **Scheduling:** "active from" and "active until" limit a curation to a period, e.g. a campaign.
-- **One per search:** a second curation for the same words and match is refused; change the first.
+- **One per search and place:** a second curation for the same words, match and "where" is refused; change the first.
 - **Elsewhere:** the search preview pins or hides a result for a search in one click, and Insights offers **Curate** on each search.
 
 **Without Django:**
@@ -106,6 +110,7 @@ use(
     lambda index: [
         Curation("summer sale", pinned=("42", "17")),
         Curation("tv", MatchType.CONTAINS, hidden=("99",)),
+        Curation("", pinned=("7",), when=("category", "shoes")),  # the shoe pages
     ]
 )
 ```

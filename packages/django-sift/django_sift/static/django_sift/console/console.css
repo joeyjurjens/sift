@@ -26,6 +26,9 @@
   --sift-mono: var(--font-family-monospace, ui-monospace, monospace);
   --sift-ok-fg: #15803d;
   --sift-warn-fg: #b45309;
+  /* Chart series: validated as a pair for colour vision deficiencies. */
+  --sift-series-1: #257de0;
+  --sift-series-2: #f47230;
   --sift-radius: 8px;
   --sift-gap: 1rem;
 
@@ -39,11 +42,15 @@ html[data-theme="dark"] .sift-console,
 .w-theme-dark .sift-console {
   --sift-ok-fg: #4ade80;
   --sift-warn-fg: #fbbf24;
+  --sift-series-1: #338ced;
+  --sift-series-2: #e76624;
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-theme="light"]) .sift-console {
     --sift-ok-fg: #4ade80;
     --sift-warn-fg: #fbbf24;
+    --sift-series-1: #338ced;
+    --sift-series-2: #e76624;
   }
 }
 
@@ -1528,3 +1535,21 @@ ol.sift-curation-results > li::before { counter-increment: result; content: coun
 .sift-rules input[type=number] { width: 5rem; }
 .sift-preview-about { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-bottom: .75rem; }
 .sift-preview-about input { width: 7rem; }
+.sift-doc-list li[draggable=true] { cursor: grab; }
+.sift-doc-list li.sift-dragging { opacity: 0.4; }
+.sift-inline-pair { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+
+.sift-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.sift-chart .sift-series-1 { fill: var(--sift-series-1); }
+.sift-chart .sift-series-2 { fill: var(--sift-series-2); }
+.sift-chart-grid { stroke: var(--sift-hairline); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.sift-chart-label { fill: var(--sift-quiet); font-size: 11px; }
+.sift-chart-hit { fill: transparent; }
+.sift-chart-column:hover .sift-chart-hit { fill: var(--sift-selected); }
+.sift-legend { display: flex; gap: 1rem; list-style: none; margin: 0 0 .5rem; padding: 0; color: var(--sift-text); font-size: .85rem; }
+.sift-legend li { display: flex; align-items: center; gap: .4rem; }
+.sift-legend-swatch { width: 10px; height: 10px; border-radius: 2px; }
+.sift-legend-swatch.sift-series-1 { background: var(--sift-series-1); }
+.sift-legend-swatch.sift-series-2 { background: var(--sift-series-2); }
+.sift-chart-table { margin-top: .75rem; }
+.sift-chart-table summary { cursor: pointer; color: var(--sift-link); }

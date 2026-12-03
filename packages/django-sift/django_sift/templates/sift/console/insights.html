@@ -24,7 +24,38 @@
   <div class="sift-tile"><span class="sift-tile-value">{{ totals.searches }}</span><span class="sift-tile-label">{% translate "searches" %}{% if change is not None %} · {% if change >= 0 %}+{% endif %}{{ change }}% {% translate "on the period before" %}{% endif %}</span></div>
   <div class="sift-tile"><span class="sift-tile-value">{{ totals.queries }}</span><span class="sift-tile-label">{% translate "different searches" %}</span></div>
   <div class="sift-tile{% if zero_share >= 10 %} sift-tile-attention{% endif %}"><span class="sift-tile-value">{{ zero_share }}%</span><span class="sift-tile-label">{% translate "found nothing" %}</span></div>
+  <div class="sift-tile"><span class="sift-tile-value">{% if click_rate is None %}—{% else %}{{ click_rate }}%{% endif %}</span><span class="sift-tile-label">{% if click_rate is None %}{% translate "clicks: none recorded" %}{% else %}{% blocktranslate with position=average_position %}click-through · results clicked at position {{ position }} on average{% endblocktranslate %}{% endif %}</span></div>
 </div>
+
+<section class="sift-card" aria-labelledby="sift-daily-title">
+  <header>
+    <h2 id="sift-daily-title">{% translate "Searches per day" %}</h2>
+    <p>{% translate "Each column is a day's searches; the top part found nothing." %}</p>
+  </header>
+  <div class="sift-card-body">
+    {% if chart.empty %}<p class="sift-sub">{% translate "No searches recorded in this period." %}</p>{% else %}
+    <ul class="sift-legend" aria-hidden="true">
+      <li><span class="sift-legend-swatch sift-series-1"></span>{% translate "Found something" %}</li>
+      <li><span class="sift-legend-swatch sift-series-2"></span>{% translate "Found nothing" %}</li>
+    </ul>
+    <svg class="sift-chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-labelledby="sift-daily-title">
+      {% for tick in chart.ticks %}<line class="sift-chart-grid" x1="{{ chart.left }}" x2="{{ chart.width }}" y1="{{ tick.y|floatformat:1 }}" y2="{{ tick.y|floatformat:1 }}"/><text class="sift-chart-label" x="{{ chart.left|add:'-6' }}" y="{{ tick.y|floatformat:1 }}" text-anchor="end" dominant-baseline="middle">{{ tick.label }}</text>{% endfor %}
+      {% for column in chart.columns %}<g class="sift-chart-column">
+        <rect class="sift-chart-hit" x="{{ column.x|floatformat:1 }}" y="0" width="{{ column.width|floatformat:1 }}" height="{{ chart.baseline|floatformat:1 }}"><title>{{ column.title }}</title></rect>
+        {% for segment in column.segments %}<path class="sift-series-{{ segment.series }}" d="{{ segment.path }}"><title>{{ column.title }}</title></path>{% endfor %}
+      </g>{% endfor %}
+      {% for date in chart.dates %}<text class="sift-chart-label" x="{{ date.x|floatformat:1 }}" y="{{ chart.height|add:'-4' }}" text-anchor="{{ date.anchor }}">{{ date.label }}</text>{% endfor %}
+    </svg>
+    <details class="sift-chart-table">
+      <summary>{% translate "Show as a table" %}</summary>
+      <table class="sift-list">
+        <thead><tr><th scope="col">{% translate "Day" %}</th><th scope="col">{% translate "Searches" %}</th><th scope="col">{% translate "Found nothing" %}</th><th scope="col">{% translate "Clicks" %}</th></tr></thead>
+        <tbody>{% for day in daily %}<tr><td>{{ day.day|date:"D j M" }}</td><td>{{ day.searches }}</td><td>{{ day.zero_results }}</td><td>{{ day.clicks }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </details>
+    {% endif %}
+  </div>
+</section>
 
 <section class="sift-card" aria-labelledby="sift-empty-title">
   <header>
@@ -67,7 +98,7 @@
 <section class="sift-card" aria-labelledby="sift-top-title">
   <header>
     <h2 id="sift-top-title">{% translate "Most searched" %}</h2>
-    <p>{% translate "What visitors look for most. Worth checking that the first results are the right ones; curate a search to pin the best." %}</p>
+    <p>{% translate "What visitors look for most. Worth checking that the first results are the right ones; curate a search to pin the best. A low click-through, or clicks far down, says the best results aren't on top." %}</p>
   </header>
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
@@ -76,6 +107,8 @@
         <th scope="col">{% translate "Searches" %}</th>
         <th scope="col">{% translate "Trend" %}</th>
         <th scope="col">{% translate "Found nothing" %}</th>
+        <th scope="col"><abbr title="{% translate 'Clicks per hundred searches' %}">{% translate "Click-through" %}</abbr></th>
+        <th scope="col">{% translate "Clicked at" %}</th>
         <th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>
       </tr></thead>
       <tbody>
@@ -85,10 +118,12 @@
           <td>{{ row.searches }}</td>
           <td>{% if row.trend is None %}<span class="sift-chip">{% translate "new" %}</span>{% elif row.trend > 0 %}↑ {{ row.trend }}%{% elif row.trend < 0 %}↓ {{ row.trend|stringformat:"d"|slice:"1:" }}%{% else %}={% endif %}</td>
           <td>{% if row.zero_results %}{{ row.zero_share }}%{% else %}<span class="sift-sub">—</span>{% endif %}</td>
+          <td>{% if row.click_rate is None %}<span class="sift-sub">—</span>{% else %}{{ row.click_rate }}%{% endif %}</td>
+          <td>{% if row.average_position is None %}<span class="sift-sub">—</span>{% else %}{% blocktranslate with position=row.average_position %}#{{ position }}{% endblocktranslate %}{% endif %}</td>
           <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a>{% if row.curate_url %}<a class="sift-btn" href="{{ row.curate_url }}">{% translate "Curate" %}</a>{% endif %}</td>
         </tr>
       {% empty %}
-        <tr><td colspan="5" class="sift-empty">{% translate "No searches recorded in this period." %}</td></tr>
+        <tr><td colspan="7" class="sift-empty">{% translate "No searches recorded in this period." %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

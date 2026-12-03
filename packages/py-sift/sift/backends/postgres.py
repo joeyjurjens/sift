@@ -266,7 +266,9 @@ class TextCompiler(Compiler[TextPart]):
 
     @handles(Everything)
     def everything(self, node: Everything) -> TextPart:
-        return TextPart(sa.true(), sa.literal(0.0))
+        # An expression, not a bare constant: rendered inline (Django's
+        # connection), PostgreSQL refuses ORDER BY 0.0.
+        return TextPart(sa.true(), sa.cast(sa.literal(0.0), sa.Float))
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> TextPart:

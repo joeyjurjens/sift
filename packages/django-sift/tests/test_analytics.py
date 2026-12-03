@@ -128,3 +128,53 @@ def test_insights_need_permission_to_see_queries(client):
     client.force_login(viewer)
     page = client.get(INSIGHTS).content.decode()
     assert "Can view search query" in page and "zzz" not in page
+
+
+@pytest.mark.parametrize(
+    "url", ["/search/", "/search.json", "/async/search/", "/async/search.json"]
+)
+def test_clicks_on_results_are_counted(enabled, url):
+    client = Client(enforce_csrf_checks=True)
+    client.get("/search.json", {"q": "Search tips"})
+    answer = client.post(f"{url}?q=search+tips", {"sift_click": "3"})
+    assert answer.status_code == 204, "a beacon carries no CSRF token"
+    client.post(f"{url}?q=search+tips", {"sift_click": "1"})
+    row = SearchQuery.objects.get(query="search tips")
+    assert (row.clicks, row.click_positions) == (2, 4)
+    day = SearchQueryDay.objects.get(query="search tips")
+    assert (day.clicks, day.click_positions) == (2, 4)
+
+
+def test_clicks_only_count_for_searched_queries(enabled):
+    client = Client()
+    client.post("/search/?q=never+searched", {"sift_click": "1"})
+    assert not SearchQuery.objects.exists(), "made-up requests add no rows"
+    assert client.post("/search/?q=x", {"sift_click": "first"}).status_code == 400
+    assert client.post("/search/?q=x", {}).status_code == 405
+
+
+def test_insights_chart_searches_per_day_and_clicks(enabled, admin_client):
+    day("search", 1, 10, zero=2)
+    SearchQueryDay.objects.filter(query="search").update(clicks=5, click_positions=10)
+    day("tips", 2, 4)
+    page = admin_client.get(INSIGHTS, {"days": 7}).content.decode()
+    assert page.count('class="sift-chart-column"') == 7, "every day, empty ones too"
+    assert page.count('class="sift-series-2"') == 1, "one day found nothing"
+    assert ": 10 searches, 2 found nothing" in page
+    assert "Show as a table" in page
+    assert "50%" in page and "#2.0" in page, "click-through and position"
+
+
+def test_chart_columns_stack_to_the_days_searches():
+    from django_sift.console import charts
+
+    today = timezone.localdate()
+    chart = charts.searches_per_day(
+        [charts.Day(today, 10, 4), charts.Day(today, 0, 0)],
+        {"searches": "searches", "nothing": "found nothing"},
+    )
+    assert charts.nice_max(7) == 10 and charts.nice_max(130) == 200
+    full, empty = chart.columns
+    assert [segment.series for segment in full.segments] == [1, 2]
+    assert empty.segments == ()
+    assert [tick.label for tick in chart.ticks] == ["0", "5", "10"]

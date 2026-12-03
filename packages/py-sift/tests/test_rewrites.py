@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 import sift
@@ -7,6 +9,7 @@ from sift.query.curation import Curation, MatchType
 from sift.query.nodes import (
     And,
     DocumentIds,
+    Everything,
     Match,
     Not,
     Operator,
@@ -141,3 +144,41 @@ def test_use_rules_without_django():
     finally:
         synonyms.set_source(None)
         stopwords.set_source(None)
+
+
+class TestCurationsWhere:
+    """Curations for pages nobody typed into, and for one value's pages."""
+
+    def test_an_empty_query_pins_on_pages_without_text(self):
+        browse = PlaceIndex.search().spec
+        applied = curation.apply(browse, [Curation("", pinned=("3",))])
+        assert applied.query == Pinned(("3",), Everything())
+        typed = PlaceIndex.search("sea").spec
+        assert curation.apply(typed, [Curation("", pinned=("3",))]) is typed
+
+    def test_when_applies_where_the_search_is_narrowed_to_the_value(self):
+        pin = Curation("", pinned=("2",), when=("kind", "apartment"))
+        apartments = PlaceIndex.search().filter(PlaceIndex.kind == "apartment").spec
+        assert curation.apply(apartments, [pin], PlaceIndex).query == Pinned(
+            ("2",), Everything()
+        )
+        ticked = (
+            PlaceIndex.search()
+            .facet(
+                replace(
+                    PlaceIndex.kind.terms(multi=True), selected=("cabin", "apartment")
+                )
+            )
+            .spec
+        )
+        assert curation.apply(ticked, [pin], PlaceIndex).query is not None
+        cabins = PlaceIndex.search().filter(PlaceIndex.kind.any_of(["cabin"])).spec
+        assert curation.apply(cabins, [pin], PlaceIndex) is cabins
+        excluded = PlaceIndex.search().exclude(PlaceIndex.kind == "apartment").spec
+        assert curation.apply(excluded, [pin], PlaceIndex) is excluded
+
+    def test_pins_lead_a_page_without_text(self):
+        indexing.update(PlaceIndex, PLACES)
+        spec = curation.apply(PlaceIndex.search().spec, [Curation("", pinned=("4",))])
+        found = PlaceIndex.search().query(spec.query).execute()
+        assert [hit.id for hit in found][0] == "4" and found.total == 4

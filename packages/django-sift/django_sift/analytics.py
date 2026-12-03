@@ -10,6 +10,10 @@ can be personal, so it's the site's choice. Only first pages of text searches
 are counted (paging through results is one search), autocomplete isn't, and
 nothing about the visitor is stored. ``manage.py sift prune`` (or the
 ``prune_search_queries`` task) removes rows older than the retention period.
+
+Clicks: results marked ``data-sift-hit="<id>" data-sift-position="<n>"``
+in a page that sift.js runs (``searchForm``) send a beacon to the search
+view when clicked, counted on the query's rows (``record_click``).
 """
 
 import datetime as dt
@@ -59,6 +63,35 @@ def record(results: Any) -> None:
         _count(SearchQueryDay, {**key, "day": timezone.localdate()}, empty)
     except Exception:  # noqa: BLE001 - analytics must never break a search
         logger.warning("Couldn't record a search query.", exc_info=True)
+
+
+MAX_POSITION = 1000
+
+
+def record_click(index_name: str, text: str, position: int) -> bool:
+    """Count a click on the result at ``position`` (1 for the first) after a
+    search for ``text``. Only queries already counted get clicks, so made-up
+    requests can't add rows; returns whether one was counted."""
+    if not enabled() or not 1 <= position <= MAX_POSITION:
+        return False
+    query = normalise(text)
+    if not query:
+        return False
+    from django_sift.models import SearchQuery, SearchQueryDay
+
+    key = {"index_name": index_name, "query": query}
+    counted = {
+        "clicks": F("clicks") + 1,
+        "click_positions": F("click_positions") + position,
+    }
+    try:
+        if not SearchQuery.objects.filter(**key).update(**counted):
+            return False
+        SearchQueryDay.objects.filter(**key, day=timezone.localdate()).update(**counted)
+    except Exception:  # noqa: BLE001 - analytics must never break a page
+        logger.warning("Couldn't record a click.", exc_info=True)
+        return False
+    return True
 
 
 def _count(model: Any, key: dict[str, Any], empty: int, **also: Any) -> None:

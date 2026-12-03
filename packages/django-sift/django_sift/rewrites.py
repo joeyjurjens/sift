@@ -47,6 +47,8 @@ class ScheduledCuration:
     active_until: Any = None
     pk: int | None = None
     """The ``Curation`` row it came from."""
+    redirect: str = ""
+    """Where searches for it are sent instead of results, if anywhere."""
 
     def active(self, now: Any) -> bool:
         return (self.active_from is None or self.active_from <= now) and (
@@ -114,12 +116,14 @@ def load() -> Rules:
                 curation.Curation(
                     row.query,
                     curation.MatchType(row.match_type),
-                    row.pinned,
-                    row.hidden,
+                    tuple(row.pinned),
+                    tuple(row.hidden),
+                    (row.when_field, row.when_value) if row.when_field else None,
                 ),
                 row.active_from,
                 row.active_until,
                 row.pk,
+                row.redirect,
             )
         )
     lists: dict[str, set[str]] = defaultdict(set)
@@ -184,17 +188,36 @@ def trying_curation(
 def _curations(name: str, rules: Rules) -> list[curation.Curation]:
     now = timezone.now()
     tried = _trying.get()
-    if tried is None or tried[0] != name:
-        return [c.rule for c in rules.curations.get(name, []) if c.active(now)]
-    _name, pk, draft = tried
-    return [
-        draft,
-        *(
-            c.rule
-            for c in rules.curations.get(name, [])
-            if c.active(now) and (pk is None or c.pk != pk)
-        ),
+    # Redirects aren't rewrites: a row that only redirects mustn't shadow one
+    # that pins (the first matching curation applies).
+    saved = [
+        c.rule
+        for c in rules.curations.get(name, [])
+        if c.active(now)
+        and (c.rule.pinned or c.rule.hidden)
+        and (tried is None or tried[0] != name or tried[1] is None or c.pk != tried[1])
     ]
+    if tried is None or tried[0] != name:
+        return saved
+    return [tried[2], *saved]
+
+
+def redirect_for(index_name: str, text: str) -> str:
+    """Where a search for ``text`` is sent instead of results: the first
+    active curation for it with a redirect; "" for none."""
+    typed = words(text)
+    if not typed:
+        return ""
+    now = timezone.now()
+    for scheduled in loader.rules().curations.get(index_name, []):
+        if (
+            scheduled.redirect
+            and scheduled.active(now)
+            and scheduled.rule.when is None
+            and scheduled.rule.matches(typed)
+        ):
+            return scheduled.redirect
+    return ""
 
 
 def apply(
@@ -206,12 +229,12 @@ def apply(
     fire for "television"; synonyms then expand the (possibly pinned) query.
     """
     rules = loader.rules()
-    if spec.query is None:
-        return spec
     name = index._meta.name
     active = _curations(name, rules)
     if active:
-        spec = curation.apply(spec, active)
+        spec = curation.apply(spec, active, index)
+    if spec.query is None:
+        return spec
     common = stopwords_for(rules, name)
     if common and not native_stopwords(backend):
         spec = replace(spec, query=stopwords.remove(spec.query, common))

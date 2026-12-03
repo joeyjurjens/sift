@@ -107,10 +107,10 @@ Changes apply at once, without a rebuild; engines that apply synonyms or stopwor
 
 Each index's **Merchandising** section lists its [curations](../relevance.md#curations): the search each is for, how many documents it pins and hides, its schedule, and whether it's active, scheduled, ended or off. **New curation**, or opening one, gives its page:
 
-- **The search** and whether it matches exactly or any search containing it.
-- **Pinned and hidden**: find documents by searching the index (curations left out, so hidden ones stay findable) and pin or hide them; pinned ones move up and down.
+- **Where it applies**: the search, and whether it matches exactly or any search containing it; empty for pages without search text. **Where** limits it to one value of a field (a category's pages). **Redirect to** sends the search to a page instead.
+- **Pinned and hidden**: find documents by searching the index (curations left out, so hidden ones stay findable) and pin or hide them; drag pinned ones into order, or move them with their arrows.
 - **When**: on or off, an optional start and end, and a note.
-- **What visitors see**: the first results for the search with the curation as it stands, unsaved changes included, as if it were active now.
+- **What visitors see**: the first results where it applies (the search, on the value's pages) with the curation as it stands, unsaved changes included, as if it were active now.
 
 Changing curations needs permission to add, change and delete them; viewing needs permission to view them.
 
@@ -159,15 +159,17 @@ SEARCH_ANALYTICS = {"enabled": True, "retention_days": 90}
 
 With analytics on, each index's **Insights** page shows what visitors search for over the last 7, 30 or 90 days, against the period before:
 
-- **Searches, different searches, and the share that found nothing**, with the change on the period before.
+- **Searches, different searches, the share that found nothing, and click-through** (clicks per hundred searches, and how far down the clicked results were), with the change on the period before.
+- **Searches per day**, as columns whose top part found nothing, with the numbers as a table.
 - **Searches that found nothing**, most often first. Each is searched again when you open the page, so it says whether it **finds results now** (a synonym or a new product fixed it) or **still nothing**, and which of the admin's rules already apply to it. **Try it** opens it in the search preview, where you can pin results for it; **Add synonyms** opens a prefilled synonym rule.
-- **Most searched**, with each search's trend and how often it found nothing: worth checking that their first results are the right ones.
+- **Most searched**, with each search's trend, how often it found nothing, its click-through and where its clicked results were: a low click-through, or clicks far down, says the best results aren't on top.
 
 Seeing it needs the permission to view search queries, since what people type can be personal. The admin's **Search queries** list has the same rows, all time.
 
 - **What's counted:** first pages of text searches from the search, JSON and DRF views. Paging through results counts as one search, and autocomplete keystrokes aren't counted.
 - **What's stored:** queries are lowercased, punctuation is removed, and nothing about the visitor is kept.
 - **What's stored, per query:** its totals, and a row per day it was searched, for comparing periods.
+- **Clicks:** mark each result with its id and position, `<a href="…" data-sift-hit="{{ hit.id }}" data-sift-position="{{ forloop.counter }}">`, on a page sift.js runs (`searchForm`). A click sends a beacon to the search view itself (no URL to add), counted on the search it came from. Only searches already counted get clicks, so made-up requests add no rows; `SEARCH_THROTTLE["click"]` limits them.
 - **Retention:** `manage.py sift prune` (or the `prune_search_queries` task, e.g. daily) removes queries not searched for `retention_days`, and days older than that.
 
 It's off until enabled, because it writes to the database on each search and search text can be personal.

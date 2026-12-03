@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from django_sift import analytics, rewrites
-from django_sift.console import access
+from django_sift.console import access, charts
 from django_sift.console.base import IndexPage, console_search
 from django_sift.models import Curation, SearchQueryDay
 from sift.exceptions import SiftError
@@ -38,6 +38,8 @@ class QueryRow:
     searches: int
     zero_results: int
     last_day: dt.date
+    clicks: int = 0
+    click_positions: int = 0
     previous: int = 0
     """Searches in the period before."""
     finds_now: int | None = None
@@ -60,14 +62,56 @@ class QueryRow:
     def zero_share(self) -> int:
         return round(self.zero_results * 100 / self.searches) if self.searches else 0
 
+    @property
+    def click_rate(self) -> int | None:
+        """Clicks per hundred searches; None before any click."""
+        if not self.clicks or not self.searches:
+            return None
+        return round(self.clicks * 100 / self.searches)
+
+    @property
+    def average_position(self) -> float | None:
+        """Where the clicked results were, on average: 1 is the first."""
+        return round(self.click_positions / self.clicks, 1) if self.clicks else None
+
 
 def _totals(rows: Any) -> dict[str, int]:
-    found = rows.aggregate(searches=Sum("searches"), zero=Sum("zero_results"))
+    found = rows.aggregate(
+        searches=Sum("searches"),
+        zero=Sum("zero_results"),
+        clicks=Sum("clicks"),
+        positions=Sum("click_positions"),
+    )
     return {
         "searches": found["searches"] or 0,
         "zero": found["zero"] or 0,
+        "clicks": found["clicks"] or 0,
+        "positions": found["positions"] or 0,
         "queries": rows.values("query").distinct().count(),
     }
+
+
+def _days(rows: Any, start: dt.date, days: int) -> list[charts.Day]:
+    """Every day of the period, days without searches included."""
+    found = {
+        item["day"]: item
+        for item in rows.values("day").annotate(
+            searches=Sum("searches"), zero=Sum("zero_results"), clicks=Sum("clicks")
+        )
+    }
+    result = []
+    for offset in range(days):
+        day = start + dt.timedelta(days=offset)
+        item = found.get(day, {})
+        result.append(
+            charts.Day(
+                day,
+                item.get("searches") or 0,
+                item.get("zero") or 0,
+                item.get("clicks") or 0,
+            )
+        )
+    return result
 
 
 def _change(now: int, before: int) -> int | None:
@@ -95,6 +139,7 @@ class Insights(IndexPage):
         current = rows.filter(day__gte=start, day__lte=today)
         previous = rows.filter(day__gte=before, day__lt=start)
         totals, earlier = _totals(current), _totals(previous)
+        daily = _days(current, start, days)
         top = self._rows(current, previous, "-total", SHOWN)
         empty = self._rows(current.filter(zero_results__gt=0), previous, "-zero", SHOWN)
         self._check_fixes(empty[:FIXES_CHECKED])
@@ -118,6 +163,17 @@ class Insights(IndexPage):
             if totals["searches"]
             else 0,
             change=_change(totals["searches"], earlier["searches"]),
+            click_rate=round(totals["clicks"] * 100 / totals["searches"])
+            if totals["searches"] and totals["clicks"]
+            else None,
+            average_position=round(totals["positions"] / totals["clicks"], 1)
+            if totals["clicks"]
+            else None,
+            chart=charts.searches_per_day(
+                daily,
+                {"searches": _("searches"), "nothing": _("found nothing")},
+            ),
+            daily=daily,
             top=top,
             empty=empty,
             recorded=rows.exists(),
@@ -131,11 +187,24 @@ class Insights(IndexPage):
         ``-zero`` results), each with its searches in ``previous``."""
         grouped = (
             current.values("query")
-            .annotate(total=Sum("searches"), zero=Sum("zero_results"), last=Max("day"))
+            .annotate(
+                total=Sum("searches"),
+                zero=Sum("zero_results"),
+                last=Max("day"),
+                clicked=Sum("clicks"),
+                positions=Sum("click_positions"),
+            )
             .order_by(order, "query")[:limit]
         )
         found = [
-            QueryRow(item["query"], item["total"], item["zero"], item["last"])
+            QueryRow(
+                item["query"],
+                item["total"],
+                item["zero"],
+                item["last"],
+                item["clicked"] or 0,
+                item["positions"] or 0,
+            )
             for item in grouped
         ]
         before = dict(

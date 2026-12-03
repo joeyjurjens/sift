@@ -200,6 +200,8 @@ export function searchForm(form, options = {}) {
   }
   const endpoint = new URL(options.url || form.getAttribute("action") || location.pathname, location.href);
   let controller = null;
+  // The search the shown results came from, for counting clicks on them.
+  let shown = new URLSearchParams(location.search);
 
   const emit = (name, detail) => form.dispatchEvent(new CustomEvent(`sift:${name}`, { detail }));
 
@@ -210,6 +212,9 @@ export function searchForm(form, options = {}) {
     controller = new AbortController();
     const url = new URL(endpoint);
     url.search = params.toString();
+    // While typing, a search the admin redirects ("returns" to the returns
+    // page) shows results; submitting it goes there.
+    if (typing) url.searchParams.set("sift_typing", "1");
     form.classList.add("sift-loading");
     emit("loading", { url });
     try {
@@ -218,14 +223,23 @@ export function searchForm(form, options = {}) {
         headers: { Accept: mode === "json" ? "application/json" : "text/html" },
       });
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      if (response.redirected && new URL(response.url).pathname !== url.pathname) {
+        location.assign(response.url);
+        return;
+      }
       if (response.redirected) {
         // The server's clean URL of what's left (after a "sift_remove"
         // button): the form and the address follow it.
         params = new URL(response.url).searchParams;
         syncForm(form, params);
       }
+      shown = params;
       if (mode === "json") {
         const data = await response.json();
+        if (data.redirect) {
+          location.assign(data.redirect);
+          return;
+        }
         render(data, { form, url });
         emit("loaded", { url, data });
       } else {
@@ -281,6 +295,7 @@ export function searchForm(form, options = {}) {
   // Pagination and other links that point at the search page itself,
   // inside the swapped targets or the form.
   const onClick = (event) => {
+    clicked(event);
     const link = event.target.closest("a[href]");
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.button !== 0) return;
     const href = new URL(link.href);
@@ -289,6 +304,24 @@ export function searchForm(form, options = {}) {
     event.preventDefault();
     syncForm(form, href.searchParams);
     load(href.searchParams);
+  };
+  // A result marked data-sift-hit="<id>" data-sift-position="<n>" tells
+  // the search view it was clicked (Insights counts clicks per search).
+  // In html mode only results in the targets count; in json mode, any.
+  const clicked = (event) => {
+    const hit = event.target.closest?.("[data-sift-hit]");
+    if (!hit || event.defaultPrevented) return;
+    if (mode === "html" && !targets.some((selector) => hit.closest(selector))) return;
+    const position = Number.parseInt(hit.dataset.siftPosition, 10);
+    if (!Number.isInteger(position) || position < 1 || !navigator.sendBeacon) return;
+    const url = new URL(endpoint);
+    url.search = shown.toString();
+    const body = new FormData();
+    body.set("sift_click", String(position));
+    navigator.sendBeacon(url, body);
+  };
+  const onAuxClick = (event) => {
+    if (event.button === 1) clicked(event);
   };
   const onPopState = () => {
     const params = new URLSearchParams(location.search);
@@ -308,6 +341,7 @@ export function searchForm(form, options = {}) {
   form.addEventListener("change", onChange);
   form.addEventListener("submit", onSubmit);
   document.addEventListener("click", onClick);
+  document.addEventListener("auxclick", onAuxClick);
   if (history) window.addEventListener("popstate", onPopState);
 
   return {
@@ -326,6 +360,7 @@ export function searchForm(form, options = {}) {
       form.removeEventListener("change", onChange);
       form.removeEventListener("submit", onSubmit);
       document.removeEventListener("click", onClick);
+      document.removeEventListener("auxclick", onAuxClick);
       window.removeEventListener("popstate", onPopState);
     },
   };

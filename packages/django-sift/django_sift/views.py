@@ -24,17 +24,20 @@ from django.http import (
     Http404,
     HttpRequest,
     HttpResponse,
+    HttpResponseNotAllowed,
     HttpResponseRedirect,
     JsonResponse,
 )
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import View
 from django.views.generic.base import TemplateResponseMixin
 from django.views.generic.edit import FormMixin
 
 from asgiref.sync import sync_to_async
 
-from django_sift import analytics, managed_forms
-from django_sift.forms import CLEAR, FacetField, SearchForm
+from django_sift import analytics, managed_forms, rewrites
+from django_sift.forms import CLEAR, FacetField, QueryField, SearchForm
 from django_sift.throttling import ThrottleMixin
 from sift.fields import Field
 from sift.index import Index
@@ -46,6 +49,14 @@ from sift.query.spelling import Suggestion
 from sift.results import Results
 
 ALL_FIELDS = "__all__"
+
+
+CLICK = "sift_click"
+"""A click beacon's field: the clicked result's position, 1 for the first."""
+CLICK_SCOPE = "click"
+TYPING = "sift_typing"
+"""Set by sift.js on searches made while typing: those show results even
+when the admin redirects the search, so typing doesn't jump away."""
 
 
 class SearchMixin(FormMixin):
@@ -64,6 +75,9 @@ class SearchMixin(FormMixin):
     noindex``): there are endlessly many, and crawlers shouldn't spend a
     site's search capacity on them."""
     using: str | None = None
+    follow_redirects: bool = True
+    """Send searches the admin redirects (a curation's "redirect to") to
+    their page; JSON views answer ``{"redirect": url}`` instead."""
     form_context: dict[str, Any] = {}  # noqa: RUF012 - read, never changed
     """What every page of this view is about, e.g. ``{"category": "shoes"}``,
     for the admin's rules on the form."""
@@ -106,6 +120,28 @@ class SearchMixin(FormMixin):
 
     def get_paginate_by(self) -> int:
         return self.paginate_by
+
+    def typed(self, form: SearchForm) -> str:
+        """The text the visitor searched for, from the form's search boxes."""
+        if not form.is_valid():
+            return ""
+        return " ".join(
+            str(form.cleaned_data.get(name) or "")
+            for name, field in form.fields.items()
+            if isinstance(field, QueryField)
+        ).strip()
+
+    def search_redirect(self, form: SearchForm) -> str:
+        """Where the admin sends this search instead of showing results (a
+        curation's "redirect to", e.g. “returns” to the returns page);
+        "" to show results. Only a search with nothing ticked: someone
+        filtering wants results."""
+        if not self.follow_redirects or TYPING in self.request.GET:
+            return ""
+        text = self.typed(form)
+        if not text or form.selected():
+            return ""
+        return rewrites.redirect_for(form.index._meta.name, text)
 
     def removal_redirect(self, form: SearchForm) -> HttpResponse | None:
         """After a ``sift_remove`` button: the clean URL of what's left, so
@@ -296,8 +332,47 @@ class FacetValuesMixin:
         return JsonResponse(self.get_facet_values_json(form, name, field, buckets))
 
 
+class ClickMixin:
+    """Counts clicks on results (``analytics.record_click``): sift.js posts
+    ``sift_click`` (the result's position) to the search view itself, with
+    the page's search as the query string, so there's no URL to add.
+
+    Exempt from CSRF: a beacon carries no token, and all it can do is add a
+    click to a query already searched for. ``SEARCH_THROTTLE["click"]``
+    limits them apart from searches.
+    """
+
+    request: HttpRequest
+
+    @method_decorator(csrf_exempt)
+    def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
+        return super().dispatch(request, *args, **kwargs)  # ty: ignore[missing-attribute]
+
+    def get_throttle_scope(self) -> str | None:
+        if self.request.method == "POST":
+            return CLICK_SCOPE
+        return super().get_throttle_scope()  # ty: ignore[missing-attribute]
+
+    def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        if CLICK not in request.POST:
+            return HttpResponseNotAllowed(["GET"])
+        try:
+            position = int(request.POST[CLICK])
+        except ValueError:
+            return HttpResponse(status=400)
+        form = self.get_form()  # ty: ignore[missing-attribute]
+        text = self.typed(form)  # ty: ignore[missing-attribute]
+        analytics.record_click(form.index._meta.name, text, position)
+        return HttpResponse(status=204)
+
+
 class SearchView(
-    FacetValuesMixin, ThrottleMixin, SearchMixin, TemplateResponseMixin, View
+    ClickMixin,
+    FacetValuesMixin,
+    ThrottleMixin,
+    SearchMixin,
+    TemplateResponseMixin,
+    View,
 ):
     """Render search results with a template."""
 
@@ -307,6 +382,8 @@ class SearchView(
             return answer
         if redirect := self.removal_redirect(form):
             return redirect
+        if url := self.search_redirect(form):
+            return HttpResponseRedirect(url)
         results = self.get_search(form).execute()
         self.check_page(results)
         self.after_search(results)
@@ -319,6 +396,11 @@ class SearchView(
 
 
 class AsyncSearchView(SearchView):
+    async def post(
+        self, request: HttpRequest, *args: Any, **kwargs: Any
+    ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
+        return await sync_to_async(ClickMixin.post)(self, request, *args, **kwargs)
+
     async def get(
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
@@ -327,6 +409,8 @@ class AsyncSearchView(SearchView):
             return answer
         if redirect := self.removal_redirect(form):
             return redirect
+        if url := await sync_to_async(self.search_redirect)(form):
+            return HttpResponseRedirect(url)
         results = await self.get_search(form).aexecute()
         self.check_page(results)
         await self.aafter_search(results)
@@ -338,7 +422,7 @@ class AsyncSearchView(SearchView):
         )
 
 
-class SearchJsonView(FacetValuesMixin, ThrottleMixin, SearchMixin, View):
+class SearchJsonView(ClickMixin, FacetValuesMixin, ThrottleMixin, SearchMixin, View):
     """Results as JSON: hits, totals, paging, facets (with labels) and form errors.
 
     ``document_fields`` must name the document fields to return, or be
@@ -431,6 +515,8 @@ class SearchJsonView(FacetValuesMixin, ThrottleMixin, SearchMixin, View):
             return answer
         if redirect := self.removal_redirect(form):
             return redirect
+        if url := self.search_redirect(form):
+            return JsonResponse({"redirect": url})
         results = self.get_search(form).execute()
         self.check_page(results)
         self.after_search(results)
@@ -439,6 +525,11 @@ class SearchJsonView(FacetValuesMixin, ThrottleMixin, SearchMixin, View):
 
 
 class AsyncSearchJsonView(SearchJsonView):
+    async def post(
+        self, request: HttpRequest, *args: Any, **kwargs: Any
+    ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
+        return await sync_to_async(ClickMixin.post)(self, request, *args, **kwargs)
+
     async def get(
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
@@ -447,6 +538,8 @@ class AsyncSearchJsonView(SearchJsonView):
             return answer
         if redirect := self.removal_redirect(form):
             return redirect
+        if url := await sync_to_async(self.search_redirect)(form):
+            return JsonResponse({"redirect": url})
         results = await self.get_search(form).aexecute()
         self.check_page(results)
         await self.aafter_search(results)

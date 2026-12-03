@@ -59,6 +59,7 @@ Rate limits for the search views. Off until set; see [Security in Django](django
 |---|---|---|
 | `search` | none | e.g. `"120/min"`, for `SearchView`, `SearchJsonView`, `SearchAPIView` |
 | `autocomplete` | none | e.g. `"600/min"`, for the autocomplete views |
+| `click` | none | e.g. `"60/min"`, for click beacons sent to the search views (Insights' click-through) |
 | `cache` | `"default"` | The `CACHES` entry that keeps the counts; shared across processes |
 | `client` | user id, or `REMOTE_ADDR` | Dotted path to `function(request) -> str`, e.g. to read the client address your proxy sets |
 

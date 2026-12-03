@@ -258,7 +258,9 @@ class Preview(IndexPage):
         if not typed:
             return None
         for row in Curation.objects.filter(
-            index_name=self.index._meta.name, match_type=Curation.MatchType.EXACT
+            index_name=self.index._meta.name,
+            match_type=Curation.MatchType.EXACT,
+            when_field="",
         ):
             if words(row.query) == typed:
                 return row
@@ -292,7 +294,7 @@ class Curate(IndexPage):
             (
                 row
                 for row in Curation.objects.filter(
-                    index_name=name, match_type=Curation.MatchType.EXACT
+                    index_name=name, match_type=Curation.MatchType.EXACT, when_field=""
                 )
                 if words(row.query) == typed
             ),
@@ -307,7 +309,7 @@ class Curate(IndexPage):
         elif action == "hide":
             hidden.append(document)
         curation.pinned, curation.hidden = pinned, hidden
-        if not pinned and not hidden:
+        if not pinned and not hidden and not curation.redirect:
             if curation.pk:
                 curation.delete()
         else:

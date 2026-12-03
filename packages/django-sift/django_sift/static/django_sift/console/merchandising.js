@@ -1,5 +1,5 @@
 // A curation's page: documents found by searching are pinned or hidden in
-// place, pinned ones move up and down, and the preview follows every change
+// place, pinned ones are dragged or moved up and down, and the preview follows every change
 // before it's saved. The lists write the id fields the form saves; without
 // JavaScript those fields are edited directly.
 (() => {
@@ -25,6 +25,31 @@
       for (const wrap of form.querySelectorAll("[data-sift-ids]")) wrap.style.display = "none";
       for (const actions of form.querySelectorAll("[data-sift-item-actions]")) actions.hidden = false;
       finder.hidden = false;
+      for (const item of lists.pinned.querySelectorAll(":scope > li")) item.draggable = true;
+
+      // Pins in order by dragging; the arrows do the same from the keyboard.
+      let dragged = null;
+      lists.pinned.addEventListener("dragstart", (event) => {
+        dragged = event.target.closest?.("li[data-id]");
+        if (!dragged) return;
+        event.dataTransfer.effectAllowed = "move";
+        dragged.classList.add("sift-dragging");
+      });
+      lists.pinned.addEventListener("dragover", (event) => {
+        if (!dragged) return;
+        event.preventDefault();
+        const over = event.target.closest("li[data-id]");
+        if (!over || over === dragged) return;
+        const after = event.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+        if (after) over.after(dragged);
+        else over.before(dragged);
+      });
+      lists.pinned.addEventListener("dragend", () => {
+        if (!dragged) return;
+        dragged.classList.remove("sift-dragging");
+        dragged = null;
+        sync();
+      });
     }
 
     let timer = null;
@@ -70,6 +95,7 @@
       item.querySelector("[data-sift-id]").textContent = id;
       item.querySelector("[data-sift-item-actions]").hidden = false;
       if (kind === "hidden") for (const button of item.querySelectorAll("[data-sift-move]")) button.remove();
+      item.draggable = kind === "pinned";
       if (kind === "pinned") lists.pinned.append(item);
       else lists.hidden.append(item);
       sync();
