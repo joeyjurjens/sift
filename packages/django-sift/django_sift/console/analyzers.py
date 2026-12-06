@@ -377,7 +377,7 @@ class AnalyzerPage(ConsolePage):
             raise PermissionDenied
         analyzer = self.analyzer(name)
         if request.POST.get("action") == "delete" and analyzer.pk:
-            analyzer.delete()
+            changes.delete_analyzer(analyzer)
             messages.success(
                 request,
                 _(

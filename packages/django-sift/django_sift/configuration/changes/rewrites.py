@@ -1,0 +1,30 @@
+"""Changes to the search rules: synonyms and stopwords."""
+
+from django_sift.models import StopwordList, SynonymRule
+from sift.query import stopwords
+
+
+def delete_synonym(rule: SynonymRule) -> None:
+    rule.delete()
+
+
+def toggle_synonym(rule: SynonymRule) -> bool:
+    """Turn a rule off when on and on when off; returns whether it's on now."""
+    rule.enabled = not rule.enabled
+    rule.save(update_fields=["enabled", "updated_at"])
+    return rule.enabled
+
+
+def save_stopwords(index_name: str, words: str) -> bool:
+    """Set the index's own stopwords; returns whether it has any now. Text
+    without words forgets the index's list, so only shared ones apply."""
+    own = StopwordList.objects.filter(index_name=index_name).first()
+    if not stopwords.parse(words):
+        if own is not None:
+            own.delete()
+        return False
+    own = own or StopwordList(index_name=index_name)
+    own.words = words
+    own.enabled = True
+    own.save()
+    return True

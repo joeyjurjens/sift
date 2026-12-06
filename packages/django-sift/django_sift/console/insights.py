@@ -22,7 +22,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from django_sift import analytics
-from django_sift.configuration import rewrites
+from django_sift.configuration import changes, rewrites
 from django_sift.console import access, charts
 from django_sift.console.base import IndexPage, console_search
 from django_sift.models import (
@@ -244,9 +244,7 @@ class Insights(IndexPage):
         query = analytics.normalise(request.POST.get("query", ""))
         action = request.POST.get("action", "")
         if query and action in ("hide", "add"):
-            SuggestedSearch.objects.update_or_create(
-                index_name=name, query=query, defaults={"hidden": action == "hide"}
-            )
+            changes.decide_suggestion(name, query, hidden=action == "hide")
             said = (
                 _("Hid “%(q)s” from suggestions.")
                 if action == "hide"
@@ -254,7 +252,7 @@ class Insights(IndexPage):
             )
             messages.success(request, said % {"q": query})
         elif query and action == "reset":
-            SuggestedSearch.objects.filter(index_name=name, query=query).delete()
+            changes.reset_suggestion(name, query)
             messages.success(
                 request, _("“%(q)s” follows the rule again.") % {"q": query}
             )

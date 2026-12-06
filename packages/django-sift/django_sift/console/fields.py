@@ -492,9 +492,7 @@ class FieldPage(IndexPage):
                 )
             return HttpResponseRedirect(here)
         if action == "reset":
-            FieldConfig.objects.filter(
-                index_name=name, name=field, origin=FieldConfig.Origin.CODE
-            ).delete()
+            changes.reset_field(self.index, field)
             messages.success(
                 request, _("%(field)s follows the code again.") % {"field": field}
             )
