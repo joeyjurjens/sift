@@ -17,7 +17,7 @@ import asyncio
 import dataclasses
 import threading
 import time
-from collections.abc import Collection, Generator, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -498,10 +498,14 @@ def notices(index: type["Index"]) -> list[Notice]:
     from django_sift.models import FieldConfig
 
     found = []
-    name = index._meta.name
-    for row in FieldConfig.objects.filter(
-        index_name=name, origin=FieldConfig.Origin.CODE
-    ):
+    rows = list(
+        FieldConfig.objects.filter(index_name=index._meta.name).select_related(
+            "analyzer"
+        )
+    )
+    for row in rows:
+        if row.origin != FieldConfig.Origin.CODE:
+            continue
         declared = index._fields.get(row.name)
         if declared is None:
             found.append(
@@ -527,11 +531,11 @@ def notices(index: type["Index"]) -> list[Notice]:
                         f"{now[setting]!r}; this setting still says {mine!r}.",
                     )
                 )
-    rows = FieldConfig.objects.filter(index_name=name, enabled=True).exclude(
-        origin=FieldConfig.Origin.CODE
-    )
-    attributes = {row.name for row in rows if not row.variant_of}
-    for row in rows:
+    added = [
+        row for row in rows if row.origin != FieldConfig.Origin.CODE and row.enabled
+    ]
+    attributes = {row.name for row in added if not row.variant_of}
+    for row in added:
         problem = added_problem(index, added_field(row), attributes)
         if problem:
             found.append(
@@ -564,18 +568,54 @@ def record_applied(
     )
 
 
+def applied_signatures(
+    index_names: Collection[str],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """What the documents of each (index, backend) were built with, for
+    many indexes in one query."""
+    from django_sift.models import AppliedSchema
+
+    return {
+        (row.index_name, row.backend): row.signature
+        for row in AppliedSchema.objects.filter(index_name__in=index_names)
+    }
+
+
+def pending_by_backend(
+    index: type["Index"],
+    applied: Mapping[tuple[str, str], dict[str, Any]] | None = None,
+) -> dict[str, list[str]]:
+    """``pending_changes()`` for each of the index's backends, from
+    ``applied_signatures()`` when given (a page about many indexes reads
+    them all at once), else in one query."""
+    name = index._meta.name
+    if applied is None:
+        applied = applied_signatures([name])
+    now: dict[str, Any] | None = None
+    found = {}
+    for alias in index._meta.backends:
+        before = applied.get((name, alias))
+        if before is None:
+            found[alias] = []
+            continue
+        if now is None:
+            now = configuration.schema_signature(index)
+        found[alias] = _differences(before, now)
+    return found
+
+
 def pending_changes(index: type["Index"], alias: str) -> list[str]:
     """How the configuration differs from what ``alias``'s documents were
     built with: what a rebuild would apply. Empty when they match, or when
     nothing was recorded yet."""
-    from django_sift.models import AppliedSchema
-
-    applied = AppliedSchema.objects.filter(
-        index_name=index._meta.name, backend=alias
-    ).first()
-    if applied is None:
+    name = index._meta.name
+    before = applied_signatures([name]).get((name, alias))
+    if before is None:
         return []
-    before, now = applied.signature, configuration.schema_signature(index)
+    return _differences(before, configuration.schema_signature(index))
+
+
+def _differences(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
     changes = [f"{name}: added" for name in now if name not in before]
     changes += [f"{name}: removed" for name in before if name not in now]
     for name in now:

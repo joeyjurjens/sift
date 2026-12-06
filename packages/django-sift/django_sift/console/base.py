@@ -11,7 +11,7 @@ from django.views import View
 from django_sift import configuration
 from django_sift.console import access
 from django_sift.console.hosts import Host
-from django_sift.console.status import backend_status
+from django_sift.console.status import backend_statuses
 from sift.registry import registry
 from sift.schema.index import Index
 
@@ -34,12 +34,18 @@ def find_index(name: str) -> type[Index]:
 
 
 def index_context(
-    request: HttpRequest, index: type[Index], host: Host, tab: str
+    request: HttpRequest,
+    index: type[Index],
+    host: Host,
+    tab: str,
+    *,
+    documents: bool = False,
 ) -> dict[str, Any]:
     """The header every page of an index shows: navigation, what a rebuild
-    would apply on each backend, and where settings drifted from the code."""
+    would apply on each backend, and where settings drifted from the code.
+    Each backend's documents are counted only when asked."""
     name = index._meta.name
-    statuses = [backend_status(index, alias) for alias in index._meta.backends]
+    statuses = backend_statuses(index, documents=documents)
     labels = {key: label for key, _, label in NAV}
     crumbs = [
         {"label": "Search indexes", "url": host.url("changelist")},
@@ -101,6 +107,9 @@ class IndexPage(View):
     tab: ClassVar[str] = ""
     template_name: ClassVar[str] = ""
     permissions: ClassVar[tuple[str, ...]] = (access.VIEW,)
+    counts_documents: ClassVar[bool] = False
+    """Whether the page shows each backend's document count, which takes
+    a request per backend and partition."""
     index: type[Index]
 
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
@@ -114,7 +123,13 @@ class IndexPage(View):
         """The frame's and the index header's context, for ``respond``."""
         return {
             **self.host.context(request),
-            **index_context(request, self.index, self.host, self.tab),
+            **index_context(
+                request,
+                self.index,
+                self.host,
+                self.tab,
+                documents=self.counts_documents,
+            ),
             "title": self.index._meta.name,
         }
 
