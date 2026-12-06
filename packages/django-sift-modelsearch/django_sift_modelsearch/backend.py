@@ -124,7 +124,7 @@ class Plan:
 
     def objects(self, start: int, stop: int | None, score: str | None) -> list[Any]:
         if self.exact:
-            size = (stop - start) if stop is not None else CANDIDATES
+            size = (stop - start) if stop is not None else self.backend.candidates
             if size <= 0:
                 return []
             hits = _window(self.search, start, size)

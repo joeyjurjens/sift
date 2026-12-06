@@ -90,6 +90,25 @@ def test_objects_are_found_with_their_types(products):
     assert titles(q(Product.objects).search("acme")) == ["Copper kettle"], "related"
 
 
+def test_each_object_is_indexed_once_as_its_most_specific_type(products):
+    documents = list(made(Product).get_documents())
+    assert sorted((type(obj).__name__, obj.pk) for obj in documents) == sorted(
+        (type(obj).__name__, obj.pk) for obj in products.values()
+    )
+
+
+def test_open_ended_exact_results_read_the_backends_candidates(products, settings):
+    from modelsearch.backends import get_search_backend as fresh
+
+    settings.MODELSEARCH_BACKENDS = {
+        "default": {"BACKEND": "django_sift_modelsearch.backend", "CANDIDATES": 1}
+    }
+    backend = fresh()
+    assert backend.candidates == 1
+    results = backend.search("copper", Product.objects.all())
+    assert len(list(results[1:])) == 1, "one candidate, from the second"
+
+
 def test_modelsearchs_query_objects(products):
     phrase = q(Product.objects).search(ms_query.Phrase("water fast"))
     assert titles(phrase) == ["Copper kettle"]

@@ -199,6 +199,25 @@ def test_model_viewsets_search_with_sift():
     assert "Northern hills" in regions and "Southern coast" not in regions, "Indexed"
 
 
+def test_listings_search_with_the_projects_sift_options(settings):
+    from django_sift_wagtail.views import sift_backend
+
+    settings.WAGTAILSEARCH_BACKENDS = {
+        "default": {"BACKEND": "modelsearch.backends.database"},
+        "sift": {
+            "BACKEND": "django_sift_modelsearch.backend",
+            "CANDIDATES": 50,
+            "USING": "default",
+        },
+    }
+    backend = sift_backend()
+    assert (backend.candidates, backend.alias) == (50, "default")
+    settings.WAGTAILSEARCH_BACKENDS = {
+        "default": {"BACKEND": "django_sift_modelsearch.backend", "CANDIDATES": 7}
+    }
+    assert sift_backend().candidates == 7
+
+
 def test_wagtails_scoping_goes_on_as_a_sift_search(pages):
     import django_sift as sift
 

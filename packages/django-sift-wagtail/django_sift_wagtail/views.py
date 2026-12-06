@@ -18,15 +18,33 @@ search the model's sift index instead.
 """
 
 from functools import cached_property
-from typing import Any
+from typing import Any, cast
 
 from django.db.models import QuerySet
 
+from modelsearch.backends import get_search_backend, import_backend
+from modelsearch.conf import get_app_config
 from wagtail.admin.views.generic.models import IndexView as ModelIndexView
 from wagtail.snippets.views.snippets import IndexView
 
 from django_sift_modelsearch import indexes
 from django_sift_modelsearch.backend import SiftSearchBackend
+
+
+def sift_backend() -> SiftSearchBackend:
+    """The project's sift backend from ``WAGTAILSEARCH_BACKENDS``, with its
+    options (``CANDIDATES``, ``USING``): the default when it's sift's, else
+    the first entry that is; plain sift when none is (the project searches
+    its ``Indexed`` models another way)."""
+    default = get_search_backend()
+    if isinstance(default, SiftSearchBackend):
+        return default
+    for alias, params in get_app_config().get_search_backend_config().items():
+        # Some backends are factories rather than classes (the database's).
+        found = import_backend(params["BACKEND"])
+        if isinstance(found, type) and issubclass(found, SiftSearchBackend):
+            return cast(SiftSearchBackend, get_search_backend(alias))
+    return SiftSearchBackend({})
 
 
 class SiftSearchMixin:
@@ -47,7 +65,7 @@ class SiftSearchMixin:
         index = indexes.index_for(queryset.model)
         if not self.is_searching or index is None:
             return super().search_queryset(queryset)  # ty: ignore[missing-attribute]
-        backend = SiftSearchBackend({})
+        backend = sift_backend()
         typing = any(
             getattr(field, "autocomplete", False)
             for field in index.get_fields().values()
