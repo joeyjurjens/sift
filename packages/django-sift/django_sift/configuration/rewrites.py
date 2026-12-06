@@ -29,6 +29,7 @@ from sift.query import curation, stopwords
 from sift.query.synonyms import InvalidRule, Synonyms, expand, parse, words
 
 if TYPE_CHECKING:
+    from django_sift.models import Curation
     from sift.backends.base.base import BaseBackend
     from sift.query.search import SearchSpec
     from sift.schema.index import Index
@@ -350,3 +351,102 @@ def explain(index_name: str, text: str) -> dict[str, Any]:
         "synonyms": expanded,
         "stopwords": [word for word in typed if word in common],
     }
+
+
+class CurationError(ValueError):
+    """A pin or hide that can't be made, said so it can be fixed."""
+
+
+def find_exact_curation(index_name: str, text: str) -> "Curation | None":
+    """The curation for exactly the search ``text``, wherever it's
+    searched: the one pins and hides from the preview go to."""
+    from django_sift.models import Curation
+
+    typed = words(text)
+    if not typed:
+        return None
+    return next(
+        (
+            row
+            for row in Curation.objects.filter(
+                index_name=index_name,
+                match_type=Curation.MatchType.EXACT,
+                when_field="",
+            )
+            if words(row.query) == typed
+        ),
+        None,
+    )
+
+
+def inactive_reason(row: "Curation") -> str:
+    """Why a curation does nothing now, or "" when it applies."""
+    if not row.enabled:
+        return f"The curation for “{row.query}” is turned off."
+    scheduled = ScheduledCuration(
+        curation.Curation(row.query), row.active_from, row.active_until
+    )
+    if not scheduled.active(timezone.now()):
+        return f"The curation for “{row.query}” isn't active now, as scheduled."
+    return ""
+
+
+def pin(index_name: str, text: str, document: str, *, pinned: bool = True) -> None:
+    """Pin ``document`` to the top of the search ``text``, or unpin it."""
+    _curate(index_name, text, document, pinned=pinned)
+
+
+def hide(index_name: str, text: str, document: str, *, hidden: bool = True) -> None:
+    """Leave ``document`` out of the search ``text``, or show it again."""
+    _curate(index_name, text, document, hidden=hidden)
+
+
+@transaction.atomic
+def _curate(
+    index_name: str,
+    text: str,
+    document: str,
+    *,
+    pinned: bool = False,
+    hidden: bool = False,
+) -> None:
+    from django_sift.models import Curation
+
+    typed = words(text)
+    if not typed or not document:
+        raise CurationError("Pinning or hiding needs a search and a result.")
+    row = find_exact_curation(index_name, text)
+    if row is None:
+        row = Curation(
+            index_name=index_name,
+            query=" ".join(typed),
+            match_type=Curation.MatchType.EXACT,
+        )
+    elif pinned or hidden:
+        # Adding to a curation that does nothing now would look saved and
+        # change nothing; taking out of one is harmless.
+        reason = inactive_reason(row)
+        if reason:
+            raise CurationError(
+                f"{reason} Turn it on or change its schedule under Merchandising first."
+            )
+    row.pinned = [doc for doc in row.pinned if doc != document]
+    row.hidden = [doc for doc in row.hidden if doc != document]
+    if pinned:
+        row.pinned.insert(0, document)
+    if hidden:
+        row.hidden.append(document)
+    kept = (
+        row.pinned
+        or row.hidden
+        or row.redirect
+        or row.note
+        or row.active_from
+        or row.active_until
+        or not row.enabled
+    )
+    if kept:
+        row.save()
+    elif row.pk is not None:
+        # Made by pinning from the preview and emptied again: nothing to keep.
+        row.delete()

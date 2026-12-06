@@ -180,6 +180,39 @@ def test_pinning_and_hiding_from_the_preview(admin_client):
     assert not Curation.objects.exists(), "nothing left to curate"
 
 
+def test_unpinning_keeps_a_curation_that_holds_more(admin_client):
+    from django_sift.models import Curation
+
+    Curation.objects.create(
+        index_name="testapp.article", query="search", pinned=["2"], note="Campaign"
+    )
+    curate = DETAIL + "preview/curate/"
+    admin_client.post(curate, {"q": "search", "target": "unpin:2", "next": SEARCH})
+    kept = Curation.objects.get()
+    assert (kept.pinned, kept.note) == ([], "Campaign")
+
+
+def test_pinning_into_a_curation_that_is_off_is_refused(admin_client):
+    from django_sift.models import Curation
+
+    Curation.objects.create(index_name="testapp.article", query="search", enabled=False)
+    curate = DETAIL + "preview/curate/"
+    response = admin_client.post(
+        curate, {"q": "search", "target": "pin:2", "next": SEARCH}, follow=True
+    )
+    assert "is turned off" in response.content.decode()
+    assert Curation.objects.get().pinned == []
+    page = admin_client.get(SEARCH, {"q": "search"}).content.decode()
+    assert "do nothing until it" in page
+
+
+def test_curating_with_bad_input_is_a_bad_request(admin_client):
+    curate = DETAIL + "preview/curate/"
+    assert admin_client.post(curate, {"q": "", "target": "pin:2"}).status_code == 400
+    assert admin_client.post(curate, {"q": "x", "target": "pin:"}).status_code == 400
+    assert admin_client.post(curate, {"q": "x", "target": "boost:2"}).status_code == 400
+
+
 def test_curating_needs_its_permissions():
     viewer = staff_client("viewer", "view_indexjob", "use_sandbox")
     response = viewer.post(DETAIL + "preview/curate/", {"q": "x", "target": "pin:1"})

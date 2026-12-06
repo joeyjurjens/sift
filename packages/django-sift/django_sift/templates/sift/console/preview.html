@@ -104,6 +104,7 @@
         {% endfor %}
       </ol>
 
+      {% if curation_inactive %}<p class="sift-sub" role="note">{{ curation_inactive }} {% translate "Pins and hides for this search do nothing until it's turned on under Merchandising." %}</p>{% endif %}
       {% if curation.hidden %}
       <div class="sift-hidden-list">
         <p class="sift-sub">{% blocktranslate with q=text %}Hidden for “{{ q }}”:{% endblocktranslate %}</p>
