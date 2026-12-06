@@ -6,14 +6,15 @@ from django.db import migrations, models
 def lines_to_lists(apps, schema_editor):
     """Ids one per line become lists, in order, each once."""
     Curation = apps.get_model("django_sift", "Curation")
-    for curation in Curation.objects.all():
+    db = schema_editor.connection.alias
+    for curation in Curation.objects.using(db):
 
         def split(text):
             return list(dict.fromkeys(line.strip() for line in (text or "").splitlines() if line.strip()))
 
         curation.pinned = split(curation.pinned_ids)
         curation.hidden = split(curation.hidden_ids)
-        curation.save(update_fields=["pinned", "hidden"])
+        curation.save(using=db, update_fields=["pinned", "hidden"])
 
 
 class Migration(migrations.Migration):

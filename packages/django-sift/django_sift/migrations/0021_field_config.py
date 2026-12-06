@@ -26,16 +26,18 @@ def merge(apps, schema_editor):
     FieldSetting = apps.get_model("django_sift", "FieldSetting")
     AddedField = apps.get_model("django_sift", "AddedField")
     FieldConfig = apps.get_model("django_sift", "FieldConfig")
-    for row in FieldSetting.objects.all():
-        FieldConfig.objects.create(
+    db = schema_editor.connection.alias
+    configs = FieldConfig.objects.using(db)
+    for row in FieldSetting.objects.using(db):
+        configs.create(
             index_name=row.index_name,
             name=row.field_name,
             origin="code",
             code_defaults=row.code_defaults,
             **{name: getattr(row, name) for name in COMMON},
         )
-    for row in AddedField.objects.all():
-        FieldConfig.objects.create(
+    for row in AddedField.objects.using(db):
+        configs.create(
             index_name=row.index_name,
             name=row.name,
             origin="attribute",
@@ -52,10 +54,11 @@ def split(apps, schema_editor):
     FieldSetting = apps.get_model("django_sift", "FieldSetting")
     AddedField = apps.get_model("django_sift", "AddedField")
     FieldConfig = apps.get_model("django_sift", "FieldConfig")
-    for row in FieldConfig.objects.all():
+    db = schema_editor.connection.alias
+    for row in FieldConfig.objects.using(db):
         values = {name: getattr(row, name) for name in COMMON}
         if row.origin == "code":
-            FieldSetting.objects.create(
+            FieldSetting.objects.using(db).create(
                 index_name=row.index_name,
                 field_name=row.name,
                 code_defaults=row.code_defaults,
@@ -65,7 +68,7 @@ def split(apps, schema_editor):
             for flag in ("searchable", "filterable", "facetable", "sortable"):
                 values[flag] = bool(values[flag])
             values["boost"] = values["boost"] or 1.0
-            AddedField.objects.create(
+            AddedField.objects.using(db).create(
                 index_name=row.index_name,
                 name=row.name,
                 source=row.source,

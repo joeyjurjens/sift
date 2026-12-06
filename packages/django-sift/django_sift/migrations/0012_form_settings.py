@@ -11,12 +11,13 @@ def move_form_settings(apps, schema_editor):
     FieldSetting = apps.get_model("django_sift", "FieldSetting")
     AddedField = apps.get_model("django_sift", "AddedField")
     FormSetting = apps.get_model("django_sift", "FormSetting")
-    for row in [*FieldSetting.objects.all(), *AddedField.objects.all()]:
+    db = schema_editor.connection.alias
+    for row in [*FieldSetting.objects.using(db), *AddedField.objects.using(db)]:
         name = getattr(row, "field_name", None) or row.name
         hidden = not row.in_form
         if not (hidden or row.facet_size or row.buckets):
             continue
-        FormSetting.objects.update_or_create(
+        FormSetting.objects.using(db).update_or_create(
             form=row.index_name,
             name=name,
             defaults={
