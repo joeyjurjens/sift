@@ -47,5 +47,5 @@ class SiftConfig(AppConfig):
         register_rewriter(rewrites.apply)
         # A queryset filter as document ids, on backends that can't run SQL.
         register_resolver(orm.resolve)
-        synonyms.set_source(rewrites.index_synonyms)
-        stopwords.set_source(rewrites.index_stopwords)
+        synonyms.rules.source = rewrites.index_synonyms
+        stopwords.rules.source = rewrites.index_stopwords

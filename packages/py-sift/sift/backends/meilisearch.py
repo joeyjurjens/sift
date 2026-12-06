@@ -920,8 +920,8 @@ class MeilisearchBackend(BaseBackend):
             self.wait(self.client.create_index(uid, {"primaryKey": ID_FIELD}))
         settings = {
             **settings_for(index, self.ranking_rules()),
-            "synonyms": synonyms.pairs(synonyms.rules_for(index)),
-            "stopWords": sorted(stopwords.words_for(index)),
+            "synonyms": synonyms.pairs(synonyms.rules.for_index(index)),
+            "stopWords": sorted(stopwords.rules.for_index(index)),
             "pagination": {"maxTotalHits": self.max_total_hits},
             "faceting": {"maxValuesPerFacet": self.max_values_per_facet},
             **self.index_settings,

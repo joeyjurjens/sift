@@ -1174,16 +1174,16 @@ class BackendConformance:
         index = ConformancePlaceIndex
         registered = list(rewrite.rewriters)
         rules = synonyms.parse(["flat, apartment"])
-        synonyms.use(lambda _: rules)
-        stopwords.use(lambda _: frozenset({"quiet"}))
+        synonyms.rules.use(lambda _: rules)
+        stopwords.rules.use(lambda _: frozenset({"quiet"}))
         try:
             backend.setup(index)  # pushes the rules to native engines
             assert ids(search.query("flat")) == ["4"], "flat finds apartments"
             both = Match("quiet cabin", operator=Operator.AND)
             assert ids(search.query(both)) == ["3"], "quiet is left out"
         finally:
-            synonyms.set_source(None)
-            stopwords.set_source(None)
+            synonyms.rules.source = None
+            stopwords.rules.source = None
             rewrite.rewriters[:] = registered
             backend.setup(index)
 

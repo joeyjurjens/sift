@@ -6,30 +6,19 @@ stopwords (``Feature.STOPWORDS``) get the list instead (``set_stopwords``).
 """
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from sift.backends.base.features import Feature
 from sift.query.nodes import Match, Node, transform
+from sift.query.rewrite import RuleSource
 
 if TYPE_CHECKING:
+    from sift.query.search import SearchSpec
     from sift.schema.index import Index
 
 _WORD = re.compile(r"\w+")
-
-type Source = Callable[[type["Index"]], frozenset[str]]
-
-source: Source | None = None
-"""Where native-stopword backends get an index's list on setup or rebuild."""
-
-
-def set_source(lists: Source | None) -> None:
-    global source
-    source = lists
-
-
-def words_for(index: type["Index"]) -> frozenset[str]:
-    return source(index) if source is not None else frozenset()
 
 
 def parse(text: str | Iterable[str]) -> frozenset[str]:
@@ -56,22 +45,14 @@ def _without(node: Node, stopwords: frozenset[str]) -> Node:
     return node
 
 
-def use(words: Source) -> None:
-    """Leave ``words(index)`` out of every search, without Django.
+def _apply(
+    index: type["Index"], spec: "SearchSpec", stopwords: frozenset[str]
+) -> "SearchSpec":
+    return replace(spec, query=remove(spec.query, stopwords))
 
-    Engines with native stopwords get the list on setup and rebuild (and
-    ``backend.set_stopwords()`` pushes changes); other backends get queries
-    without them.
-    """
-    from sift.backends.base.features import Feature, Support
-    from sift.query.rewrite import register_rewriter
 
-    set_source(words)
-
-    def apply(index: type["Index"], spec: Any, backend: Any) -> Any:
-        if backend.features.support(Feature.STOPWORDS) is Support.NATIVE:
-            return spec
-        found = words(index)
-        return replace(spec, query=remove(spec.query, found)) if found else spec
-
-    register_rewriter(apply)
+rules = RuleSource(frozenset[str](), _apply, native=Feature.STOPWORDS)
+"""Stopwords left out of every search:
+``stopwords.rules.use(lambda index: parse("the, a"))``. Engines with native
+stopwords get the list on setup and rebuild (and ``backend.set_stopwords()``
+pushes changes); other backends get queries without them."""

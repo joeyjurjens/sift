@@ -59,10 +59,10 @@ How rules are applied:
 from sift.query import synonyms
 
 rules = synonyms.parse(["tv, television, telly", "i-pod => ipod"])
-synonyms.use(lambda index: rules)  # or a function returning rules per index
+synonyms.rules.use(lambda index: rules)  # or a function returning rules per index
 ```
 
-When rules change, call `backend.set_synonyms(index, rules)` for native engines.
+Calling `use()` again replaces the rules (likewise for stopwords and curations). When rules change, call `backend.set_synonyms(index, rules)` for native engines.
 
 ## Stopwords
 
@@ -78,7 +78,7 @@ Stopwords are words to leave out of searches ("the, a, of, and"), so they don't 
 ```python
 from sift.query import stopwords
 
-stopwords.use(lambda index: stopwords.parse("the, a, of, and"))
+stopwords.rules.use(lambda index: stopwords.parse("the, a, of, and"))
 ```
 
 ## Curations
@@ -104,9 +104,10 @@ It matches when the query is **exactly** its words, or **contains** them in orde
 **Without Django:**
 
 ```python
-from sift.query.curation import Curation, MatchType, use
+from sift.query import curation
+from sift.query.curation import Curation, MatchType
 
-use(
+curation.rules.use(
     lambda index: [
         Curation("summer sale", pinned=("42", "17")),
         Curation("tv", MatchType.CONTAINS, hidden=("99",)),

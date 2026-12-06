@@ -96,7 +96,7 @@ Recording what visitors search for; see [Admin](django/admin.md#search-analytics
 | `sift.search_backends.configure({...})` | the backends, shaped like `SEARCH_BACKENDS` (also takes a callable that returns them) |
 | `sift.search_backends.cache_factory = ...` | how a backend's `CACHE` setting becomes a `ResultCache`; see [Caching](caching.md#without-django) |
 | `sift.query.cursor.set_secret(key)` | sign cursors |
-| `sift.query.synonyms.use(...)`, `sift.query.stopwords.use(...)`, `sift.query.curation.use(...)` | relevance rules; see [Relevance tuning](relevance.md) |
+| `sift.query.synonyms.rules.use(...)`, `sift.query.stopwords.rules.use(...)`, `sift.query.curation.rules.use(...)` | relevance rules; see [Relevance tuning](relevance.md) |
 | `sift.register_rewriter(fn)` | your own query rewriter |
 | `sift.configuration.use(provider)` | [index configuration](indexes.md#attributes-fields-added-without-code): field overrides and added fields, per index |
 

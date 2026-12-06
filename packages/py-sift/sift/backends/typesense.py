@@ -985,8 +985,8 @@ class TypesenseBackend(BaseBackend):
 
     def create_collection(self, index: type["Index"]) -> str:
         name = f"{self.alias_name(index)}__{uuid.uuid4().hex[:8]}"
-        self.set_synonyms(index, synonyms.rules_for(index))
-        self.set_stopwords(index, stopwords.words_for(index))
+        self.set_synonyms(index, synonyms.rules.for_index(index))
+        self.set_stopwords(index, stopwords.rules.for_index(index))
         schema = {
             "name": name,
             "fields": schema_fields(index),
@@ -1023,8 +1023,8 @@ class TypesenseBackend(BaseBackend):
         changes: dict[str, Any] = {}
         if updates:
             changes["fields"] = updates
-        self.set_synonyms(index, synonyms.rules_for(index))
-        self.set_stopwords(index, stopwords.words_for(index))
+        self.set_synonyms(index, synonyms.rules.for_index(index))
+        self.set_stopwords(index, stopwords.rules.for_index(index))
         if self.synonym_set(index) not in (current.get("synonym_sets") or []):
             changes["synonym_sets"] = [self.synonym_set(index)]
         if changes:

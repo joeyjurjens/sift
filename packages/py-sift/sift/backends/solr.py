@@ -888,8 +888,8 @@ class SolrBackend(BaseBackend):
             self._call("POST", f"/{collection}/schema", json=commands)
 
     def _push_rules(self, collection: str, index: type["Index"]) -> None:
-        self._set_stopwords(collection, stopwords.words_for(index))
-        self._set_synonyms(collection, synonyms.rules_for(index))
+        self._set_stopwords(collection, stopwords.rules.for_index(index))
+        self._set_synonyms(collection, synonyms.rules.for_index(index))
         self._collections(action="RELOAD", name=collection)
 
     def _set_stopwords(self, collection: str, words: frozenset[str]) -> None:

@@ -45,7 +45,7 @@ def emulate(
 
     lookup = SearchSpec(filters=(DocumentIds(node.ids),), page_size=len(node.ids))
     found = backend.execute(index, lookup)
-    common = COMMON | stopwords.words_for(index)
+    common = COMMON | stopwords.rules.for_index(index)
     counts: Counter[str] = Counter()
     for hit in found.hits:
         for name in fields:

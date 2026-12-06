@@ -10,10 +10,11 @@ Terms may have several words (``new york, nyc``). Expansion only touches
 """
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from sift.backends.base.features import Feature
 from sift.exceptions import InvalidRule
 from sift.query.nodes import (
     And,
@@ -23,8 +24,10 @@ from sift.query.nodes import (
     Or,
     transform,
 )
+from sift.query.rewrite import RuleSource
 
 if TYPE_CHECKING:
+    from sift.query.search import SearchSpec
     from sift.schema.index import Index
 
 _WORD = re.compile(r"\w+")
@@ -45,22 +48,6 @@ class Synonyms:
 
     def __bool__(self) -> bool:
         return bool(self.mapping)
-
-
-type Source = Callable[[type["Index"]], "Synonyms"]
-
-source: Source | None = None
-"""Where backends with native synonyms get an index's rules when they set it
-up or rebuild it; django-sift sets it to the admin-managed rules."""
-
-
-def set_source(rules: Source | None) -> None:
-    global source
-    source = rules
-
-
-def rules_for(index: type["Index"]) -> "Synonyms":
-    return source(index) if source is not None else Synonyms()
 
 
 def pairs(synonyms: "Synonyms") -> dict[str, list[str]]:
@@ -91,8 +78,8 @@ def parse(rules: Iterable[str]) -> Synonyms:
             raise InvalidRule(f"Not a synonym rule: {rule!r}")
         if any(len(term) > MAX_TERM_WORDS for term in (*sources, *targets)):
             raise InvalidRule(f"Terms have at most {MAX_TERM_WORDS} words: {rule!r}")
-        for source in sources:
-            add(source, targets)
+        for term in sources:
+            add(term, targets)
     return Synonyms({term: tuple(targets) for term, targets in mapping.items()})
 
 
@@ -152,22 +139,14 @@ def _expanded(node: Node, synonyms: Synonyms) -> Node:
     return node
 
 
-def use(rules: Source) -> None:
-    """Apply ``rules(index)`` to every search, without Django.
+def _apply(
+    index: type["Index"], spec: "SearchSpec", synonyms: Synonyms
+) -> "SearchSpec":
+    return replace(spec, query=expand(spec.query, synonyms))
 
-    Engines with native synonyms get the rules on setup and rebuild (and
-    ``backend.set_synonyms()`` pushes changes); other backends get expanded
-    queries. django-sift does this for its admin-managed rules.
-    """
-    from sift.backends.base.features import Feature, Support
-    from sift.query.rewrite import register_rewriter
 
-    set_source(rules)
-
-    def apply(index: type["Index"], spec: Any, backend: Any) -> Any:
-        if backend.features.support(Feature.SYNONYMS) is Support.NATIVE:
-            return spec
-        found = rules(index)
-        return replace(spec, query=expand(spec.query, found)) if found else spec
-
-    register_rewriter(apply)
+rules = RuleSource(Synonyms(), _apply, native=Feature.SYNONYMS)
+"""Synonyms for every search: ``synonyms.rules.use(lambda index: parse([...]))``.
+Engines with native synonyms get them on setup and rebuild (and
+``backend.set_synonyms()`` pushes changes); other backends get expanded
+queries. django-sift points ``rules.source`` at its admin-managed rules."""

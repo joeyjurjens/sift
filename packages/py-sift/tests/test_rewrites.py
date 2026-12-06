@@ -138,16 +138,31 @@ def test_use_rules_without_django():
 
     indexing.update(PlaceIndex, PLACES)
     rules = synonyms.parse(["hut, cabin"])
-    synonyms.use(lambda index: rules)
-    stopwords.use(lambda index: frozenset({"the"}))
-    curations.use(lambda index: [Curation("forest", pinned=("1",))])
+    synonyms.rules.use(lambda index: rules)
+    stopwords.rules.use(lambda index: frozenset({"the"}))
+    curations.rules.use(lambda index: [Curation("forest", pinned=("1",))])
     try:
         assert [hit.id for hit in PlaceIndex.search("hut").execute()] == ["3"]
         assert PlaceIndex.search("the hut").rewritten().query == Match("hut cabin")
         assert [hit.id for hit in PlaceIndex.search("forest").execute()][0] == "1"
     finally:
-        synonyms.set_source(None)
-        stopwords.set_source(None)
+        synonyms.rules.source = None
+        stopwords.rules.source = None
+        curations.rules.source = None
+
+
+def test_using_rules_again_replaces_them_instead_of_applying_both():
+    from sift.query import synonyms
+
+    first = synonyms.parse(["hut, cabin"])
+    second = synonyms.parse(["hut, shack"])
+    synonyms.rules.use(lambda index: first)
+    synonyms.rules.use(lambda index: second)
+    try:
+        assert PlaceIndex.search("hut").rewritten().query == Match("hut shack")
+        assert rewrite.rewriters.count(synonyms.rules) == 1
+    finally:
+        synonyms.rules.source = None
 
 
 class TestCurationsWhere:

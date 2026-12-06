@@ -11,6 +11,8 @@ rewritten search, so changing a rule changes which entries are used.
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from sift.backends.base.features import Feature, Support
+
 if TYPE_CHECKING:
     from sift.backends.base.base import BaseBackend
     from sift.query.search import SearchSpec
@@ -39,6 +41,49 @@ def register_resolver(resolver: Rewriter) -> Rewriter:
     if resolver not in resolvers:
         resolvers.append(resolver)
     return resolver
+
+
+class RuleSource[R]:
+    """Where one kind of rule (synonyms, stopwords, curations) comes from,
+    and the rewriter applying them: a ``Rewriter`` itself.
+
+    ``source`` gives an index's rules; django-sift points it at the admin's.
+    ``use()`` sets it and registers the rewriter once, so using it again
+    replaces the rules instead of applying two sets. Backends that do this
+    kind of rule themselves (``native``) are left to it: they get the rules
+    through ``for_index()`` when they set an index up.
+    """
+
+    def __init__(
+        self,
+        empty: R,
+        apply: Callable[[type["Index"], "SearchSpec", R], "SearchSpec"],
+        *,
+        native: Feature | None = None,
+    ) -> None:
+        self.empty = empty
+        self.apply = apply
+        self.native = native
+        self.source: Callable[[type["Index"]], R] | None = None
+
+    def for_index(self, index: type["Index"]) -> R:
+        return self.source(index) if self.source is not None else self.empty
+
+    def use(self, source: Callable[[type["Index"]], R]) -> None:
+        """Apply ``source(index)``'s rules to every search, without Django."""
+        self.source = source
+        register_rewriter(self)
+
+    def __call__(
+        self, index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+    ) -> "SearchSpec":
+        if self.source is None or (
+            self.native is not None
+            and backend.features.support(self.native) is Support.NATIVE
+        ):
+            return spec
+        found = self.source(index)
+        return self.apply(index, spec, found) if found else spec
 
 
 def rewrite(

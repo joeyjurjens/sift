@@ -6,10 +6,10 @@ nobody typed into, such as a category page) and, optionally, only where
 the search is narrowed to a value (``when``: the category page's filter,
 or a facet value the visitor ticked)."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sift.query.facets import selection_filters
 from sift.query.nodes import (
@@ -24,6 +24,7 @@ from sift.query.nodes import (
     TextNode,
     required,
 )
+from sift.query.rewrite import RuleSource
 from sift.query.synonyms import words
 
 if TYPE_CHECKING:
@@ -123,13 +124,8 @@ def apply(
     return spec
 
 
-def use(curations: "Callable[[type[Index]], Iterable[Curation]]") -> None:
-    """Apply ``curations(index)`` to every search, without Django."""
-    from sift.query.rewrite import register_rewriter
-
-    def rewriter(
-        index: type["Index"], spec: "SearchSpec", backend: Any
-    ) -> "SearchSpec":
-        return apply(spec, curations(index), index)
-
-    register_rewriter(rewriter)
+rules = RuleSource[Iterable[Curation]](
+    (), lambda index, spec, curations: apply(spec, curations, index)
+)
+"""Curations for every search, without Django:
+``curation.rules.use(lambda index: [Curation(...)])``."""
