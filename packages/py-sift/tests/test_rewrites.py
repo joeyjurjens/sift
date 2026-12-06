@@ -165,6 +165,31 @@ def test_using_rules_again_replaces_them_instead_of_applying_both():
         synonyms.rules.source = None
 
 
+def test_picked_facets_count_from_one_rewrite_however_many_facets():
+    from sift.testing import PRODUCTS, ConformanceProductIndex
+
+    indexing.update(ConformanceProductIndex, PRODUCTS)
+    variants = ConformanceProductIndex.variants
+    seen = []
+
+    def counting(index, spec, backend):
+        seen.append(spec)
+        return spec
+
+    sift.register_rewriter(counting)
+    results = (
+        ConformanceProductIndex.search()
+        .pick_within(variants)
+        .facet(
+            variants.color.terms(multi=True).select("red"),
+            variants.size.terms(multi=True).select("M"),
+        )
+        .execute()
+    )
+    assert [hit.id for hit in results] == ["1"]
+    assert len(seen) == 2, "the main search and the count searches"
+
+
 class TestCurationsWhere:
     """Curations for pages nobody typed into, and for one value's pages."""
 

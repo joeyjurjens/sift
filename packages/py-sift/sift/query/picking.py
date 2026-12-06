@@ -29,7 +29,7 @@ it, the selections on the field's facets hold for one element together:
 """
 
 from collections.abc import Iterable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from sift.query import facets
@@ -98,11 +98,60 @@ def selection_filters(
     return tuple(found)
 
 
-def plan(
-    search: "Search[Any]",
-) -> tuple["Search[Any]", list[tuple[TermsFacet, "Search[Any]", Node | None]]] | None:
-    """The main search and a count search per grouped facet; None when
-    nothing needs picking."""
+@dataclass(frozen=True)
+class Count:
+    """One grouped facet's count search."""
+
+    facet: TermsFacet
+    """As the search declared it: the key its result goes under."""
+    counted: TermsFacet
+    """As the backend reads it (rewritten: stored names, normalized values)."""
+    others: Node | None
+    """The other selections of its group, as one element."""
+    spec: "SearchSpec"
+
+
+@dataclass(frozen=True)
+class Plan:
+    """How a search with picked facets runs: ``main`` for the hits and the
+    other facets, and one count search per grouped facet, all taken from
+    ``counting`` rewritten once."""
+
+    main: "Search[Any]"
+    counting: "Search[Any]"
+    """The search without paging, sorting or highlights, its facets kept so
+    rewriting sees (and normalizes) their selections."""
+
+    def counts(self, rewritten: "SearchSpec") -> tuple[Count, ...]:
+        """The count searches, from ``counting``'s rewritten spec."""
+        declared = dict(
+            zip(
+                (id(facet) for facet in rewritten.facets),
+                self.counting.spec.facets,
+                strict=True,
+            )
+        )
+        found = []
+        for path, group in _grouped(rewritten).items():
+            for facet in group:
+                spec = replace(
+                    rewritten,
+                    filters=(
+                        *rewritten.filters,
+                        *selection_filters(rewritten, leaving_out=facet),
+                    ),
+                    facets=(),
+                    fields=(path,),
+                )
+                others = _within(path, [f for f in group if f is not facet])
+                original = declared[id(facet)]
+                assert isinstance(original, TermsFacet)
+                found.append(Count(original, facet, others, spec))
+        return tuple(found)
+
+
+def plan(search: "Search[Any]") -> Plan | None:
+    """How to run ``search``; None when nothing needs picking."""
     spec = search.spec
     grouped = _grouped(spec)
     if not grouped:
@@ -117,36 +166,26 @@ def plan(
         filters=(*spec.filters, *within),
         facets=tuple(f for f in spec.facets if id(f) not in grouped_facets),
     )
-    counts = []
-    for path, group in grouped.items():
-        for facet in group:
-            count = search._with(
-                filters=(*spec.filters, *selection_filters(spec, leaving_out=facet)),
-                facets=(),
-                sort=(),
-                highlight=(),
-                snippets=None,
-                collapse=None,
-                after=None,
-                after_sort="",
-                snapshot=None,
-                fields=(path,),
-                page=1,
-                page_size=FACET_SCAN,
-            )
-            limit = count.get_backend().features.limits.max_page_size
-            if limit is not None and limit < FACET_SCAN:
-                count = count._with(page_size=limit)
-            others = _within(path, [f for f in group if f is not facet])
-            counts.append((facet, count, others))
-    return main, counts
+    limit = search.get_backend().features.limits.max_page_size
+    counting = search._with(
+        sort=(),
+        highlight=(),
+        snippets=None,
+        collapse=None,
+        after=None,
+        after_sort="",
+        snapshot=None,
+        page=1,
+        page_size=FACET_SCAN if limit is None else min(limit, FACET_SCAN),
+    )
+    return Plan(main, counting)
 
 
-def _count(
-    facet: TermsFacet, others: Node | None, found: "Results[Any]"
-) -> FacetResult:
-    """``facet``'s values counted on the elements meeting ``others``: a
-    product counts once per value one of its qualifying elements has."""
+def _count(count: Count, found: "Results[Any]") -> FacetResult:
+    """The facet's values counted on the elements meeting the group's other
+    selections: a product counts once per value one of its qualifying
+    elements has."""
+    facet, others = count.counted, count.others
     path, _dot, sub = facet.field.partition(".")
     test = (
         element_test(path, others.child)
@@ -167,7 +206,8 @@ def _count(
     chosen = set(facet.selected)
     ordered = sorted(tally.items(), key=lambda item: (-item[1], str(item[0])))
     buckets = [
-        Bucket(value, count, value in chosen) for value, count in ordered[: facet.size]
+        Bucket(value, tallied, value in chosen)
+        for value, tallied in ordered[: facet.size]
     ]
     shown = {bucket.value for bucket in buckets}
     buckets += [
@@ -175,16 +215,15 @@ def _count(
         for value in facet.selected
         if value not in shown
     ]
-    return FacetResult(facet.field, tuple(buckets))
+    return FacetResult(count.facet.field, tuple(buckets))
 
 
 def merge(
-    results: "Results[Any]",
-    counted: list[tuple[TermsFacet, Node | None, "Results[Any]"]],
+    results: "Results[Any]", counted: Iterable[tuple[Count, "Results[Any]"]]
 ) -> "Results[Any]":
     """``results`` with the grouped facets' counts, selections marked (a
     selected value with no count left still shows, at 0)."""
     merged = dict(results.facets.items())
-    for facet, others, found in counted:
-        merged[facet.field] = _count(facet, others, found)
+    for count, found in counted:
+        merged[count.facet.field] = _count(count, found)
     return replace(results, facets=FacetResults(merged))

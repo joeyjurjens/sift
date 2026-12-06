@@ -557,35 +557,30 @@ class Search[I: "Index"]:
         )
 
     def execute(self) -> "Results[I]":
-        split = picking.plan(self)
-        if split is not None:
-            main, counts = split
-            return picking.merge(
-                main.execute(),
-                [(facet, others, count.execute()) for facet, count, others in counts],
-            )
+        plan = picking.plan(self)
         backend = self.get_backend()
+        if plan is not None:
+            counts = plan.counts(plan.counting.rewritten())
+            index = self.stored_index()
+            return picking.merge(
+                plan.main.execute(),
+                [(count, backend.execute(index, count.spec)) for count in counts],
+            )
         results = backend.execute(self.stored_index(), self.rewritten())
         return self._annotate(results, backend.alias)
 
     async def aexecute(self) -> "Results[I]":
-        split = picking.plan(self)
-        if split is not None:
-            main, counts = split
-            found = await asyncio.gather(
-                main.aexecute(), *(count.aexecute() for _f, count, _o in counts)
-            )
-            return picking.merge(
-                found[0],
-                [
-                    (facet, others, result)
-                    for (facet, _c, others), result in zip(
-                        counts, found[1:], strict=True
-                    )
-                ],
-            )
-        spec = await self._arewritten()
+        plan = picking.plan(self)
         backend = self.get_backend()
+        if plan is not None:
+            counts = plan.counts(await plan.counting._arewritten())
+            index = self.stored_index()
+            main, *found = await asyncio.gather(
+                plan.main.aexecute(),
+                *(backend.aexecute(index, count.spec) for count in counts),
+            )
+            return picking.merge(main, zip(counts, found, strict=True))
+        spec = await self._arewritten()
         return self._annotate(
             await backend.aexecute(self.stored_index(), spec), backend.alias
         )
