@@ -96,6 +96,36 @@ def test_text_without_any_embedder_fails_when_used():
         BareIndex.meaning.dims
 
 
+def test_cache_embeds_a_batch_larger_than_itself_once():
+    seen: list[list[str]] = []
+
+    def counting(texts: list[str]) -> list[list[float]]:
+        seen.append(list(texts))
+        return [[float(len(text)), 0.0, 1.0] for text in texts]
+
+    cached = CachedEmbedder(FunctionEmbedder(counting, dims=3), size=2)
+    vectors = cached.embed(["a", "bb", "ccc", "a"])
+    assert seen == [["a", "bb", "ccc"]]
+    assert [vector[0] for vector in vectors] == [1.0, 2.0, 3.0, 1.0]
+
+
+def test_cache_keeps_the_texts_used_last():
+    seen: list[str] = []
+
+    def counting(texts: list[str]) -> list[list[float]]:
+        seen.extend(texts)
+        return [[1.0, 0.0, 0.0] for _ in texts]
+
+    cached = CachedEmbedder(FunctionEmbedder(counting, dims=3), size=2)
+    cached.embed(["sea"])
+    cached.embed(["forest"])
+    cached.embed(["sea"])  # used again: now the most recent
+    cached.embed(["city"])  # evicts "forest", not "sea"
+    seen.clear()
+    cached.embed(["sea"])
+    assert seen == []
+
+
 def test_documents_keep_their_text_until_written():
     (doc,) = TripIndex.prepare_many([TRIPS[0]], embed=False)
     assert doc.data["meaning"] == "Sea and more sea\nwaves"

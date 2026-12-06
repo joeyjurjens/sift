@@ -133,7 +133,7 @@ class OpenAIEmbedder:
 
 
 class CachedEmbedder:
-    """Remembers the vectors of the last ``size`` texts (per process)."""
+    """Remembers the vectors of the ``size`` texts used last (per process)."""
 
     def __init__(self, embedder: Embedder, *, size: int = 1024) -> None:
         self.embedder = embedder
@@ -146,18 +146,23 @@ class CachedEmbedder:
         return self.embedder.dims
 
     def embed(self, texts: Sequence[str]) -> list[Vector]:
+        found: dict[str, Vector] = {}
         with self._lock:
-            missing = list(dict.fromkeys(t for t in texts if t not in self._cache))
+            for text in dict.fromkeys(texts):
+                vector = self._cache.get(text)
+                if vector is not None:
+                    self._cache.move_to_end(text)
+                    found[text] = vector
+        missing = [text for text in dict.fromkeys(texts) if text not in found]
         if missing:
-            fresh = self.embedder.embed(missing)
+            # Answered from the fresh vectors, not the cache: a batch larger
+            # than the cache would evict its own first texts.
+            fresh = dict(zip(missing, self.embedder.embed(missing), strict=True))
+            found.update(fresh)
             with self._lock:
-                for text, vector in zip(missing, fresh, strict=True):
-                    self._cache[text] = vector
+                self._cache.update(fresh)
+                for text in fresh:
                     self._cache.move_to_end(text)
                 while len(self._cache) > self.size:
                     self._cache.popitem(last=False)
-        with self._lock:
-            vectors = [self._cache.get(text) for text in texts]
-        if any(vector is None for vector in vectors):
-            return self.embedder.embed(list(texts))  # evicted meanwhile
-        return [vector for vector in vectors if vector is not None]
+        return [found[text] for text in texts]
