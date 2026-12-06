@@ -86,7 +86,7 @@ def test_a_field_per_key_with_the_default_filled_in():
 
 def test_searches_read_their_customer_groups_price():
     indexing.rebuild(Shop)
-    wholesale = Shop.search().within(customer_group="wholesale")
+    wholesale = Shop.search().for_keys(customer_group="wholesale")
     cheap = wholesale.filter(Shop.price < Decimal("28")).execute()
     assert [hit.doc.name for hit in cheap] == ["Lamp"]
     ordered = wholesale.order_by(Shop.price.desc()).execute()
@@ -107,7 +107,7 @@ def test_a_dimension_without_default_must_be_picked_when_used():
     assert Shop.search().query("kettle").execute().total == 1
     with pytest.raises(ConfigurationError, match="pick a warehouse"):
         Shop.search().filter(Shop.stock > 0).execute()
-    in_stock = Shop.search().within(warehouse="rtm").filter(Shop.stock > 0).execute()
+    in_stock = Shop.search().for_keys(warehouse="rtm").filter(Shop.stock > 0).execute()
     assert [hit.doc.name for hit in in_stock] == ["Lamp"]
     indexing.clear(Shop)
 

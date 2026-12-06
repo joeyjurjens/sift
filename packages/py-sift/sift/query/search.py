@@ -35,6 +35,7 @@ from sift.query.sorting import SCORE, Sort, by_score
 from sift.results import Bucket
 from sift.schema import translations
 from sift.schema.fields import Field, ListField
+from sift.schema.objects import Object
 
 if TYPE_CHECKING:
     from sift.backends.base.base import BaseBackend
@@ -106,12 +107,12 @@ class SearchSpec:
     after_sort: str = ""
     fields: tuple[str, ...] | None = None
     """The document fields to return (``Search.only()``); ``None`` is all."""
-    picks: tuple[str, ...] = ()
+    pick_within: tuple[str, ...] = ()
     """Nested fields whose facets' selections hold within one element
     (``Search.pick_within``; see ``sift.query.picking``)."""
-    within: tuple[tuple[str, str], ...] = ()
-    """Keys picked per dimension (``sift.schema.dimensions``): ``(("customer_group",
-    "wholesale"),)``."""
+    dimension_keys: tuple[tuple[str, str], ...] = ()
+    """Keys picked per dimension (``Search.for_keys``; see
+    ``sift.schema.dimensions``): ``(("customer_group", "wholesale"),)``."""
     language: str | None = None
     """The language translated fields are read in (``sift.schema.translations``);
     ``None`` is the active one."""
@@ -261,7 +262,7 @@ class Search[I: "Index"]:
         )
         return self._with(boosts=(*self.spec.boosts, boost))
 
-    def only(self, *fields: Any) -> Self:
+    def only(self, *fields: Field[Any] | type[Object] | str) -> Self:
         """Return only these fields of each document, e.g. to leave a long
         ``body`` out of a result list. The others are ``None`` on the hits.
 
@@ -272,18 +273,7 @@ class Search[I: "Index"]:
         """
         if not fields:
             raise ValueError("Name at least one field.")
-        names = []
-        for item in fields:
-            name = (
-                item
-                if isinstance(item, str)
-                else getattr(item, "_path", None) or getattr(item, "name", None)
-            )
-            if not isinstance(name, str):
-                raise TypeError(
-                    f"only() takes fields of {self.index.__name__}, not {item!r}."
-                )
-            names.append(name)
+        names = [self._path(item, "only") for item in fields]
         return self._with(fields=stored_names(self.index, names))
 
     def highlight(
@@ -394,7 +384,7 @@ class Search[I: "Index"]:
         search = self._with(
             filters=(*self.spec.filters, *picking.selection_filters(self.spec)),
             facets=(),
-            picks=(),
+            pick_within=(),
             highlight=(),
             snippets=None,
             after=None,
@@ -503,7 +493,7 @@ class Search[I: "Index"]:
         """The stored field a name reads: a translated field's, in this
         search's language."""
         found = translations.localized(
-            self.index, self.spec.language, dict(self.spec.within)
+            self.index, self.spec.language, dict(self.spec.dimension_keys)
         )
         return found.names.get(name, name) if found is not None else name
 
@@ -522,12 +512,12 @@ class Search[I: "Index"]:
             partitions.choose(self.index._meta.name, self.spec.language)
         )
 
-    def within(self, **keys: str) -> Self:
+    def for_keys(self, **keys: str) -> Self:
         """Read varying fields (``sift.schema.dimensions``) for these keys, e.g.
-        ``within(customer_group="wholesale")``: ``price`` reads
+        ``for_keys(customer_group="wholesale")``: ``price`` reads
         ``price_wholesale``."""
-        picked = {**dict(self.spec.within), **keys}
-        return self._with(within=tuple(sorted(picked.items())))
+        picked = {**dict(self.spec.dimension_keys), **keys}
+        return self._with(dimension_keys=tuple(sorted(picked.items())))
 
     def language(self, code: str | None) -> Self:
         """Read translated fields (``sift.translated``) in ``code``, e.g.
@@ -550,19 +540,21 @@ class Search[I: "Index"]:
             return await asyncio.to_thread(self.rewritten)
         return self.rewritten()
 
-    def pick_within(self, *fields: Any) -> Self:
+    def pick_within(self, *fields: type[Object]) -> Self:
         """Facet selections on these nested fields' sub-fields hold within
         one element: "red" and "M" find a red M variant, not a red S next to
         a blue M; see ``sift.query.picking``."""
         paths = []
         for nested in fields:
-            path = getattr(nested, "_path", None) or getattr(nested, "name", "")
-            if not getattr(nested, "_nested", False):
+            path = self._path(nested, "pick_within")
+            if not (isinstance(nested, type) and nested._nested):
                 raise FieldError(
                     f"pick_within() takes nested fields; {path} isn't one."
                 )
             paths.append(path)
-        return self._with(picks=tuple(dict.fromkeys((*self.spec.picks, *paths))))
+        return self._with(
+            pick_within=tuple(dict.fromkeys((*self.spec.pick_within, *paths)))
+        )
 
     def execute(self) -> "Results[I]":
         split = picking.plan(self)
@@ -629,6 +621,20 @@ class Search[I: "Index"]:
             return found
 
         return transform(node, resolved)
+
+    def _path(self, item: object, method: str) -> str:
+        """The path an argument names: a field's name, an object or nested
+        field's (``ProductIndex.variants``), or a name as given."""
+        if isinstance(item, str):
+            return item
+        if isinstance(item, Field):
+            return item.name
+        if isinstance(item, type) and issubclass(item, Object) and item._path:
+            return item._path
+        raise TypeError(
+            f"{method}() takes fields of {self.index.__name__} or their names, "
+            f"not {item!r}."
+        )
 
     def _with(self, **changes: Any) -> Self:
         return replace(self, spec=replace(self.spec, **changes))

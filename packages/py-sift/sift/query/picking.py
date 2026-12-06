@@ -59,7 +59,7 @@ def facets_per_nested(index: type["Index"], faceted: Iterable[str]) -> dict[str,
 def _grouped(spec: "SearchSpec") -> dict[str, list[TermsFacet]]:
     """The facets each picked field groups, when one has a selection."""
     found: dict[str, list[TermsFacet]] = {}
-    for path in spec.picks:
+    for path in spec.pick_within:
         group = [
             facet
             for facet in spec.facets

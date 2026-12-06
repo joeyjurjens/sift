@@ -568,7 +568,7 @@ def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
     an index of objects that each have one language finds only that
     language's."""
     spec = _one_language(index, spec)
-    found = localized(index, spec.language, dict(spec.within))
+    found = localized(index, spec.language, dict(spec.dimension_keys))
     if found is None:
         return spec
     return replace(
@@ -618,7 +618,7 @@ def delocalize(
     """Results under the translated fields' own names: facets keyed by
     ``category``, documents and highlights carrying ``title`` in the
     search's language (else the default's)."""
-    found = localized(index, spec.language, dict(spec.within))
+    found = localized(index, spec.language, dict(spec.dimension_keys))
     if found is None:
         return results
     from sift.results import FacetResults

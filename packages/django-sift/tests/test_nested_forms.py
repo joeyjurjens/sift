@@ -114,7 +114,7 @@ def test_one_facet_alone_has_nothing_to_pick_with():
 
     form = ColorOnly({"color": ["red"]})
     assert form.is_valid()
-    assert form.get_search(Shirts.search()).spec.picks == ()
+    assert form.get_search(Shirts.search()).spec.pick_within == ()
 
 
 @pytest.mark.django_db

@@ -1420,7 +1420,7 @@ class BackendConformance:
                 {"id": "lamp", "name": "Lamp", "prices": {"retail": 25}},
             ]
             backend.upsert(index, index.prepare_many(rows)).wait()
-            wholesale = index.search().using(alias).within(customer_group="wholesale")
+            wholesale = index.search().using(alias).for_keys(customer_group="wholesale")
             cheap = wholesale.filter(index.price < 28).execute()
             assert [hit.id for hit in cheap] == ["lamp"]
             ordered = wholesale.order_by(index.price.desc()).execute()

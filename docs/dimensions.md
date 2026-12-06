@@ -90,7 +90,7 @@ class CustomerPrices:
         return (
             super()
             .get_base_search()
-            .within(customer_group=group.code if group else "retail")
+            .for_keys(customer_group=group.code if group else "retail")
         )
 
 
@@ -113,12 +113,12 @@ Searches keep saying `price`:
 
 ```python
 # For a wholesale customer:
-search = ProductIndex.search().within(customer_group="wholesale")
+search = ProductIndex.search().for_keys(customer_group="wholesale")
 search.filter(ProductIndex.price < 35)  # reads price_wholesale
 search.order_by(ProductIndex.price.asc())  # cheapest for them first
 search.execute().hits[0].doc.price  # their price
 
-ProductIndex.search().within(customer_group="dealer")  # another group, explicitly
+ProductIndex.search().for_keys(customer_group="dealer")  # another group, explicitly
 ```
 
 Search forms (a price range, price buckets, sorting by price) build on the view's base search, so with the mixin on each view a customer searches with (the page, its JSON, the DRF view), every visitor sees and filters on their own prices.
@@ -143,11 +143,11 @@ class WarehouseStock:
 sift.schema.dimensions.register("warehouse", WarehouseStock())
 ```
 
-A search that uses `stock` must pick a warehouse (`search.within(warehouse="rtm")`, e.g. the visitor's nearest, in the view); one that doesn't is refused with a message saying so, rather than reading some warehouse's stock. Searches that don't touch `stock` need no warehouse.
+A search that uses `stock` must pick a warehouse (`search.for_keys(warehouse="rtm")`, e.g. the visitor's nearest, in the view); one that doesn't is refused with a message saying so, rather than reading some warehouse's stock. Searches that don't touch `stock` need no warehouse.
 
 ## Choosing the key
 
-- **Picked:** `search.within(customer_group="wholesale")`, usually in the view's `get_base_search()` for the request's customer.
+- **Picked:** `search.for_keys(customer_group="wholesale")`, usually in the view's `get_base_search()` for the request's customer.
 - **Else `sift.schema.dimensions.using(customer_group="wholesale")`** around code that searches (a management command, a task).
 - **Else the source's `active_key()`**, if it has one (optional fifth method, e.g. reading a request-local value your middleware sets).
 - **Else the default key**; a dimension without one must be picked when used.
