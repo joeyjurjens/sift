@@ -32,9 +32,6 @@ DATABASES = {
     "other": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": ":memory:",
-        # Tables made from the models: Wagtail's own data migrations write
-        # its root page to "default" whatever database they run on.
-        "TEST": {"MIGRATE": False},
     },
 }
 
