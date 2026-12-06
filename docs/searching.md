@@ -32,7 +32,7 @@ A search is immutable: every method returns a new search, and nothing runs until
 - [Choosing a backend per search](#choosing-a-backend-per-search)
 - [Sync and async](#sync-and-async)
 
-When a backend can't do something a search asks for, the search raises `UnsupportedFeature` before anything is sent. The table in [Backends](backends/README.md#what-each-backend-supports) shows what's supported where.
+When a backend can't do something a search asks for, the search raises `UnsupportedFeature` before anything is sent. When the engine refuses a request or fails to carry it out (a bad native query, a rejected document), sift raises `BackendError` with what the engine reported; both come from `sift.exceptions`. The table in [Backends](backends/README.md#what-each-backend-supports) shows what's supported where.
 
 ## Text
 
@@ -174,7 +174,7 @@ for bucket in results.facets[ArticleIndex.category].buckets:
 results.facets[ArticleIndex.price].stats  # Stats(min=..., max=...)
 ```
 
-A search holds one facet per field; a later `.facet()` on the same field replaces the earlier one. On Meilisearch and Typesense, multi-select facets, histograms, ranges and stats are emulated with extra queries, sent in one request.
+A search holds one facet per field; a later `.facet()` on the same field replaces the earlier one. On Meilisearch and Typesense, multi-select facets, histograms, ranges and stats are emulated with extra queries, sent with the search in one request; histogram buckets take a second one, once the field's bounds are known.
 
 ### Searching within a facet's values
 
@@ -428,9 +428,10 @@ Everything that touches a backend has an async counterpart:
 | `SearchView`, `SearchJsonView`, `AutocompleteView` | `AsyncSearchView`, `AsyncSearchJsonView`, `AsyncAutocompleteView` |
 
 How each backend runs async searches:
-- **Elasticsearch, OpenSearch, Typesense and Solr:** their native async clients, one per event loop (clients can't be shared between loops, e.g. across `asyncio.run()` calls). Typesense searches with range facets, stats or histograms, which take follow-up queries, run in a worker thread.
+- **Elasticsearch, OpenSearch, Typesense and Solr:** their native async clients, one per event loop (clients can't be shared between loops, e.g. across `asyncio.run()` calls), follow-up requests (histograms, pins) included.
+- **Meilisearch:** its HTTP API over `httpx.AsyncClient`, one per event loop, as its client is synchronous; facet value search and suggestions run that client in a worker thread.
 - **Django's PostgreSQL and SQLite backends:** through `sync_to_async`, on the thread Django uses for database access.
 - **PostgreSQL without Django:** on an async engine when `OPTIONS["async_url"]` or `async_engine` is set (tested with psycopg), otherwise in a worker thread. SQLite without Django runs in a worker thread: its SQL functions are registered on sync connections.
-- **Everything else** (Meilisearch, whose client is synchronous; memory): in a worker thread.
+- **Everything else** (memory): in a worker thread.
 
 Indexing is synchronous. It runs after commit, in a task, or from a command, so it doesn't block requests. DRF views are synchronous, so `SearchAPIView` is too.

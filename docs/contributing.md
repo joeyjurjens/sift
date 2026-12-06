@@ -114,11 +114,14 @@ packages/
 │   ├── text/              how text is analysed: analysis.py, normalizers.py, languages.py
 │   ├── display/           how facet values show: looks.py, grouping.py, colours.py
 │   ├── backends/          the engines: memory, elasticsearch, opensearch, solr, meilisearch,
-│   │   │                  typesense, postgres, sqlite; esfamily/, sql/ and hosted.py are
-│   │   │                  shared by engine families
+│   │   │                  typesense, postgres, sqlite; esfamily/, sql/ and hosted/ are
+│   │   │                  shared by engine families. An engine package splits by stage:
+│   │   │                  values, schema, compiler, planning, results, backend
+│   │   │                  (plus analysis where the engine takes analyzers)
 │   │   └── base/          what every backend shares: base.py (BaseBackend), features.py,
 │   │                      compiler.py, handler.py (configured backends), cache.py,
-│   │                      highlight.py, variants.py, vectors.py, loops.py
+│   │                      highlight.py, variants.py, vectors.py, loops.py,
+│   │                      exchange.py (requests written once for sync and async)
 │   ├── results.py         Results, Hit, facet results
 │   ├── indexing.py        update, rebuild, delete, clear
 │   ├── params.py          request parameters to a search, for any framework
