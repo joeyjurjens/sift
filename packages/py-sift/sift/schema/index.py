@@ -428,9 +428,11 @@ class Index(Record):
         if base is not None and base._meta.partitions is not None:
             assert cls.partition is not None
             with base._meta.partitions.preparing(cls.partition):
-                docs = [cls._prepare_one(obj) for obj in objs]
+                fields = cls.get_fields()
+                docs = [cls._prepare_one(obj, fields) for obj in objs]
         else:
-            docs = [cls._prepare_one(obj) for obj in objs]
+            fields = cls.get_fields()
+            docs = [cls._prepare_one(obj, fields) for obj in objs]
         return cls.embed_documents(docs) if embed else docs
 
     @classmethod
@@ -466,7 +468,7 @@ class Index(Record):
         return embedded
 
     @classmethod
-    def _prepare_one(cls, obj: Any) -> Document:
+    def _prepare_one(cls, obj: Any, fields: Mapping[str, Field[Any]]) -> Document:
         doc = cls(id=cls.get_document_id(obj))
         label = f"{cls._meta.name} document {doc._id!r}"
         attribute_values: dict[str, Mapping[str, Any]] = {}
@@ -475,7 +477,7 @@ class Index(Record):
             composite.fill(
                 doc._data, hook(obj) if hook else composite.extract(obj), label
             )
-        for name, field in cls.get_fields().items():
+        for name, field in fields.items():
             if (
                 is_leaf(field)
                 or name in cls._objects
@@ -501,9 +503,9 @@ class Index(Record):
                     "declare the field with null=True or provide a value."
                 )
             doc._data[name] = value
-        for name, field in cls.get_fields().items():
+        for name, field in fields.items():
             if field.variant_of:
-                doc._data[name] = cls.variant_value(name, doc._data)
+                doc._data[name] = _variant_value(field, doc._data)
                 continue
             embed_from = getattr(field, "embed_from", ())
             if embed_from and name not in doc._data:
@@ -518,11 +520,7 @@ class Index(Record):
         """What the variant ``name`` holds, from its field's value in
         ``data``: as indexing fills it, and as a backend whose engine fills
         variants itself (``Feature.NATIVE_VARIANTS``) gives it back."""
-        field = cls.get_fields()[name]
-        value = data.get(field.variant_of) if field.variant_of else None
-        if field.grouping is not None:
-            return field.grouping.apply(value)
-        return field.normalize(configuration.coerce(field, value))
+        return _variant_value(cls.get_fields()[name], data)
 
     @classmethod
     def to_json(cls, data: Mapping[str, Any]) -> dict[str, Any]:
@@ -590,6 +588,13 @@ class Index(Record):
         raise NotImplementedError(
             f"{cls.__qualname__} has no source objects to load; use hit.doc instead."
         )
+
+
+def _variant_value(field: Field[Any], data: Mapping[str, Any]) -> Any:
+    value = data.get(field.variant_of) if field.variant_of else None
+    if field.grouping is not None:
+        return field.grouping.apply(value)
+    return field.normalize(configuration.coerce(field, value))
 
 
 def check_variants(owner: str, fields: Mapping[str, Field[Any]]) -> None:

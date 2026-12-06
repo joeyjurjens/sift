@@ -31,6 +31,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from sift.display.grouping import Grouping
@@ -135,9 +136,11 @@ class IndexSettings:
     profiles: Mapping[str, ProfileSettings] = field(default_factory=dict)
     """Search profiles by name; they don't change what's stored."""
 
-    @property
+    @cached_property
     def version(self) -> str:
-        """A fingerprint, so effective fields are rebuilt only when it changes."""
+        """A fingerprint, so effective fields are rebuilt only when it
+        changes; worked out once per settings object, as it's read on every
+        field lookup."""
         data = {
             "fields": {name: asdict(s) for name, s in sorted(self.fields.items())},
             "added": [asdict(a) for a in self.added],
@@ -151,7 +154,7 @@ class IndexSettings:
 type Provider = Callable[[type["Index"]], IndexSettings | None]
 
 provider: Provider | None = None
-_cache: dict[type["Index"], tuple[str, dict[str, Field[Any]]]] = {}
+_cache: dict[type["Index"], tuple[tuple[str, int, int], dict[str, Field[Any]]]] = {}
 
 
 def use(source: Provider | None) -> None:
@@ -175,7 +178,7 @@ def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
     # Translated fields depend on the translation source too.
     from sift.schema import dimensions, translations
 
-    version = f"{settings.version}:{translations.version()}:{dimensions.version()}"
+    version = (settings.version, translations.version(), dimensions.version())
     cached = _cache.get(index)
     if cached is not None and cached[0] == version:
         return cached[1]
