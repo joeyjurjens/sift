@@ -6,7 +6,7 @@ import re
 from django.contrib.auth.models import User
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from sift import indexing
 from tests.testapp.models import Article, Topic
@@ -229,6 +229,49 @@ def test_admin_preview_searches_as_you_type_and_pins(page: Page, site: str) -> N
     expect(page.locator(".sift-result").first).to_have_class(
         re.compile("sift-result-pinned")
     )
+
+
+def test_a_console_post_whose_answer_cant_be_swapped_in_is_sent_once(
+    page: Page, site: str
+) -> None:
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    preview = "/admin/django_sift/searchindex/testapp.article/search/"
+    page.goto(f"{site}/admin/login/?next={preview}%3Fq%3Dsearch")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    posts = []
+
+    def broken(route: Route) -> None:
+        posts.append(route.request.method)
+        route.fulfill(
+            status=500,
+            content_type="text/html",
+            body="<html><body><h1>Server error</h1></body></html>",
+        )
+
+    page.route("**/preview/curate/", broken)
+    page.locator(".sift-result").first.get_by_role("button", name="Pin to top").click()
+    expect(page.get_by_role("heading", name="Server error")).to_be_visible()
+    assert posts == ["POST"], "posting again would pin twice, or charge twice"
+
+
+def test_console_menus_close_on_a_click_elsewhere_after_moving_around(
+    page: Page, site: str
+) -> None:
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    overview = "/admin/django_sift/searchindex/testapp.article/"
+    page.goto(f"{site}/admin/login/?next={overview}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.get_by_role("link", name="Fields").first.click()
+    page.get_by_role("link", name="Overview").first.click()
+    menu = page.locator("details[data-sift-menu]").first
+    menu.locator("summary").click()
+    expect(menu).to_have_attribute("open", "")
+    page.locator("h1").first.click()
+    expect(menu).not_to_have_attribute("open", "")
 
 
 def test_admin_adds_a_facet_that_appears_on_the_configured_page(

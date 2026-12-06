@@ -50,6 +50,17 @@ def test_pagination_links_and_the_back_button(page: Page, site: str) -> None:
     assert page.evaluate("window.notReloaded")
 
 
+def test_a_shift_click_on_a_page_link_is_left_to_the_browser(
+    page: Page, site: str
+) -> None:
+    page.goto(f"{site}/live/?q=search")
+    with page.context.expect_page() as opened:
+        page.click("#next", modifiers=["Shift"])
+    opened.value.close()
+    expect(page.locator("[data-sift-results] li")).to_have_count(2)
+    assert "page=2" not in page.url
+
+
 def test_autocomplete_suggests_highlights_and_selects_with_the_keyboard(
     page: Page, site: str
 ) -> None:
