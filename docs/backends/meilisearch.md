@@ -69,7 +69,7 @@ Changing `rankingRules` is how you rank by popularity on Meilisearch, which has 
 |---|---|
 | **Emulated, in the same multi-search request** | pinned results, multi-select facets |
 | **Emulated, with follow-up queries** | histograms (≤ 100 buckets), range facets and stats (`facetStats` plus a count query per bucket or range), "did you mean" (which words typo-tolerant searches matched) |
-| **Unsupported** | `match()` on nested fields (filters can't target one array element); combined text queries (`a \| b`): one query string per search; `boost()`; cursors over relevance-ordered searches; cursors over distance sorts; pinning vector results |
+| **Unsupported** | `match()` on nested fields (filters can't target one array element); combined text queries (`a \| b`): one query string per search; `boost()`; cursors over relevance-ordered searches; cursors over distance sorts; pinning vector results; cursors over pinned searches; sorting nearest-vector searches |
 | **Vectors** | cosine similarity only (Meilisearch's `userProvided` embedders) |
 | **Native** | everything else, including synonyms, stopwords, collapse (`distinct`), cursors over field sorts and facet value search (the facet-search API, for text and keyword fields) |
 

@@ -589,6 +589,9 @@ class BackendConformance:
         box = index.location.within_box(GeoPoint(52.5, 4.8), GeoPoint(52.0, 5.2))
         assert sorted(ids(search.filter(box))) == ["1", "3"]
         assert ids(search.filter(box, index.kind == "cabin")) == ["3"]
+        # From 170 east across the antimeridian to 10 east: the Netherlands too.
+        wrapping = index.location.within_box(GeoPoint(53, 170), GeoPoint(51, 10))
+        assert sorted(ids(search.filter(wrapping))) == ["1", "2", "3"]
 
     def test_geo_polygon(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
