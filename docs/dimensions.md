@@ -85,11 +85,11 @@ class ProductIndex(sift.ModelIndex):
 class CustomerPrices:
     """For every view a customer searches with: the page, its JSON, autocomplete."""
 
-    def get_base_search(self, form):
+    def get_base_search(self):
         group = getattr(self.request.user, "customer_group", None)
         return (
             super()
-            .get_base_search(form)
+            .get_base_search()
             .within(customer_group=group.code if group else "retail")
         )
 

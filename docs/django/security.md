@@ -14,8 +14,8 @@ from django_sift.views import AutocompleteView, SearchJsonView, SearchView
 class ArticleScope:
     """Visitors see published articles; staff see everything."""
 
-    def get_base_search(self, form):
-        search = super().get_base_search(form)
+    def get_base_search(self):
+        search = super().get_base_search()
         if self.request.user.is_staff:
             return search
         return search.filter(ArticleIndex.published == True)
@@ -30,12 +30,11 @@ class ArticleSearchJson(ArticleScope, SearchJsonView):
     document_fields = ["title", "category"]
 
 
-class ArticleSuggest(AutocompleteView):
+class ArticleSuggest(ArticleScope, AutocompleteView):
     index = ArticleIndex
-
-    def get_base_search(self):
-        return super().get_base_search().filter(ArticleIndex.published == True)
 ```
+
+`get_base_search()` takes no arguments on every view (search pages, JSON, autocomplete, `SearchAPIView`), so one mixin scopes them all; `self.get_index()` is the index searched.
 
 - **Every endpoint that searches is a view you mount**, so give each the scope: the search page, its JSON twin, autocomplete, the DRF view. A mixin shares it; a page's facet value search runs through the page itself, so it's covered.
 - **Facets** are counted within the scope, and **cached results** are kept apart, since the filter is part of the cache key.

@@ -75,8 +75,8 @@ class PopularFirstView(ArticleSearchView):
     """Popular articles ranked higher, in the view rather than its form: only
     the view's own search shows it (for the checks' tests)."""
 
-    def get_base_search(self, form):
-        return super().get_base_search(form).boost(ArticleIndex.views)
+    def get_base_search(self):
+        return super().get_base_search().boost(ArticleIndex.views)
 
 
 class LiveWidgetsView(ArticleSearchView):

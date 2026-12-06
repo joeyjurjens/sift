@@ -25,10 +25,12 @@ includes.
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from django.conf import settings
 from django.core.cache import caches
+from django.core.cache.backends.base import BaseCache
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.utils.module_loading import import_string
 
@@ -66,8 +68,23 @@ def _config() -> dict[str, Any]:
     return dict(getattr(settings, "SEARCH_THROTTLE", None) or {})
 
 
-def check(scope: str | None, request: Any) -> int | None:
-    """Count this request; seconds to wait if it's over ``scope``'s rate, else None."""
+@dataclass(frozen=True)
+class _Counter:
+    """Where one request is counted: the client's key for this window."""
+
+    cache: BaseCache
+    key: str
+    limit: int
+    period: int
+    window: int
+
+    def wait(self, count: int) -> int | None:
+        if count <= self.limit:
+            return None
+        return max(1, (self.window + 1) * self.period - int(time.time()))
+
+
+def _counter(scope: str | None, request: Any) -> _Counter | None:
     config = _config()
     rate = config.get(scope) if scope else None
     if not rate:
@@ -81,17 +98,43 @@ def check(scope: str | None, request: Any) -> int | None:
             else config["client"]
         )
     window = int(time.time() // period)
-    key = f"sift:throttle:{scope}:{client(request)}:{window}"
-    cache = caches[config.get("cache", "default")]
-    cache.add(key, 0, period + 1)
+    return _Counter(
+        cache=caches[config.get("cache", "default")],
+        key=f"sift:throttle:{scope}:{client(request)}:{window}",
+        limit=limit,
+        period=period,
+        window=window,
+    )
+
+
+def check(scope: str | None, request: Any) -> int | None:
+    """Count this request; seconds to wait if it's over ``scope``'s rate, else None."""
+    counter = _counter(scope, request)
+    if counter is None:
+        return None
+    cache, key, timeout = counter.cache, counter.key, counter.period + 1
+    cache.add(key, 0, timeout)
     try:
         count = cache.incr(key)
     except ValueError:  # evicted between add and incr
-        cache.set(key, 1, period + 1)
+        cache.set(key, 1, timeout)
         count = 1
-    if count <= limit:
+    return counter.wait(count)
+
+
+async def acheck(scope: str | None, request: Any) -> int | None:
+    """``check()`` for async views, without blocking the event loop."""
+    counter = _counter(scope, request)
+    if counter is None:
         return None
-    return max(1, (window + 1) * period - int(time.time()))
+    cache, key, timeout = counter.cache, counter.key, counter.period + 1
+    await cache.aadd(key, 0, timeout)
+    try:
+        count = await cache.aincr(key)
+    except ValueError:  # evicted between add and incr
+        await cache.aset(key, 1, timeout)
+        count = 1
+    return counter.wait(count)
 
 
 def too_many(wait: int, *, json: bool) -> HttpResponse:
@@ -108,7 +151,10 @@ def too_many(wait: int, *, json: bool) -> HttpResponse:
 
 
 class ThrottleMixin:
-    """For views: refuse requests over ``SEARCH_THROTTLE[throttle_scope]``."""
+    """For views: refuse requests over ``SEARCH_THROTTLE[throttle_scope]``.
+
+    Combined with Django's ``View``, whose ``dispatch`` it calls: the
+    ``ty: ignore``s below are for that, which a mixin can't declare."""
 
     search_throttle_scope: str | None = "search"
     throttle_json: bool = False
@@ -120,17 +166,18 @@ class ThrottleMixin:
         return self.search_throttle_scope
 
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
+        if self.view_is_async:
+            return self._adispatch(request, *args, **kwargs)
         wait = check(self.get_throttle_scope(), request)
         if wait is not None:
-            response = too_many(wait, json=self.throttle_json)
-            if self.view_is_async:
-
-                async def refused() -> HttpResponse:
-                    return response
-
-                return refused()
-            return response
+            return too_many(wait, json=self.throttle_json)
         return super().dispatch(request, *args, **kwargs)  # ty: ignore[missing-attribute]
+
+    async def _adispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
+        wait = await acheck(self.get_throttle_scope(), request)
+        if wait is not None:
+            return too_many(wait, json=self.throttle_json)
+        return await super().dispatch(request, *args, **kwargs)  # ty: ignore[missing-attribute]
 
 
 try:

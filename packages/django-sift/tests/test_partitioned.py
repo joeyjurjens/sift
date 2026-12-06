@@ -72,8 +72,8 @@ def test_a_view_picks_the_customers_catalog():
         index = Catalog
         document_fields = ["name"]
 
-        def get_base_search(self, form):
-            return super().get_base_search(form).partition(self.request.GET["customer"])
+        def get_base_search(self):
+            return super().get_base_search().partition(self.request.GET["customer"])
 
     request = RequestFactory().get("/", {"customer": "globex", "q": "widget"})
     response: Any = CatalogSearch.as_view()(request)

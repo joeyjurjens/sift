@@ -29,8 +29,8 @@ class HideInternal:
 
     request: Any
 
-    def get_base_search(self, form):
-        search = super().get_base_search(form)  # ty: ignore[missing-attribute]
+    def get_base_search(self):
+        search = super().get_base_search()  # ty: ignore[missing-attribute]
         if self.request.user.is_staff:
             return search
         return search.exclude(ArticleIndex.category == "internal")
@@ -50,13 +50,8 @@ class TestScopingInViews:
         class Json(HideInternal, views.ArticleSearchJsonView):
             pass
 
-        class Suggest(views.ArticleAutocomplete):
-            def get_base_search(self):
-                return (
-                    super()
-                    .get_base_search()
-                    .exclude(ArticleIndex.category == "internal")
-                )
+        class Suggest(HideInternal, views.ArticleAutocomplete):
+            pass
 
         class Api(HideInternal, api.ArticleSearchAPI):
             pass
@@ -158,6 +153,70 @@ class TestThrottling:
         assert first.get("/autocomplete/?q=sea").status_code == 200
         assert first.get("/autocomplete/?q=sea").status_code == 429
         assert second.get("/autocomplete/?q=sea").status_code == 200
+
+    @pytest.mark.django_db(transaction=True)
+    def test_async_views_count_without_blocking_the_event_loop(
+        self, settings, monkeypatch
+    ):
+        import asyncio
+
+        from django.core.cache.backends.locmem import LocMemCache
+        from django.test import AsyncClient
+
+        original = LocMemCache.add
+
+        def add(self, *args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return original(self, *args, **kwargs)
+            raise AssertionError("a blocking cache call on the event loop")
+
+        monkeypatch.setattr(LocMemCache, "add", add)
+        settings.SEARCH_THROTTLE = {"search": "1/min"}
+
+        async def get():
+            client = AsyncClient()
+            first = await client.get("/async/search.json?q=search")
+            second = await client.get("/async/search.json?q=search")
+            return first.status_code, second.status_code
+
+        assert asyncio.run(get()) == (200, 429)
+
+
+class TestCsrf:
+    """Search views take click beacons without a CSRF token; nothing else."""
+
+    def view(self, base):
+        from django.http import HttpResponse
+
+        class Contact(base):
+            def post(self, request, *args, **kwargs):
+                if "sift_click" in request.POST:
+                    return super().post(request, *args, **kwargs)
+                return HttpResponse("sent")
+
+        return Contact.as_view()
+
+    def test_a_views_own_post_needs_a_token(self):
+        from django.test import RequestFactory
+
+        from tests.testapp import views
+
+        request = RequestFactory().post("/search/?q=search", {"message": "hi"})
+        assert self.view(views.ArticleSearchView)(request).status_code == 403
+
+    def test_a_beacon_needs_no_token(self):
+        from django.test import RequestFactory
+
+        from tests.testapp import views
+
+        request = RequestFactory().post("/search/?q=search", {"sift_click": "1"})
+        assert self.view(views.ArticleSearchView)(request).status_code == 204
+
+    def test_a_post_without_a_handler_is_still_refused(self):
+        client = Client(enforce_csrf_checks=True)
+        assert client.post("/search/?q=search", {"message": "hi"}).status_code == 403
 
 
 class TestSandboxPermission:

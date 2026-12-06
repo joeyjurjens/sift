@@ -80,11 +80,9 @@ class ArticleSearchView(SearchView):
     paginate_by = 20
     load_objects = True  # also put the model instances in the context
 
-    def get_base_search(self, form):
+    def get_base_search(self):
         return (
-            super()
-            .get_base_search(form)
-            .filter(ArticleIndex.site == self.request.site.pk)
+            super().get_base_search().filter(ArticleIndex.site == self.request.site.pk)
         )
 ```
 

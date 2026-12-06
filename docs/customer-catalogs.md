@@ -28,10 +28,10 @@ class ProductIndex(sift.ModelIndex):
 class CustomerCatalog:
     """For every view a customer searches with: the page, its JSON, autocomplete."""
 
-    def get_base_search(self, form):
+    def get_base_search(self):
         return (
             super()
-            .get_base_search(form)
+            .get_base_search()
             .filter(
                 sift.visible_to(
                     ProductIndex.selections, customer_selections(self.request)
@@ -69,8 +69,8 @@ class ProductIndex(sift.ModelIndex):
 class OwnCatalog:
     """For every view a customer searches with."""
 
-    def get_base_search(self, form):
-        return super().get_base_search(form).partition(self.request.user.company.code)
+    def get_base_search(self):
+        return super().get_base_search().partition(self.request.user.company.code)
 ```
 
 - Searches on a partitioned index that isn't by language **must pick a partition**; one that doesn't is refused, so a search can't silently read another customer's index. The views pick it, as above.

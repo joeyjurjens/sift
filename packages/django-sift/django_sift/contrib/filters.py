@@ -24,6 +24,7 @@ does for models. Views and ``SearchAPIView`` accept a ``filterset_class``.
 from collections.abc import Mapping, Sequence
 from typing import Any, Self
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 
 from django_filters import filters
@@ -143,14 +144,15 @@ class SearchFilterSet(FilterSet):
         if search is None:
             # The view passes the search it scoped for the request.
             search = self.get_index().search()
-        base = search
-        super().__init__(data, FilterableSearch(base), request=request, prefix=prefix)
+        super().__init__(data, FilterableSearch(search), request=request, prefix=prefix)
 
     @classmethod
     def get_index(cls) -> type[Index]:
         index = getattr(getattr(cls, "Meta", None), "index", None)
         if index is None:
-            raise TypeError(f"{cls.__name__} needs Meta.index, or a search to filter.")
+            raise ImproperlyConfigured(
+                f"{cls.__name__} needs Meta.index, or a search to filter."
+            )
         return index
 
     @classmethod
