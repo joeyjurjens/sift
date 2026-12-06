@@ -702,7 +702,7 @@ class FieldPage(IndexPage):
                 }
             )
         analyzes = all(
-            backends[alias].features.has(Feature.ANALYZERS)
+            backends[alias].features.has(Feature.TEXT_ANALYZERS)
             for alias in self.index._meta.backends
         )
         recipes = variants.recipes_for(declared)

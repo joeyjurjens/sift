@@ -44,7 +44,7 @@ class VariantRecipe:
     fits: Callable[[Field[Any]], bool] = _texts
     """Whether a field can have this variant."""
     needs_analyzers: bool = False
-    """Whether it relies on per-field analysis (``Feature.ANALYZERS``)."""
+    """Whether it relies on per-field analysis (``Feature.TEXT_ANALYZERS``)."""
     language: bool = False
     """Whether the admin picks a language for it."""
     normalizer: tuple[str, ...] = ()

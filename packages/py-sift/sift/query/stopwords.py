@@ -2,7 +2,7 @@
 
 Removal touches ``Match`` text only; phrases keep every word, and a query
 made of nothing but stopwords is kept as typed. Engines with native
-stopwords (``Feature.STOPWORDS``) get the list instead (``set_stopwords``).
+stopwords (``Feature.TEXT_STOPWORDS``) get the list instead (``set_stopwords``).
 """
 
 import re
@@ -69,7 +69,7 @@ def use(words: Source) -> None:
     set_source(words)
 
     def apply(index: type["Index"], spec: Any, backend: Any) -> Any:
-        if backend.features.support(Feature.STOPWORDS) is Support.NATIVE:
+        if backend.features.support(Feature.TEXT_STOPWORDS) is Support.NATIVE:
             return spec
         found = words(index)
         return replace(spec, query=remove(spec.query, found)) if found else spec

@@ -519,7 +519,7 @@ class Index(Record):
     def variant_value(cls, name: str, data: Mapping[str, Any]) -> Any:
         """What the variant ``name`` holds, from its field's value in
         ``data``: as indexing fills it, and as a backend whose engine fills
-        variants itself (``Feature.NATIVE_VARIANTS``) gives it back."""
+        variants itself (``Feature.INDEXING_NATIVE_VARIANTS``) gives it back."""
         return _variant_value(cls.get_fields()[name], data)
 
     @classmethod

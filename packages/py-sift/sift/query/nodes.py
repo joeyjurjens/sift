@@ -247,7 +247,7 @@ class Pinned(Node):
     when results are ordered by relevance (the default with text).
     """
 
-    requires = Feature.PINNED
+    requires = Feature.RANKING_PINNED
     ids: tuple[str, ...]
     query: Node
 
@@ -273,7 +273,7 @@ class Nearest(FieldNode):
     similarity: higher is closer, but the scale differs per backend.
     """
 
-    requires = Feature.VECTOR_SEARCH
+    requires = Feature.VECTOR_NEAREST
     vector: tuple[float, ...]
     k: int = 10
 
@@ -287,7 +287,7 @@ class NearestText(FieldNode):
     runs (see ``sift.query.rewrite``).
     """
 
-    requires = Feature.VECTOR_SEARCH
+    requires = Feature.VECTOR_NEAREST
     text: str
     k: int = 10
 

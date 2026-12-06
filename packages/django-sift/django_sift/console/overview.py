@@ -14,16 +14,14 @@ from sift.backends.base.handler import backends
 
 GROUPS = {
     "text": "Text search",
-    "facets": "Facets",
-    "filters": "Filters",
-    "sorting": "Sorting",
+    "filter": "Filters",
+    "sort": "Sorting",
     "ranking": "Ranking",
+    "facet": "Facets",
     "results": "Results",
-    "highlight": "Highlighting",
-    "vectors": "Vectors",
     "pagination": "Paging",
-    "cursor": "Paging",
     "indexing": "Indexing",
+    "vector": "Vectors",
 }
 
 
@@ -36,11 +34,10 @@ def capabilities(alias: str) -> list[dict[str, Any]]:
         support = features.support(feature)
         if support is None:
             continue
-        group, _, name = feature.value.rpartition(".")
-        label = GROUPS.get(group or name, (group or name).capitalize())
-        grouped.setdefault(label, []).append(
+        group, _, name = feature.value.partition(".")
+        grouped.setdefault(GROUPS[group], []).append(
             {
-                "name": (name if group else feature.value).replace("_", " "),
+                "name": name.replace("_", " "),
                 "emulated": "yes" if support == Support.EMULATED else "",
             }
         )

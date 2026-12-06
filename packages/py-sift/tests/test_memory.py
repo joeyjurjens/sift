@@ -45,8 +45,7 @@ class TestMemoryBackend(BackendConformance):
 class NoAtomicRebuilds(MemoryBackend):
     features = replace(
         MemoryBackend.features,
-        supported=MemoryBackend.features.supported
-        - {Feature.INDEXING_ATOMIC_REBUILD},
+        supported=MemoryBackend.features.supported - {Feature.INDEXING_ATOMIC_REBUILD},
     )
 
 

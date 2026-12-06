@@ -1,4 +1,4 @@
-from sift.backends.base.highlight import END, START, Snippets, fragments, snippet
+from sift.display.highlight import END, START, Snippets, fragments, snippet
 
 
 def marked(text: str, *words: str) -> str:

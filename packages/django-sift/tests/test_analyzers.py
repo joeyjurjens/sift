@@ -22,7 +22,7 @@ class ExplainingBackend(MemoryBackend):
 
     features = dataclasses.replace(
         MemoryBackend.features,
-        supported=MemoryBackend.features.supported | {Feature.ANALYZERS},
+        supported=MemoryBackend.features.supported | {Feature.TEXT_ANALYZERS},
     )
 
     def _explain(self, analyzer, text, searching):

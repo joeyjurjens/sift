@@ -168,7 +168,7 @@ def use(rules: Source) -> None:
     set_source(rules)
 
     def apply(index: type["Index"], spec: Any, backend: Any) -> Any:
-        if backend.features.support(Feature.SYNONYMS) is Support.NATIVE:
+        if backend.features.support(Feature.TEXT_SYNONYMS) is Support.NATIVE:
             return spec
         found = rules(index)
         return replace(spec, query=expand(spec.query, found)) if found else spec

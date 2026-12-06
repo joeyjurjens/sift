@@ -55,7 +55,7 @@ class Trial:
 
 
 def analyzing_backends() -> list[str]:
-    return backends.supporting(Feature.ANALYZERS)
+    return backends.supporting(Feature.TEXT_ANALYZERS)
 
 
 @admin.register(Analyzer)

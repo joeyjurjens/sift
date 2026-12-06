@@ -116,7 +116,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 backend = sift.search_backends["default"]
 backend.features.has(sift.Feature.TEXT_FUZZY)  # True / False
 backend.features.support(
-    sift.Feature.PINNED
+    sift.Feature.RANKING_PINNED
 )  # Support.NATIVE, Support.EMULATED or None
 backend.features.as_dict()  # everything, grouped: {"text": {"fuzzy": ...}, ...}
 ```
