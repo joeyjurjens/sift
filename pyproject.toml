@@ -30,6 +30,7 @@ test = [
     "testcontainers[postgres]>=4.15.0",
     "typesense>=2.2,<3",
     "uritemplate>=4.2.0",
+    "wagtail>=7",
 ]
 dev = [
     { include-group = "test" },

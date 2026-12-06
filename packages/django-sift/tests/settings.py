@@ -16,6 +16,11 @@ INSTALLED_APPS = [
     "tests.testapp",
     "parler",
     "tests.i18napp",
+    # Real Wagtail, for its translation adapter (tests/test_wagtail.py).
+    "taggit",
+    "modelcluster",
+    "wagtail",
+    "tests.wagtailapp",
 ]
 
 LANGUAGE_CODE = "en"

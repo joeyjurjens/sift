@@ -9,7 +9,7 @@ values so any task backend can serialize them.
 try:
     from django.tasks import task
 except ImportError:  # Django < 6.0
-    from django_tasks import task  # ty: ignore[import-not-found]
+    from django_tasks import task
 
 
 @task

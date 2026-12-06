@@ -228,3 +228,5 @@ class ProductIndex(sift.ModelIndex):
 ## Wagtail and other one-object-per-language models
 
 Wagtail's localized pages (and similar models) keep each translation as an object of its own with a locale. A source that knows each object's language (`language_of()`; Django's `WagtailLocales` for `TranslatableMixin` models) makes the index store it in a `language` field, and every search then finds only its language's objects: the request's, `search.language()`'s, else the default's. No fields per language and no partitions: each object is already in one language.
+
+With `wagtail` installed, `WagtailLocales` joins the sources by itself. Its languages are `WAGTAIL_CONTENT_LANGUAGES` (else `LANGUAGES`); an object's is its locale's `language_code`. Pages and snippets alike: any model with `TranslatableMixin`. The adapter is tested against Wagtail itself, with a translated snippet (`copy_for_translation()`), so a Wagtail upgrade that changes it shows in sift's suite.
