@@ -11,13 +11,14 @@ if TYPE_CHECKING:
 
 def validate_groups(value: Any) -> None:
     """The shape and rules of value groups, as ``sift.schema.grouping`` checks them."""
+    from sift.exceptions import ConfigurationError
     from sift.schema.grouping import Grouping
 
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
         raise ValidationError(_("Value groups are a list of groups."))
     try:
         Grouping.from_json(value)
-    except ValueError as exc:
+    except ConfigurationError as exc:
         raise ValidationError(str(exc)) from exc
 
 

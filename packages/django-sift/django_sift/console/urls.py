@@ -50,7 +50,7 @@ from django_sift.console.search_pages import (
 )
 from django_sift.indexing.jobs import start_job
 from django_sift.models import IndexJob
-from sift.exceptions import SiftError
+from sift.exceptions import ConfigurationError, FieldError, SiftError
 
 
 class BucketsPreview(IndexPage):
@@ -88,7 +88,12 @@ class BucketsPreview(IndexPage):
             return JsonResponse(
                 bucket_editor.preview(index, field_name, checked, backend)
             )
-        except (ValueError, TypeError) as exc:  # bad input, said in the editor
+        except (
+            ValueError,
+            TypeError,
+            ConfigurationError,
+            FieldError,
+        ) as exc:  # bad input, said in the editor
             return JsonResponse({"error": str(exc)}, status=400)
         except SiftError as exc:  # the engine: shown, the editor still works
             return JsonResponse({"error": f"{type(exc).__name__}: {exc}"}, status=502)
@@ -119,7 +124,7 @@ class GroupsPreview(IndexPage):
             return JsonResponse(
                 value_groups.preview(index, field_name, checked, backend)
             )
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, ConfigurationError, FieldError) as exc:
             return JsonResponse({"error": str(exc)}, status=400)
         except SiftError as exc:
             return JsonResponse({"error": f"{type(exc).__name__}: {exc}"}, status=502)

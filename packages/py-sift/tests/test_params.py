@@ -4,6 +4,7 @@ import pytest
 
 import sift
 from sift import indexing
+from sift.exceptions import ConfigurationError
 from sift.params import Cursor, Facet, Page, Period, Range, Sort, Text
 from sift.testing import (
     PLACES,
@@ -162,7 +163,7 @@ def test_generated_from_an_index():
 
 
 def test_conflicting_keys_are_refused():
-    with pytest.raises(TypeError, match="price_min"):
+    with pytest.raises(ConfigurationError, match="price_min"):
 
         class Broken(sift.SearchParams):
             price = Range(PlaceIndex.price)

@@ -36,6 +36,7 @@ from sift.configuration import (
     IndexSettings,
     ProfileSettings,
 )
+from sift.exceptions import ConfigurationError
 from sift.query.profiles import Matching, Searched
 from sift.schema.fields import Field, ListField, TextField, VectorField
 from sift.schema.grouping import Grouping
@@ -401,7 +402,7 @@ def _add_grouping(
         return
     try:
         found.setdefault(index_name, {})[field] = Grouping.from_json(raw)
-    except (ValueError, TypeError, AttributeError):
+    except (ConfigurationError, TypeError, AttributeError):
         pass  # saved through validation; a hand-edited row mustn't break searches
 
 

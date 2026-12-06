@@ -36,7 +36,7 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, Self, cast
 
 from sift.display import looks as looks_
-from sift.exceptions import SiftError
+from sift.exceptions import ConfigurationError, FieldError, InvalidParams, ParamError
 from sift.query import picking
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import Bucket
@@ -86,33 +86,6 @@ def as_query_data(data: QueryData | Mapping[str, Any] | None) -> QueryData:
     if isinstance(data, Mapping) and not callable(getattr(data, "getlist", None)):
         return _Plain(data)
     return cast(QueryData, data)
-
-
-class ParamError(SiftError):
-    """Why one parameter's value was rejected; ``str()`` is a user-facing message.
-
-    ``message`` uses ``%(name)s`` placeholders filled from ``params``, so
-    integrations can translate it (Django's ``ValidationError`` works alike).
-    """
-
-    def __init__(
-        self, code: str, message: str, params: Mapping[str, Any] | None = None
-    ) -> None:
-        self.code = code
-        self.message = message
-        self.params = dict(params or {})
-        super().__init__(str(self))
-
-    def __str__(self) -> str:
-        return self.message % self.params if self.params else self.message
-
-
-class InvalidParams(SiftError):
-    def __init__(self, errors: Mapping[str, list[ParamError]]) -> None:
-        self.errors = dict(errors)
-        super().__init__(
-            "; ".join(f"{name}: {error}" for name, e in errors.items() for error in e)
-        )
 
 
 def _first(values: list[str]) -> str:
@@ -203,7 +176,7 @@ class Text(Param[str]):
         help: str = "",
     ) -> None:
         if fields is not None and profile is not None:
-            raise TypeError("Give fields= or profile=, not both.")
+            raise ConfigurationError("Give fields= or profile=, not both.")
         self.profile = profile
         self.fields = fields
         self.max_length = max_length
@@ -423,7 +396,7 @@ class Range(Param[tuple[Any, Any]]):
         if getattr(field, "type_name", None) not in RANGED_TYPES or isinstance(
             field, ListField
         ):
-            raise TypeError(f"Range needs a number or date field, not {field!r}.")
+            raise FieldError(f"Range needs a number or date field, not {field!r}.")
         self.field = field
         self.name = name
         self.help = help
@@ -488,9 +461,9 @@ class Period(Param[tuple[dt.date, dt.date]]):
         help: str = "",
     ) -> None:
         if not (isinstance(field, type) and issubclass(field, periods.Period)):
-            raise TypeError(f"Period needs a sift.Period field, not {field!r}.")
+            raise FieldError(f"Period needs a sift.Period field, not {field!r}.")
         if relation not in self.RELATIONS:
-            raise ValueError(
+            raise ConfigurationError(
                 f"relation is one of {', '.join(self.RELATIONS)}, not {relation!r}."
             )
         self.field = field
@@ -584,21 +557,21 @@ class Buckets(Facet):
         if getattr(field, "type_name", None) not in RANGED_TYPES or isinstance(
             field, ListField
         ):
-            raise TypeError(f"Buckets need a number or date field, not {field!r}.")
+            raise FieldError(f"Buckets need a number or date field, not {field!r}.")
         built = tuple(band if isinstance(band, Band) else Band(*band) for band in bands)
         if not built or len(built) > MAX_BANDS:
-            raise ValueError(f"Give between 1 and {MAX_BANDS} bands.")
+            raise ConfigurationError(f"Give between 1 and {MAX_BANDS} bands.")
         for band in built:
             if (
                 band.lower is not None
                 and band.upper is not None
                 and band.lower >= band.upper
             ):
-                raise ValueError(
+                raise ConfigurationError(
                     f"{band.label!r} is empty: {band.lower!r} to {band.upper!r}."
                 )
         if len({band.bounds for band in built}) != len(built):
-            raise ValueError("Two bands have the same bounds.")
+            raise ConfigurationError("Two bands have the same bounds.")
         super().__init__(
             field,
             multi=multi,
@@ -828,7 +801,7 @@ class SearchParams:
         for name, param in collected.items():
             for key in param.keys():
                 if key in seen:
-                    raise TypeError(
+                    raise ConfigurationError(
                         f"{cls.__name__}: {name} and {seen[key]} both read {key!r}."
                     )
                 seen[key] = name
@@ -837,7 +810,7 @@ class SearchParams:
     def index(cls) -> type["Index"]:
         index = getattr(getattr(cls, "Meta", None), "index", None)
         if index is None:
-            raise TypeError(f"{cls.__name__} needs Meta.index.")
+            raise ConfigurationError(f"{cls.__name__} needs Meta.index.")
         return index
 
     @classmethod
@@ -887,7 +860,7 @@ class SearchParams:
         banded = dict(buckets or {})
         unknown = [name for name in banded if name not in fields]
         if unknown:
-            raise ValueError(f"No field {', '.join(unknown)} on {index.__name__}.")
+            raise FieldError(f"No field {', '.join(unknown)} on {index.__name__}.")
 
         def chosen(
             names: Sequence[str] | None, eligible: Callable[[Field[Any]], bool]

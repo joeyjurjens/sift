@@ -11,6 +11,7 @@ import pytest
 import sift
 from sift import indexing
 from sift.backends.memory import FilterCompiler
+from sift.exceptions import DocumentError
 from sift.query.lookups import lookups
 from sift.query.nodes import (
     And,
@@ -130,7 +131,7 @@ class TestValidation:
 
 class TestPrepare:
     def test_null_values_need_null_true(self):
-        with pytest.raises(ValueError, match="kind is None .* null=True"):
+        with pytest.raises(DocumentError, match="kind is None .* null=True"):
             PlaceIndex.prepare({**PLACES[0], "kind": None})
 
     def test_nullable_and_list_fields(self):

@@ -5,7 +5,7 @@ import pytest
 
 import sift
 from sift.backends.esfamily.base import mapping_for, source_for
-from sift.exceptions import ConfigurationError, FieldError
+from sift.exceptions import ConfigurationError, DocumentError, FieldError
 from sift.query.nodes import Within
 
 
@@ -66,14 +66,14 @@ def test_prepare_follows_sources_and_callables():
 def test_missing_object_needs_null():
     obj = book()
     obj.writer = None
-    with pytest.raises(ValueError, match="author is None"):
+    with pytest.raises(DocumentError, match="author is None"):
         BookIndex.prepare(obj)
 
 
 def test_missing_element_value_needs_null():
     obj = book()
     obj.editions = SimpleNamespace(all=lambda: [{"color": "red"}])
-    with pytest.raises(ValueError, match="variants.stock is None"):
+    with pytest.raises(DocumentError, match="variants.stock is None"):
         BookIndex.prepare(obj)
 
 

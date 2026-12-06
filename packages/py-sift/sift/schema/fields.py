@@ -29,7 +29,7 @@ from typing import (
     overload,
 )
 
-from sift.exceptions import ConfigurationError, FieldError
+from sift.exceptions import ConfigurationError, DocumentError, FieldError
 from sift.query.facets import (
     CalendarInterval,
     HistogramFacet,
@@ -102,6 +102,16 @@ class FieldOptions(TypedDict, total=False):
     variant_of: str
     translate: "bool | Translate | None"
     per: str | Literal[False] | None
+
+
+def check_value(value: Any, *, null: bool, field: str, document: str) -> None:
+    """Values are non-null unless declared ``null=True``; ``document`` says
+    which one is being built, for the error."""
+    if value is None and not null:
+        raise DocumentError(
+            f"{field} is None in {document}; declare the field with null=True "
+            "or provide a value."
+        )
 
 
 class Record:
@@ -298,9 +308,9 @@ def _ranges(ranges: Iterable[tuple[Any, Any]]) -> tuple[tuple[Any, Any], ...]:
     result = tuple((lower, upper) for lower, upper in ranges)
     for lower, upper in result:
         if lower is not None and upper is not None and lower >= upper:
-            raise ValueError(f"Empty range: {lower!r} to {upper!r}.")
+            raise FieldError(f"Empty range: {lower!r} to {upper!r}.")
     if not result:
-        raise ValueError("Give at least one range.")
+        raise FieldError("Give at least one range.")
     return result
 
 
@@ -695,7 +705,7 @@ class GeoPointField(Field[_Geo], Present):
     def within_box(self, top_left: GeoPoint, bottom_right: GeoPoint) -> GeoBox:
         """Points inside the box between two corners, e.g. a map's visible area."""
         if top_left.lat < bottom_right.lat:
-            raise ValueError(
+            raise FieldError(
                 "The top-left corner must be north of the bottom-right one."
             )
         return GeoBox(
@@ -717,10 +727,10 @@ class GeoPointField(Field[_Geo], Present):
         if len(corners) > 1 and corners[0] == corners[-1]:
             corners.pop()  # a closed ring, as GeoJSON writes them
         if not 3 <= len(corners) <= MAX_POLYGON_POINTS:
-            raise ValueError(f"A polygon needs 3 to {MAX_POLYGON_POINTS} corners.")
+            raise FieldError(f"A polygon needs 3 to {MAX_POLYGON_POINTS} corners.")
         for lat, lon in corners:
             if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-                raise ValueError(
+                raise FieldError(
                     f"({lat}, {lon}) isn't a valid latitude and longitude."
                 )
         return GeoPolygon(self.name, tuple(corners))
@@ -786,18 +796,20 @@ class VectorField(Field[_Vector], Present):
     ) -> None:
         super().__init__(null=null, **kwargs)
         if dims is not None and dims < 1:
-            raise ValueError("A vector needs at least one dimension.")
+            raise ConfigurationError("A vector needs at least one dimension.")
         self._dims = dims
         self.similarity = similarity
         self.embedder = embedder
         self.embed_from = tuple(embed_from)
         if dims is None and embedder is None and not embed_from:
-            raise ValueError("A vector field needs dims, an embedder or embed_from.")
+            raise ConfigurationError(
+                "A vector field needs dims, an embedder or embed_from."
+            )
         # A dims property may load a model; only compare declared sizes.
         lazy = isinstance(getattr(type(embedder), "dims", None), property)
         embedder_dims = None if lazy else getattr(embedder, "dims", None)
         if dims is not None and embedder_dims is not None and embedder_dims != dims:
-            raise ValueError(
+            raise ConfigurationError(
                 f"The embedder makes {embedder_dims}-dimensional vectors, not {dims}."
             )
 
@@ -825,7 +837,7 @@ class VectorField(Field[_Vector], Present):
             return value  # text, embedded when written (or by the engine)
         vector = tuple(float(x) for x in value)
         if self._dims is not None and len(vector) != self._dims:
-            raise ValueError(
+            raise DocumentError(
                 f"{self.name} has {self._dims} dimensions; got a vector of {len(vector)}."
             )
         return vector
@@ -845,9 +857,9 @@ class VectorField(Field[_Vector], Present):
         by the field's Python embedder elsewhere.
         """
         if k < 1:
-            raise ValueError("k must be at least 1.")
+            raise FieldError("k must be at least 1.")
         if not text.strip():
-            raise ValueError("nearest_text() needs some text.")
+            raise FieldError("nearest_text() needs some text.")
         return NearestText(self.name, text[:MAX_EMBED_TEXT], k)
 
     def embed_query(self, node: NearestText) -> Nearest:
@@ -864,11 +876,11 @@ class VectorField(Field[_Vector], Present):
         """The ``k`` documents closest to ``vector``; use as the search's query."""
         query = tuple(float(x) for x in vector)
         if self._dims is not None and len(query) != self._dims:
-            raise ValueError(
+            raise FieldError(
                 f"{self.name} has {self._dims} dimensions; got a vector of {len(query)}."
             )
         if k < 1:
-            raise ValueError("k must be at least 1.")
+            raise FieldError("k must be at least 1.")
         return Nearest(self.name, query, k)
 
 

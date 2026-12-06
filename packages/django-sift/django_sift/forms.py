@@ -44,7 +44,8 @@ from django.utils.translation import gettext as _
 from django_sift import managed_forms
 from django_sift import widgets as sift_widgets
 from sift import params
-from sift.params import ParamError, SearchParams
+from sift.exceptions import FieldError, ParamError
+from sift.params import SearchParams
 from sift.query.facets import Bucket, TermsFacet
 from sift.query.nodes import FieldBoost, Range
 from sift.query.search import Search
@@ -401,7 +402,7 @@ class RangeField(BoundsField):
         if param is None:
             try:
                 param = params.Range(field)
-            except TypeError as exc:
+            except FieldError as exc:
                 raise ImproperlyConfigured(
                     f"RangeField needs a number or date field, not {type(field).__name__}."
                 ) from exc
@@ -435,7 +436,7 @@ class PeriodField(BoundsField):
         if param is None:
             try:
                 param = params.Period(field, relation=relation)
-            except TypeError as exc:
+            except FieldError as exc:
                 raise ImproperlyConfigured(
                     f"PeriodField needs a sift.Period field, not {field!r}."
                 ) from exc

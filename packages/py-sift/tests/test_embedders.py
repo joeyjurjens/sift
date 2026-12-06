@@ -2,6 +2,7 @@ import pytest
 
 import sift
 from sift import indexing
+from sift.exceptions import ConfigurationError
 from sift.schema.embedders import CachedEmbedder, FunctionEmbedder
 
 WORDS = ("sea", "forest", "city")
@@ -74,9 +75,9 @@ def test_cached_embedder_remembers_queries():
 
 
 def test_misconfigurations_fail_early():
-    with pytest.raises(ValueError, match="needs dims"):
+    with pytest.raises(ConfigurationError, match="needs dims"):
         sift.VectorField()
-    with pytest.raises(ValueError, match="3-dimensional"):
+    with pytest.raises(ConfigurationError, match="3-dimensional"):
         sift.VectorField(dims=4, embedder=embedder)
 
 

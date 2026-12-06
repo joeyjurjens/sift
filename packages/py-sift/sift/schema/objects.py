@@ -37,6 +37,7 @@ from sift.schema.fields import (
     Ordered,
     Record,
     Temporal,
+    check_value,
 )
 from sift.schema.paths import read_path
 
@@ -209,20 +210,12 @@ class ObjectField[O: Object, V](Composite[O]):
         )
 
     def fill(self, data: MutableMapping[str, Any], value: Any, label: str) -> None:
-        if value is None and not self.null:
-            raise ValueError(
-                f"{label}.{self.name} is None; declare the field with null=True "
-                "or provide a value."
-            )
+        check_value(value, null=self.null, field=self.name, document=label)
         for attr, leaf in self.leaves.items():
             item = self.schema._fields[attr]
             raw = None if value is None else _extract(item, attr, value)
             normalized = item.normalize(raw)
-            if normalized is None and not leaf.null:
-                raise ValueError(
-                    f"{label}.{leaf.name} is None; declare the field with null=True "
-                    "or provide a value."
-                )
+            check_value(normalized, null=leaf.null, field=leaf.name, document=label)
             data[leaf.name] = normalized
 
 
@@ -309,11 +302,12 @@ class NestedField[O: Object](Composite[O]):
             element = {}
             for attr, field in self.schema._fields.items():
                 element[attr] = field.normalize(_extract(field, attr, item))
-                if element[attr] is None and not field.null:
-                    raise ValueError(
-                        f"{label}.{self.name}.{attr} is None in an element; declare "
-                        "it with null=True or provide a value."
-                    )
+                check_value(
+                    element[attr],
+                    null=field.null,
+                    field=f"{self.name}.{attr}",
+                    document=f"an element of {label}",
+                )
             elements.append(element)
         data[self.name] = elements
         self.derive(data)

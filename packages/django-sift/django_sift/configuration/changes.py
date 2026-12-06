@@ -32,6 +32,7 @@ from django_sift.models import (
     validate_groups,
 )
 from sift import configuration as sift_configuration
+from sift.exceptions import ConfigurationError, FieldError
 from sift.params import Buckets
 from sift.query.picking import facets_per_nested
 from sift.schema.fields import Field, ListField, TextField
@@ -226,7 +227,13 @@ def checked_buckets(
         Buckets(declared, bands)  # its own checks: empty or repeated ranges
     except ValidationError as exc:
         raise ChangeError("; ".join(exc.messages)) from exc
-    except (TypeError, ValueError, ArithmeticError) as exc:
+    except (
+        TypeError,
+        ValueError,
+        ArithmeticError,
+        ConfigurationError,
+        FieldError,
+    ) as exc:
         raise ChangeError(f"Buckets for {declared.name}: {exc}") from exc
     return [
         {
@@ -829,7 +836,6 @@ def save_profile(
     """Store what the profile ``key`` reads, replacing the code's profile of
     that key (or adding one). Every entry must be a searchable field of the
     index, with a weight above 0."""
-    from sift.exceptions import ConfigurationError
     from sift.query.profiles import Matching, Profile, Searched
 
     if not NAME.match(key):

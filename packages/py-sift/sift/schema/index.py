@@ -11,7 +11,14 @@ from sift.query.nodes import FieldBoost
 from sift.query.profiles import Profile
 from sift.schema import dimensions, translations
 from sift.schema.attributes import Attributes
-from sift.schema.fields import Field, ListField, Record, TextField, VectorField
+from sift.schema.fields import (
+    Field,
+    ListField,
+    Record,
+    TextField,
+    VectorField,
+    check_value,
+)
 from sift.schema.objects import Composite, NestedField, ObjectField, is_leaf
 from sift.schema.partitions import Partitions
 
@@ -497,11 +504,7 @@ class Index(Record):
             if hook is None and embed_from:
                 continue  # needs the other fields; filled in below
             value = field.normalize(hook(obj) if hook else field.extract(obj))
-            if value is None and not field.null:
-                raise ValueError(
-                    f"{cls._meta.name}.{name} is None for document {doc._id!r}; "
-                    "declare the field with null=True or provide a value."
-                )
+            check_value(value, null=field.null, field=name, document=label)
             doc._data[name] = value
         for name, field in fields.items():
             if field.variant_of:

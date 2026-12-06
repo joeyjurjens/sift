@@ -38,6 +38,7 @@ from django_sift import configuration
 from sift import configuration as sift_configuration
 from sift import params
 from sift.configuration import grouped_name
+from sift.exceptions import ConfigurationError, FieldError
 from sift.params import SearchParams
 from sift.schema.fields import Field, ListField
 from sift.schema.index import Index
@@ -396,7 +397,7 @@ def _adjusted(
             param = params.Buckets(
                 effective, bands, name=name, help=params.label_of(effective)
             )
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, ConfigurationError, FieldError):
             return field  # a setting that no longer fits; the admin reports it
         return FacetField(param=param, label=field.label, help_text=field.help_text)
     if not isinstance(field, FacetField) or isinstance(field.param, params.Buckets):
