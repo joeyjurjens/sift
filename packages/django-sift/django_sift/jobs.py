@@ -21,12 +21,24 @@ logger = logging.getLogger(__name__)
 
 
 def start_job(
-    index: type[Index], backend: str, action: str, *, user: Any = None
+    index: type[Index],
+    backend: str,
+    action: str,
+    *,
+    user: Any = None,
+    partition: str = "",
 ) -> IndexJob:
+    """Record and run a job; ``partition`` runs it on that one partition of
+    a partitioned index (``sift.partitions``) instead of all of them."""
+    if partition:
+        partitions = index._meta.partitions
+        if partitions is None or partition not in partitions.all():
+            raise ValueError(f"{index._meta.name} has no partition {partition!r}.")
     job = IndexJob.objects.create(
         index_name=index._meta.name,
         backend=backend,
         action=action,
+        partition=partition,
         requested_by=user if getattr(user, "is_authenticated", False) else None,
     )
     try:
@@ -51,20 +63,27 @@ def run_job(job_id: int) -> None:
 
     try:
         index = registry.get(job.index_name)
+        # One partition's run leaves the others as they were: the index's
+        # settings aren't applied everywhere until all are rebuilt.
+        whole = not job.partition
+        target = index.in_partition(job.partition) if job.partition else index
         match job.action:
             case IndexJob.Action.SETUP:
-                indexing.setup(index, using=[job.backend])
-                configuration.record_applied(index, job.backend, first_only=True)
+                indexing.setup(target, using=[job.backend])
+                if whole:
+                    configuration.record_applied(index, job.backend, first_only=True)
             case IndexJob.Action.UPDATE:
-                indexing.update(index, using=[job.backend], progress=progress)
-                configuration.record_applied(index, job.backend)
+                indexing.update(target, using=[job.backend], progress=progress)
+                if whole:
+                    configuration.record_applied(index, job.backend)
             case IndexJob.Action.REBUILD:
-                indexing.rebuild(index, using=[job.backend], progress=progress)
-                configuration.record_applied(index, job.backend)
+                indexing.rebuild(target, using=[job.backend], progress=progress)
+                if whole:
+                    configuration.record_applied(index, job.backend)
             case IndexJob.Action.CLEAR:
                 removed = sum(
                     result.wait().count or 0
-                    for result in indexing.clear(index, using=[job.backend])
+                    for result in indexing.clear(target, using=[job.backend])
                 )
                 IndexJob.objects.filter(pk=job.pk).update(documents=removed)
     except Exception as exc:

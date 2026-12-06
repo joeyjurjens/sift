@@ -49,7 +49,7 @@ from sift.fields import (
     VectorField,
 )
 from sift.index import Document, Index
-from sift.looks import ColourNames, Colours, Images, Labels, Look
+from sift.looks import ColourNames, Colours, Flags, Images, Labels, Look, Symbols
 from sift.normalizers import Normalizer
 from sift.objects import NestedField, Object, ObjectField
 from sift.params import InvalidParams, ParamError, SearchParams
@@ -100,8 +100,10 @@ __all__ = [
     "Translate",
     "Translations",
     "ColourNames",
+    "Flags",
     "Colours",
     "Images",
+    "Symbols",
     "Labels",
     "Look",
     "Matching",

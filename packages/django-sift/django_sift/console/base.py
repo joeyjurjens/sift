@@ -155,3 +155,53 @@ def partition_choices(index: type[Index], request: HttpRequest) -> dict[str, Any
         if wanted in values
         else (partitions.default or (values[0] if values else "")),
     }
+
+
+GLOBAL_NAV = (("analyzers", "analyzers", "Analyzers"),)
+"""Console sections that aren't about one index: key, URL name and label."""
+
+
+class ConsolePage(View):
+    """A console page about search as a whole rather than one index (its
+    analyzers, say): the indexes and these sections in the sidebar."""
+
+    host: Host = None  # ty: ignore[invalid-assignment] - given to as_view()
+    section: ClassVar[str] = ""
+    template_name: ClassVar[str] = ""
+    permissions: ClassVar[tuple[str, ...]] = (access.VIEW,)
+
+    def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
+        assert self.host is not None, "give the page a host: as_view(host=...)"
+        if not access.has_perm(request, *self.permissions):
+            raise PermissionDenied
+        return super().dispatch(request, *args, **kwargs)
+
+    def context(self, request: HttpRequest, title: str) -> dict[str, Any]:
+        labels = {key: label for key, _, label in GLOBAL_NAV}
+        return {
+            **self.host.context(request),
+            "console_frame": self.host.frame,
+            "title": title,
+            "crumbs": [
+                {"label": "Search indexes", "url": self.host.url("changelist")},
+                {"label": labels.get(self.section, title), "url": ""},
+            ],
+            "indexes": [
+                {
+                    "name": index._meta.name,
+                    "url": self.host.url("detail", index._meta.name),
+                }
+                for index in sorted(registry, key=lambda found: found._meta.name)
+            ],
+            "sections": [
+                {"key": key, "label": label, "url": self.host.url(page)}
+                for key, page, label in GLOBAL_NAV
+            ],
+            "section": self.section,
+            "indexes_url": self.host.url("changelist"),
+        }
+
+    def respond(
+        self, request: HttpRequest, context: dict[str, Any]
+    ) -> TemplateResponse:
+        return TemplateResponse(request, self.template_name, context)

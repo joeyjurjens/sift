@@ -24,3 +24,6 @@ htmlcov/
 # IDE
 .idea
 .vscode
+
+# Agent worktrees
+.claude/worktrees/

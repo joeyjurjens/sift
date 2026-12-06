@@ -72,3 +72,16 @@ def test_a_facet_composes_its_looks_the_first_answer_winning():
         "colour": "#000080",
     }
     assert "colour" not in described[1]
+
+
+def test_flags_from_country_or_language_codes():
+    countries = looks.Flags()
+    assert countries.of("NL") == "🇳🇱" and countries.of(" be ") == "🇧🇪"
+    assert countries.of("sv") == "🇸🇻", "as a country, El Salvador"
+    assert countries.of("xx") is None and countries.of("Netherlands") is None
+    languages = looks.Flags(languages=True)
+    assert languages.of("sv") == "🇸🇪", "as a language, Swedish"
+    assert languages.of("en") == "🇬🇧" and languages.of("en-US") == "🇺🇸"
+    assert languages.of("pt_BR") == "🇧🇷" and languages.of("ar") is None
+    assert looks.Flags(languages={"en": "us"}).of("en") == "🇺🇸"
+    assert looks.Flags.kind == looks.SYMBOL == looks.Symbols.kind

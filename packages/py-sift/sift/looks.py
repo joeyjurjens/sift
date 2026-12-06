@@ -27,6 +27,7 @@ from sift.css_colours import NAMED
 LABEL = "label"
 COLOUR = "colour"
 IMAGE = "image"
+SYMBOL = "symbol"
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -83,6 +84,73 @@ class Images(Mapped):
     """Image URLs for values: brand logos, flags, icons."""
 
     kind = IMAGE
+
+
+class Symbols(Mapped):
+    """A short symbol shown before values: an emoji, ``{"eco": "♻"}``."""
+
+    kind = SYMBOL
+
+
+COUNTRIES = frozenset(
+    """ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj
+    bl bm bn bo bq br bs bt bv bw by bz ca cc cd cf cg ch ci ck cl cm cn co cr cu
+    cv cw cx cy cz de dj dk dm do dz ec ee eg eh er es et fi fj fk fm fo fr ga gb
+    gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il
+    im in io iq ir is it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li
+    lk lr ls lt lu lv ly ma mc md me mf mg mh mk ml mm mn mo mp mq mr ms mt mu mv
+    mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn
+    pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sj sk sl sm sn so sr
+    ss st sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug um us
+    uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw""".split()
+)
+"""ISO 3166-1 alpha-2 country codes, lowercase."""
+
+LANGUAGE_COUNTRIES: dict[str, str] = {
+    "en": "gb", "nl": "nl", "de": "de", "fr": "fr", "es": "es", "it": "it",
+    "pt": "pt", "sv": "se", "da": "dk", "nb": "no", "nn": "no", "fi": "fi",
+    "is": "is", "pl": "pl", "cs": "cz", "sk": "sk", "sl": "si", "hr": "hr",
+    "sr": "rs", "bg": "bg", "ro": "ro", "hu": "hu", "el": "gr", "et": "ee",
+    "lv": "lv", "lt": "lt", "uk": "ua", "ru": "ru", "tr": "tr", "he": "il",
+    "ja": "jp", "ko": "kr", "zh": "cn", "th": "th", "vi": "vn", "id": "id",
+    "ms": "my", "hi": "in", "ga": "ie", "ca": "ad", "eu": "es", "fa": "ir",
+}  # fmt: skip
+"""Languages whose flag is one country's, for language codes ("en", "nl")."""
+
+
+class Flags(Look):
+    """Flags as emoji, for values that are country codes (``Flags()``: "NL",
+    "be") or language codes (``Flags(languages=True)``: "nl", "en-GB",
+    "pt_BR"; the region's flag when one is given, else the language's
+    country from ``LANGUAGE_COUNTRIES``, or a mapping of your own:
+    ``Flags(languages={"en": "us"})``). The two differ: "sv" is Swedish as a
+    language and El Salvador as a country.
+
+    Emoji flags need no files, but Windows shows them as two letters; for
+    pictures, map codes to image URLs with ``Images`` instead."""
+
+    kind = SYMBOL
+
+    def __init__(self, languages: bool | Mapping[str, str] = False) -> None:
+        self.languages: dict[str, str] | None = None
+        if languages:
+            extra = languages if isinstance(languages, Mapping) else {}
+            self.languages = {**LANGUAGE_COUNTRIES, **extra}
+
+    def country(self, value: Any) -> str | None:
+        code = str(value).strip().casefold().replace("_", "-")
+        if self.languages is None:
+            return code if code in COUNTRIES else None
+        language, _, region = code.partition("-")
+        if region in COUNTRIES:
+            return region
+        return self.languages.get(language)
+
+    def of(self, value: Any) -> Any:
+        country = self.country(value)
+        if country is None:
+            return None
+        return "".join(chr(0x1F1E6 + ord(letter) - ord("a")) for letter in country)
 
 
 # Colour families and the words that mean them, for names CSS doesn't

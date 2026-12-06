@@ -77,3 +77,36 @@ def test_the_console_counts_and_searches_every_partition():
     request = RequestFactory().get("/", {"sift_partition": "globex"})
     assert console_search(Catalog, request).stored_index().partition == "globex"
     assert console_search(Catalog).stored_index().partition == "acme", "the first"
+
+
+@pytest.fixture
+def registered():
+    from sift.registry import registry
+
+    registry.register(Catalog)
+    yield
+    registry.unregister(Catalog)
+
+
+@pytest.mark.django_db
+def test_the_overview_lists_partitions_and_rebuilds_one(registered, admin_client):
+    from django_sift.models import IndexJob
+
+    base = "/admin/django_sift/searchindex/partitioned_catalog/"
+    page = admin_client.get(base).content.decode()
+    assert "Partitions" in page and "partitioned_catalog__acme" in page
+    assert 'name="partition" value="globex"' in page
+    indexing.clear(Catalog.in_partition("globex"))
+    answer = admin_client.post(
+        base + "run/",
+        {"backend": "default", "action": "rebuild", "partition": "globex"},
+    )
+    assert answer.status_code == 302
+    job = IndexJob.objects.get()
+    assert (job.partition, job.status) == ("globex", "succeeded")
+    found = Catalog.in_partition("globex").search().execute()
+    assert found.total == 1, "rebuilt on its own"
+    admin_client.post(
+        base + "run/", {"backend": "default", "action": "rebuild", "partition": "x"}
+    )
+    assert IndexJob.objects.count() == 1, "an unknown partition is refused"

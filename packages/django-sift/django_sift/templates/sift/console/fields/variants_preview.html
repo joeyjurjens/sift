@@ -1,0 +1,16 @@
+{% load i18n %}<table class="sift-list sift-variant-preview">
+  <thead><tr><th scope="col">{% translate "Recipe" %}</th><th scope="col">{% translate "Stores" %}</th></tr></thead>
+  <tbody>
+  {% for shown in recipe_previews %}
+    <tr>
+      <th scope="row">{{ shown.recipe.title }}</th>
+      <td>{% if shown.note %}<span class="sift-sub">{{ shown.note }}</span>{% else %}
+        <ul class="sift-variant-rows">{% for row in shown.rows %}
+          <li><span class="sift-sub">{{ row.value|truncatechars:60 }} →</span> <span class="sift-tokens">{% for token in row.tokens|slice:":12" %}<code class="sift-token{% if row.finds %} sift-token-met{% endif %}">{{ token }}</code>{% endfor %}{% if row.tokens|length > 12 %}<span class="sift-sub">…</span>{% endif %}</span>
+            {% if row.finds is True %}<span class="sift-status sift-status-ok">{% translate "found" %}</span>{% elif row.finds is False %}<span class="sift-sub">{% translate "not found" %}</span>{% endif %}</li>
+        {% endfor %}</ul>
+      {% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>

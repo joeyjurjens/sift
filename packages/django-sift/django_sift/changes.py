@@ -782,6 +782,39 @@ def save_profile(
     return profile
 
 
+def add_to_profile(
+    index: type[Index],
+    key: str,
+    field: str,
+    *,
+    match: str = "prefix",
+    boost: float = 1.0,
+) -> SearchProfile:
+    """Add ``field`` to what the profile ``key`` reads, keeping the rest of
+    it as it is now (the admin's, the code's, or made from the fields), e.g.
+    an "as you type" variant to the ``autocomplete`` search."""
+    current = index.get_profiles().get(key)
+    entries = [
+        ProfileEntry(entry.name, entry.boost, entry.match.value)
+        for entry in (current.entries if current is not None else ())
+    ]
+    if any(entry.field == field and entry.match == match for entry in entries):
+        raise ChangeError(f"The profile {key!r} already reads {field} that way.")
+    entries.append(ProfileEntry(field, boost, match))
+    stored = SearchProfile.objects.filter(index_name=index._meta.name, key=key).first()
+    return save_profile(
+        index,
+        key,
+        entries,
+        label=stored.label
+        if stored is not None
+        else (current.label if current else ""),
+        description=stored.description
+        if stored is not None
+        else (current.description if current else ""),
+    )
+
+
 def reset_profile(index: type[Index], key: str) -> None:
     """Forget the admin's profile ``key``: the code's applies again (or, for
     one the admin added, it's gone)."""

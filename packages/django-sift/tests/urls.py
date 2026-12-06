@@ -13,6 +13,7 @@ urlpatterns = [
     path("live/", views.LiveSearchView.as_view()),
     path("live/widgets/", views.LiveWidgetsView.as_view()),
     path("ranked/", views.RankedSearchView.as_view()),
+    path("popular/", views.PopularFirstView.as_view()),
     path("live-json/", TemplateView.as_view(template_name="testapp/live_json.html")),
     path(
         "live-form-json/",

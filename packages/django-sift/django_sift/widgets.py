@@ -21,7 +21,7 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from sift.fields import Field, ListField
-from sift.looks import COLOUR, IMAGE
+from sift.looks import COLOUR, IMAGE, SYMBOL
 from sift.query.facets import Bucket
 
 if TYPE_CHECKING:
@@ -108,20 +108,20 @@ def clean_options(
 
 
 class FacetWidget(forms.CheckboxSelectMultiple):
-    """Checkboxes, one per value: the default. A value with a colour or an
-    image shows it beside its label, the checkbox staying a checkbox; the
+    """Checkboxes, one per value: the default. A value with a colour, an
+    image or a symbol (a flag) shows it beside its label, the checkbox staying a checkbox; the
     facet hands each option's looks over in ``looks``, by choice value."""
 
     name: ClassVar[str] = "checkboxes"
     title: ClassVar[Any] = _("Checkboxes")
     description: ClassVar[Any] = _(
-        "A box per value; visitors tick several. Values with a colour or an "
-        "image show it beside their label."
+        "A box per value; visitors tick several. Values with a colour, an "
+        "image or a symbol (a flag) show it beside their label."
     )
     field_template: ClassVar[str] = "sift/widgets/checkboxes.html"
     option_template: ClassVar[str | None] = "sift/widgets/option.html"
     """One value's markup, also sent for values a search box finds."""
-    shows: ClassVar[tuple[str, ...]] = (COLOUR, IMAGE)
+    shows: ClassVar[tuple[str, ...]] = (COLOUR, IMAGE, SYMBOL)
     """The kinds of look (``sift.looks``) shown beside each label."""
     options_form: ClassVar[type[forms.Form] | None] = ListOptions
     visible: int | None = None
@@ -293,10 +293,22 @@ class Dropdown(forms.Select):
     def facet_choices(
         self, field: "FacetField", buckets: tuple[Bucket, ...]
     ) -> list[Any]:
+        # An option is text only: a symbol (a flag) goes in front of it.
         return [
             ("", _("Any")),
             *(
-                (field.param.key(bucket.value), field.label_for(bucket))
+                (
+                    field.param.key(bucket.value),
+                    " ".join(
+                        filter(
+                            None,
+                            (
+                                field.param.look(SYMBOL, bucket.value),
+                                str(field.label_for(bucket)),
+                            ),
+                        )
+                    ),
+                )
                 for bucket in buckets
             ),
         ]

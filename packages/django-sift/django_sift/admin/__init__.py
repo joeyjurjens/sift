@@ -28,7 +28,14 @@ from django_sift.admin import buckets as bucket_editor
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
 from django_sift.admin import value_groups
-from django_sift.console.fields import AddFieldPage, FieldList, FieldPage
+from django_sift.console.analyzers import AnalyzerPage, Analyzers, AnalyzerTry
+from django_sift.console.fields import (
+    AddFieldPage,
+    FieldList,
+    FieldLooksPreview,
+    FieldPage,
+    FieldVariantsPreview,
+)
 from django_sift.console.home import Home
 from django_sift.console.hosts import Host, admin_host
 from django_sift.console.insights import Insights
@@ -90,6 +97,27 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 view(Home.as_view(host=self.host)),
                 name="django_sift_searchindex_changelist",
             ),
+            # Before the index pages: "analyzers" is a section, not an index.
+            path(
+                "analyzers/",
+                view(Analyzers.as_view(host=self.host)),
+                name="django_sift_searchindex_analyzers",
+            ),
+            path(
+                "analyzers/new/",
+                view(AnalyzerPage.as_view(host=self.host)),
+                name="django_sift_searchindex_analyzer_new",
+            ),
+            path(
+                "analyzers/try/",
+                view(AnalyzerTry.as_view(host=self.host)),
+                name="django_sift_searchindex_analyzer_try",
+            ),
+            path(
+                "analyzers/<slug:name>/",
+                view(AnalyzerPage.as_view(host=self.host)),
+                name="django_sift_searchindex_analyzer",
+            ),
             path(
                 "<str:name>/",
                 view(Overview.as_view(host=self.host)),
@@ -104,6 +132,16 @@ class SearchIndexAdmin(admin.ModelAdmin):
                 "<str:name>/fields/<str:field>/",
                 view(FieldPage.as_view(host=self.host)),
                 name="django_sift_searchindex_field",
+            ),
+            path(
+                "<str:name>/fields/<str:field>/variants/",
+                view(FieldVariantsPreview.as_view(host=self.host)),
+                name="django_sift_searchindex_field_variants",
+            ),
+            path(
+                "<str:name>/fields/<str:field>/looks/",
+                view(FieldLooksPreview.as_view(host=self.host)),
+                name="django_sift_searchindex_field_looks",
             ),
             path(
                 "<str:name>/add-field/",
@@ -285,10 +323,18 @@ class SearchIndexAdmin(admin.ModelAdmin):
             raise PermissionDenied
         action = request.POST.get("action", "")
         backend = request.POST.get("backend", "")
-        if action not in IndexJob.Action.values or backend not in index._meta.backends:
-            messages.error(request, "Unknown action or backend.")
+        partition = request.POST.get("partition", "")
+        partitions = index._meta.partitions
+        if (
+            action not in IndexJob.Action.values
+            or backend not in index._meta.backends
+            or (partition and (partitions is None or partition not in partitions.all()))
+        ):
+            messages.error(request, "Unknown action, backend or partition.")
         else:
-            job = start_job(index, backend, action, user=request.user)
+            job = start_job(
+                index, backend, action, user=request.user, partition=partition
+            )
             level = (
                 messages.ERROR
                 if job.status == IndexJob.Status.FAILED

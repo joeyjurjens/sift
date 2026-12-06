@@ -12,6 +12,7 @@ from playwright.sync_api import Page
 
 from django_sift import configuration
 from sift import indexing
+from sift.backends.handler import backends
 from tests.helpers import added_field
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
@@ -39,12 +40,20 @@ PAGES = [
     "relevance/?try=search",
     "relevance/profiles/main/",
     "relevance/profiles/new/",
+    "../analyzers/?text=Desk+Lamp&q=desk",
+    "../analyzers/new/?preset=names",
 ]
 
 
 @pytest.fixture
 def site(live_server, transactional_db, settings) -> str:
     settings.SEARCH_INDEXING = {"mode": "off"}
+    # An engine that applies analyzers, so their try-outs render.
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "explaining": {"BACKEND": "tests.test_analyzers.ExplainingBackend"},
+    }
+    backends.close_all()
     Article.objects.create(title="Django search", category="dev", views=500)
     Article.objects.create(title="Gardening", category="home", views=10)
     added_field(

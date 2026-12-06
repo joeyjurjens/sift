@@ -31,6 +31,7 @@ from django_sift.views import describe_facet_values
 from sift.backends.handler import backends
 from sift.exceptions import SiftError
 from sift.fields import ListField, TextField
+from sift.index import Index
 from sift.query.synonyms import words
 
 PAGE_SIZE = 20
@@ -74,6 +75,21 @@ def _shown(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+def with_highlights(index: type[Index], search: Any, text: str) -> Any:
+    """The preview's search: with text, its matches highlighted in every
+    searched text field (``sift check`` checks this one too)."""
+    searched = [
+        declared
+        for declared in index.get_fields().values()
+        if isinstance(
+            declared.inner if isinstance(declared, ListField) else declared,
+            TextField,
+        )
+        and declared.searchable
+    ]
+    return search.highlight(*searched) if text and searched else search
+
+
 class Preview(IndexPage):
     tab = "search"
     template_name = "sift/console/preview.html"
@@ -115,18 +131,7 @@ class Preview(IndexPage):
                 .using(backend)
                 .cache(False)
             )
-            searched = [
-                declared
-                for declared in self.index.get_fields().values()
-                if isinstance(
-                    declared.inner if isinstance(declared, ListField) else declared,
-                    TextField,
-                )
-                and declared.searchable
-            ]
-            if text and searched:
-                search = search.highlight(*searched)
-            search = search.page(1, size=PAGE_SIZE)
+            search = with_highlights(self.index, search, text).page(1, size=PAGE_SIZE)
             results = search.execute()
             form.update_from(results)
             build = getattr(backends[backend], "request", None)

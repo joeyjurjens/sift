@@ -98,6 +98,21 @@ register(
 )
 
 
+register(
+    LookKind(
+        core.SYMBOL,
+        _("Symbol"),
+        _(
+            "An emoji or short symbol shown before the value: a flag 🇳🇱, a star "
+            "⭐, a leaf ♻. Also in dropdowns, which can't show colours or images."
+        ),
+        core.Symbols,
+        max_length=8,
+        placeholder=_("an emoji"),
+    )
+)
+
+
 @dataclass(frozen=True)
 class LookSource:
     """Looks worked out for every value at once, instead of set per value:
@@ -130,6 +145,34 @@ register_source(
         ),
         core.COLOUR,
         core.ColourNames,
+    )
+)
+
+
+register_source(
+    LookSource(
+        "country_flags",
+        _("Flags from country codes"),
+        _(
+            "Each value that's a country code gets its flag: “NL” 🇳🇱, “be” 🇧🇪. "
+            "Shown as emoji, so no files; Windows shows them as two letters."
+        ),
+        core.SYMBOL,
+        core.Flags,
+    )
+)
+register_source(
+    LookSource(
+        "language_flags",
+        _("Flags from language codes"),
+        _(
+            "Each value that's a language code gets a flag: “nl” 🇳🇱, “en” 🇬🇧, "
+            "“pt-BR” 🇧🇷 (the region's when given). For a site's languages; "
+            "language codes differ from country codes (“sv” is Swedish, not "
+            "El Salvador)."
+        ),
+        core.SYMBOL,
+        lambda: core.Flags(languages=True),
     )
 )
 

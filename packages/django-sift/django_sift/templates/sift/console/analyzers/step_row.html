@@ -1,0 +1,9 @@
+{% load i18n %}<li class="sift-step-row" data-sift-step>
+  {% if row.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ row.non_field_errors }}</div>{% endif %}
+  <span class="sift-step-move" data-sift-step-move hidden><button type="button" class="sift-icon-btn" data-sift-move="-1" aria-label="{% translate 'Move the step up' %}">↑</button><button type="button" class="sift-icon-btn" data-sift-move="1" aria-label="{% translate 'Move the step down' %}">↓</button></span>
+  <span class="sift-step-field"><label class="sift-visually-hidden" for="{{ row.kind.id_for_label }}">{% translate "Step" %}</label>{{ row.kind }}{{ row.kind.errors }}</span>
+  <span class="sift-step-field" data-sift-option="language"><label for="{{ row.language.id_for_label }}">{% translate "Language" %}</label>{{ row.language }}{{ row.language.errors }}</span>
+  <span class="sift-step-field" data-sift-option="min"><label for="{{ row.minimum.id_for_label }}">{% translate "Shortest" %}</label>{{ row.minimum }}{{ row.minimum.errors }}</span>
+  <span class="sift-step-field" data-sift-option="max"><label for="{{ row.maximum.id_for_label }}">{% translate "Longest" %}</label>{{ row.maximum }}{{ row.maximum.errors }}</span>
+  <label class="sift-check sift-step-remove">{{ row.delete }} {% translate "Remove" %}</label>
+</li>

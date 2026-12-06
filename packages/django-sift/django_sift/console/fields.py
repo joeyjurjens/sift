@@ -5,6 +5,7 @@ Everything saves through ``django_sift.changes``, as the MCP tools do, so
 a change looks the same wherever it was made.
 """
 
+import dataclasses
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -14,12 +15,12 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
-from django.urls import NoReverseMatch, reverse
+from django.template.response import TemplateResponse
 from django.utils.translation import gettext_lazy as _
 
 from django_sift import changes, configuration, variants
 from django_sift.admin.status import suggested_name
-from django_sift.console import access, display
+from django_sift.console import access, display, variant_preview
 from django_sift.console.base import IndexPage, pending_fields
 from django_sift.looks import can_have_looks
 from django_sift.models import Analyzer, FieldConfig
@@ -30,6 +31,7 @@ from sift.backends.features import Feature
 from sift.backends.handler import backends
 from sift.fields import Field, ListField, TextField
 from sift.languages import LANGUAGES
+from sift.profiles import AUTOCOMPLETE
 
 FLAGS = {
     "searchable": (_("Searched"), _("Text searches look in it.")),
@@ -64,6 +66,12 @@ class FieldSummary:
     pending: bool = False
     problem: str = ""
     url: str = ""
+    members: list[dict[str, Any]] = field(default_factory=list)
+    """For a field stored once per language or per key (``title_en``,
+    ``price_retail``): each stored field, ``{"label": "en", "url": ...}``;
+    the row stands for all of them."""
+    stored_as: str = ""
+    """What the members are, e.g. "per language"."""
 
     @property
     def used(self) -> bool:
@@ -114,12 +122,52 @@ class FieldList(IndexPage):
             summary.pending = (
                 summary.name in pending or f"{summary.name}_grouped" in pending
             )
+        summaries = self._grouped(summaries)
         context.update(
             fields=summaries,
             can_edit=access.has_perm(request, *access.EDIT_FIELDS),
             add_url=self.host.url("add_field", name),
         )
         return self.respond(request, context)
+
+    def _grouped(self, summaries: list[FieldSummary]) -> list[FieldSummary]:
+        """Fields stored once per language (``sift.translations``) or per key
+        (``sift.dimensions``) as one row under their declared name, listing
+        the stored ones; each keeps its own page and settings."""
+        fields = self.index.get_fields()
+        found: list[FieldSummary] = []
+        rows: dict[str, FieldSummary] = {}
+        for summary in summaries:
+            declared = fields.get(summary.name)
+            origin = (
+                getattr(declared, "translated_from", None)
+                or getattr(declared, "varies_from", None)
+                if declared is not None
+                else None
+            )
+            if not origin:
+                found.append(summary)
+                continue
+            base, part = origin[0], origin[-1]
+            row = rows.get(base)
+            if row is None:
+                row = dataclasses.replace(
+                    summary,
+                    name=base,
+                    stored_as=str(_("per language"))
+                    if getattr(declared, "translated_from", None)
+                    else str(_("per %(dimension)s") % {"dimension": origin[1]}),
+                    members=[],
+                )
+                rows[base] = row
+                found.append(row)
+            row.members.append(
+                {"label": part, "url": summary.url, "name": summary.name}
+            )
+            row.pending = row.pending or summary.pending
+            if summary.origin == "customized":
+                row.origin = "customized"
+        return found
 
     def _summary(
         self,
@@ -396,6 +444,26 @@ class FieldPage(IndexPage):
                 _("Added %(name)s. A rebuild fills it.") % {"name": made.name},
             )
             return HttpResponseRedirect(self.host.url("field", name, made.name))
+        if action == "use_typing":
+            variant = request.POST.get("variant", "")
+            declared = self.index.get_fields().get(variant)
+            if declared is None or declared.variant_of != field:
+                raise Http404(f"{field} has no variant {variant!r}.")
+            try:
+                changes.add_to_profile(self.index, AUTOCOMPLETE, variant)
+            except changes.ChangeError as exc:
+                messages.error(request, str(exc))
+            else:
+                configuration.loader.invalidate()
+                messages.success(
+                    request,
+                    _(
+                        "The “As you type” search now reads %(name)s, matching "
+                        "the start of words. Its weights are under Relevance."
+                    )
+                    % {"name": variant},
+                )
+            return HttpResponseRedirect(here)
         if action == "reset":
             FieldConfig.objects.filter(
                 index_name=name, name=field, origin=FieldConfig.Origin.CODE
@@ -493,6 +561,7 @@ class FieldPage(IndexPage):
             {
                 "title": f"{self.field_name} · {self.index._meta.name}",
                 "field_name": self.field_name,
+                "siblings": self._siblings(declared),
                 "declared": declared,
                 "type_label": type_label(declared),
                 "added": added,
@@ -500,6 +569,18 @@ class FieldPage(IndexPage):
                 "form": form,
                 "display": shown,
                 "sources": sources if sources is not None else self._sources(),
+                "source_cards": display.source_cards(
+                    sources if sources is not None else self._sources(),
+                    [form.initial for form in shown.forms],
+                )
+                if shown is not None
+                else [],
+                "looks_preview": display.saved_preview(self.index, self.field_name)
+                if shown is not None
+                else None,
+                "looks_url": self.host.url(
+                    "field_looks", self.index._meta.name, self.field_name
+                ),
                 "is_text": isinstance(inner, TextField),
                 "groupable": changes.can_have_groups(declared),
                 "field_pending": self.field_name in pending
@@ -510,7 +591,7 @@ class FieldPage(IndexPage):
                 "can_edit": access.has_perm(request, *access.EDIT_FIELDS),
                 "groups_url": self.host.url("groups", self.index._meta.name),
                 "fields_url": self.host.url("fields", self.index._meta.name),
-                "analyzers_url": _analyzers_url(),
+                "analyzers_url": self.host.url("analyzers"),
                 "variant_error": variant_error,
                 "variant_of_url": self.host.url(
                     "field", self.index._meta.name, added.variant_of
@@ -521,6 +602,31 @@ class FieldPage(IndexPage):
             }
         )
         return self.respond(request, data)
+
+    def _siblings(self, declared: Field[Any]) -> dict[str, Any] | None:
+        """For a field stored once per language or key: what it's one of,
+        and the others, to move between them."""
+        origin = declared.translated_from or declared.varies_from
+        if not origin:
+            return None
+        name = self.index._meta.name
+        return {
+            "base": origin[0],
+            "part": origin[-1],
+            "language": bool(declared.translated_from),
+            "dimension": origin[1] if declared.varies_from else "",
+            "members": [
+                {
+                    "label": (other.translated_from or other.varies_from or ("", ""))[
+                        -1
+                    ],
+                    "url": self.host.url("field", name, other_name),
+                    "current": other_name == self.field_name,
+                }
+                for other_name, other in self.index.get_fields().items()
+                if (other.translated_from or other.varies_from or ("",))[0] == origin[0]
+            ],
+        }
 
     def _variants(self, declared: Field[Any]) -> dict[str, Any]:
         """This field's variants, and the recipes for a new one; none for a
@@ -534,6 +640,12 @@ class FieldPage(IndexPage):
             ).values_list("name", flat=True)
         )
         presets = {key: preset.label for key, preset in PRESETS.items()}
+        typing_profile = self.index.get_profiles().get(AUTOCOMPLETE)
+        typing = (
+            {entry.name for entry in typing_profile.entries}
+            if typing_profile is not None
+            else set()
+        )
         found = []
         for name, other in self.index.get_fields().items():
             if other.variant_of != self.field_name or other.grouping is not None:
@@ -546,6 +658,8 @@ class FieldPage(IndexPage):
                     "name": name,
                     "url": self.host.url("field", index_name, name),
                     "added": name in added,
+                    "searchable": other.searchable,
+                    "in_typing": name in typing,
                     "description": ", ".join(
                         [
                             type_label(other),
@@ -563,23 +677,24 @@ class FieldPage(IndexPage):
             backends[alias].features.has(Feature.ANALYZERS)
             for alias in self.index._meta.backends
         )
+        recipes = variants.recipes_for(declared)
         return {
             "variants": found,
-            "recipes": variants.recipes_for(declared),
+            "recipes": recipes,
+            "recipe_previews": variant_preview.preview(
+                self.index,
+                recipes,
+                variant_preview.samples(self.index, self.field_name, self.request),
+            ),
+            "variants_preview_url": self.host.url(
+                "field_variants", index_name, self.field_name
+            ),
             "analyzes": analyzes,
             "languages": sorted(
                 ((code, language.name) for code, language in LANGUAGES.items()),
                 key=lambda item: item[1],
             ),
         }
-
-
-def _analyzers_url() -> str:
-    """Analyzers are still edited in the admin; no admin, no link."""
-    try:
-        return reverse("admin:django_sift_analyzer_changelist")
-    except NoReverseMatch:
-        return ""
 
 
 class NewFieldForm(forms.Form):
@@ -699,3 +814,43 @@ class AddFieldPage(IndexPage):
             fields_url=self.host.url("fields", self.index._meta.name),
         )
         return self.respond(request, context)
+
+
+class FieldLooksPreview(FieldPage):
+    """The field's facet as visitors see it, with the looks on its page as
+    they stand, saved or not: an HTML fragment."""
+
+    template_name = "sift/console/fields/looks_preview.html"
+
+    def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
+        shown = self._display(request.POST)
+        sources = self._sources(request.POST)
+        if shown is None or sources is None:
+            raise Http404(f"{field}'s values have no looks.")
+        if not shown.is_valid() or not sources.is_valid():
+            result = {"error": _("Fix the marked values to preview them.")}
+        else:
+            result = display.preview(
+                self.index, self.field_name, shown, sources.cleaned_data["sources"]
+            )
+        return TemplateResponse(request, self.template_name, {"preview": result})
+
+
+class FieldVariantsPreview(FieldPage):
+    """Each recipe's tokens for the field's values, and whether a typed
+    search finds them: an HTML fragment."""
+
+    template_name = "sift/console/fields/variants_preview.html"
+
+    def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
+        declared, _code, _added = self._load()
+        recipes = variants.recipes_for(declared)
+        previews = variant_preview.preview(
+            self.index,
+            recipes,
+            variant_preview.samples(self.index, self.field_name, request),
+            request.POST.get("q", ""),
+        )
+        return TemplateResponse(
+            request, self.template_name, {"recipe_previews": previews}
+        )

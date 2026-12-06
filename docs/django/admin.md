@@ -37,7 +37,7 @@ Code defines an index: which objects, which fields, how values are read. An inde
 - **Label**: the name people see, e.g. a facet's heading.
 - **Boost**, **[Language](../indexes.md#labels-and-languages)** and **Analyzer**, for text fields.
 - **Value groups** and **how values look**, for keyword fields: [below](#value-groups).
-- **Variants**: the same value stored other ways, each for another kind of search. Pick a recipe: **Exact value** (exact filters, A–Z sorting), **As you type**, **Without accents**, **Product codes**, **Its words** (a keyword searched as text), **In another language**. Each says what it's for and, where it relies on per-field analysis your engines lack, that it's matched the engine's own way. A variant gets its own page; a [search profile](#relevance) decides which searches read it. Variants in the code (`Field(variant_of=...)`) show there too.
+- **Variants**: the same value stored other ways, each for another kind of search. Pick a recipe: **Exact value** (exact filters, A–Z sorting), **As you type**, **Without accents**, **Product codes**, **Its words** (a keyword searched as text), **In another language**. Each says what it's for and shows what it would store for a few of the field's own values (normalized exactly for **Exact value**; the engine's tokens where it applies analyzers), and a search box shows which of them a typed search finds. Where it relies on per-field analysis your engines lack, it says it's matched the engine's own way. A searchable variant has a **Use in “As you type”** button, which adds it to the `autocomplete` profile, matching the start of words, keeping what that reads already. A variant gets its own page; a [search profile](#relevance) decides which searches read it. Variants in the code (`Field(variant_of=...)`) show there too.
 - **Reset to code**, **Remove** (added fields and variants), and **Engine options** for experts.
 
 **Adding fields from attributes.** **Add a field** lists the attributes the index's [attribute sources](../indexes.md#attributes-fields-added-without-code) have in its first 100 documents, with how many documents have each, example values and a guessed type. Tick the ones to add and adjust their name, label and type: they become filterable facets (text fields: searched), adjustable on their pages afterwards.
@@ -92,6 +92,15 @@ A keyword field's **Value groups** button, on the Fields tab, opens an editor fo
 
 The [MCP tools](mcp.md) list a field's values (`sift_list_values`) and set groups (`sift_configure_field(..., groups=[...])`).
 
+### How values look
+
+A keyword field's page also sets what visitors see for each value, on every search page, at once and without a rebuild:
+
+1. **Worked out for every value**: sources that give every value a look by a rule, each shown as a card with what it gives this field's own values. **Colours from colour names** ("Sky blue", "Burgundy"), **Flags from country codes** ("NL" 🇳🇱) and **Flags from language codes** ("nl" 🇳🇱, "en" 🇬🇧, "pt-BR" 🇧🇷). Country and language codes differ ("sv" is El Salvador as a country, Swedish as a language), hence two. Flags are emoji: no files, but Windows shows them as two letters; use images for pictures.
+2. **Set by hand**, per value: a label, a colour, an image, a **symbol** (an emoji shown before the label: ⭐, ♻, a flag). What a source gives shows as "auto"; a value set by hand wins.
+
+**As visitors see it** shows the field's facet on the index's search page (its widget, real values and counts) with the looks as they stand, unsaved changes included. Checkboxes show colours, images and symbols; dropdowns, which can only hold text, show the symbol before the label. In code: `sift.Symbols({...})`, `sift.Flags()`, `sift.Flags(languages=True)`.
+
 ## Relevance
 
 Each index's **Relevance** section has:
@@ -118,7 +127,12 @@ Changing curations needs permission to add, change and delete them; viewing need
 
 When a document is indexed, and again when someone searches, text is cut into words and each word goes through steps: lowercased, stripped of accents, stemmed, turned into prefixes. What comes out are **tokens**, and a search finds a document when their tokens meet. An analyzer is that recipe, so it decides what "matches" means.
 
-**Analyzers** in the Sift section lists them. Each has:
+The console's **Analyzers** section (from the console's home, for every index) shows:
+- **What each engine does** with them: Elasticsearch, OpenSearch and Solr apply them; the other engines analyse text their own way and ignore them. Per backend it also says whether synonyms and stopwords run in the engine or sift rewrites the search.
+- **Try them**: text as stored and a search, through up to three analyzers side by side on a real engine, the tokens after every step, and where the search meets the text. The address keeps the try-out, to share it.
+- **Yours** and **Built in**, each with its steps and the fields that use it. A built-in one is copied to change it.
+
+An analyzer's page edits it: what it's called, how text is cut into words, and its steps in order (added, moved, removed, each showing only the options its kind takes), with the try-out running on the unsaved steps. Each analyzer has:
 - **Split text into**: words (the usual), at spaces only (keeps codes like "AB-12/3" together), or the whole value as one token.
 - **Steps**, in order, each explained on the page with an example: lowercase, ignore accents, leave out stopwords (per language), stemming (per language), prefixes for search as you type, split and join word parts (so "40W", "40 W" and "40-w" meet), leave out short or long words, remove repeats.
 - **Presets** to start from, each with what it's good for and an example the engines are tested against:
@@ -134,7 +148,7 @@ When a document is indexed, and again when someone searches, text is cut into wo
 
   Presets are built in: a field's Analyzer menu offers them as they are, under **Built in**, with nothing to create. Start from one only to change its steps; the copy is called `my_<preset>` (built-in names are reserved, so the two never clash on an engine), and its Try it panel offers the example in one click.
 
-**Try it.** Below the steps, type text as it would be stored (a product name) and a search. The page shows the tokens after every step, for both, and highlights the stored tokens the search meets. It runs on a backend with custom analysis (Elasticsearch, OpenSearch or Solr), without needing an index, and uses the saved steps.
+**Try it.** Type text as it would be stored (a product name) and a search: the tokens after every step, for both, with the stored tokens the search meets marked. It runs on a backend with custom analysis (Elasticsearch, OpenSearch or Solr), without needing an index. The admin's Analyzers list stays, for bulk changes.
 
 Steps for stored text only (prefixes) aren't applied to searches, so "lam" finds "lamp", while "lamp" doesn't also match everything that starts with "la".
 

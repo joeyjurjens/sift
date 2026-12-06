@@ -352,3 +352,13 @@ def test_a_facet_can_show_even_when_empty():
     form.is_valid()
     form.update_from(form.get_search(ShopIndex.search().query("nothing")).execute())
     assert "No values here." in str(form["colour"].as_field_group())
+
+
+def test_symbols_show_before_labels_in_checkboxes_and_dropdowns():
+    changes.save_looks(ShopIndex, "colour", "symbol", {"red": "⭐"})
+    configuration.loader.invalidate()
+    form = run()
+    assert 'class="sift-facet-symbol" aria-hidden="true">⭐' in str(
+        form["colour"].as_field_group()
+    )
+    assert ">⭐ red (2)</option>" in str(form["colour_list"].as_field_group())

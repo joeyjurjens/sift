@@ -115,3 +115,23 @@ def test_the_default_form_has_one_facet_per_translated_field():
     assert isinstance(field, FacetField)
     choices: Any = field.choices
     assert [label for _, label in choices] == ["Keuken (1)"]
+
+
+@pytest.fixture
+def registered():
+    from sift.registry import registry
+
+    registry.register(ShopIndex)
+    yield
+    registry.unregister(ShopIndex)
+
+
+def test_the_console_lists_a_translated_field_once(registered, admin_client):
+    fields = "/admin/django_sift/searchindex/translated_shop/fields/"
+    page = admin_client.get(fields).content.decode()
+    assert page.count('class="sift-row-link"') == 2, "title and category"
+    assert "per language:" in page
+    assert f'href="{fields}title_nl/"' in page
+    member = admin_client.get(fields + "title_nl/").content.decode()
+    assert "title in “nl”" in member
+    assert f'href="{fields}title_en/"' in member and 'aria-current="page">nl' in member

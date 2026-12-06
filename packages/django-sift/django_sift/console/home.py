@@ -14,18 +14,20 @@ from django.views import View
 from django_sift import managed_forms
 from django_sift.admin.status import backend_status
 from django_sift.console import access
+from django_sift.console.base import GLOBAL_NAV
 from django_sift.console.hosts import Host
 from django_sift.models import IndexJob, PendingChange
 from sift.registry import registry
 
 ELSEWHERE = (
-    ("analyzer", gettext_lazy("Analyzers")),
     ("searchquery", gettext_lazy("Recorded searches")),
     ("indexjob", gettext_lazy("Indexing jobs")),
     ("pendingchange", gettext_lazy("Changes waiting to sync")),
 )
 """Search settings still kept as admin lists, until the console has a
 section for them: model name and label."""
+SECTION_PERMISSIONS = {"analyzers": ("django_sift.view_analyzer",)}
+"""What a console section needs beyond viewing the console."""
 
 
 def _source(index: Any) -> str:
@@ -78,6 +80,11 @@ class Home(View):
             "indexes": indexes,
             "indexes_url": self.host.url("changelist"),
             "elsewhere": self._elsewhere(request),
+            "sections": [
+                {"key": key, "label": label, "url": self.host.url(page)}
+                for key, page, label in GLOBAL_NAV
+                if access.has_perm(request, *SECTION_PERMISSIONS.get(key, ()))
+            ],
         }
         return TemplateResponse(request, self.template_name, context)
 

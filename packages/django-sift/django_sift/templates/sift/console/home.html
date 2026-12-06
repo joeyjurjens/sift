@@ -11,6 +11,14 @@ what needs attention first.{% endcomment %}
         {% for index in indexes %}<li><a href="{{ index.url }}">{% include "sift/console/icon.html" with name="overview" %}<span>{{ index.name }}</span></a></li>{% endfor %}
       </ul>
     </nav>
+    {% if sections %}
+    <nav aria-label="{% translate 'Search settings' %}">
+      <p class="sift-eyebrow">{% translate "For every index" %}</p>
+      <ul class="sift-sections">
+        {% for item in sections %}<li><a href="{{ item.url }}">{% include "sift/console/icon.html" with name=item.key %}<span>{{ item.label }}</span></a></li>{% endfor %}
+      </ul>
+    </nav>
+    {% endif %}
     {% if elsewhere %}
     <nav aria-label="{% translate 'More search settings' %}" class="sift-home-elsewhere">
       <p class="sift-eyebrow">{% translate "In the admin's lists" %}</p>

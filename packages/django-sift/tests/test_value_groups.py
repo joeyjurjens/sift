@@ -282,3 +282,40 @@ def test_the_field_page_turns_look_sources_on(articles, admin_client: Client):
     assert configuration.look_sources("testapp.article", "category") == ["colour_names"]
     shown = mcp_tools.set_value_looks("testapp.article", "category", sources=[])
     assert shown["sources"] == []
+
+
+def test_source_cards_show_what_each_gives_this_fields_values(
+    articles, admin_client: Client
+):
+    Article.objects.create(title="Seven", category="nl", views=1)
+    indexing.update(ArticleIndex)
+    page = admin_client.get(FIELDS + "category/").content.decode()
+    assert "1. Worked out for every value" in page
+    assert "Flags from country codes" in page and "🇳🇱" in page
+    assert "As visitors see it" in page and "<legend>Category</legend>" in page
+
+
+def test_the_looks_preview_shows_unsaved_looks_with_the_facets_widget(
+    articles, admin_client: Client
+):
+    Article.objects.create(title="Seven", category="nl", views=1)
+    indexing.update(ArticleIndex)
+    data = field_data("category")
+    data.update(
+        {
+            "display-TOTAL_FORMS": "1",
+            "display-INITIAL_FORMS": "0",
+            "display-0-value": "red",
+            "display-0-label": "Rood",
+            "looks-sources": ["country_flags"],
+        }
+    )
+    preview = admin_client.post(FIELDS + "category/looks/", data).content.decode()
+    assert "Rood" in preview, "the unsaved label"
+    assert 'class="sift-facet-symbol" aria-hidden="true">🇳🇱' in preview
+    assert not configuration.look_sources("testapp.article", "category")
+    bad = {**data, "display-0-colour": "blue", "display-0-has_colour": "on"}
+    assert (
+        "Fix the marked values"
+        in admin_client.post(FIELDS + "category/looks/", bad).content.decode()
+    )

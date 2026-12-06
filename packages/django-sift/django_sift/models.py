@@ -68,6 +68,15 @@ class IndexJob(models.Model):
             "removes all documents."
         ),
     )
+    partition = models.CharField(
+        _("partition"),
+        max_length=100,
+        blank=True,
+        help_text=_(
+            "For an index stored as several (per language, per customer): the "
+            "one the job ran on, e.g. “nl”. Empty: all of them."
+        ),
+    )
     status = models.CharField(
         _("status"),
         max_length=20,
@@ -117,7 +126,8 @@ class IndexJob(models.Model):
         verbose_name_plural = _("index jobs")
 
     def __str__(self) -> str:
-        return f"{self.get_action_display()} {self.index_name} on {self.backend}"
+        part = f" ({self.partition})" if self.partition else ""
+        return f"{self.get_action_display()} {self.index_name}{part} on {self.backend}"
 
     @property
     def duration(self) -> float | None:

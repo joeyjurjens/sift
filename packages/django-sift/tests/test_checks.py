@@ -73,6 +73,24 @@ def test_the_command_fails_ci_when_a_search_would():
     assert "RankedArticleForm" in out.getvalue()
 
 
+def test_views_are_checked_as_they_build_their_searches():
+    names = [what for what, _ in django_checks.view_searches(_article_index())]
+    assert "view tests.testapp.views.PopularFirstView" in names
+    assert "view tests.testapp.views.PopularFirstView, with text" in names
+    assert any("ArticleSearchAPI" in name for name in names), "DRF's too"
+    issues = django_checks.find_issues([_article_index()], using=like_meilisearch())
+    assert any(
+        "PopularFirstView" in issue.message and "ranking.boost" in issue.message
+        for issue in issues
+        if issue.id == "sift.E101"
+    ), "a boost only the view adds"
+
+
+def test_the_console_preview_is_checked():
+    names = [what for what, _ in django_checks.console_searches(_article_index())]
+    assert names == ["the console's search preview"]
+
+
 def _article_index():
     from tests.testapp.sift import ArticleIndex
 

@@ -254,6 +254,9 @@ def describe_index(index: str) -> dict[str, Any]:
         "name": name,
         "fields": fields,
         "attribute_sources": list(found._attributes),
+        "partitions": list(found._meta.partitions.all())
+        if found._meta.partitions is not None
+        else [],
         "pending": {
             alias: configuration.pending_changes(found, alias)
             for alias in found._meta.backends
@@ -808,17 +811,25 @@ def save_analyzer(
 
 
 def run_index_job(
-    index: str, backend: str, action: Literal["setup", "update", "rebuild"]
+    index: str,
+    backend: str,
+    action: Literal["setup", "update", "rebuild"],
+    partition: str = "",
 ) -> dict[str, Any]:
     """Set up an index's storage, update every document in place, or rebuild
     it (all documents replaced, swapped in at once where the engine can),
-    which applies pending configuration changes. Runs as a Django task when
-    a task backend is configured, otherwise now."""
+    which applies pending configuration changes. For an index stored once
+    per language or customer (its description lists ``partitions``),
+    ``partition`` runs it on that one only, e.g. "nl". Runs as a Django task
+    when a task backend is configured, otherwise now."""
     from django_sift.jobs import start_job
 
     found = _index(index)
     alias = _backend(found, backend)
-    job = start_job(found, alias, action, user=current_user())
+    try:
+        job = start_job(found, alias, action, user=current_user(), partition=partition)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
     return {
         "job": job.pk,
         "status": job.status,

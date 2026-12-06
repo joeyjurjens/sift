@@ -8,6 +8,8 @@
   {% if added %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% elif customized %}<span class="sift-badge">{% translate "customized" %}</span>{% endif %}
   {% if field_pending %}<span class="sift-badge sift-badge-pending">{% translate "waiting for a rebuild" %}</span>{% endif %}
 </h1>
+{% if siblings %}<nav class="sift-segmented sift-siblings" aria-label="{% if siblings.language %}{% blocktranslate with base=siblings.base %}{{ base }} per language{% endblocktranslate %}{% else %}{% blocktranslate with base=siblings.base dimension=siblings.dimension %}{{ base }} per {{ dimension }}{% endblocktranslate %}{% endif %}">{% for member in siblings.members %}<a href="{{ member.url }}"{% if member.current %} aria-current="page"{% endif %}>{{ member.label }}</a>{% endfor %}</nav>
+<p class="sift-sub">{% if siblings.language %}{% blocktranslate with base=siblings.base part=siblings.part %}{{ base }} in “{{ part }}”: the field is stored once per language, and each has its own settings here.{% endblocktranslate %}{% else %}{% blocktranslate with base=siblings.base part=siblings.part dimension=siblings.dimension %}{{ base }} for {{ dimension }} “{{ part }}”: stored once per key, each with its own settings here.{% endblocktranslate %}{% endif %}</p>{% endif %}
 <p>{% if added.variant_of %}{% blocktranslate with of=added.variant_of %}A variant of {{ of }}, added here: its value, stored another way.{% endblocktranslate %}{% elif added %}{% blocktranslate with source=added.source key=added.key %}Added here, read from <code>{{ source }}.{{ key }}</code> of each document.{% endblocktranslate %}{% else %}{% translate "Defined in code. “Default” keeps what the code says." %}{% endif %}</p>
 {% endblock %}
 
@@ -93,37 +95,54 @@
       <h2 id="sift-display">{% translate "How values look" %}</h2>
       <p>{% translate "What visitors see for each value, on every search page: a label, and what widgets that draw them show, like a swatch's colour or an image. Applies at once, no rebuild." %}{% if not declared.facetable %} {% translate "The field isn't a facet, so visitors see none of this until it is." %}{% endif %}</p>
     </header>
-    {% if sources %}
-    <div class="sift-card-body sift-display-sources">
-      <fieldset>
-        <legend class="sift-setting-label">{% translate "Worked out for every value" %}<small>{% translate "Values set by hand below keep theirs." %}</small></legend>
-        {% for choice in sources.sources %}<label class="sift-check" title="{{ choice.data.attrs.title }}">{{ choice.tag }} {{ choice.choice_label }}</label>{% endfor %}
-        {{ sources.sources.errors }}
-      </fieldset>
-    </div>
-    {% endif %}
-    {{ display.management_form }}
-    {% if display.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ display.non_form_errors }}</div>{% endif %}
-    <table class="sift-list sift-display">
-      <thead><tr><th scope="col">{% translate "Value" %}</th>{% for cell in display.empty_form.cells %}<th scope="col" title="{{ cell.kind.help }}">{{ cell.kind.title }}</th>{% endfor %}</tr></thead>
-      <tbody>
-        {% for row in display %}
-        <tr>
-          <th scope="row">
-            {% if row.initial.value %}{{ row.value }}<span class="sift-display-value">{{ row.initial.value }}</span>
-              {% if row.initial.group %}<span class="sift-badge">{% translate "group" %}</span>{% endif %}
-              {% if row.initial.count is not None %}<small class="sift-sub">{% blocktranslate count count=row.initial.count %}{{ count }} document{% plural %}{{ count }} documents{% endblocktranslate %}</small>{% endif %}
-            {% else %}{{ row.value }}{% endif %}
-            {{ row.value.errors }}
-          </th>
-          {% for cell in row.cells %}
-          <td class="sift-display-{{ cell.kind.name }}">{% if cell.toggle %}<span class="sift-display-colour">{{ cell.toggle }}{{ cell.input }}{% if cell.derived and not cell.toggle.value %}<span class="sift-display-derived" title="{% translate 'From the field’s look source' %}"><span class="sift-facet-colour" style="--sift-colour: {{ cell.derived }}" aria-hidden="true"></span>{% translate "auto" %}</span>{% endif %}</span>{% else %}{{ cell.input }}{% if cell.derived %}<small class="sift-sub">{% blocktranslate with value=cell.derived %}auto: {{ value }}{% endblocktranslate %}</small>{% endif %}{% endif %}{{ cell.input.errors }}</td>
+    <div class="sift-looks-layout" data-sift-looks data-preview-url="{{ looks_url }}">
+      <div class="sift-looks-settings">
+        {% if source_cards %}
+        <fieldset class="sift-card-body sift-display-sources">
+          <legend class="sift-setting-label">{% translate "1. Worked out for every value" %}<small>{% translate "Pick what fits the values: each card shows what it gives this field's own. Values set by hand below keep theirs." %}</small></legend>
+          <div class="sift-source-cards">
+          {% for card in source_cards %}
+            <label class="sift-widget-choice sift-source-card">{{ card.choice.tag }}<span>
+              <strong>{{ card.source.title }}</strong>
+              <small>{{ card.source.help }}</small>
+              {% if card.examples %}<span class="sift-source-examples">{% for example in card.examples %}<span class="sift-chip">{% if card.source.kind == "colour" %}<span class="sift-facet-colour" style="--sift-colour: {{ example.look }}" aria-hidden="true"></span>{% elif card.source.kind == "image" %}<img class="sift-facet-image" src="{{ example.look }}" alt="">{% else %}<span aria-hidden="true">{{ example.look }}</span>{% endif %}{{ example.value }}</span>{% endfor %}</span>
+              {% else %}<span class="sift-sub">{% translate "None of this field's values gets one." %}</span>{% endif %}
+            </span></label>
           {% endfor %}
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    <p class="sift-card-foot sift-sub">{% translate "Renamed or new groups show here once saved. The last row sets any other value." %}</p>
+          </div>
+          {{ sources.sources.errors }}
+        </fieldset>
+        {% endif %}
+        <p class="sift-setting-label sift-looks-step">{% translate "2. Set by hand" %}<small>{% translate "For single values: a label, a colour, an image, a symbol. What a source gives shows as “auto”." %}</small></p>
+        {{ display.management_form }}
+        {% if display.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ display.non_form_errors }}</div>{% endif %}
+        <table class="sift-list sift-display">
+          <thead><tr><th scope="col">{% translate "Value" %}</th>{% for cell in display.empty_form.cells %}<th scope="col" title="{{ cell.kind.help }}">{{ cell.kind.title }}</th>{% endfor %}</tr></thead>
+          <tbody>
+            {% for row in display %}
+            <tr>
+              <th scope="row">
+                {% if row.initial.value %}{{ row.value }}<span class="sift-display-value">{{ row.initial.value }}</span>
+                  {% if row.initial.group %}<span class="sift-badge">{% translate "group" %}</span>{% endif %}
+                  {% if row.initial.count is not None %}<small class="sift-sub">{% blocktranslate count count=row.initial.count %}{{ count }} document{% plural %}{{ count }} documents{% endblocktranslate %}</small>{% endif %}
+                {% else %}{{ row.value }}{% endif %}
+                {{ row.value.errors }}
+              </th>
+              {% for cell in row.cells %}
+              <td class="sift-display-{{ cell.kind.name }}">{% if cell.toggle %}<span class="sift-display-colour">{{ cell.toggle }}{{ cell.input }}{% if cell.derived and not cell.toggle.value %}<span class="sift-display-derived" title="{% translate 'From the field’s look source' %}"><span class="sift-facet-colour" style="--sift-colour: {{ cell.derived }}" aria-hidden="true"></span>{% translate "auto" %}</span>{% endif %}</span>{% else %}{{ cell.input }}{% if cell.derived %}<small class="sift-sub">{% blocktranslate with value=cell.derived %}auto: {{ value }}{% endblocktranslate %}</small>{% endif %}{% endif %}{{ cell.input.errors }}</td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <p class="sift-card-foot sift-sub">{% translate "Renamed or new groups show here once saved. The last row sets any other value." %}</p>
+      </div>
+      <aside class="sift-looks-preview" aria-labelledby="sift-looks-preview-title">
+        <h3 id="sift-looks-preview-title">{% translate "As visitors see it" %}</h3>
+        <p class="sift-sub">{% translate "The facet on the index's search page, with its widget and real counts, as set here, saved or not." %}</p>
+        <div data-sift-looks-preview aria-busy="false" aria-live="polite">{% include "sift/console/fields/looks_preview.html" with preview=looks_preview %}</div>
+      </aside>
+    </div>
   </section>
   {% endif %}
 
@@ -180,7 +199,10 @@
   <div class="sift-card-body">
     {% if variants %}
     <ul class="sift-doc-list">
-      {% for variant in variants %}<li><span class="sift-doc-title"><a href="{{ variant.url }}">{{ variant.name }}</a><span class="sift-sub">{{ variant.description }}</span></span>{% if variant.added %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% else %}<span class="sift-chip">{% translate "code" %}</span>{% endif %}</li>{% endfor %}
+      {% for variant in variants %}<li><span class="sift-doc-title"><a href="{{ variant.url }}">{{ variant.name }}</a><span class="sift-sub">{{ variant.description }}</span></span>{% if variant.added %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% else %}<span class="sift-chip">{% translate "code" %}</span>{% endif %}
+        {% if variant.in_typing %}<span class="sift-chip">{% translate "in “As you type”" %}</span>
+        {% elif variant.searchable and can_edit %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="action" value="use_typing"><input type="hidden" name="variant" value="{{ variant.name }}"><button type="submit" class="sift-btn" title="{% translate 'Add it to the search that runs while visitors type, matching the start of words' %}">{% translate "Use in “As you type”" %}</button></form>{% endif %}
+      </li>{% endfor %}
     </ul>
     {% else %}<p class="sift-sub">{% translate "None yet." %}</p>{% endif %}
 
@@ -193,6 +215,13 @@
         {% for recipe in recipes %}
         <label class="sift-widget-choice"><input type="radio" name="recipe" value="{{ recipe.name }}"{% if forloop.first %} checked{% endif %}><span><strong>{{ recipe.title }}</strong><small>{{ recipe.help }}</small>{% if recipe.example.0 %}<small>{% blocktranslate with typed=recipe.example.1 value=recipe.example.0 %}“{{ typed }}” finds “{{ value }}”{% endblocktranslate %}</small>{% endif %}{% if recipe.needs_analyzers and not analyzes %}<small class="sift-error-text">{% translate "Your engines can't analyse per field: it's matched the engine's own way." %}</small>{% endif %}</span></label>
         {% endfor %}
+      </div>
+      <div class="sift-variant-previews" data-sift-variant-previews data-url="{{ variants_preview_url }}">
+        <h4>{% translate "With this field's values" %}</h4>
+        <p class="sift-sub">{% translate "What each recipe would store for a few of its values, and whether a search finds them." %}</p>
+        <label class="sift-visually-hidden" for="sift-variant-try">{% translate "Try a search" %}</label>
+        <input type="search" id="sift-variant-try" name="variant_q" placeholder="{% translate 'Try a search, e.g. the first letters' %}" autocomplete="off" hidden data-sift-variant-try>
+        <div data-sift-variant-rows aria-live="polite" aria-busy="false">{% include "sift/console/fields/variants_preview.html" %}</div>
       </div>
       <div class="sift-setting">
         <label class="sift-setting-label" for="sift-variant-language">{% translate "Language" %}<small>{% translate "For “In another language”." %}</small></label>

@@ -118,3 +118,60 @@ def test_the_field_list_says_what_a_variant_is_of(admin_client):
     changes.add_variant(ArticleIndex, "title", "exact")
     configuration.loader.invalidate()
     assert "variant of title" in admin_client.get(FIELDS).content.decode()
+
+
+@pytest.fixture
+def articles(settings):
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Café Crème", category="dev", views=1)
+    Article.objects.create(title="Desk Lamp", category="home", views=1)
+    indexing.update(ArticleIndex)
+
+
+def test_recipes_show_what_they_store_for_the_fields_values(articles, admin_client):
+    page = admin_client.get(FIELDS + "title/").content.decode()
+    assert "With this field&#x27;s values" in page or "With this field's values" in page
+    assert '<code class="sift-token">cafe creme</code>' in page, "exact, normalized"
+    assert "analyse text their own way" in page, "no engine applies analyzers here"
+    tried = admin_client.post(FIELDS + "title/variants/", {"q": "CAFE crème"})
+    assert (
+        '<code class="sift-token sift-token-met">cafe creme</code>'
+        in tried.content.decode()
+    )
+
+
+def test_recipes_show_engine_tokens_where_analyzers_apply(
+    articles, admin_client, settings
+):
+    from sift.backends.handler import backends
+
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "explaining": {"BACKEND": "tests.test_analyzers.ExplainingBackend"},
+    }
+    backends.close_all()
+    indexing.update(ArticleIndex)  # new backends, an empty memory engine
+    try:
+        tried = admin_client.post(FIELDS + "title/variants/", {"q": "desk"})
+        html = tried.content.decode()
+        assert '<code class="sift-token sift-token-met">desk</code>' in html
+        assert "found" in html
+    finally:
+        backends.close_all()
+
+
+def test_a_variant_is_put_in_the_as_you_type_search(articles, admin_client):
+    changes.add_variant(ArticleIndex, "title", "typing")
+    configuration.loader.invalidate()
+    page = admin_client.get(FIELDS + "title/").content.decode()
+    assert "Use in “As you type”" in page
+    admin_client.post(
+        FIELDS + "title/", {"action": "use_typing", "variant": "title_typing"}
+    )
+    configuration.loader.invalidate()
+    entries = ArticleIndex.get_profiles()["autocomplete"].entries
+    assert ("title_typing", "prefix") in {(e.name, e.match.value) for e in entries}
+    assert len(entries) > 1, "what it read before stays"
+    assert "in “As you type”" in admin_client.get(FIELDS + "title/").content.decode()
+    with pytest.raises(changes.ChangeError, match="already reads"):
+        changes.add_to_profile(ArticleIndex, "autocomplete", "title_typing")

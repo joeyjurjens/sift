@@ -1,0 +1,77 @@
+{% extends "sift/console/global.html" %}
+{% load i18n %}
+
+{% block heading %}
+<a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All analyzers" %}</a>
+<h1>{% if analyzer.pk %}{{ analyzer.label|default:analyzer.name }} <span class="sift-badge">{{ analyzer.name }}</span>{% else %}{% translate "New analyzer" %}{% endif %}</h1>
+<p>{% translate "Text is cut into words, then each step changes the words in order. The try-out shows what your unsaved steps make of some text and a search." %}</p>
+{% endblock %}
+
+{% block page %}
+{% with form=editor.form %}
+<div class="sift-builder" data-sift-analyzer-editor data-try-url="{{ try_url }}">
+  <form method="post" class="sift-builder-main" data-sift-dirty id="sift-analyzer-form">{% csrf_token %}
+    {% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+    <section class="sift-card" aria-labelledby="sift-analyzer-about">
+      <header><h2 id="sift-analyzer-about">{% translate "About it" %}</h2>{% if analyzer.pk %}<p>{% if used %}{% translate "Used by" %} {% for use in used %}<a href="{{ use.url }}">{{ use.label }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}. {% translate "Saving changes needs those fields rebuilt." %}{% else %}{% translate "No field uses it yet: pick it on a text field's page." %}{% endif %}</p>{% endif %}</header>
+      <div class="sift-card-body">
+        <div class="sift-setting"><label class="sift-setting-label" for="{{ form.name.id_for_label }}">{{ form.name.label|capfirst }}<small>{{ form.name.help_text }}</small></label><div>{{ form.name }}{{ form.name.errors }}</div></div>
+        <div class="sift-setting"><label class="sift-setting-label" for="{{ form.label.id_for_label }}">{{ form.label.label|capfirst }}<small>{{ form.label.help_text }}</small></label><div>{{ form.label }}{{ form.label.errors }}</div></div>
+        <div class="sift-setting"><label class="sift-setting-label" for="{{ form.description.id_for_label }}">{{ form.description.label|capfirst }}<small>{{ form.description.help_text }}</small></label><div>{{ form.description }}{{ form.description.errors }}</div></div>
+      </div>
+    </section>
+
+    <section class="sift-card" aria-labelledby="sift-analyzer-split">
+      <header><h2 id="sift-analyzer-split">{% translate "Cut text into" %}</h2></header>
+      <div class="sift-card-body">
+        <div class="sift-widget-choices" role="radiogroup" aria-labelledby="sift-analyzer-split">
+          {% for card in tokenizer_cards %}<label class="sift-widget-choice"><input type="radio" name="{{ form.tokenizer.html_name }}" value="{{ card.name }}"{% if card.chosen %} checked{% endif %}{% if not can_edit %} disabled{% endif %}><span><strong>{{ card.kind.label }}</strong><small>{{ card.kind.explanation }} <code>{{ card.kind.example }}</code></small></span></label>{% endfor %}
+        </div>
+        {{ form.tokenizer.errors }}
+      </div>
+    </section>
+
+    <section class="sift-card" aria-labelledby="sift-analyzer-steps">
+      <header><h2 id="sift-analyzer-steps">{% translate "Then, word by word" %}</h2><p>{% translate "In this order. Most analyzers lowercase first; stemming comes after stopwords; prefixes come last." %}</p></header>
+      <div class="sift-card-body">
+        <input type="hidden" name="steps-count" value="{{ editor.count }}" data-sift-steps-count>
+        {{ step_options|json_script:"sift-step-options" }}
+        <ol class="sift-step-rows" data-sift-steps>
+          {% for row in editor.rows %}{% include "sift/console/analyzers/step_row.html" %}{% endfor %}
+        </ol>
+        <template data-sift-step-template>{% include "sift/console/analyzers/step_row.html" with row=blank_row %}</template>
+        {% if can_edit %}<button type="button" class="sift-btn" data-sift-add-step hidden>{% translate "+ Add a step" %}</button>{% endif %}
+        <details class="sift-step-help"><summary>{% translate "What each step does" %}</summary>
+          <dl>{% for kind in steps.values %}<dt>{{ kind.label }}</dt><dd>{{ kind.explanation }} <code>{{ kind.example }}</code></dd>{% endfor %}</dl>
+        </details>
+      </div>
+    </section>
+
+    {% if can_edit %}
+    <div class="sift-savebar" data-sift-savebar>
+      <span class="sift-savebar-status" data-clean="{% translate 'No unsaved changes' %}" data-dirty="{% translate 'Unsaved changes: the try-out shows them' %}" aria-live="polite">{% translate "No unsaved changes" %}</span>
+      <div class="sift-actions-row">
+        {% if analyzer.pk %}<button type="submit" name="action" value="delete" class="sift-btn sift-btn-danger" formnovalidate data-confirm="{% if used_admin %}{% blocktranslate count count=used_admin %}Delete this analyzer? {{ count }} field set to use it goes back to its built-in analysis.{% plural %}Delete this analyzer? {{ count }} fields set to use it go back to their built-in analysis.{% endblocktranslate %}{% else %}{% translate 'Delete this analyzer?' %}{% endif %}">{% translate "Delete" %}</button>{% endif %}
+        <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
+      </div>
+    </div>
+    {% else %}
+    <p class="sift-sub">{% translate "You can look at this analyzer; changing it needs permission to add, change and delete analyzers." %}</p>
+    {% endif %}
+  </form>
+
+  <aside class="sift-builder-preview" aria-labelledby="sift-analyzer-try-title">
+    <h2 id="sift-analyzer-try-title">{% translate "Try it" %}</h2>
+    <div class="sift-try-form" data-sift-try-inputs>
+      <label for="sift-try-text">{% translate "Text" %}</label>
+      <input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" placeholder="Running shoes for the winter" form="sift-try-get">
+      <label for="sift-try-q">{% translate "Search" %}</label>
+      <input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" placeholder="run shoe" form="sift-try-get">
+      {% if state.backends|length > 1 %}<label for="sift-try-backend">{% translate "On" %}</label><select id="sift-try-backend" name="backend" form="sift-try-get">{% for alias in state.backends %}<option value="{{ alias }}"{% if alias == state.backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select>{% endif %}
+      <noscript><form id="sift-try-get" method="get"><button type="submit" class="sift-btn">{% translate "Try the saved steps" %}</button></form></noscript>
+    </div>
+    <div data-sift-trials aria-busy="false" aria-live="polite">{% include "sift/console/analyzers/trials.html" %}</div>
+  </aside>
+</div>
+{% endwith %}
+{% endblock %}

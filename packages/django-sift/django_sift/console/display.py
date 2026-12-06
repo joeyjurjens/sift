@@ -181,3 +181,82 @@ def submitted(formset: Any) -> dict[str, dict[str, str]]:
             for kind in KINDS:
                 result[kind][value] = data.get(kind) or ""
     return result
+
+
+EXAMPLES = 3
+"""Values shown as a source's example on its card."""
+
+
+def source_cards(sources: Any, rows_: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The look sources as cards: what each does and what it would give this
+    field's own values, so the choice is made seeing it."""
+    chosen = set(sources["sources"].value() or [])
+    cards = []
+    for choice in sources["sources"]:
+        source = SOURCES[choice.data["value"]]
+        look = source.look()
+        examples = []
+        for row in rows_:
+            value = row.get("value")
+            found = look.of(value) if value else None
+            if found is not None:
+                examples.append({"value": value, "look": found})
+            if len(examples) == EXAMPLES:
+                break
+        cards.append(
+            {
+                "choice": choice,
+                "source": source,
+                "checked": source.name in chosen,
+                "examples": examples,
+            }
+        )
+    return cards
+
+
+def preview(
+    index: type[Index], name: str, formset: Any, sources: list[str]
+) -> dict[str, Any]:
+    """The field's facet as visitors see it with the looks on its page as
+    they stand, saved or not. ``formset`` must be valid."""
+    looks = [
+        KINDS[kind].look(values)
+        for kind, values in submitted(formset).items()
+        if kind in KINDS and any(values.values())
+    ]
+    looks += [SOURCES[source].look() for source in sources if source in SOURCES]
+    return facet_preview(index, name, looks)
+
+
+def saved_preview(index: type[Index], name: str) -> dict[str, Any]:
+    """The field's facet as visitors see it now."""
+    return facet_preview(
+        index, name, list(configuration.stored_looks(index._meta.name, name))
+    )
+
+
+def facet_preview(index: type[Index], name: str, looks: list[Any]) -> dict[str, Any]:
+    """The index's default form's facet for ``name`` (its widget, real
+    values and counts) with ``looks``."""
+    from django.http import QueryDict
+
+    from django_sift import managed_forms
+    from django_sift.console.base import console_search
+    from django_sift.forms import FacetField
+
+    form_class = managed_forms.default_form(index)
+    base = form_class.base_fields.get(name)
+    if not isinstance(base, FacetField):
+        return {"missing": True}
+    form = form_class(data=QueryDict())
+    field = form.fields[name]
+    assert isinstance(field, FacetField)
+    # From the code's param, so looks taken away on the page don't come back.
+    field.param = base.param.with_looks(*looks)
+    field.hide_empty = False
+    try:
+        results = form.get_search(console_search(index)).cache(False).execute()
+    except Exception as exc:  # noqa: BLE001 - shown in the preview
+        return {"error": f"{type(exc).__name__}: {exc}"}
+    form.update_from(results)
+    return {"html": form[name].as_field_group()}

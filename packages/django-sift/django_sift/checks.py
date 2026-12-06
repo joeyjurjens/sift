@@ -2,10 +2,12 @@
 the searches the project runs (``sift.checks``), so an unsupported feature
 fails ``manage.py check`` instead of a visitor's request.
 
-The searches are each index's (profiles, autocomplete) and each search
-form's the project serves (managed forms, and the forms of the URLconf's
-views), with the admin's adjustments when the database can be read: a form
-with nothing typed, and with text. Run ``manage.py check`` (or
+The searches are each index's (profiles, autocomplete); each search page's
+(managed forms, with the admin's adjustments when the database can be
+read); each search view's in the URLconf, built as the view builds it for
+a request (its form, filterset, ``restrict()``, highlights, the fields a
+JSON view returns), including DRF's; and the console's search preview.
+Each with nothing typed, and with text. Run ``manage.py check`` (or
 ``manage.py sift check``) with production's settings in CI; a development
 backend with ``OPTIONS["behave_like"]`` checks as production's engine.
 """
@@ -56,6 +58,99 @@ def _views(patterns: Any) -> Iterator[Any]:
         view = getattr(callback, "view_class", None) or getattr(callback, "cls", None)
         if view is not None:
             yield view
+
+
+def _search_views() -> list[type[Any]]:
+    """The URLconf's views that build searches (``build_search``)."""
+    from django.urls import get_resolver
+
+    try:
+        patterns = get_resolver().url_patterns
+    except Exception:  # noqa: BLE001 - Django's URL check reports a broken URLconf
+        return []
+    found = []
+    for view in _views(patterns):
+        if callable(getattr(view, "build_search", None)) and view not in found:
+            found.append(view)
+    return found
+
+
+def _view_search(view_class: type[Any], params: dict[str, str]) -> Search[Any]:
+    """The search ``view_class`` builds for a GET with ``params``, from an
+    anonymous visitor."""
+    from django.contrib.auth.models import AnonymousUser
+    from django.test import RequestFactory
+
+    request = RequestFactory().get("/", params)
+    request.user = AnonymousUser()
+    view = view_class()
+    initialize = getattr(view, "initialize_request", None)
+    if callable(initialize):  # DRF: its own Request around Django's
+        view.args, view.kwargs, view.format_kwarg = (), {}, None
+        view.request = initialize(request)
+    else:
+        view.setup(request)
+    form = view.get_form()
+    form.is_valid()
+    return view.build_search(form)
+
+
+def view_searches(index: type[Index]) -> list[tuple[str, Search[Any]]]:
+    """Each search view's search of ``index``, with nothing typed and with
+    text. Views whose search needs more than a URL can give (a customer
+    from the session, a URL value) are skipped."""
+    from django_sift.forms import QueryField
+
+    found: list[tuple[str, Search[Any]]] = []
+    for view_class in _search_views():
+        what = f"view {view_class.__module__}.{view_class.__qualname__}"
+        try:
+            empty = _view_search(view_class, {})
+        except Exception:  # noqa: BLE001 - needs a request this can't make up
+            continue
+        searched = empty.index
+        # A partition's index (sift.partitions) is its base index's.
+        if (getattr(searched, "_partition_of", None) or searched) is not index:
+            continue
+        found.append((what, empty))
+        form_class = getattr(view_class, "form_class", None)
+        if form_class is None:
+            from django_sift import managed_forms
+
+            form_class = managed_forms.default_form(index)
+        texts = [
+            name
+            for name, field in form_class.base_fields.items()
+            if isinstance(field, QueryField)
+        ]
+        if texts:
+            try:
+                typed = _view_search(
+                    view_class, dict.fromkeys(texts, sift_checks.SAMPLE)
+                )
+            except Exception:  # noqa: BLE001 - as above
+                continue
+            found.append((f"{what}, with text", typed))
+    return found
+
+
+def console_searches(index: type[Index]) -> list[tuple[str, Search[Any]]]:
+    """The console's search preview, with text: the index's default form,
+    matches highlighted."""
+    from django_sift import managed_forms
+    from django_sift.console.preview import with_highlights
+    from django_sift.forms import QueryField
+
+    form_class = managed_forms.default_form(index)
+    texts = [
+        name
+        for name, field in form_class.base_fields.items()
+        if isinstance(field, QueryField)
+    ]
+    form = form_class(data=dict.fromkeys(texts, sift_checks.SAMPLE))
+    form.is_valid()
+    search = with_highlights(index, form.get_search(index.search()), sift_checks.SAMPLE)
+    return [("the console's search preview", search)]
 
 
 def _page_forms() -> list[type[Any]]:
@@ -134,7 +229,12 @@ def find_issues(
         if indexes is not None
         else sorted(registry, key=lambda i: i._meta.name),
         handler.__getitem__,
-        searches=(sift_checks.index_searches, form_searches),
+        searches=(
+            sift_checks.index_searches,
+            form_searches,
+            view_searches,
+            console_searches,
+        ),
     )
 
 

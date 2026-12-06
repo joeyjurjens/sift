@@ -71,6 +71,7 @@ class Overview(IndexPage):
                 }
             )
         fields = self.index.get_fields()
+        context.update(partitions=self._partitions())
         context.update(
             cards=cards,
             documents=max((s.documents or 0 for s in statuses), default=0),
@@ -96,3 +97,36 @@ class Overview(IndexPage):
             },
         )
         return self.respond(request, context)
+
+    def _partitions(self) -> dict[str, Any] | None:
+        """For an index stored as several (``sift.partitions``): each
+        partition's documents per backend, to see and rebuild them one by one."""
+        partitions = self.index._meta.partitions
+        if partitions is None:
+            return None
+        rows = []
+        for value in partitions.all():
+            stored = self.index.in_partition(value)
+            counts = []
+            for alias in self.index._meta.backends:
+                try:
+                    total: int | None = (
+                        stored.search().using(alias).page(1, size=1).execute().total
+                    )
+                    error = ""
+                except Exception as exc:  # noqa: BLE001 - shown per partition
+                    total, error = None, f"{type(exc).__name__}: {exc}"
+                counts.append({"alias": alias, "documents": total, "error": error})
+            rows.append(
+                {
+                    "value": value,
+                    "stored": stored._meta.name,
+                    "default": value == partitions.default,
+                    "counts": counts,
+                }
+            )
+        return {
+            "language": partitions.language,
+            "rows": rows,
+            "backends": list(self.index._meta.backends),
+        }

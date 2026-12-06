@@ -296,22 +296,25 @@ class SearchAPIView(GenericAPIView):
         """The search before form fields apply: ``index.restrict()``ed to the request."""
         return form.index.search_for(self.request)
 
+    def build_search(self, form: SearchForm) -> Search[Any]:
+        """The base search with the form's fields and the filterset applied,
+        unpaged (``sift check`` builds this one too)."""
+        search = form.get_search(self.get_base_search(form))
+        if self.filterset_class is not None:
+            filterset = self.filterset_class(
+                self.request.query_params, search=search, request=self.request
+            )
+            if filterset.is_bound and not filterset.is_valid():
+                raise serializers.ValidationError(filterset.errors.get_json_data())
+            search = filterset.search
+        return search.using(self.using) if self.using else search
+
     def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         form = self.get_form()
         if form.is_bound and not form.is_valid():
             raise serializers.ValidationError(form.errors.get_json_data())
         pagination = cast(SearchPagination, self.paginator)
-        search = form.get_search(self.get_base_search(form))
-        if self.filterset_class is not None:
-            filterset = self.filterset_class(
-                request.query_params, search=search, request=request
-            )
-            if filterset.is_bound and not filterset.is_valid():
-                raise serializers.ValidationError(filterset.errors.get_json_data())
-            search = filterset.search
-        search = pagination.paginate_search(search, request)
-        if self.using:
-            search = search.using(self.using)
+        search = pagination.paginate_search(self.build_search(form), request)
         results = search.execute()
         analytics.record(results)
         pagination.check(results)

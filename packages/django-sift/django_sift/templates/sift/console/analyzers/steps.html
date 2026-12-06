@@ -1,0 +1,1 @@
+{% load i18n %}<span class="sift-chips sift-steps-chain"><span class="sift-chip" title="{% translate 'How text is cut into words' %}">{{ spec.tokenizer.kind }}</span>{% for step in spec.filters %}<span aria-hidden="true">→</span><span class="sift-chip">{{ step.kind }}{% if step.options.language %} ({{ step.options.language }}){% endif %}</span>{% endfor %}</span>
