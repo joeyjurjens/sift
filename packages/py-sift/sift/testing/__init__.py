@@ -1495,6 +1495,7 @@ class BackendConformance:
         """The admin shows each preset's example; the engine must agree."""
         _requires(backend, Feature.ANALYZERS)
         for preset in PRESETS.values():
+            assert preset.example is not None, f"{preset.name} has no example"
             stored, query = preset.example
             kept = set(backend.explain(preset, stored)[-1].tokens)
             searched = backend.explain(preset, query, searching=True)[-1].tokens
