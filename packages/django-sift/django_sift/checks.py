@@ -115,9 +115,9 @@ def view_searches(index: type[Index]) -> list[tuple[str, Search[Any]]]:
         found.append((what, empty))
         form_class = getattr(view_class, "form_class", None)
         if form_class is None:
-            from django_sift import managed_forms
+            from django_sift.forms.managed import default_form
 
-            form_class = managed_forms.default_form(index)
+            form_class = default_form(index)
         texts = [
             name
             for name, field in form_class.base_fields.items()
@@ -141,11 +141,11 @@ def console_searches(index: type[Index]) -> list[tuple[str, Search[Any]]]:
 
     if not apps.is_installed("django.contrib.admin"):
         return []
-    from django_sift import managed_forms
     from django_sift.console.preview import with_highlights
     from django_sift.forms import QueryField
+    from django_sift.forms.managed import default_form
 
-    form_class = managed_forms.default_form(index)
+    form_class = default_form(index)
     texts = [
         name
         for name, field in form_class.base_fields.items()
@@ -183,12 +183,12 @@ def search_forms(index: type[Index]) -> Iterator[tuple[str, type[Any]]]:
     """The forms searching ``index`` that the project serves: its managed
     ones (default included, with the admin's adjustments), then the forms of
     the URLconf's views."""
-    from django_sift import managed_forms
+    from django_sift.forms.managed import forms_for
 
     # First: importing the URLconf's views registers their managed forms.
     pages = _page_forms()
     seen = set()
-    for managed in managed_forms.forms_for(index):
+    for managed in forms_for(index):
         seen.add(managed.form_class)
         yield f"search page {managed.key!r}", managed.form_class
     for form_class in pages:

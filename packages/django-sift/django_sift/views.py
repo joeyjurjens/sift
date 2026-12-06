@@ -37,9 +37,10 @@ from django.views.generic.edit import FormMixin
 
 from asgiref.sync import sync_to_async
 
-from django_sift import analytics, managed_forms
+from django_sift import analytics
 from django_sift.analytics import conversions
 from django_sift.forms import CLEAR, FacetField, SearchForm
+from django_sift.forms.managed import default_form
 from django_sift.searching import (
     SearchRequest,
     asuggestion_for,
@@ -101,9 +102,9 @@ class SearchMixin(FormMixin):
 
     def get_form_class(self) -> type[SearchForm]:
         """``form_class``, or the index's default form, generated from its
-        fields and adjustable in the admin (``managed_forms.default_form``)."""
+        fields and adjustable in the admin (``default_form``)."""
         if self.form_class is None and self.index is not None:
-            return managed_forms.default_form(self.index)
+            return default_form(self.index)
         return super().get_form_class()
 
     def get_form_kwargs(self) -> dict[str, Any]:

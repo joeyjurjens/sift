@@ -6,7 +6,7 @@ import pytest
 
 from django_sift import configuration
 from django_sift.forms import SortField
-from django_sift.managed_forms import default_form
+from django_sift.forms.managed import default_form
 from django_sift.models import AppliedSchema, FieldConfig
 from sift import indexing
 from sift.backends.base.handler import backends

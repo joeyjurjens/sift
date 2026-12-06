@@ -127,7 +127,9 @@ packages/
 │   └── testing/           the shared backend test suite, container services, pytest fixtures
 └── django-sift/django_sift/
     ├── indexes.py         ModelIndex
-    ├── forms.py, views.py, widgets.py, managed_forms.py   search pages
+    ├── forms/             search forms: fields.py, form.py (SearchForm), factories.py
+    │                      (form_for, searchform_factory), managed.py (admin-adjusted forms)
+    ├── views.py, searching.py, widgets.py   search pages and what every endpoint shares
     ├── indexing/          keeping indexes in step with the database: settings.py
     │                      (SEARCH_INDEXING), tracking.py, sync.py, outbox.py, batching.py,
     │                      tasks.py, jobs.py

@@ -240,11 +240,11 @@ def facet_preview(index: type[Index], name: str, looks: list[Any]) -> dict[str, 
     values and counts) with ``looks``."""
     from django.http import QueryDict
 
-    from django_sift import managed_forms
     from django_sift.console.base import console_search
     from django_sift.forms import FacetField
+    from django_sift.forms.managed import default_form
 
-    form_class = managed_forms.default_form(index)
+    form_class = default_form(index)
     base = form_class.base_fields.get(name)
     if not isinstance(base, FacetField):
         return {"missing": True}
