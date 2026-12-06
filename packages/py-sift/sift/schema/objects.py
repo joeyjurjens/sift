@@ -125,6 +125,13 @@ class Composite[O: Object]:
         self.source = source
         self.bound: type[O] = schema
         self.leaves: dict[str, Field[Any]] = {}
+        """The index's sub-fields (``author.name``), by attribute."""
+
+    @property
+    def fields(self) -> Mapping[str, Field[Any]]:
+        """The object's own fields, by attribute: what each element holds,
+        as declared on the ``Object``."""
+        return self.schema._fields
 
     def __set_name__(self, owner: type, name: str) -> None:
         from sift.schema.index import Index
