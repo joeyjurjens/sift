@@ -14,10 +14,13 @@ They build on Django's own mixins, so the usual hooks work: ``FormMixin``'s
 ``load_objects = True``. The ``Async*`` variants await the search.
 """
 
+import asyncio
+import hashlib
 import html
 from collections.abc import Collection, Sequence
 from typing import Any, Literal, cast
 
+from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Page, Paginator
 from django.http import (
@@ -671,6 +674,8 @@ class AutocompleteView(ThrottleMixin, View):
     searches: int = 5
     """How many searches people made to suggest as well (``searches`` in the
     JSON; see ``analytics.popular_searches``); 0 for none."""
+    searches_timeout: int = 60
+    """Seconds the searches suggested for a start are kept in the cache."""
     using: str | None = None
 
     def get_index(self) -> type[Index]:
@@ -730,16 +735,50 @@ class AutocompleteView(ThrottleMixin, View):
             suggestions.append(suggestion)
         return {"results": suggestions, "searches": searches}
 
+    def _searches_key(self, typed: str) -> str:
+        digest = hashlib.blake2b(typed.encode(), digest_size=16).hexdigest()
+        return f"sift:popular:{self.index._meta.name}:{self.searches}:{digest}"
+
+    def popular_searches(self, typed: str) -> list[str]:
+        """``analytics.popular_searches`` for ``typed``, kept in Django's cache
+        for ``searches_timeout`` seconds: each keystroke asks again, and
+        everyone typing the same start gets the same answer."""
+        key = self._searches_key(typed)
+        found = cache.get(key)
+        if found is None:
+            found = analytics.popular_searches(
+                self.index._meta.name, typed, self.searches
+            )
+            cache.set(key, found, self.searches_timeout)
+        return found
+
+    async def apopular_searches(self, typed: str) -> list[str]:
+        key = self._searches_key(typed)
+        found = await cache.aget(key)
+        if found is None:
+            found = await sync_to_async(analytics.popular_searches)(
+                self.index._meta.name, typed, self.searches
+            )
+            await cache.aset(key, found, self.searches_timeout)
+        return found
+
     def searches_for(self, text: str) -> list[dict[str, str]]:
         """Searches people made that start like ``text``, each with
         ``highlighted``: safe HTML, the typed start in ``<mark>``."""
-        if not text or not self.searches:
-            return []
         typed = analytics.normalise(text)
+        if not typed or not self.searches:
+            return []
+        return self.searches_json(typed, self.popular_searches(typed))
+
+    async def asearches_for(self, text: str) -> list[dict[str, str]]:
+        typed = analytics.normalise(text)
+        if not typed or not self.searches:
+            return []
+        return self.searches_json(typed, await self.apopular_searches(typed))
+
+    def searches_json(self, typed: str, queries: list[str]) -> list[dict[str, str]]:
         found = []
-        for query in analytics.popular_searches(
-            self.index._meta.name, text, self.searches
-        ):
+        for query in queries:
             start = 0 if query.startswith(typed) else query.find(f" {typed}") + 1
             end = start + len(typed)
             found.append(
@@ -771,7 +810,7 @@ class AsyncAutocompleteView(AutocompleteView):
             return text
         if len(text) < self.min_length:
             return JsonResponse(self.get_json(None, []))
-        searches = await sync_to_async(self.searches_for)(text)
-        return JsonResponse(
-            self.get_json(await self.get_search(text).aexecute(), searches)
+        searches, results = await asyncio.gather(
+            self.asearches_for(text), self.get_search(text).aexecute()
         )
+        return JsonResponse(self.get_json(results, searches))
