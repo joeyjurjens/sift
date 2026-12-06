@@ -1,4 +1,8 @@
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sift.query.search import SearchSpec
 
 SCORE = "_score"
 
@@ -22,3 +26,9 @@ class _ScoreRef:
 
 
 score = _ScoreRef()
+
+
+def by_score(spec: "SearchSpec") -> bool:
+    """Whether hits rank by score when no sort is given: a text query scores
+    them, and so do boosts alone. Their cursors then carry the score."""
+    return spec.query is not None or bool(spec.boosts)

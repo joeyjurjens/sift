@@ -31,6 +31,7 @@ from sift.backends.base.features import (
     Limits,
     WriteVisibility,
 )
+from sift.backends.base.pinning import PINNED_SCORE
 from sift.exceptions import ConfigurationError, UnsupportedFeature
 from sift.query.cursor import InvalidCursor
 from sift.query.embedding import find_text
@@ -77,7 +78,7 @@ from sift.query.nodes import (
     Within,
 )
 from sift.query.ranking import Boost
-from sift.query.sorting import SCORE
+from sift.query.sorting import SCORE, by_score
 from sift.results import FacetResults, Hit, Results
 from sift.schema.fields import Field, ListField, TextField, VectorField
 from sift.schema.index import Document
@@ -113,7 +114,6 @@ _STAT_FORMATS = {"date": "yyyy-MM-dd", "datetime": "strict_date_time"}
 # Terms buckets of these types are read from key_as_string, not the raw key.
 _STRING_KEYS = {"boolean", "date", "datetime"}
 ID_FIELD = "sift_id"
-PINNED_SCORE = 1e6
 _INVALID_NAME = re.compile(r'[\\/*?"<>| ,#:]')
 
 
@@ -735,7 +735,7 @@ def build_body(
         }
         for item in spec.sort
     ]
-    if not sort and (text is not None or spec.boosts):
+    if not sort and by_score(spec):
         sort = [{"_score": {"order": "desc"}}]
     if not native_hybrid:
         body["sort"] = [*sort, {ID_FIELD: {"order": "asc"}}]
@@ -896,7 +896,7 @@ def parse_response[I: "Index"](
                     variants.filled(index, index.from_json(hit["_source"]), natives),
                 )
             ),
-            score=hit.get("_score") if spec.query is not None or spec.boosts else None,
+            score=hit.get("_score") if by_score(spec) else None,
             sort_key=tuple(hit["sort"]) if "sort" in hit else None,
             highlights={
                 name: tuple(
@@ -1135,11 +1135,9 @@ class ESFamilyBackend(BaseBackend):
         return source_for(index, doc)
 
     def embedding_models(self, index: type["Index"]) -> dict[str, str]:
-        """Model ids by vector field, for fields the engine embeds."""
+        """Model ids by vector field, for fields the engine embeds; finding
+        them may ask the engine (once), unlike ``engine_embedded()``."""
         return {}
-
-    def engine_embedded(self, index: type["Index"]) -> frozenset[str]:
-        return frozenset(self.embedding_models(index))
 
     def settings_for(self, index: type["Index"]) -> Json:
         """Index settings: ``index_settings``, plus what the index's fields need.
@@ -1336,7 +1334,13 @@ class ESFamilyBackend(BaseBackend):
             )
             response = await self.asearch_snapshot(body)
             return self._snapshot_results(index, spec, response)
-        body = await self.asearch(self.alias_name(index), self.request(index, spec))
+        if find_text(spec.query):
+            # Text the engine embeds needs its model's id, which may be looked
+            # up on the engine the first time; keep that off the loop.
+            request = await asyncio.to_thread(self.request, index, spec)
+        else:
+            request = self.request(index, spec)
+        body = await self.asearch(self.alias_name(index), request)
         return parse_response(index, spec, body)
 
     def _snapshot_request(
@@ -1367,7 +1371,7 @@ class ESFamilyBackend(BaseBackend):
         results = parse_response(index, spec, response)
         # Elasticsearch appends an implicit _shard_doc tiebreaker to the sort
         # values; sift_id already makes the order exact, so cursors leave it.
-        width = len(spec.sort or ((SCORE,) if spec.query is not None else ())) + 1
+        width = len(spec.sort or ((SCORE,) if by_score(spec) else ())) + 1
         hits = tuple(
             replace(hit, sort_key=tuple(hit.sort_key[:width]))
             if hit.sort_key is not None and len(hit.sort_key) > width

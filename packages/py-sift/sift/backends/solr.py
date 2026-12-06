@@ -19,11 +19,10 @@ sorting. Field names with dots (``author.name``) become ``author__name``.
 """
 
 import json
-import math
 import re
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -32,7 +31,9 @@ from sift.backends.base import highlight, variants
 from sift.backends.base.base import BaseBackend, Issue, Level, Rebuild, WriteResult
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.base.features import Feature, Features, WriteVisibility
+from sift.backends.base.histograms import edge, numeric_buckets
 from sift.backends.base.loops import PerLoop
+from sift.backends.base.pinning import PINNED_SCORE
 from sift.exceptions import ConfigurationError, SiftError, UnsupportedFeature
 from sift.query import stopwords, synonyms, syntax
 from sift.query.cursor import InvalidCursor
@@ -75,7 +76,7 @@ from sift.query.nodes import (
     Within,
 )
 from sift.query.ranking import Boost
-from sift.query.sorting import SCORE
+from sift.query.sorting import SCORE, by_score
 from sift.results import FacetResults, Hit, Results
 from sift.schema.fields import Field, GeoPointField, ListField, TextField, VectorField
 from sift.schema.index import Document
@@ -92,7 +93,8 @@ SOURCE_FIELD = "sift_source"
 POLYGON_PREFIX = "sift_poly_"
 SELECTION_TAG = "sel_"
 COLLAPSE_TAG = "sift_collapse"
-PINNED_SCORE = 1_000_000
+ID_SEPARATOR = "\x00"
+"""Splits ids for the terms parser; ids containing it are refused."""
 SPELLING_TERMS = 2000
 """Indexed words "did you mean" looks through per field, most frequent first."""
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_.-]")
@@ -519,7 +521,17 @@ class FilterCompiler(Compiler[Json]):
     def document_ids(self, node: DocumentIds) -> Json:
         if not node.ids:
             return MATCH_NONE
-        return {"terms": {"f": "id", "query": ",".join(node.ids), "separator": ","}}
+        if any(ID_SEPARATOR in doc_id for doc_id in node.ids):
+            raise UnsupportedFeature(
+                "document ids containing NUL characters", backend="solr"
+            )
+        return {
+            "terms": {
+                "f": "id",
+                "query": ID_SEPARATOR.join(node.ids),
+                "separator": ID_SEPARATOR,
+            }
+        }
 
     @handles(TextNode)
     def text(self, node: TextNode) -> Json:
@@ -633,12 +645,6 @@ class TextCompiler(Compiler[Any]):
         # A plain string, so the knn parser is the main query: Solr then
         # applies the filters before picking the k nearest.
         return f"{{!knn f={solr_name(node.field)} topK={node.k}}}[{vector}]"
-
-
-@dataclass
-class Plan:
-    body: Json
-    histograms: list[HistogramFacet]
 
 
 class SolrError(SiftError):
@@ -998,7 +1004,7 @@ class SolrBackend(BaseBackend):
     ) -> WriteResult:
         return self.delete_documents(target, ids)
 
-    def plan(self, index: type["Index"], spec: "SearchSpec") -> Plan:
+    def build_body(self, index: type["Index"], spec: "SearchSpec") -> Json:
         filters = FilterCompiler(index)
         filter_list: list[Any] = [filters.compile(node) for node in spec.filters]
         if nested_fields(index):
@@ -1032,11 +1038,8 @@ class SolrBackend(BaseBackend):
         if spec.after is not None:
             body["offset"] = 0
         facets: Json = {}
-        histograms = []
         for facet in spec.facets:
             facets.update(facet_request(index, facet, spec))
-            if isinstance(facet, HistogramFacet):
-                histograms.append(facet)
         if facets:
             body["facet"] = facets
         params: Json = {}
@@ -1061,72 +1064,84 @@ class SolrBackend(BaseBackend):
             )
         if params:
             body["params"] = params
-        return Plan(body, histograms)
+        return body
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
         """The JSON Request body a spec becomes, after ``native()`` hooks."""
-        body = self.plan(index, spec).body
+        body = self.build_body(index, spec)
         for hook in spec.native:
             body = hook(body) or body
         return body
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        plan = self.plan(index, spec)
-        body = self.request(index, spec)
-        try:
-            response = self._call("POST", f"/{self.alias_name(index)}/query", json=body)
-        except SolrError as error:
-            if spec.after is not None and "cursorMark" in str(error):
-                raise InvalidCursor("Solr refused this cursor.") from error
-            raise
-        results = parse_response(index, spec, response)
-        if plan.histograms:
-            results = self._with_histograms(index, spec, results, plan.histograms)
-        return results
+        path = f"/{self.alias_name(index)}/query"
+        response = self.client.post(path, json=self.request(index, spec))
+        results = self._results(index, spec, response)
+        histograms = self._histogram_request(index, spec, results)
+        if histograms is None:
+            return results
+        response = self.client.post(path, json=histograms)
+        return self._with_histograms(index, spec, results, self._checked(response))
 
     async def _aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
-        plan = self.plan(index, spec)
-        if plan.histograms:
-            return await super()._aexecute(index, spec)
-        body = self.request(index, spec)
-        response = await self.async_client.post(
-            f"/{self.alias_name(index)}/query", json=body
-        )
-        return parse_response(index, spec, self._checked(response))
+        path = f"/{self.alias_name(index)}/query"
+        response = await self.async_client.post(path, json=self.request(index, spec))
+        results = self._results(index, spec, response)
+        histograms = self._histogram_request(index, spec, results)
+        if histograms is None:
+            return results
+        response = await self.async_client.post(path, json=histograms)
+        return self._with_histograms(index, spec, results, self._checked(response))
+
+    def _results[I: "Index"](
+        self, index: type[I], spec: "SearchSpec", response: httpx.Response
+    ) -> "Results[I]":
+        try:
+            body = self._checked(response)
+        except SolrError as error:
+            if spec.after is not None and "cursorMark" in str(error):
+                raise InvalidCursor("Solr refused this cursor.") from error
+            raise
+        return parse_response(index, spec, body)
+
+    def _histogram_request(
+        self, index: type["Index"], spec: "SearchSpec", results: "Results[Any]"
+    ) -> Json | None:
+        """Histograms take a second request: range facets between the min
+        and max the first one found (Solr's range facets need both ends).
+        None when there are none to count."""
+        raw = results.raw.get("facets", {})
+        facets: Json = {}
+        for facet in spec.facets:
+            if not isinstance(facet, HistogramFacet):
+                continue
+            low = raw.get(f"h_min_{facet.field}")
+            high = raw.get(f"h_max_{facet.field}")
+            if low is None or high is None:
+                continue
+            facets[f"facet_{facet.field}"] = histogram_request(
+                index, facet, low, high, backend=self.alias
+            )
+        if not facets:
+            return None
+        # The facets stay in the spec: their selections filter the counts.
+        body = self.build_body(index, replace(spec, page=1, page_size=0, after=None))
+        return {**body, "facet": facets, "limit": 0}
 
     def _with_histograms[I: "Index"](
         self,
         index: type[I],
         spec: "SearchSpec",
         results: "Results[I]",
-        histograms: list[HistogramFacet],
+        response: Json,
     ) -> "Results[I]":
-        """Histograms: range facets between the min and max the first
-        request found (Solr's range facets need both ends)."""
-        raw = results.raw.get("facets", {})
-        facets: Json = {}
-        for facet in histograms:
-            low = raw.get(f"h_min_{facet.field}")
-            high = raw.get(f"h_max_{facet.field}")
-            if low is None or high is None:
-                continue
-            facets[f"facet_{facet.field}"] = histogram_request(
-                index, facet, low, high, spec
-            )
         found = dict(results.facets)
-        if facets:
-            plan = self.plan(
-                index, replace(spec, facets=(), page=1, page_size=0, after=None)
-            )
-            body = {**plan.body, "facet": facets, "limit": 0}
-            response = self._call("POST", f"/{self.alias_name(index)}/query", json=body)
-            for facet in histograms:
+        for facet in spec.facets:
+            if isinstance(facet, HistogramFacet):
                 raw_facet = response.get("facets", {}).get(f"facet_{facet.field}")
                 found[facet.field] = histogram_result(index, facet, raw_facet)
-        for facet in histograms:
-            found.setdefault(facet.field, FacetResult(facet.field, ()))
         return replace(results, facets=FacetResults(found))
 
     def _analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
@@ -1246,9 +1261,7 @@ def boost_function(boost: Boost) -> str:
 
 
 def sort_names(index: type["Index"], spec: "SearchSpec") -> list[str]:
-    return [item.field for item in spec.sort] or (
-        [SCORE] if spec.query is not None else []
-    )
+    return [item.field for item in spec.sort] or ([SCORE] if by_score(spec) else [])
 
 
 def sort_clauses(index: type["Index"], spec: "SearchSpec") -> list[str]:
@@ -1264,7 +1277,7 @@ def sort_clauses(index: type["Index"], spec: "SearchSpec") -> list[str]:
             )
         else:
             clauses.append(f"{solr_name(item.field)} {direction}")
-    if not spec.sort and (spec.query is not None or spec.boosts):
+    if not spec.sort and by_score(spec):
         clauses.append("score desc")
     clauses.append("id asc")
     return clauses
@@ -1337,7 +1350,7 @@ def _range_bound(declared: Field[Any], value: Any) -> str:
 
 
 def histogram_request(
-    index: type["Index"], facet: HistogramFacet, low: Any, high: Any, spec: "SearchSpec"
+    index: type["Index"], facet: HistogramFacet, low: Any, high: Any, *, backend: str
 ) -> Json:
     field = solr_name(facet.field)
     domain = {"excludeTags": COLLAPSE_TAG}
@@ -1354,8 +1367,11 @@ def histogram_request(
             "domain": domain,
         }
     interval: float = float(facet.interval)
-    start: float = math.floor(float(low) / interval) * interval
-    end: float = (math.floor(float(high) / interval) + 1) * interval
+    buckets = numeric_buckets(
+        float(low), float(high), interval, field=facet.field, backend=backend
+    )
+    start: float = edge(buckets.start, interval)
+    end: float = edge(buckets.stop, interval)
     if (
         element(index.get_field(facet.field)).type_name == "integer"
         and interval.is_integer()
@@ -1448,9 +1464,7 @@ def parse_response[I: "Index"](
                         variants.filled(index, index.from_json(source), natives),
                     )
                 ),
-                score=doc.get("score")
-                if spec.query is not None or spec.boosts
-                else None,
+                score=doc.get("score") if by_score(spec) else None,
                 sort_key=sort_key,
                 highlights={
                     name: tuple(

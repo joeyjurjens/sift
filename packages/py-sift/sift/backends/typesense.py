@@ -37,6 +37,7 @@ How sift maps onto Typesense:
 return a modified copy. ``backend.client`` is the native client.
 """
 
+import math
 import re
 import uuid
 from collections.abc import Iterable, Mapping
@@ -378,7 +379,9 @@ def literal(value: Any) -> str:
         return repr(value)
     text = str(value)
     if "`" in text:
-        raise ValueError(f"Typesense filter values can't contain backticks: {text!r}")
+        raise UnsupportedFeature(
+            f"filter values containing backticks ({text!r})", backend="typesense"
+        )
     return f"`{text}`"
 
 
@@ -419,6 +422,11 @@ def negate(node: Node, alias: str) -> Node:
         backend=alias,
         hint="Typesense filters have no NOT; only comparisons can be negated.",
     )
+
+
+def _longitude(degrees: float) -> float:
+    """Back into -180 to 180, keeping 180 itself (an east edge)."""
+    return degrees if -180 <= degrees <= 180 else (degrees + 180) % 360 - 180
 
 
 class FilterCompiler(Compiler[str]):
@@ -487,9 +495,8 @@ class FilterCompiler(Compiler[str]):
 
     @handles(StartsWith)
     def startswith(self, node: StartsWith) -> str:
-        if "`" in node.value or "*" in node.value:
-            raise ValueError(f"Can't filter Typesense by the prefix {node.value!r}.")
-        return f"{node.field}:{node.value}*"
+        # Quoted, so the prefix can't end the clause and start another.
+        return f"{node.field}:{literal(node.value)}*"
 
     @handles(GeoDistance)
     def geo_distance(self, node: GeoDistance) -> str:
@@ -497,11 +504,20 @@ class FilterCompiler(Compiler[str]):
 
     @handles(GeoBox)
     def geo_box(self, node: GeoBox) -> str:
+        # Polygon edges are great circles, which bow away from the box's
+        # parallels and take the short way round the world; points every
+        # degree or two keep the edges on the parallels, also across the
+        # antimeridian (left > right).
+        width = (node.right - node.left) % 360 or (
+            360 if node.left != node.right else 0
+        )
+        steps = max(1, math.ceil(width / 2))
+        longitudes = [
+            _longitude(node.left + width * n / steps) for n in range(steps + 1)
+        ]
         corners = [
-            (node.top, node.left),
-            (node.top, node.right),
-            (node.bottom, node.right),
-            (node.bottom, node.left),
+            *((node.top, lon) for lon in longitudes),
+            *((node.bottom, lon) for lon in reversed(longitudes)),
         ]
         points = ", ".join(f"{lat!r}, {lon!r}" for lat, lon in corners)
         return f"{GEO_PREFIX}{node.field}:({points})"
@@ -569,6 +585,12 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
     if node is None or isinstance(node, Everything):
         return {"q": "*", "query_by": _query_by(index.searchable_fields())}
     if isinstance(node, Pinned):
+        if any("," in doc_id or ":" in doc_id for doc_id in node.ids):
+            raise UnsupportedFeature(
+                "pinning ids containing ',' or ':'",
+                backend=alias,
+                hint="Typesense's pinned_hits can't express them.",
+            )
         pins = ",".join(f"{doc_id}:{n}" for n, doc_id in enumerate(node.ids, 1))
         return {
             **text_params(index, node.query, alias),
@@ -1177,20 +1199,19 @@ class TypesenseBackend(BaseBackend):
             whole = declared.type_name not in ("decimal", "float")
 
             def bound(value: Any, whole: bool = whole) -> str:
+                # Lower bounds are inclusive and upper ones exclusive, so on
+                # whole numbers both round up: [89.5, 120.5) holds 90 to 120.
                 if value is None:
                     return ""
-                return str(int(value)) if whole else repr(float(value))
+                return str(math.ceil(value)) if whole else repr(float(value))
 
             if isinstance(facet, HistogramFacet):
                 found = bounds.get(facet.field) or {}
                 if "min" not in found:
                     continue
-                try:
-                    histogram = histogram_buckets(
-                        declared, facet, found["min"], found["max"]
-                    )
-                except ValueError as exc:
-                    raise UnsupportedFeature(str(exc), backend=self.alias) from exc
+                histogram = histogram_buckets(
+                    declared, facet, found["min"], found["max"], backend=self.alias
+                )
                 keyed = [(b.key, b.lower, b.upper) for b in histogram]
             elif isinstance(facet, RangeFacet):
                 keyed = [
@@ -1432,7 +1453,7 @@ class TypesenseBackend(BaseBackend):
                 Issue(
                     Level.WARNING,
                     f"Typesense at {', '.join(self.nodes)} is unreachable: {exc}",
-                    id="sift.W011",
+                    id="sift.W010",
                 )
             ]
         return []

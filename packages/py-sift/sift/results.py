@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from sift.query import cursor
 from sift.query.facets import FacetResult
+from sift.query.sorting import by_score
 from sift.schema.fields import Field
 
 if TYPE_CHECKING:
@@ -117,9 +118,7 @@ class Results[I: "Index"]:
         """
         if len(self.hits) < self.page_size or self.hits[-1].sort_key is None:
             return None
-        fingerprint = cursor.sort_fingerprint(
-            self.spec.sort, self.spec.query is not None
-        )
+        fingerprint = cursor.sort_fingerprint(self.spec.sort, by_score(self.spec))
         return cursor.encode(self.hits[-1].sort_key, fingerprint, self.spec.snapshot)
 
     @property

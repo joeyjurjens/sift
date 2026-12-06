@@ -7,7 +7,7 @@ import pytest
 import sift
 from sift.backends.base.handler import backends
 from sift.backends.typesense import TypesenseBackend
-from sift.exceptions import UnsupportedFeature
+from sift.exceptions import SiftError, UnsupportedFeature
 from sift.testing import BackendConformance, ConformancePlaceIndex
 
 pytestmark = pytest.mark.containers
@@ -41,6 +41,30 @@ class TestTypesenseBackend(BackendConformance):
         assert sorted(hit.id for hit in outside.execute()) == ["2", "3"]
         with pytest.raises(UnsupportedFeature):
             search.exclude(index.kind.startswith("c")).execute()
+
+    def test_prefixes_cant_rewrite_the_filter(self, search) -> None:
+        index = ConformancePlaceIndex
+        sneaky = search.filter(index.kind.startswith("x) || (price:>0"))
+        try:
+            assert sneaky.execute().total == 0
+        except SiftError:
+            pass  # refused is fine too, as long as it's sift's error
+        assert [
+            hit.id for hit in search.filter(index.kind.startswith("cab")).execute()
+        ] == ["3"]
+
+    def test_pinned_ids_typesense_cant_express_are_refused(self, search) -> None:
+        for doc_id in ("a,b", "a:b"):
+            pinned = search.query(sift.Pinned((doc_id,), sift.Match("sea")))
+            with pytest.raises(UnsupportedFeature):
+                pinned.execute()
+
+    def test_fractional_range_bounds_on_whole_numbers(self, search) -> None:
+        index = ConformancePlaceIndex
+        prices = index.price.ranges([(89.5, 120.5), (120.5, None)])
+        results = search.facet(prices).execute()
+        counts = [b.count for b in results.facets[index.price].buckets]
+        assert counts == [2, 2]
 
     def test_text_combinations_are_refused(self, search) -> None:
         with pytest.raises(UnsupportedFeature):

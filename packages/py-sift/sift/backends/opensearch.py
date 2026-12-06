@@ -16,6 +16,7 @@ See ``esfamily`` for the behaviour shared with Elasticsearch.
 
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from opensearchpy import AsyncOpenSearch, NotFoundError, OpenSearch, RequestError
@@ -23,6 +24,7 @@ from opensearchpy import helpers as os_helpers
 from opensearchpy.helpers.query import Query
 from opensearchpy.helpers.search import Search
 
+from sift.backends.base.features import Feature
 from sift.backends.base.loops import PerLoop
 from sift.backends.esfamily.base import (
     ESFamilyBackend,
@@ -96,6 +98,12 @@ class OpenSearchBackend(ESFamilyBackend):
     ``neural`` queries at search time)."""
 
     family = "opensearch"
+    # Pins are emulated with constant scores (native_pinned is False).
+    features = replace(
+        ESFamilyBackend.features,
+        supported=ESFamilyBackend.features.supported - {Feature.PINNED},
+        emulated=ESFamilyBackend.features.emulated | {Feature.PINNED},
+    )
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
@@ -111,7 +119,7 @@ class OpenSearchBackend(ESFamilyBackend):
         settings = super().settings_for(index)
         if has_vectors(index):
             settings = {**settings, "index.knn": True}
-        if self.embedding_models(index):
+        if self.model_fields(index):
             settings = {**settings, "index.default_pipeline": self.pipeline_name(index)}
         return settings
 
@@ -137,26 +145,32 @@ class OpenSearchBackend(ESFamilyBackend):
             and (spec := model_spec(declared)) is not None
         }
 
+    def engine_embedded(self, index: type["Index"]) -> frozenset[str]:
+        # From the fields' options alone: searches and writes ask this, and
+        # must not wait on the engine.
+        return frozenset(self.model_fields(index))
+
     def embedding_models(self, index: type["Index"]) -> dict[str, str]:
         return {
             name: self.model_id(spec) for name, spec in self.model_fields(index).items()
         }
 
-    def model_id(self, spec: Json) -> str:
-        """The id of a deployed model: given, or registered and deployed."""
+    def model_id(self, spec: Json, *, deploy: bool = False) -> str:
+        """The id of a deployed model: given, or found once and remembered.
+
+        Only ``setup()`` passes ``deploy``, registering and deploying a model
+        that isn't yet (which can take minutes); searches just look it up.
+        """
         if "model_id" in spec:
             return str(spec["model_id"])
         key = (str(spec["name"]), str(spec["version"]))
         if key not in self._models:
-            self._models[key] = self._deploy(spec)
+            self._models[key] = self._deploy(spec) if deploy else self._deployed(spec)
         return self._models[key]
 
-    def _ml(self, method: str, path: str, body: Json | None = None) -> Json:
-        return self.client.transport.perform_request(
-            method, f"/_plugins/_ml{path}", body=body
-        )
-
-    def _deploy(self, spec: Json) -> str:
+    def _find_model(self, spec: Json) -> tuple[str | None, bool]:
+        """A registered model's id (None if there's none) and whether it's
+        deployed; a deployed one is preferred."""
         found = self._ml(
             "POST",
             "/models/_search",
@@ -169,7 +183,28 @@ class OpenSearchBackend(ESFamilyBackend):
                 continue  # a piece of a model's file, not a model
             model_id = hit["_id"]
             if source.get("model_state") == "DEPLOYED":
-                return model_id
+                return model_id, True
+        return model_id, False
+
+    def _deployed(self, spec: Json) -> str:
+        model_id, deployed = self._find_model(spec)
+        if model_id is None or not deployed:
+            raise ConfigurationError(
+                f"OpenSearch hasn't deployed the model {spec['name']!r}: run "
+                "`sift setup` (or backend.setup(index)) to register and deploy it."
+            )
+        return model_id
+
+    def _ml(self, method: str, path: str, body: Json | None = None) -> Json:
+        return self.client.transport.perform_request(
+            method, f"/_plugins/_ml{path}", body=body
+        )
+
+    def _deploy(self, spec: Json) -> str:
+        model_id, deployed = self._find_model(spec)
+        if deployed:
+            assert model_id is not None
+            return model_id
         if model_id is None:
             task = self._ml(
                 "POST",
@@ -216,7 +251,10 @@ class OpenSearchBackend(ESFamilyBackend):
 
     def ensure_pipeline(self, index: type["Index"]) -> None:
         """The ingest pipeline that embeds each document's text."""
-        models = self.embedding_models(index)
+        models = {
+            name: self.model_id(spec, deploy=True)
+            for name, spec in self.model_fields(index).items()
+        }
         if not models:
             return
         processors = [

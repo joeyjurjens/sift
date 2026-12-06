@@ -17,6 +17,7 @@ from sift.backends.base import highlight, vectors
 from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.base.features import Feature, Features
+from sift.backends.base.pinning import PINNED_SCORE
 from sift.query import ranking, spelling
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
@@ -57,7 +58,7 @@ from sift.query.nodes import (
     TextNode,
     Within,
 )
-from sift.query.sorting import SCORE
+from sift.query.sorting import SCORE, by_score
 from sift.results import FacetResults, Highlights, Hit, Results
 from sift.schema.fields import VectorField
 from sift.schema.index import Document
@@ -73,7 +74,6 @@ type Row = tuple[str, Data, float | None]
 
 _WORD = re.compile(r"\w+")
 ID_KEY = "\x00id"
-PINNED_SCORE = 1e9
 _COMPARATORS: dict[Comparison, Callable[[Any, Any], bool]] = {
     Comparison.EQ: lambda a, b: a == b,
     Comparison.NE: lambda a, b: a != b,
@@ -218,7 +218,7 @@ class FilterCompiler(Compiler[Predicate]):
             point = data.get(node.field)
             return (
                 point is not None
-                and _haversine_km(point[0], point[1], node.lat, node.lon) <= node.km
+                and _haversine_km(point.lat, point.lon, node.lat, node.lon) <= node.km
             )
 
         return matches
@@ -550,7 +550,7 @@ class MemoryBackend(BaseBackend):
         }
 
         keys = [(_sort_name(sort), sort.descending) for sort in spec.sort] or (
-            [(SCORE, True)] if scorer is not None or spec.boosts else []
+            [(SCORE, True)] if by_score(spec) else []
         )
         fields = {
             name: index.get_field(name)

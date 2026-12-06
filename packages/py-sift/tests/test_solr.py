@@ -1,5 +1,6 @@
 """Solr runs the shared suite plus its own tests."""
 
+import asyncio
 from collections.abc import Iterator
 
 import pytest
@@ -7,7 +8,11 @@ import pytest
 import sift
 from sift.backends.base.handler import backends
 from sift.backends.solr import schema_for, solr_name
+from sift.exceptions import UnsupportedFeature
+from sift.query import cursor
+from sift.query.cursor import InvalidCursor
 from sift.testing import (
+    PLACES,
     PRODUCTS,
     BackendConformance,
     ConformancePlaceIndex,
@@ -44,6 +49,29 @@ class TestSolrBackend(BackendConformance):
                 break
             page = walk.after(page.next_cursor).execute()
         assert seen == ["3", "1", "2", "4"]
+
+    def test_refused_cursors_raise_invalid_cursor_sync_and_async(self, search) -> None:
+        ordered = search.order_by(ConformancePlaceIndex.price.asc())
+        fingerprint = cursor.sort_fingerprint(ordered.spec.sort, False)
+        forged = ordered.after(cursor.encode([90, "not-a-cursor-mark"], fingerprint))
+        with pytest.raises(InvalidCursor):
+            forged.execute()
+        with pytest.raises(InvalidCursor):
+            asyncio.run(forged.aexecute())
+
+    def test_ids_with_commas_are_found_whole(self, backend, search) -> None:
+        index = ConformancePlaceIndex
+        backend.upsert(index, [index.prepare({**PLACES[0], "id": "sku,12"})]).wait()
+        found = search.filter(sift.DocumentIds(("sku,12",))).execute()
+        assert [hit.id for hit in found] == ["sku,12"]
+        assert search.filter(sift.DocumentIds(("sku",))).execute().total == 0
+
+    def test_numeric_histograms_are_capped(self, search) -> None:
+        tiny = ConformancePlaceIndex.price.histogram(interval=0.01)
+        with pytest.raises(UnsupportedFeature, match="buckets"):
+            search.facet(tiny).execute()
+        with pytest.raises(UnsupportedFeature, match="buckets"):
+            asyncio.run(search.facet(tiny).aexecute())
 
     def test_deleting_a_document_removes_its_elements(self, backend) -> None:
         index = ConformanceProductIndex

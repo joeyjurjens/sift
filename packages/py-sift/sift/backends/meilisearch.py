@@ -281,7 +281,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     localized = [
         {"attributePatterns": [name], "locales": [language.iso3]}
         for name, declared in fields.items()
-        if (language := languages.get(getattr(declared, "language", None)))
+        if (language := languages.get(getattr(element(declared), "language", None)))
     ]
     # Tokenization per language; Meilisearch doesn't stem.
     settings["localizedAttributes"] = localized or None
@@ -672,10 +672,21 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
             backend=alias,
             hint="Meilisearch can't filter on distance; page by number instead.",
         )
-    if keys and by_distance:
+    if text.k is not None and spec.sort:
+        raise UnsupportedFeature(
+            "sorting the nearest vectors",
+            backend=alias,
+            hint="Meilisearch would sort before taking the k nearest; drop order_by().",
+        )
+    if text.pinned and spec.after is not None:
+        raise UnsupportedFeature(
+            "cursors with pinned documents",
+            backend=alias,
+            hint="Pinned documents lead the first page; page by number instead.",
+        )
+    if keys:
         main["sort"] = [f"{name}:{'desc' if desc else 'asc'}" for name, desc in keys]
-    elif keys and text.k is None and not text.pinned:
-        main["sort"] = [f"{name}:{'desc' if desc else 'asc'}" for name, desc in keys]
+    if keys and not by_distance and not text.pinned:
         result.cursor_keys = keys
         if spec.after is not None:
             narrowed = all_of([narrowed or "", keyset(keys, spec.after)])
@@ -1080,12 +1091,9 @@ class MeilisearchBackend(BaseBackend):
                 found = bounds.get(facet.field)
                 if found is None:
                     continue
-                try:
-                    buckets = histogram_buckets(
-                        declared, facet, found["min"], found["max"]
-                    )
-                except ValueError as exc:
-                    raise UnsupportedFeature(str(exc), backend=self.alias) from exc
+                buckets = histogram_buckets(
+                    declared, facet, found["min"], found["max"], backend=self.alias
+                )
                 planned += [(facet.field, b.key, b.lower, b.upper) for b in buckets]
             elif isinstance(facet, RangeFacet):
                 planned += [

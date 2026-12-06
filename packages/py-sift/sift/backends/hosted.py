@@ -6,11 +6,16 @@ as strings; these convert in both directions.
 
 import datetime as dt
 import json
-import math
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from sift.backends.base.histograms import (
+    MAX_BUCKETS,
+    check_bucket_count,
+    edge,
+    numeric_buckets,
+)
 from sift.schema.fields import Field, ListField
 
 NUMBER_PREFIX = "sift_n_"
@@ -52,10 +57,6 @@ def facet_value(field: Field[Any], key: str) -> Any:
     if field.type_name == "geo_point":
         return field.from_json(json.loads(key))
     return key
-
-
-MAX_BUCKETS = 100
-"""Histograms are counted per bucket, so their number is capped."""
 
 
 def _shadow_to_date(declared: Field[Any], value: float) -> dt.date:
@@ -105,48 +106,47 @@ class HistogramBucket:
 
 
 def histogram_buckets(
-    declared: Field[Any], facet: Any, low: float, high: float
+    declared: Field[Any], facet: Any, low: float, high: float, *, backend: str
 ) -> list[HistogramBucket]:
     """The buckets between a field's stored min and max, for engines that count
-    each bucket with a range query. Raises ``ValueError`` beyond ``MAX_BUCKETS``."""
+    each bucket with a range query; at most ``MAX_BUCKETS`` of them."""
     from sift.query.facets import CalendarInterval
 
-    buckets: list[HistogramBucket] = []
-    if isinstance(facet.interval, CalendarInterval):
-        start = _period_start(_shadow_to_date(declared, low), facet.interval)
-        last = _shadow_to_date(declared, high)
-        while start <= last:
-            end = _next_period(start, facet.interval)
-            buckets.append(
-                HistogramBucket(
-                    start,
-                    _date_to_shadow(declared, start),
-                    _date_to_shadow(declared, end),
-                )
-            )
-            start = end
-            if len(buckets) > MAX_BUCKETS:
-                break
-    else:
+    if not isinstance(facet.interval, CalendarInterval):
         interval = float(facet.interval)
-        position = math.floor(low / interval) * interval
-        while position <= high:
-            if declared.type_name == "integer" and interval.is_integer():
-                key: Any = int(position)
-            elif declared.type_name == "decimal":
-                key = Decimal(str(position))
-            else:
-                key = position
-            buckets.append(HistogramBucket(key, position, position + interval))
-            position += interval
-            if len(buckets) > MAX_BUCKETS:
-                break
-    if len(buckets) > MAX_BUCKETS:
-        raise ValueError(
-            f"A histogram on {getattr(declared, 'name', 'this field')} would have more "
-            f"than {MAX_BUCKETS} buckets here; use a larger interval."
+        found = numeric_buckets(low, high, interval, field=facet.field, backend=backend)
+        return [
+            HistogramBucket(
+                _bucket_key(declared, edge(n, interval), interval),
+                edge(n, interval),
+                edge(n + 1, interval),
+            )
+            for n in found
+        ]
+    buckets: list[HistogramBucket] = []
+    start = _period_start(_shadow_to_date(declared, low), facet.interval)
+    last = _shadow_to_date(declared, high)
+    while start <= last:
+        end = _next_period(start, facet.interval)
+        buckets.append(
+            HistogramBucket(
+                start, _date_to_shadow(declared, start), _date_to_shadow(declared, end)
+            )
         )
+        start = end
+        # Stop counting one past the cap: that's enough to refuse.
+        if len(buckets) > MAX_BUCKETS:
+            break
+    check_bucket_count(len(buckets), field=facet.field, backend=backend)
     return buckets
+
+
+def _bucket_key(declared: Field[Any], start: float, interval: float) -> Any:
+    if declared.type_name == "integer" and interval.is_integer():
+        return int(start)
+    if declared.type_name == "decimal":
+        return Decimal(repr(start))
+    return start
 
 
 def from_number(declared: Field[Any], value: Any) -> Any:
