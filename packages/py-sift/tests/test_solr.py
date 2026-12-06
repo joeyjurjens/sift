@@ -7,7 +7,8 @@ import pytest
 
 import sift
 from sift.backends.base.handler import backends
-from sift.backends.solr import schema_for, solr_name
+from sift.backends.solr.schema import schema_for
+from sift.backends.solr.values import solr_name
 from sift.exceptions import UnsupportedFeature
 from sift.query import cursor
 from sift.query.cursor import InvalidCursor

@@ -8,7 +8,9 @@ matches a document where their tokens meet, so the analyzer decides what
 
 An ``Analyzer`` here is portable: named steps, each explained, which
 engines that support custom analysis translate into their own form
-(Elasticsearch and OpenSearch: a custom analyzer; Solr: a field type).
+(Elasticsearch and OpenSearch: a custom analyzer, in
+``sift.backends.esfamily.analysis``; Solr: a field type, in
+``sift.backends.solr.analysis``).
 Engines without custom analysis (Meilisearch, Typesense, PostgreSQL) use
 their own, configured per language.
 
@@ -23,16 +25,11 @@ analysing searches, so "lamp" finds "lamp" and "lampshade" without also
 matching everything that starts with "la".
 """
 
-import hashlib
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from sift.exceptions import ConfigurationError
-from sift.text import languages
-
-type Json = dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -261,94 +258,6 @@ PRESETS: dict[str, Analyzer] = {
 }
 
 
-def _language(code: Any, default: str = "english") -> str:
-    language = languages.get(code)
-    return language.elasticsearch if language else default
-
-
-def elasticsearch_filter(step: Step) -> str | Json:
-    """A step as an Elasticsearch/OpenSearch token filter (a name or a definition)."""
-    match step.kind:
-        case "lowercase" | "asciifolding" | "unique":
-            return step.kind
-        case "stop":
-            return {
-                "type": "stop",
-                "stopwords": f"_{_language(step.option('language'))}_",
-            }
-        case "stemmer":
-            return {"type": "stemmer", "language": _language(step.option("language"))}
-        case "prefixes":
-            return {
-                "type": "edge_ngram",
-                "min_gram": int(step.option("min")),
-                "max_gram": int(step.option("max")),
-            }
-        case "word_parts":
-            return {
-                "type": "word_delimiter_graph",
-                "preserve_original": True,
-                "catenate_all": True,
-            }
-        case "length":
-            return {
-                "type": "length",
-                "min": int(step.option("min")),
-                "max": int(step.option("max")),
-            }
-    raise ConfigurationError(f"No Elasticsearch filter for {step.kind!r}.")
-
-
-def elasticsearch_definition(analyzer: Analyzer) -> Json:
-    """The ``analysis`` settings for ``analyzer``: a custom analyzer named
-    ``sift_<name>`` (plus ``sift_<name>_search`` when searches skip steps),
-    with its filters defined alongside."""
-    filters: Json = {}
-
-    def names(steps: tuple[Step, ...]) -> list[str]:
-        named = []
-        for step in steps:
-            spec = elasticsearch_filter(step)
-            if isinstance(spec, str):
-                named.append(spec)
-            else:
-                # Named by content, so every process names it alike.
-                digest = hashlib.sha256(
-                    json.dumps(spec, sort_keys=True).encode()
-                ).hexdigest()[:8]
-                key = f"{analyzer.name}_{step.kind}_{digest}"
-                filters[key] = spec
-                named.append(key)
-        return named
-
-    analyzers: Json = {
-        engine_name(analyzer): {
-            "type": "custom",
-            "tokenizer": analyzer.tokenizer.kind,
-            "filter": names(analyzer.filters),
-        }
-    }
-    if analyzer.splits_searches:
-        analyzers[search_name(analyzer)] = {
-            "type": "custom",
-            "tokenizer": analyzer.tokenizer.kind,
-            "filter": names(analyzer.search_filters),
-        }
-    return {"analyzer": analyzers, "filter": filters}
-
-
-def engine_name(analyzer: Analyzer) -> str:
-    """The name engines know it by: prefixed, so it can't shadow a built-in
-    analyzer such as ``standard``."""
-    return f"sift_{analyzer.name}"
-
-
-def search_name(analyzer: Analyzer) -> str:
-    """The analyzer searches use: the same, or one without index-only steps."""
-    name = engine_name(analyzer)
-    return f"{name}_search" if analyzer.splits_searches else name
-
-
 @dataclass(frozen=True)
 class Stage:
     """One step of an analysis, and the tokens after it."""
@@ -356,178 +265,3 @@ class Stage:
     label: str
     explanation: str
     tokens: tuple[str, ...]
-
-
-def elasticsearch_explain_request(
-    analyzer: Analyzer, text: str, *, searching: bool = False
-) -> Json:
-    """An ``_analyze`` request that shows the tokens after every step,
-    without an index: the analyzer is given inline."""
-    steps = analyzer.search_filters if searching else analyzer.filters
-    return {
-        "tokenizer": analyzer.tokenizer.kind,
-        "filter": [elasticsearch_filter(step) for step in steps],
-        "text": text,
-        "explain": True,
-    }
-
-
-def elasticsearch_stages(
-    analyzer: Analyzer, response: Json, *, searching: bool = False
-) -> list[Stage]:
-    """The steps of an explained ``_analyze`` response, labelled."""
-    detail = response["detail"]
-    tokenizer = TOKENIZERS[analyzer.tokenizer.kind]
-    stages = [
-        Stage(
-            tokenizer.label,
-            tokenizer.explanation,
-            tuple(token["token"] for token in detail["tokenizer"]["tokens"]),
-        )
-    ]
-    steps = analyzer.search_filters if searching else analyzer.filters
-    for step, result in zip(steps, detail.get("tokenfilters", []), strict=False):
-        kind = FILTERS[step.kind]
-        stages.append(
-            Stage(
-                kind.label,
-                kind.explanation,
-                tuple(token["token"] for token in result["tokens"]),
-            )
-        )
-    return stages
-
-
-SOLR_TOKENIZERS = {
-    "standard": "standard",
-    "whitespace": "whitespace",
-    "keyword": "keyword",
-}
-SNOWBALL_STOPWORDS = frozenset(
-    {"da", "de", "es", "fi", "fr", "hu", "it", "nl", "no", "pt", "ru", "sv"}
-)
-"""Languages whose stopword file in Solr's ``_default`` configset is in
-Snowball format; the others are plain word lists."""
-
-
-def solr_filters(step: Step, *, indexing: bool) -> list[Json]:
-    """A step as Solr token filters (by their short names)."""
-    match step.kind:
-        case "lowercase":
-            return [{"name": "lowercase"}]
-        case "asciifolding":
-            return [{"name": "asciiFolding"}]
-        case "unique":
-            return [{"name": "removeDuplicates"}]
-        case "stop":
-            code = str(step.option("language"))
-            spec: Json = {
-                "name": "stop",
-                "words": f"lang/stopwords_{code}.txt",
-                "ignoreCase": "true",
-            }
-            if code in SNOWBALL_STOPWORDS:
-                spec["format"] = "snowball"
-            return [spec]
-        case "stemmer":
-            language = (
-                languages.get(step.option("language")) or languages.LANGUAGES["en"]
-            )
-            return [{"name": "snowballPorter", "language": language.name}]
-        case "prefixes":
-            return [
-                {
-                    "name": "edgeNGram",
-                    "minGramSize": str(step.option("min")),
-                    "maxGramSize": str(step.option("max")),
-                }
-            ]
-        case "word_parts":
-            parts: list[Json] = [
-                {
-                    "name": "wordDelimiterGraph",
-                    "preserveOriginal": "1",
-                    "catenateAll": "1",
-                }
-            ]
-            if indexing:
-                # Graph filters need flattening before indexing.
-                parts.append({"name": "flattenGraph"})
-            return parts
-        case "length":
-            return [
-                {
-                    "name": "length",
-                    "min": str(step.option("min")),
-                    "max": str(step.option("max")),
-                }
-            ]
-    raise ConfigurationError(f"No Solr filter for {step.kind!r}.")
-
-
-def solr_type_name(analyzer: Analyzer) -> str:
-    """The field type: named by content, so a changed analyzer is a new type."""
-    digest = hashlib.sha256(analyzer.fingerprint.encode()).hexdigest()[:8]
-    return f"sift_an_{analyzer.name}_{digest}"
-
-
-def solr_field_type(analyzer: Analyzer, *, managed: str | None = None) -> Json:
-    """A Solr field type for ``analyzer``: its steps at index time, the
-    search steps at query time. ``managed`` names managed stopword and
-    synonym lists to apply to searches, before any stemming."""
-
-    def chain(steps: tuple[Step, ...], *, indexing: bool) -> Json:
-        filters: list[Json] = []
-        lists = (
-            []
-            if indexing or managed is None
-            else [
-                {"name": "managedStop", "managed": managed},
-                {"name": "managedSynonymGraph", "managed": managed},
-            ]
-        )
-        for step in steps:
-            if lists and step.kind in ("stop", "stemmer", "prefixes", "word_parts"):
-                filters += lists
-                lists = []
-            filters += solr_filters(step, indexing=indexing)
-        filters += lists
-        return {
-            "tokenizer": {"name": SOLR_TOKENIZERS[analyzer.tokenizer.kind]},
-            "filters": filters,
-        }
-
-    return {
-        "name": solr_type_name(analyzer),
-        "class": "solr.TextField",
-        "positionIncrementGap": "100",
-        "indexAnalyzer": chain(analyzer.filters, indexing=True),
-        "queryAnalyzer": chain(analyzer.search_filters, indexing=False),
-    }
-
-
-def solr_stages(
-    analyzer: Analyzer, stages: list[Any], *, searching: bool = False
-) -> list[Stage]:
-    """The steps of Solr's field analysis response, labelled.
-
-    Solr lists the tokens after the tokenizer and after every filter, in
-    order; previews use a type without managed lists, so they line up with
-    the analyzer's steps (flattening, not a step of its own, is skipped).
-    """
-    tokenizer = TOKENIZERS[analyzer.tokenizer.kind]
-    labels: list[tuple[str, str] | None] = [(tokenizer.label, tokenizer.explanation)]
-    for step in analyzer.search_filters if searching else analyzer.filters:
-        kind = FILTERS[step.kind]
-        for part in solr_filters(step, indexing=not searching):
-            labels.append(
-                None
-                if part["name"] == "flattenGraph"
-                else (kind.label, kind.explanation)
-            )
-    token_lists = [stage for stage in stages if isinstance(stage, list)]
-    return [
-        Stage(label[0], label[1], tuple(str(token["text"]) for token in tokens))
-        for label, tokens in zip(labels, token_lists, strict=False)
-        if label is not None
-    ]

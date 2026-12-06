@@ -19,29 +19,27 @@ class Language:
     """PostgreSQL's text search configuration, where it ships one."""
     iso3: str
     """ISO 639-3, as Meilisearch's localized attributes take it."""
-    solr: str | None
-    """The ``text_<code>`` field type of Solr's ``_default`` configset."""
 
 
 LANGUAGES: dict[str, Language] = {
     language.code: language
     for language in [
-        Language("ar", "Arabic", "arabic", "arabic", "ara", "text_ar"),
-        Language("da", "Danish", "danish", "danish", "dan", "text_da"),
-        Language("de", "German", "german", "german", "deu", "text_de"),
-        Language("en", "English", "english", "english", "eng", "text_en"),
-        Language("es", "Spanish", "spanish", "spanish", "spa", "text_es"),
-        Language("fi", "Finnish", "finnish", "finnish", "fin", "text_fi"),
-        Language("fr", "French", "french", "french", "fra", "text_fr"),
-        Language("hu", "Hungarian", "hungarian", "hungarian", "hun", "text_hu"),
-        Language("it", "Italian", "italian", "italian", "ita", "text_it"),
-        Language("nl", "Dutch", "dutch", "dutch", "nld", "text_nl"),
-        Language("no", "Norwegian", "norwegian", "norwegian", "nor", "text_no"),
-        Language("pt", "Portuguese", "portuguese", "portuguese", "por", "text_pt"),
-        Language("ro", "Romanian", "romanian", "romanian", "ron", "text_ro"),
-        Language("ru", "Russian", "russian", "russian", "rus", "text_ru"),
-        Language("sv", "Swedish", "swedish", "swedish", "swe", "text_sv"),
-        Language("tr", "Turkish", "turkish", "turkish", "tur", "text_tr"),
+        Language("ar", "Arabic", "arabic", "arabic", "ara"),
+        Language("da", "Danish", "danish", "danish", "dan"),
+        Language("de", "German", "german", "german", "deu"),
+        Language("en", "English", "english", "english", "eng"),
+        Language("es", "Spanish", "spanish", "spanish", "spa"),
+        Language("fi", "Finnish", "finnish", "finnish", "fin"),
+        Language("fr", "French", "french", "french", "fra"),
+        Language("hu", "Hungarian", "hungarian", "hungarian", "hun"),
+        Language("it", "Italian", "italian", "italian", "ita"),
+        Language("nl", "Dutch", "dutch", "dutch", "nld"),
+        Language("no", "Norwegian", "norwegian", "norwegian", "nor"),
+        Language("pt", "Portuguese", "portuguese", "portuguese", "por"),
+        Language("ro", "Romanian", "romanian", "romanian", "ron"),
+        Language("ru", "Russian", "russian", "russian", "rus"),
+        Language("sv", "Swedish", "swedish", "swedish", "swe"),
+        Language("tr", "Turkish", "turkish", "turkish", "tur"),
     ]
 }
 

@@ -3,7 +3,7 @@
 import pytest
 
 from sift.backends.base.histograms import MAX_BUCKETS
-from sift.backends.hosted import histogram_buckets
+from sift.backends.hosted.numbers import histogram_buckets
 from sift.exceptions import UnsupportedFeature
 from sift.query.facets import HistogramFacet
 from sift.schema.fields import FloatField

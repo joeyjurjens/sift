@@ -32,6 +32,7 @@ from sift.backends.base.features import (
     WriteVisibility,
 )
 from sift.backends.base.pinning import PINNED_SCORE
+from sift.backends.esfamily import analysis
 from sift.exceptions import ConfigurationError, UnsupportedFeature
 from sift.query.cursor import InvalidCursor
 from sift.query.embedding import find_text
@@ -84,7 +85,7 @@ from sift.results import FacetResults, Hit, Results
 from sift.schema.fields import Field, ListField, TextField, VectorField
 from sift.schema.index import Document
 from sift.schema.objects import ElementsField, nested_parent
-from sift.text import analysis, languages
+from sift.text import languages
 from sift.text.analysis import Analyzer, Stage
 
 if TYPE_CHECKING:
@@ -200,8 +201,8 @@ def _field_mapping(
     if mapping.get("type") in ("text", "search_as_you_type"):
         if inner.analyzer is not None:
             # A configured analyzer; searches skip its index-only steps.
-            mapping["analyzer"] = analysis.engine_name(inner.analyzer)
-            mapping["search_analyzer"] = analysis.search_name(inner.analyzer)
+            mapping["analyzer"] = analysis.analyzer_name(inner.analyzer)
+            mapping["search_analyzer"] = analysis.search_analyzer_name(inner.analyzer)
         elif language is not None:
             # The language's built-in analyzer, unless the options name another.
             mapping["analyzer"] = language.elasticsearch
@@ -295,11 +296,9 @@ def analysis_for(index: type["Index"], family: str) -> Json:
                 raise ConfigurationError(
                     f"{index._meta.name} uses two different analyzers named "
                     f"{configured.name!r}; engines would know both as "
-                    f"{analysis.engine_name(configured)!r}. Rename one."
+                    f"{analysis.analyzer_name(configured)!r}. Rename one."
                 )
-            definitions = _merge(
-                definitions, analysis.elasticsearch_definition(configured)
-            )
+            definitions = _merge(definitions, analysis.definition(configured))
     return definitions
 
 
@@ -1188,9 +1187,9 @@ class ESFamilyBackend(BaseBackend):
         written in ``index_settings["analysis"]`` win on conflicts.
         """
         settings = dict(self.index_settings)
-        analysis = analysis_for(index, self.family)
-        if analysis:
-            settings["analysis"] = _merge(analysis, settings.get("analysis", {}))
+        needed = analysis_for(index, self.family)
+        if needed:
+            settings["analysis"] = _merge(needed, settings.get("analysis", {}))
         return settings
 
     def setup(self, index: type["Index"]) -> None:
@@ -1259,10 +1258,10 @@ class ESFamilyBackend(BaseBackend):
         )
 
     def _explain(self, analyzer: Analyzer, text: str, searching: bool) -> list[Stage]:
-        request = analysis.elasticsearch_explain_request(
+        request = analysis.explain_request(
             analyzer, text[:MAX_ANALYZE_TEXT], searching=searching
         )
-        return analysis.elasticsearch_stages(
+        return analysis.stages(
             analyzer, self.explain_request(request), searching=searching
         )
 

@@ -28,7 +28,7 @@ Repository = "https://github.com/joeyjurjens/django-sift"
 [project.optional-dependencies]
 elasticsearch = ["elasticsearch[async]>=9.0,<10"]
 opensearch = ["opensearch-py[async]>=3.0,<4"]
-meilisearch = ["meilisearch>=0.43,<1"]
+meilisearch = ["meilisearch>=0.43,<1", "httpx>=0.27"]
 typesense = ["typesense>=2.2,<3"]
 solr = ["httpx>=0.27"]
 # The PostgreSQL and SQLite backends build their SQL with SQLAlchemy Core.

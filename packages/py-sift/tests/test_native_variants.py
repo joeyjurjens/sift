@@ -6,7 +6,7 @@ import json
 import sift
 from sift.backends.base import variants
 from sift.backends.esfamily.base import concrete_name, mapping_for, source_for
-from sift.backends.solr import copy_fields_for, to_solr
+from sift.backends.solr.schema import copy_fields_for, to_solr
 from sift.testing import TITLED, ConformanceTitledIndex
 
 
@@ -56,7 +56,11 @@ def test_solr_copies_text_variants_and_leaves_them_out_of_documents():
     assert {"source": "title", "dest": "title_words"} in copy_fields_for(
         ConformanceTitledIndex
     )
-    body = to_solr(ConformanceTitledIndex, ConformanceTitledIndex.prepare(TITLED[0]))
+    body = to_solr(
+        ConformanceTitledIndex,
+        ConformanceTitledIndex.prepare(TITLED[0]),
+        variants.native_variants(ConformanceTitledIndex),
+    )
     assert "title_words" not in body and "tag_words" not in body
     kept = json.loads(body["sift_source"])
     assert "title_words" not in kept and kept["title"] == "Copper kettle"

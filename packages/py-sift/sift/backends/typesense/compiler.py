@@ -1,0 +1,391 @@
+"""Filters as a Typesense ``filter_by`` expression, text as search parameters."""
+
+import math
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
+
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.hosted.numbers import NUMERIC_SHADOW, element, number
+from sift.backends.hosted.text import profile_parts
+from sift.backends.typesense.schema import VECTOR_DISTANCES, elements_name
+from sift.backends.typesense.values import (
+    GEO_PREFIX,
+    PRESENT_FIELD,
+    Json,
+    attribute,
+    literal,
+)
+from sift.exceptions import FieldError, UnsupportedFeature
+from sift.query import syntax
+from sift.query.nodes import (
+    And,
+    AnyOf,
+    Autocomplete,
+    Compare,
+    Comparison,
+    DocumentIds,
+    Everything,
+    Exists,
+    FieldBoost,
+    Fuzzy,
+    GeoBox,
+    GeoDistance,
+    GeoPolygon,
+    Hybrid,
+    Match,
+    Nearest,
+    NearestText,
+    Node,
+    Not,
+    Operator,
+    Or,
+    Phrase,
+    Pinned,
+    Range,
+    StartsWith,
+    TextNode,
+    UserQuery,
+    Within,
+)
+from sift.schema.fields import VectorField
+
+if TYPE_CHECKING:
+    from sift.schema.index import Index
+
+_OPPOSITE = {
+    Comparison.EQ: Comparison.NE,
+    Comparison.NE: Comparison.EQ,
+    Comparison.GT: Comparison.LTE,
+    Comparison.GTE: Comparison.LT,
+    Comparison.LT: Comparison.GTE,
+    Comparison.LTE: Comparison.GT,
+}
+_SYMBOLS = {
+    Comparison.EQ: ":=",
+    Comparison.NE: ":!=",
+    Comparison.GT: ":>",
+    Comparison.GTE: ":>=",
+    Comparison.LT: ":<",
+    Comparison.LTE: ":<=",
+}
+_NOTHING = f"{PRESENT_FIELD}:=`\x00`"
+_EVERYTHING = f"{PRESENT_FIELD}:!=`\x00`"
+
+
+def negate(node: Node, alias: str) -> Node:
+    """``Not(node)`` without the ``Not``: Typesense filters have no NOT operator."""
+    if isinstance(node, Not):
+        return node.child
+    if isinstance(node, And):
+        return Or(tuple(negate(child, alias) for child in node.children))
+    if isinstance(node, Or):
+        return And(tuple(negate(child, alias) for child in node.children))
+    if isinstance(node, Compare):
+        flipped = Compare(node.field, _OPPOSITE[node.op], node.value)
+        if node.op in (Comparison.EQ, Comparison.NE):
+            return flipped  # != already keeps documents without the field
+        return Or((flipped, Not(Exists(node.field))))
+    if isinstance(node, AnyOf):
+        return And(
+            tuple(Compare(node.field, Comparison.NE, value) for value in node.values)
+        )
+    if isinstance(node, Range):
+        parts: list[Node] = [Not(Exists(node.field))]
+        if node.gte is not None:
+            parts.append(Compare(node.field, Comparison.LT, node.gte))
+        if node.lte is not None:
+            parts.append(Compare(node.field, Comparison.GT, node.lte))
+        return Or(tuple(parts))
+    if isinstance(node, Exists | DocumentIds):
+        return Not(node)  # compiled directly
+    if isinstance(node, Within):
+        raise UnsupportedFeature(
+            "excluding by match()",
+            backend=alias,
+            hint="Typesense can't negate a filter on nested elements.",
+        )
+    raise UnsupportedFeature(
+        f"excluding by {type(node).__qualname__}",
+        backend=alias,
+        hint="Typesense filters have no NOT; only comparisons can be negated.",
+    )
+
+
+def _longitude(degrees: float) -> float:
+    """Back into -180 to 180, keeping 180 itself (an east edge)."""
+    return degrees if -180 <= degrees <= 180 else (degrees + 180) % 360 - 180
+
+
+class FilterCompiler(Compiler[str]):
+    """Sift filter nodes as a Typesense ``filter_by`` expression."""
+
+    def __init__(self, index: type["Index"], alias: str) -> None:
+        self.index = index
+        self.alias = alias
+
+    def _value(self, name: str, value: Any) -> str:
+        inner = element(self.index.get_field(name))
+        if inner.type_name in NUMERIC_SHADOW:
+            return literal(number(inner, value))
+        return literal(inner.to_json(value))
+
+    def name_of(self, field: str) -> str:
+        return attribute(self.index, field)
+
+    @handles(And)
+    def and_(self, node: And) -> str:
+        return " && ".join(f"({self.compile(child)})" for child in node.children)
+
+    @handles(Or)
+    def or_(self, node: Or) -> str:
+        return " || ".join(f"({self.compile(child)})" for child in node.children)
+
+    @handles(Not)
+    def not_(self, node: Not) -> str:
+        child = node.child
+        if isinstance(child, Exists):
+            return f"{PRESENT_FIELD}:!={literal(child.field)}"
+        if isinstance(child, DocumentIds):
+            if not child.ids:
+                return _EVERYTHING
+            return f"id:!=[{', '.join(literal(i) for i in child.ids)}]"
+        return self.compile(negate(child, self.alias))
+
+    @handles(Within)
+    def within(self, node: Within) -> str:
+        scoped = ElementFilterCompiler(self.index, self.alias, node.path)
+        return f"{elements_name(node.path)}.{{{scoped.compile(node.child)}}}"
+
+    @handles(Compare)
+    def compare(self, node: Compare) -> str:
+        name = self.name_of(node.field)
+        return f"{name}{_SYMBOLS[node.op]}{self._value(node.field, node.value)}"
+
+    @handles(AnyOf)
+    def any_of(self, node: AnyOf) -> str:
+        values = ", ".join(self._value(node.field, value) for value in node.values)
+        return f"{self.name_of(node.field)}:=[{values}]"
+
+    @handles(Range)
+    def range(self, node: Range) -> str:
+        name = self.name_of(node.field)
+        bounds = [
+            f"{name}{symbol}{self._value(node.field, value)}"
+            for symbol, value in ((":>=", node.gte), (":<=", node.lte))
+            if value is not None
+        ]
+        return " && ".join(bounds) or _EVERYTHING
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> str:
+        return f"{PRESENT_FIELD}:={literal(node.field)}"
+
+    @handles(StartsWith)
+    def startswith(self, node: StartsWith) -> str:
+        # Quoted, so the prefix can't end the clause and start another.
+        return f"{node.field}:{literal(node.value)}*"
+
+    @handles(GeoDistance)
+    def geo_distance(self, node: GeoDistance) -> str:
+        return f"{GEO_PREFIX}{node.field}:({node.lat!r}, {node.lon!r}, {node.km!r} km)"
+
+    @handles(GeoBox)
+    def geo_box(self, node: GeoBox) -> str:
+        # Polygon edges are great circles, which bow away from the box's
+        # parallels and take the short way round the world; points every
+        # degree or two keep the edges on the parallels, also across the
+        # antimeridian (left > right).
+        width = (node.right - node.left) % 360 or (
+            360 if node.left != node.right else 0
+        )
+        steps = max(1, math.ceil(width / 2))
+        longitudes = [
+            _longitude(node.left + width * n / steps) for n in range(steps + 1)
+        ]
+        corners = [
+            *((node.top, lon) for lon in longitudes),
+            *((node.bottom, lon) for lon in reversed(longitudes)),
+        ]
+        points = ", ".join(f"{lat!r}, {lon!r}" for lat, lon in corners)
+        return f"{GEO_PREFIX}{node.field}:({points})"
+
+    @handles(GeoPolygon)
+    def geo_polygon(self, node: GeoPolygon) -> str:
+        points = ", ".join(f"{lat!r}, {lon!r}" for lat, lon in node.points)
+        return f"{GEO_PREFIX}{node.field}:({points})"
+
+    @handles(DocumentIds)
+    def document_ids(self, node: DocumentIds) -> str:
+        if not node.ids:
+            return _NOTHING
+        return f"id:=[{', '.join(literal(i) for i in node.ids)}]"
+
+    @handles(TextNode)
+    def text(self, node: TextNode) -> str:
+        raise TypeError("Text queries belong in search(), not filter().")
+
+
+class ElementFilterCompiler(FilterCompiler):
+    """Filters inside ``match()``: on one element, by the element's own names.
+
+    Typesense evaluates ``!=`` inside an element filter over the whole
+    document, so negations are refused rather than answered wrongly.
+    """
+
+    def __init__(self, index: type["Index"], alias: str, path: str) -> None:
+        super().__init__(index, alias)
+        self.prefix = f"{path}."
+
+    def name_of(self, field: str) -> str:
+        if not self.index.get_field(field).filterable:
+            raise FieldError(f"{field!r} isn't filterable.")
+        return field.removeprefix(self.prefix)
+
+    def refuse(self, what: str) -> UnsupportedFeature:
+        return UnsupportedFeature(
+            f"{what} inside match()",
+            backend=self.alias,
+            hint="Typesense filters on nested elements take positive comparisons.",
+        )
+
+    @handles(Not)
+    def not_(self, node: Not) -> str:
+        raise self.refuse("negation")
+
+    @handles(Compare)
+    def compare(self, node: Compare) -> str:
+        if node.op is Comparison.NE:
+            raise self.refuse("!=")
+        return super().compare(node)
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> str:
+        raise self.refuse("exists()")
+
+    @handles(StartsWith)
+    def startswith(self, node: StartsWith) -> str:
+        raise self.refuse("startswith()")
+
+
+def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
+    """Search parameters for a spec's text query."""
+    if node is None or isinstance(node, Everything):
+        return {"q": "*", "query_by": _query_by(index.searchable_fields())}
+    if isinstance(node, Pinned):
+        if any("," in doc_id or ":" in doc_id for doc_id in node.ids):
+            raise UnsupportedFeature(
+                "pinning ids containing ',' or ':'",
+                backend=alias,
+                hint="Typesense's pinned_hits can't express them.",
+            )
+        pins = ",".join(f"{doc_id}:{n}" for n, doc_id in enumerate(node.ids, 1))
+        return {
+            **text_params(index, node.query, alias),
+            "pinned_hits": pins,
+            "filter_curated_hits": True,
+        }
+    if isinstance(node, NearestText):
+        # Typesense embeds the query with the field's model: a semantic search.
+        return {
+            "q": node.text,
+            "query_by": node.field,
+            "vector_query": f"{node.field}:([], k:{node.k})",
+            "exclude_fields": node.field,
+            "prefix": "false",
+        }
+    if isinstance(node, Hybrid):
+        # Typesense's hybrid search: keywords and the embedded query, fused
+        # with alpha as the vector side's weight.
+        text = text_params(index, node.text, alias)
+        field = node.vector.field
+        text["query_by"] = f"{text['query_by']},{field}"
+        if "query_by_weights" in text:
+            text["query_by_weights"] = f"{text['query_by_weights']},10"
+        text["vector_query"] = f"{field}:([], alpha:{node.semantic_ratio!r})"
+        text["exclude_fields"] = field
+        return text
+    if isinstance(node, Nearest):
+        declared = index.get_field(node.field)
+        if not isinstance(declared, VectorField):
+            raise FieldError(f"{node.field!r} isn't a vector field.")
+        if declared.similarity not in VECTOR_DISTANCES:
+            raise UnsupportedFeature(
+                f"{declared.similarity} vectors",
+                backend=alias,
+                hint="Typesense compares vectors by cosine or inner product.",
+            )
+        values = ",".join(repr(x) for x in node.vector)
+        return {
+            "q": "*",
+            "vector_query": f"{node.field}:([{values}], k:{node.k})",
+            "exclude_fields": node.field,
+        }
+    mixed = _profile_params(node)
+    if mixed is not None:
+        return mixed
+    if not isinstance(node, TextNode):
+        raise UnsupportedFeature(
+            f"{type(node).__qualname__} text queries",
+            backend=alias,
+            hint="Typesense takes one query string; combine words in one Match.",
+        )
+    fields = node.fields or (
+        index.autocomplete_fields()
+        if isinstance(node, Autocomplete)
+        else index.searchable_fields()
+    )
+    params: Json = {"q": node.text, **_weighted(fields)}
+    if isinstance(node, UserQuery):
+        parsed = syntax.parse(node.text)
+        # Typesense reads quotes and -exclusions itself; "or" it can't, so
+        # such queries let words drop instead of requiring all of them.
+        params.update(q=syntax.to_string(parsed) or "*", prefix="false")
+        if not parsed.has_or:
+            params["drop_tokens_threshold"] = 0
+        return params
+    if isinstance(node, Phrase):
+        params["q"] = f'"{node.text.replace(chr(34), " ")}"'
+    elif isinstance(node, Autocomplete):
+        params.update(prefix=",".join(["true"] * len(fields)), drop_tokens_threshold=0)
+    else:
+        params["prefix"] = "false"
+        if isinstance(node, Fuzzy):
+            params["num_typos"] = 2 if node.distance is None else node.distance
+            params["typo_tokens_threshold"] = 100
+        elif isinstance(node, Match) and node.operator is Operator.AND:
+            params["drop_tokens_threshold"] = 0
+    return params
+
+
+def _profile_params(node: Node) -> Json | None:
+    """A profile mixing ways of matching as one Typesense query: each field
+    matched as a prefix or not (``prefix`` per field) and with its weight;
+    fuzzy fields keep Typesense's typo tolerance. Phrases are read as words
+    here."""
+    parts = profile_parts(node)
+    if parts is None:
+        return None
+    fields: list[FieldBoost] = []
+    prefix: list[str] = []
+    for part in parts:
+        for boost in part.fields:
+            if boost.field in (f.field for f in fields):
+                continue
+            fields.append(boost)
+            prefix.append("true" if isinstance(part, Autocomplete) else "false")
+    if not fields:
+        return None
+    return {"q": parts[0].text, **_weighted(tuple(fields)), "prefix": ",".join(prefix)}
+
+
+def _query_by(fields: Iterable[FieldBoost]) -> str:
+    return ",".join(boost.field for boost in fields)
+
+
+def _weighted(fields: tuple[FieldBoost, ...]) -> Json:
+    return {
+        "query_by": _query_by(fields),
+        "query_by_weights": ",".join(
+            str(max(0, min(127, round(boost.boost * 10)))) for boost in fields
+        ),
+    }

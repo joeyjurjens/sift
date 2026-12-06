@@ -2520,6 +2520,7 @@ elasticsearch = [
     { name = "elasticsearch", extra = ["async"] },
 ]
 meilisearch = [
+    { name = "httpx" },
     { name = "meilisearch" },
 ]
 openai = [
@@ -2548,6 +2549,7 @@ typesense = [
 [package.metadata]
 requires-dist = [
     { name = "elasticsearch", extras = ["async"], marker = "extra == 'elasticsearch'", specifier = ">=9.0,<10" },
+    { name = "httpx", marker = "extra == 'meilisearch'", specifier = ">=0.27" },
     { name = "httpx", marker = "extra == 'solr'", specifier = ">=0.27" },
     { name = "meilisearch", marker = "extra == 'meilisearch'", specifier = ">=0.43,<1" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=1.40" },

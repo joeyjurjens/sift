@@ -1,0 +1,112 @@
+"""Typesense's multi-search responses as sift results."""
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
+from sift.backends.base import highlight
+from sift.backends.hosted import facets
+from sift.backends.typesense.planning import Plan
+from sift.backends.typesense.values import Json
+from sift.exceptions import BackendError
+from sift.query.facets import FacetResult, TermsFacet
+from sift.results import FacetResults, Hit, Results
+from sift.schema.index import Document
+
+if TYPE_CHECKING:
+    from sift.query.search import SearchSpec
+    from sift.schema.index import Index
+
+
+def checked(response: Any) -> list[Json]:
+    """A multi-search response's results; Typesense reports a failed search
+    in its result rather than with an error status."""
+    results: list[Json] = list(response["results"])
+    for result in results:
+        if "error" in result:
+            raise BackendError(f"Typesense: {result['error']}")
+    return results
+
+
+def parse_results[I: "Index"](
+    index: type[I],
+    spec: "SearchSpec",
+    search_plan: Plan,
+    responses: Sequence[Json],
+    *,
+    numeric: dict[str, FacetResult],
+) -> "Results[I]":
+    """``responses`` answer ``search_plan.queries()``."""
+    main, *facet_responses = responses
+    counts: dict[str, list[Json]] = {
+        entry["field_name"]: entry["counts"] for entry in main.get("facet_counts", [])
+    }
+    for response in facet_responses:
+        for entry in response.get("facet_counts", []):
+            counts[entry["field_name"]] = entry["counts"]
+    found: dict[str, FacetResult] = {}
+    for facet in spec.facets:
+        if isinstance(facet, TermsFacet):
+            found[facet.field] = facets.terms_result(
+                index.get_field(facet.field),
+                facet,
+                {
+                    str(entry["value"]): entry["count"]
+                    for entry in counts.get(facet.field, [])
+                },
+            )
+        elif facet.field in numeric:
+            found[facet.field] = numeric[facet.field]
+    raws = (
+        [group["hits"][0] for group in main.get("grouped_hits", [])]
+        if spec.collapse is not None
+        else main.get("hits", [])
+    )
+    return Results(
+        index=index,
+        spec=spec,
+        hits=tuple(hit(index, spec, raw) for raw in raws),
+        total=main.get("found", 0),
+        facets=FacetResults(found),
+        raw=list(responses) if len(responses) > 1 else main,
+    )
+
+
+def hit[I: "Index"](index: type[I], spec: "SearchSpec", raw: Json) -> Hit[I]:
+    document = raw["document"]
+    data = {name: document.get(name) for name in index.get_fields()}
+    highlights = {}
+    for name in spec.highlight:
+        entry = (raw.get("highlight") or {}).get(name)
+        entries = entry if isinstance(entry, list) else [entry]
+        marked = tuple(
+            part
+            for item in entries
+            if isinstance(item, dict) and highlight.has_match(item.get("value"))
+            for part in highlight.fragments(item["value"], spec.snippets)
+        )
+        if marked:
+            highlights[name] = marked
+    score = raw.get("text_match") if spec.query is not None else None
+    if "vector_distance" in raw:
+        # Cosine/inner-product distance (lower is closer) as a similarity.
+        score = 1 - raw["vector_distance"] / 2
+    doc_id = str(document["id"])
+    return Hit(
+        id=doc_id,
+        doc=index.from_document(Document(doc_id, index.from_json(data))),
+        score=None if score is None else float(score),
+        highlights=highlights,
+    )
+
+
+def matched_tokens(raw: Json) -> list[str]:
+    """The words a hit matched (Typesense's ``matched_tokens``)."""
+    tokens = []
+    for entry in (raw.get("highlight") or {}).values():
+        for item in entry if isinstance(entry, list) else [entry]:
+            if not isinstance(item, dict):
+                continue
+            for token in item.get("matched_tokens", []):
+                parts = token if isinstance(token, list) else [token]
+                tokens += [str(part) for part in parts]
+    return tokens

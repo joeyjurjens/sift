@@ -1,4 +1,4 @@
-"""Value helpers shared by the hosted-engine backends (Meilisearch, Typesense).
+"""Values as the hosted engines (Meilisearch, Typesense) store them.
 
 Both filter and sort numbers, not dates or decimals, and return facet values
 as strings; these convert in both directions.
@@ -16,6 +16,7 @@ from sift.backends.base.histograms import (
     edge,
     numeric_buckets,
 )
+from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.schema.fields import Field, ListField
 
 NUMBER_PREFIX = "sift_n_"
@@ -46,6 +47,27 @@ def numbers(field: Field[Any], value: Any) -> Any:
     return number(inner, value)
 
 
+def stored_number(declared: Field[Any], value: Any) -> float | int:
+    """A value as the number the hosted engines store for it."""
+    return number(declared, value) if declared.type_name in NUMERIC_SHADOW else value
+
+
+def from_number(declared: Field[Any], value: Any) -> Any:
+    """A stored number (see ``number``) back as the field's value, e.g. for stats."""
+    if value is None:
+        return None
+    kind = declared.type_name
+    if kind == "date":
+        return _shadow_to_date(declared, value)
+    if kind == "datetime":
+        return dt.datetime.fromtimestamp(value / 1000, dt.UTC)
+    if kind == "integer":
+        return int(value)
+    if kind == "decimal":
+        return Decimal(str(value))
+    return float(value)
+
+
 def facet_value(field: Field[Any], key: str) -> Any:
     """A facet key, which engines return as a string, as the field's value."""
     if field.type_name == "integer":
@@ -72,64 +94,47 @@ def _date_to_shadow(declared: Field[Any], day: dt.date) -> int:
     return (day - dt.date(1970, 1, 1)).days * 86400
 
 
-def _period_start(day: dt.date, interval: Any) -> dt.date:
-    from sift.query.facets import CalendarInterval
-
-    if interval is CalendarInterval.WEEK:
-        return day - dt.timedelta(days=day.weekday())
-    if interval is CalendarInterval.MONTH:
-        return day.replace(day=1)
-    if interval is CalendarInterval.YEAR:
-        return day.replace(month=1, day=1)
-    return day
-
-
-def _next_period(start: dt.date, interval: Any) -> dt.date:
-    from sift.query.facets import CalendarInterval
-
-    if interval is CalendarInterval.WEEK:
-        return start + dt.timedelta(days=7)
-    if interval is CalendarInterval.MONTH:
-        return (start.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
-    if interval is CalendarInterval.YEAR:
-        return start.replace(year=start.year + 1)
-    return start + dt.timedelta(days=1)
-
-
 @dataclass(frozen=True)
-class HistogramBucket:
+class Span:
+    """One bucket or range to count, in the stored (numeric) form."""
+
     key: Any
-    lower: float | int
-    """Inclusive, in the stored (numeric) form."""
-    upper: float | int
-    """Exclusive."""
+    """What the facet result calls it: a bucket's start, or a range's bounds."""
+    lower: float | int | None
+    """Inclusive; ``None`` for an open end."""
+    upper: float | int | None
+    """Exclusive; ``None`` for an open end."""
 
 
 def histogram_buckets(
-    declared: Field[Any], facet: Any, low: float, high: float, *, backend: str
-) -> list[HistogramBucket]:
+    declared: Field[Any],
+    facet: HistogramFacet,
+    low: float,
+    high: float,
+    *,
+    backend: str,
+) -> list[Span]:
     """The buckets between a field's stored min and max, for engines that count
     each bucket with a range query; at most ``MAX_BUCKETS`` of them."""
-    from sift.query.facets import CalendarInterval
-
-    if not isinstance(facet.interval, CalendarInterval):
-        interval = float(facet.interval)
-        found = numeric_buckets(low, high, interval, field=facet.field, backend=backend)
+    interval, field = facet.interval, facet.field
+    if not isinstance(interval, CalendarInterval):
+        width = float(interval)
+        found = numeric_buckets(low, high, width, field=field, backend=backend)
         return [
-            HistogramBucket(
-                _bucket_key(declared, edge(n, interval), interval),
-                edge(n, interval),
-                edge(n + 1, interval),
+            Span(
+                _bucket_key(declared, edge(n, width), width),
+                edge(n, width),
+                edge(n + 1, width),
             )
             for n in found
         ]
-    buckets: list[HistogramBucket] = []
-    start = _period_start(_shadow_to_date(declared, low), facet.interval)
+    buckets: list[Span] = []
+    start = interval.start(_shadow_to_date(declared, low))
     last = _shadow_to_date(declared, high)
     while start <= last:
-        end = _next_period(start, facet.interval)
+        end = interval.following(start)
         buckets.append(
-            HistogramBucket(
+            Span(
                 start, _date_to_shadow(declared, start), _date_to_shadow(declared, end)
             )
         )
@@ -137,8 +142,22 @@ def histogram_buckets(
         # Stop counting one past the cap: that's enough to refuse.
         if len(buckets) > MAX_BUCKETS:
             break
-    check_bucket_count(len(buckets), field=facet.field, backend=backend)
+    check_bucket_count(len(buckets), field=field, backend=backend)
     return buckets
+
+
+def range_spans(
+    declared: Field[Any], ranges: tuple[tuple[Any, Any], ...]
+) -> list[Span]:
+    """A range facet's ranges, keyed by their bounds."""
+    return [
+        Span(
+            (lower, upper),
+            None if lower is None else stored_number(declared, lower),
+            None if upper is None else stored_number(declared, upper),
+        )
+        for lower, upper in ranges
+    ]
 
 
 def _bucket_key(declared: Field[Any], start: float, interval: float) -> Any:
@@ -147,24 +166,3 @@ def _bucket_key(declared: Field[Any], start: float, interval: float) -> Any:
     if declared.type_name == "decimal":
         return Decimal(repr(start))
     return start
-
-
-def from_number(declared: Field[Any], value: Any) -> Any:
-    """A stored number (see ``number``) back as the field's value, e.g. for stats."""
-    if value is None:
-        return None
-    kind = declared.type_name
-    if kind == "date":
-        return _shadow_to_date(declared, value)
-    if kind == "datetime":
-        return dt.datetime.fromtimestamp(value / 1000, dt.UTC)
-    if kind == "integer":
-        return int(value)
-    if kind == "decimal":
-        return Decimal(str(value))
-    return float(value)
-
-
-def stored_number(declared: Field[Any], value: Any) -> float | int:
-    """A value as the number the hosted engines store for it."""
-    return number(declared, value) if declared.type_name in NUMERIC_SHADOW else value
