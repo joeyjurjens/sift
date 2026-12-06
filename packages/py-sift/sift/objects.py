@@ -225,6 +225,10 @@ class ObjectField[O: Object, V](Composite[O]):
             data[leaf.name] = normalized
 
 
+SUMMARISED = frozenset({"integer", "float", "decimal", "date", "datetime"})
+"""Sub-field types a nested field keeps the smallest and largest of."""
+
+
 class NestedField[O: Object](Composite[O]):
     """A list of structured values, each kept whole for ``match()``.
 
@@ -238,6 +242,37 @@ class NestedField[O: Object](Composite[O]):
     def __init__(self, schema: type[O], *, source: str | None = None) -> None:
         super().__init__(schema, null=False, source=source)
         self.stored = ElementsField(self)
+        self.summaries: dict[str, Field[Any]] = {}
+        """Per sortable number or date sub-field, its smallest and largest
+        value per document: plain fields, ``<name>_<field>_min`` and
+        ``_max``, so every engine sorts and filters by them."""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        from sift.index import Index
+
+        named = hasattr(self, "name")
+        super().__set_name__(owner, name)
+        self.stored.name = name
+        if named or not issubclass(owner, Index):
+            return
+        for attr, field in self.schema._fields.items():
+            if not field.sortable or field.type_name not in SUMMARISED:
+                continue
+            leaf = self.leaves[attr]
+            found = {}
+            for kind in ("min", "max"):
+                summary = copy.copy(field)
+                summary.null = True
+                summary.filterable = True
+                summary.sortable = True
+                summary.facetable = False
+                summary.searchable = False
+                summary.name = f"{name}_{attr}_{kind}"
+                # Filled from the elements, not read from the object.
+                summary.summary_of = leaf
+                found[kind] = summary
+                self.summaries[summary.name] = summary
+            cast(Any, leaf).summaries = found
 
     def leaf(self, field: Field[Any]) -> Field[Any]:
         inner = copy.copy(field)
@@ -251,10 +286,6 @@ class NestedField[O: Object](Composite[O]):
             options=field.options,
         )
         return leaf
-
-    def __set_name__(self, owner: type, name: str) -> None:
-        super().__set_name__(owner, name)
-        self.stored.name = name
 
     @overload
     def __get__(self, instance: None, owner: type) -> type[O]: ...
@@ -298,6 +329,10 @@ class NestedField[O: Object](Composite[O]):
                 elif value is not None:
                     values.append(value)
             data[leaf.name] = values
+            found = getattr(leaf, "summaries", None)
+            if found:
+                data[found["min"].name] = min(values) if values else None
+                data[found["max"].name] = max(values) if values else None
 
 
 class ElementsField(Field[list[dict[str, Any]]]):

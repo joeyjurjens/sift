@@ -144,8 +144,8 @@ class ConformanceAuthor(Object):
 
 class ConformanceVariant(Object):
     color = KeywordField(filterable=True, facetable=True)
-    size = KeywordField(filterable=True)
-    stock = IntegerField(filterable=True)
+    size = KeywordField(filterable=True, facetable=True)
+    stock = IntegerField(filterable=True, sortable=True)
 
 
 class ConformanceProductIndex(Index):
@@ -894,6 +894,60 @@ class BackendConformance:
             red | (ConformanceProductIndex.author.country == "x")
         ).execute()
         assert all(not hit.matched for hit in loose)
+
+    def test_facets_pick_within_one_element(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_NESTED, Feature.FACET_TERMS)
+        variants = ConformanceProductIndex.variants
+
+        def picked(colors: list[str], sizes: list[str]) -> Any:
+            return (
+                products.pick_within(variants)
+                .facet(
+                    variants.color.terms(multi=True).select(*colors),
+                    variants.size.terms(multi=True).select(*sizes),
+                )
+                .execute()
+            )
+
+        # Separately, "red" and "M" find both; within one variant, only 1.
+        loose = products.facet(
+            variants.color.terms(multi=True).select("red"),
+            variants.size.terms(multi=True).select("M"),
+        ).execute()
+        assert sorted(hit.id for hit in loose) == ["1", "2"]
+        results = picked(["red"], ["M"])
+        assert [hit.id for hit in results] == ["1"]
+        assert [(v.color, v.size) for v in results.hits[0].matched["variants"]] == [
+            ("red", "M")
+        ]
+        colors = {
+            b.value: (b.count, b.selected)
+            for b in results.facets[variants.color].buckets
+        }
+        # Counted with "M" held within one variant, its own selection left out.
+        assert colors == {"red": (1, True), "blue": (1, False)}
+        sizes = {
+            b.value: (b.count, b.selected)
+            for b in results.facets[variants.size].buckets
+        }
+        # With "red" held: product 1's red variant is M, product 2's is S.
+        assert sizes == {"M": (1, True), "S": (1, False)}
+        assert picked(["blue"], ["S"]).total == 1
+        assert picked(["blue"], ["XL"]).total == 0
+
+    def test_nested_values_sort_and_filter_by_their_smallest_and_largest(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        stock = ConformanceProductIndex.variants.stock
+        lowest_first = products.filter(stock.min().exists()).order_by(stock.min().asc())
+        assert [hit.id for hit in lowest_first.execute()] == ["1", "2"]
+        highest_first = products.filter(stock.max().exists()).order_by(
+            stock.max().desc()
+        )
+        assert [hit.id for hit in highest_first.execute()] == ["2", "1"]
+        assert [hit.id for hit in products.filter(stock.max() >= 5).execute()] == ["2"]
 
     def test_nested_match_with_negation(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]

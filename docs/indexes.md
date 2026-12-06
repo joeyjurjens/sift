@@ -70,8 +70,8 @@ class Author(sift.Object):
 
 class Variant(sift.Object):
     color = sift.KeywordField(filterable=True, facetable=True)
-    size = sift.KeywordField(filterable=True)
-    stock = sift.IntegerField(filterable=True)
+    size = sift.KeywordField(filterable=True, facetable=True)
+    stock = sift.IntegerField(filterable=True, sortable=True)
 
 
 class ProductIndex(sift.Index):
@@ -82,7 +82,8 @@ class ProductIndex(sift.Index):
 
 **Sub-fields are fields of the index**, named by their path: `ProductIndex.author.country` is the field `author.country`. They're searched, filtered, faceted and sorted like any other field, on every backend, and keep their types: `ProductIndex.variants.stock > 0` type-checks, `ProductIndex.author.nmae` doesn't.
 
-- **A nested field's sub-fields hold every element's values**, like a `ListField`: `ProductIndex.variants.color == "red"` finds products with any red variant, and the `variants.color` facet counts products per color. A nested sub-field can't be sorted on.
+- **A nested field's sub-fields hold every element's values**, like a `ListField`: `ProductIndex.variants.color == "red"` finds products with any red variant, and the `variants.color` facet counts products per color.
+- **Sorting by the smallest or largest value:** a sortable number or date on a nested field's `Object` also stores each document's smallest and largest value, `min()` and `max()`, to sort and filter by. `.order_by(ProductIndex.variants.stock.max().desc())` puts the product with the most stock in one variant first, and `ProductIndex.variants.stock.min() > 0` finds products with every variant in stock. They are typed as the sub-field (`IntegerField` here) and work on every backend. Adding `sortable=True` later needs a rebuild to fill them.
 - **One element matching several conditions:** `ProductIndex.variants.match(...)`. Two filters, `color == "red"` and `size == "M"`, also match a product with a red small variant and a blue medium one; `match()` needs one variant that is both:
 
   ```python
@@ -92,6 +93,17 @@ class ProductIndex(sift.Index):
   ```
 
   It takes filters on that field's own sub-fields, combined with `&`, `|` and `~`. Support differs per backend: see [below](#how-backends-store-them).
+- **Which element matched:** with a `match()` filter, `hit.matched["variants"]` lists the matching variants, as the same `Variant` objects `hit.doc.variants` holds, so a result can show the red M variant's image and price. `hit.matched_positions["variants"]` has their positions, and `hit.to_json()` includes them as `"matched": {"variants": [0]}`. sift checks the conditions on the hit's own elements, alike on every backend. Only a `match()` every hit meets counts: one at the top of the filters or inside an `&`, not under `|` or `~`.
+- **Facets that pick within one element:** a shop's color and size facets should find a red M variant, not a red S next to a blue M. `.pick_within(ProductIndex.variants)` makes the selections on that field's facets one `match()`, and counts each of its facets on the elements that fit the other facets' selections: with "M" ticked, the color facet counts products with an M variant of that color.
+
+  ```python
+  ProductIndex.search("shirt").pick_within(ProductIndex.variants).facet(
+      ProductIndex.variants.color.terms(multi=True).select("red"),
+      ProductIndex.variants.size.terms(multi=True).select("M"),
+  )
+  ```
+
+  A search form does the same with `Meta.pick_within = ["variants"]`. Each grouped facet with a selection costs one extra request; its counts are exact over the first 1,000 products it finds (fewer where a backend pages less).
 - **On documents**, `hit.doc.author` is an `Author` (or `None`) and `hit.doc.variants` a list of `Variant`, with typed attributes: `hit.doc.author.name`. In JSON (`hit.to_json()`), objects are nested: `{"author": {"name": ...}, "variants": [{...}]}`. `to_json(["author.name"])` picks one sub-field.
 - **Values** come from the attribute with the field's name (`obj.author`) or from `source=`; each sub-field reads from the object by its own name or `source`. A callable at the end of a path is called, so `NestedField(Variant, source="variants.all")` reads a Django related manager. `prepare_author(self, obj)` can return the value instead (a dict or any object).
 - **Missing values:** a missing object needs `ObjectField(..., null=True)`, which leaves its sub-fields empty. A missing nested value becomes `[]`. Inside, sub-fields follow their own `null`.
@@ -104,6 +116,7 @@ class ProductIndex(sift.Index):
 | Elasticsearch, OpenSearch | `object` mapping | `nested` mapping with `include_in_root`, so plain filters and facets work without `match()` | ✓ `nested` query |
 | Meilisearch | nested attributes | the elements, flattened by Meilisearch | unsupported: Meilisearch can't filter within one array element |
 | Typesense | dotted fields | flat lists, plus the elements as an `object[]` field (collections get `enable_nested_fields`) | ✓ `field.{...}` filters; negation inside `match()`, and excluding a `match()`, are unsupported |
+| Solr | flat fields (`author__name`) | flat lists, plus a child document per element | ✓ block join |
 | PostgreSQL, SQLite | JSON keys | JSON arrays | ✓ `EXISTS` over the elements |
 | Memory | ✓ | ✓ | ✓ |
 

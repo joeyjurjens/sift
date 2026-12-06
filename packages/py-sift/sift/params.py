@@ -863,6 +863,15 @@ class SearchParams:
         return cast(type[Self], type(f"{index.__name__}Params", (cls,), attrs))
 
 
+def pick_within(search: "Search[Any]", owner: Any) -> "Search[Any]":
+    """``owner.Meta.pick_within``: nested fields, by name, whose facets pick
+    within one element (``Search.pick_within``; see ``sift.picking``)."""
+    names = getattr(getattr(owner, "Meta", None), "pick_within", ()) or ()
+    if not names:
+        return search
+    return search.pick_within(*(getattr(search.index, name) for name in names))
+
+
 @dataclass
 class ParsedParams:
     """Parsed request data: values, errors, and the search they make."""
@@ -884,6 +893,7 @@ class ParsedParams:
         """
         index = self.definition.index()
         search = search if search is not None else index.search()
+        search = pick_within(search, self.definition)
         # Paging last: a cursor is checked against the sort it continues.
         ordered = sorted(
             self.definition.params.items(),

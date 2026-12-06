@@ -444,6 +444,10 @@ class SearchForm(forms.Form):
 
     With ``Meta.manageable = True`` and a stable ``Meta.key``, the admin can
     adjust the form on top of its code; see ``django_sift.managed_forms``.
+
+    ``Meta.pick_within = ["variants"]``: facets on a nested field's
+    sub-fields pick within one element, so "red" and "M" find a red M
+    variant, and their counts follow (``sift.picking``).
     """
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -553,6 +557,8 @@ class SearchForm(forms.Form):
     def get_search(self, search: Search[Any] | None = None) -> Search[Any]:
         """Apply every search field to ``search`` (default: ``Meta.index.search()``)."""
         search = search if search is not None else self.index.search()
+        # Facets on a nested field's sub-fields may pick within one element.
+        search = params.pick_within(search, self)
         values = self.search_values()
         for name, field in self.fields.items():
             if isinstance(field, SearchInput):

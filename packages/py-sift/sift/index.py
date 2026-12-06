@@ -160,6 +160,8 @@ class Index(Record):
                         fields[attr] = value.stored
                     for leaf in value.leaves.values():
                         fields[leaf.name] = leaf
+                    if isinstance(value, NestedField):
+                        fields.update(value.summaries)
         check_variants(cls.__qualname__, fields)
         for profile in profiles.values():
             # Profiles name translated fields by their own name.
@@ -475,7 +477,12 @@ class Index(Record):
                 doc._data, hook(obj) if hook else composite.extract(obj), label
             )
         for name, field in cls.get_fields().items():
-            if is_leaf(field) or name in cls._objects or field.variant_of:
+            if (
+                is_leaf(field)
+                or name in cls._objects
+                or field.variant_of
+                or field.summary_of is not None
+            ):
                 continue
             if field.attribute is not None:
                 source, key = field.attribute

@@ -1,0 +1,159 @@
+"""Facets that pick within one element of a nested field: a red M variant,
+not a red S next to a blue M.
+
+    search = (
+        ProductIndex.search("shirt")
+        .pick_within(ProductIndex.variants)
+        .facet(
+            ProductIndex.variants.color.terms(multi=True).select("red"),
+            ProductIndex.variants.size.terms(multi=True).select("M"),
+        )
+    )
+
+Without ``pick_within``, each facet's selection is a filter of its own,
+and a shirt with a red S and a blue M is found for "red" and "M". With
+it, the selections on the field's facets hold for one element together:
+
+- **Hits:** the selections become one ``match()`` filter, so hits are
+  right on every engine that filters within an element
+  (``Feature.FILTER_NESTED``), and ``hit.matched`` names the elements.
+- **Counts:** within one element too. Each facet of the group is counted
+  from the elements of the products the other facets' selections leave
+  (its own left out, so values stay pickable together, red *and* blue):
+  with "M" ticked, the colour facet counts products with an M variant of
+  that colour. The elements come with the documents, so sift counts them
+  itself, alike on every engine: exact up to ``SCAN`` (1,000) products a
+  facet's count search finds (fewer where an engine pages less), and
+  from those first ones beyond. One extra request per facet in a group
+  with a selection.
+"""
+
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from sift.backends.base import FACET_SCAN
+from sift.query.facets import Bucket, FacetResult, TermsFacet
+from sift.query.nodes import And, AnyOf, Node, Within
+from sift.results import FacetResults
+
+if TYPE_CHECKING:
+    from sift.query.search import Search
+    from sift.results import Results
+
+
+SCAN = FACET_SCAN
+"""Products a grouped facet's counts are taken from, at most."""
+
+
+def _grouped(search: "Search[Any]") -> dict[str, list[TermsFacet]]:
+    """The facets each picked field groups, when one has a selection."""
+    found: dict[str, list[TermsFacet]] = {}
+    for path in search.spec.picks:
+        group = [
+            facet
+            for facet in search.spec.facets
+            if isinstance(facet, TermsFacet) and facet.field.startswith(f"{path}.")
+        ]
+        if any(facet.selected for facet in group):
+            found[path] = group
+    return found
+
+
+def _within(path: str, facets: Sequence[TermsFacet]) -> Node | None:
+    """One element holding every selection of ``facets``."""
+    parts: list[Node] = [
+        AnyOf(facet.field, tuple(facet.selected)) for facet in facets if facet.selected
+    ]
+    if not parts:
+        return None
+    return Within(path, parts[0] if len(parts) == 1 else And(tuple(parts)))
+
+
+def plan(
+    search: "Search[Any]",
+) -> tuple["Search[Any]", list[tuple[TermsFacet, "Search[Any]", Node | None]]] | None:
+    """The main search and a count search per grouped facet; None when
+    nothing needs picking."""
+    grouped = _grouped(search)
+    if not grouped:
+        return None
+    grouped_facets = {id(facet) for facets in grouped.values() for facet in facets}
+    filters = list(search.spec.filters)
+    for path, facets in grouped.items():
+        node = _within(path, facets)
+        if node is not None:
+            filters.append(node)
+    main = search._with(
+        filters=tuple(filters),
+        facets=tuple(f for f in search.spec.facets if id(f) not in grouped_facets),
+    )
+    counts = []
+    for path, facets in grouped.items():
+        for facet in facets:
+            others = _within(path, [f for f in facets if f is not facet])
+            count = search._with(
+                filters=(*search.spec.filters, *([others] if others else [])),
+                facets=(),
+                sort=(),
+                highlight=(),
+                fields=(path,),
+                page=1,
+                page_size=SCAN,
+            )
+            limit = count.get_backend().features.limits.max_page_size
+            if limit is not None and limit < SCAN:
+                count = count._with(page_size=limit)
+            counts.append((facet, count, others))
+    return main, counts
+
+
+def _count(
+    facet: TermsFacet, others: Node | None, found: "Results[Any]"
+) -> FacetResult:
+    """``facet``'s values counted on the elements meeting ``others``: a
+    product counts once per value one of its qualifying elements has."""
+    from sift.backends.memory import FilterCompiler
+
+    path = facet.field.split(".", 1)[0]
+    sub = facet.field.split(".", 1)[1]
+    test = (
+        FilterCompiler().compile(others.child)
+        if isinstance(others, Within)
+        else (lambda data: True)
+    )
+    tally: dict[Any, int] = {}
+    for hit in found.hits:
+        values: set[Any] = set()
+        for element in hit.doc._data.get(path) or ():
+            if test({f"{path}.{key}": value for key, value in element.items()}):
+                value = element.get(sub)
+                for item in value if isinstance(value, list) else [value]:
+                    if item is not None:
+                        values.add(item)
+        for value in values:
+            tally[value] = tally.get(value, 0) + 1
+    chosen = set(facet.selected)
+    ordered = sorted(tally.items(), key=lambda item: (-item[1], str(item[0])))
+    buckets = [
+        Bucket(value, count, value in chosen) for value, count in ordered[: facet.size]
+    ]
+    shown = {bucket.value for bucket in buckets}
+    buckets += [
+        Bucket(value, tally.get(value, 0), True)
+        for value in facet.selected
+        if value not in shown
+    ]
+    return FacetResult(facet.field, tuple(buckets))
+
+
+def merge(
+    results: "Results[Any]",
+    counted: list[tuple[TermsFacet, Node | None, "Results[Any]"]],
+) -> "Results[Any]":
+    """``results`` with the grouped facets' counts, selections marked (a
+    selected value with no count left still shows, at 0)."""
+    merged = dict(results.facets.items())
+    for facet, others, found in counted:
+        merged[facet.field] = _count(facet, others, found)
+    return replace(results, facets=FacetResults(merged))

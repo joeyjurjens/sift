@@ -29,7 +29,7 @@ from typing import (
     overload,
 )
 
-from sift.exceptions import ConfigurationError
+from sift.exceptions import ConfigurationError, FieldError
 from sift.query.facets import (
     CalendarInterval,
     HistogramFacet,
@@ -137,6 +137,9 @@ class Field[V]:
     """For a varying field as the index uses it: a ``sift.dimensions.Varying``."""
     varies_from: tuple[str, str, str] | None = None
     """For a field a varying one became: its name, dimension and key."""
+    summary_of: "Field[Any] | None" = None
+    """For a nested sub-field's smallest or largest value per document
+    (``ListField.min()``): that sub-field; filled from the elements."""
 
     def __init__(
         self,
@@ -295,7 +298,34 @@ def _ranges(ranges: Iterable[tuple[Any, Any]]) -> tuple[tuple[Any, Any], ...]:
     return result
 
 
-class Ordered[Q]:
+class Summarised:
+    """``min()`` and ``max()`` of a nested field's sortable sub-field: its
+    smallest and largest value per document, stored beside the elements to
+    sort and filter by. ``order_by(ProductIndex.variants.price.min().asc())``
+    puts the product with the cheapest variant first.
+
+    Typed as the sub-field's declared type, which the stored summary has.
+    """
+
+    name: str
+    summaries: "dict[str, Any] | None" = None
+
+    def min(self) -> Self:
+        return self._summary("min")
+
+    def max(self) -> Self:
+        return self._summary("max")
+
+    def _summary(self, kind: str) -> Self:
+        if not self.summaries:
+            raise FieldError(
+                f"{self.name} has no {kind}(): only a sub-field of a NestedField "
+                "has one, declared sortable=True on its sift.Object."
+            )
+        return self.summaries[kind]
+
+
+class Ordered[Q](Summarised):
     name: str
 
     def __gt__(self, other: Q) -> Compare:
@@ -840,7 +870,7 @@ MAX_EMBED_TEXT = 2000
 """Characters of query text ``nearest_text()`` keeps."""
 
 
-class ListField[T](Field[list[T]], Filterable[T]):
+class ListField[T](Field[list[T]], Filterable[T], Summarised):
     """Multiple values of ``inner``'s type; filters match if any element matches.
 
     Never null: a missing value is stored as an empty list.

@@ -308,6 +308,20 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
         }
     ]
     for name, nested in nested_fields(index).items():
+        # The child documents' relation: declared, or Solr guesses a field
+        # on the first add. That schema change reaches the core through
+        # ZooKeeper without its managed stopwords, and every edismax query
+        # after the next would parse to nothing.
+        fields.append(
+            {
+                "name": name,
+                "type": "string",
+                "indexed": False,
+                "stored": False,
+                "docValues": False,
+                "multiValued": True,
+            }
+        )
         for attr, sub in nested.schema._fields.items():
             fields.append(
                 {

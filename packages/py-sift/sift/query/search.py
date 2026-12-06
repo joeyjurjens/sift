@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
-from sift import matching, translations
+from sift import matching, picking, translations
 from sift.backends.features import Feature
 from sift.backends.highlight import Snippets
 from sift.exceptions import FieldError
@@ -102,6 +102,9 @@ class SearchSpec:
     """The sort key to continue after (from a cursor), instead of an offset."""
     after_sort: str = ""
     fields: tuple[str, ...] | None = None
+    picks: tuple[str, ...] = ()
+    """Nested fields whose facets' selections hold within one element
+    (``Search.pick_within``; see ``sift.picking``)."""
     within: tuple[tuple[str, str], ...] = ()
     """Keys picked per dimension (``sift.dimensions``): ``(("customer_group",
     "wholesale"),)``."""
@@ -530,12 +533,48 @@ class Search[I: "Index"]:
         """The spec as the backend will see it, after rewriters."""
         return rewrite(self.stored_index(), self.spec, self.get_backend())
 
+    def pick_within(self, *fields: Any) -> Self:
+        """Facet selections on these nested fields' sub-fields hold within
+        one element: "red" and "M" find a red M variant, not a red S next to
+        a blue M; see ``sift.picking``."""
+        paths = []
+        for nested in fields:
+            path = getattr(nested, "_path", None) or getattr(nested, "name", "")
+            if not getattr(nested, "_nested", False):
+                raise FieldError(
+                    f"pick_within() takes nested fields; {path} isn't one."
+                )
+            paths.append(path)
+        return self._with(picks=tuple(dict.fromkeys((*self.spec.picks, *paths))))
+
     def execute(self) -> "Results[I]":
+        split = picking.plan(self)
+        if split is not None:
+            main, counts = split
+            return picking.merge(
+                main.execute(),
+                [(facet, others, count.execute()) for facet, count, others in counts],
+            )
         backend = self.get_backend()
         results = backend.execute(self.stored_index(), self.rewritten())
         return self._annotate(results, backend.alias)
 
     async def aexecute(self) -> "Results[I]":
+        split = picking.plan(self)
+        if split is not None:
+            main, counts = split
+            found = await asyncio.gather(
+                main.aexecute(), *(count.aexecute() for _f, count, _o in counts)
+            )
+            return picking.merge(
+                found[0],
+                [
+                    (facet, others, result)
+                    for (facet, _c, others), result in zip(
+                        counts, found[1:], strict=True
+                    )
+                ],
+            )
         # Rewriters may read rules from a database; keep that off the event loop.
         spec = (
             await asyncio.to_thread(self.rewritten) if rewriters else self.rewritten()
