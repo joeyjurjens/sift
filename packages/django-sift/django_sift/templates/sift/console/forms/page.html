@@ -139,7 +139,7 @@
         <p>{% translate "The page has several facets on a nested field, like a variant's colour and size. Within one element, ticking “red” and “M” finds a red M variant, and each facet counts what the others leave: what shoppers usually mean. Each on its own, a red S variant next to a blue M one matches too: right when the elements don't stand for one thing to pick, like the rooms of a house. Try both in the preview." %}</p>
       </header>
       <div class="sift-card-body">
-        {% for field in picking.form %}
+        {% for field in picking %}
         <fieldset class="sift-setting">
           <legend class="sift-setting-label">{{ field.label }}</legend>
           <div>{{ field }}{{ field.errors }}</div>
@@ -155,16 +155,16 @@
         <p>{% translate "Rules for some pages only: when a value is picked, or the page is about it (a category page), show, hide, move or relabel an entry. “When category is shoes, show size first.” Elsewhere the page stays as above. Try them in the preview by ticking the value, or by saying what the page is about." %}</p>
       </header>
       <div class="sift-card-body">
-        <input type="hidden" name="rules-count" value="{{ rules.count }}">
+        {{ rules.management_form }}
         <datalist id="sift-rule-names">{% for name in rules.names %}<option value="{{ name }}">{% endfor %}</datalist>
         <table class="sift-list sift-rules" data-sift-rules>
           <thead><tr>
             <th scope="col">{% translate "When" %}</th><th scope="col">{% translate "is" %}</th><th scope="col">{% translate "then" %}</th><th scope="col">{% translate "show" %}</th><th scope="col">{% translate "position" %}</th><th scope="col">{% translate "label" %}</th><th scope="col">{% translate "values" %}</th><th scope="col">{% translate "remove" %}</th>
           </tr></thead>
           <tbody>
-          {% for row in rules.rows %}
+          {% for row in rules %}
             {% if row.non_field_errors %}<tr><td colspan="8"><div class="sift-banner sift-banner-warn" role="alert">{{ row.non_field_errors }}</div></td></tr>{% endif %}
-            <tr data-sift-rule{% if forloop.counter > rules.saved %} data-sift-rule-new{% endif %}>
+            <tr data-sift-rule{% if forloop.counter > rules.initial_form_count %} data-sift-rule-new{% endif %}>
               {% for field in row %}<td>
                 <label class="sift-visually-hidden" for="{{ field.id_for_label }}">{{ field.label }} ({% blocktranslate with number=forloop.parentloop.counter %}rule {{ number }}{% endblocktranslate %})</label>
                 {% if field.name == "when" %}<input type="text" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}" list="sift-rule-names" placeholder="category" title="{{ field.help_text }}">

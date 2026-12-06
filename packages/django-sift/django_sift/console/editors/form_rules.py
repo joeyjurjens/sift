@@ -2,6 +2,7 @@
 picked or the page is about it (``models.FormRule``), edited as rows
 beside the page's entries and previewed with them."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from django import forms
@@ -61,6 +62,14 @@ class RuleForm(forms.Form):
         label=_("remove"), required=False, help_text=_("Drop the rule on saving.")
     )
 
+    def __init__(
+        self, *args: Any, names: Sequence[tuple[str, str]] = (), **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        name = self.fields["name"]
+        assert isinstance(name, forms.ChoiceField)
+        name.choices = names
+
     def entry(self) -> configuration.FormRuleEntry | None:
         """The rule, once valid; None for an empty or removed row."""
         data = self.cleaned_data
@@ -77,61 +86,61 @@ class RuleForm(forms.Form):
         )
 
 
-class RuleEditor:
-    """The page's rules as a list of row forms, saved and previewed whole."""
+class RuleEditor(forms.BaseFormSet):
+    """The page's rules as rows, saved and previewed whole, with empty rows
+    for new ones."""
+
+    form = RuleForm
+    extra = EXTRA
+    min_num = 0
+    max_num = 1000
+    absolute_max = 1000
+    validate_min = False
+    validate_max = False
+    can_order = False
+    can_delete = False
+    can_delete_extra = False
+    renderer = None
 
     def __init__(self, managed: ManagedForm, data: Any = None) -> None:
         self.managed = managed
         self.names = changes.entry_names(managed)
         locked = set(getattr(managed.meta, "locked", ()))
-        choices = [("", "—"), *((n, n) for n in self.names if n not in locked)]
-        saved = list(FormRule.objects.filter(form=managed.key))
-        initial = [
-            {
-                "when": rule.when,
-                "equals": rule.equals,
-                "name": rule.name,
-                "show": rule.show,
-                "position": rule.position,
-                "label": rule.label,
-                "facet_size": rule.facet_size,
-            }
-            for rule in saved
-        ]
-        count = len(initial) + EXTRA
-        if data is not None:
-            count = max(count, int(data.get("rules-count") or 0))
-        self.rows: list[RuleForm] = []
-        for number in range(count):
-            row = RuleForm(
-                data,
-                prefix=f"rule-{number}",
-                initial=initial[number] if number < len(initial) else None,
-            )
-            name = row.fields["name"]
-            assert isinstance(name, forms.ChoiceField)
-            name.choices = choices
-            self.rows.append(row)
-        self.count = count
-        self.saved = len(saved)
+        super().__init__(
+            data,
+            prefix="rules",
+            initial=[
+                {
+                    "when": rule.when,
+                    "equals": rule.equals,
+                    "name": rule.name,
+                    "show": rule.show,
+                    "position": rule.position,
+                    "label": rule.label,
+                    "facet_size": rule.facet_size,
+                }
+                for rule in FormRule.objects.filter(form=managed.key)
+            ],
+            form_kwargs={
+                "names": [
+                    ("", "—"),
+                    *((n, n) for n in self.names if n not in locked),
+                ]
+            },
+        )
 
-    def is_valid(self) -> bool:
-        valid = all(row.is_valid() for row in self.rows)
-        if not valid:
-            return False
-        for row in self.rows:
-            rule = row.entry()
+    def clean(self) -> None:
+        for row in self.forms:
+            rule = row.entry() if row.is_valid() else None
             if rule is None:
                 continue
             try:
                 changes.check_rule(self.managed, rule, self.names)
             except changes.ChangeError as exc:
                 row.add_error(None, str(exc))
-                valid = False
-        return valid
 
     def rules(self) -> list[configuration.FormRuleEntry]:
-        return [rule for row in self.rows if (rule := row.entry()) is not None]
+        return [rule for row in self.forms if (rule := row.entry()) is not None]
 
     def save(self) -> None:
         changes.save_rules(self.managed, self.rules())
