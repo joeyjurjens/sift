@@ -187,14 +187,14 @@ def status_of(row: Curation, now: Any) -> str:
     return "active"
 
 
-def titles(index: Any, ids: list[str]) -> dict[str, str]:
+def titles(index: Any, request: HttpRequest, ids: list[str]) -> dict[str, str]:
     """The documents' titles by id, for showing pinned and hidden ones."""
     title = _title_field(index)
     if not ids or title is None:
         return {}
     try:
         results = (
-            console_search(index)
+            console_search(index, request)
             .filter(DocumentIds(tuple(ids)))
             .without_rewrites()
             .page(1, size=len(ids))
@@ -284,7 +284,7 @@ class CurationPage(IndexPage):
         instance = form.instance
         pinned = _ids(form["pinned"].field.prepare_value(form["pinned"].value()) or "")
         hidden = _ids(form["hidden"].field.prepare_value(form["hidden"].value()) or "")
-        known = titles(self.index, [*pinned, *hidden])
+        known = titles(self.index, request, [*pinned, *hidden])
         context.update(
             title=_("Curation · %(index)s") % {"index": name},
             form=form,
@@ -298,6 +298,7 @@ class CurationPage(IndexPage):
             find_url=self.host.url("curation_find", name),
             preview=preview(
                 self.index,
+                request,
                 instance.pk,
                 form.draft() if form.is_bound else _saved(instance),
                 form.redirect() if form.is_bound else instance.redirect,
@@ -317,7 +318,11 @@ def _saved(row: Curation) -> core.Curation:
 
 
 def preview(
-    index: Any, pk: int | None, draft: core.Curation, redirect: str = ""
+    index: Any,
+    request: HttpRequest,
+    pk: int | None,
+    draft: core.Curation,
+    redirect: str = "",
 ) -> dict[str, Any]:
     """The first results where the curation applies (its search, on its
     value's pages), with the curation as ``draft`` says, saved or not, as
@@ -326,7 +331,7 @@ def preview(
         return {"redirect": redirect, "query": draft.query}
     title = _title_field(index)
     text = draft.query
-    search = console_search(index)
+    search = console_search(index, request)
     if text.strip():
         search = search.query(text)
     if draft.when is not None:
@@ -372,6 +377,7 @@ class CurationPreview(IndexPage):
         form.is_valid()
         result = preview(
             self.index,
+            request,
             int(pk) if pk and pk.isdigit() else None,
             form.draft(),
             form.redirect(),

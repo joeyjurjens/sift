@@ -8,6 +8,7 @@ a change looks the same wherever it was made.
 import dataclasses
 import json
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 from django import forms
@@ -380,41 +381,61 @@ class FieldPage(IndexPage):
         super().setup(request, *args, **kwargs)
         self.field_name = kwargs["field"]
 
-    def _load(self) -> tuple[Field[Any], dict[str, Any] | None, FieldConfig | None]:
-        index_name = self.index._meta.name
-        added = (
-            FieldConfig.objects.filter(index_name=index_name, name=self.field_name)
-            .exclude(origin=FieldConfig.Origin.CODE)
+    @cached_property
+    def row(self) -> FieldConfig | None:
+        """The admin's row for the field, of any origin: read once a request."""
+        return (
+            FieldConfig.objects.filter(
+                index_name=self.index._meta.name, name=self.field_name
+            )
+            .select_related("analyzer")
             .first()
         )
-        if added is not None:
+
+    @cached_property
+    def loaded(self) -> tuple[Field[Any], dict[str, Any] | None, FieldConfig | None]:
+        """The field, the code's defaults (for a code field) and the added
+        field's row (for one the admin added)."""
+        index_name = self.index._meta.name
+        row = self.row
+        if row is not None and row.origin != FieldConfig.Origin.CODE:
             declared = self.index.get_fields().get(self.field_name)
             if declared is None:
                 declared = sift_configuration.build(
                     self.index,
-                    configuration.added_field(added),
+                    configuration.added_field(row),
                     fields=self.index.get_fields(),
                 )
-            return declared, None, added
+            return declared, None, row
         declared = self.index._fields.get(self.field_name)
         if declared is None or not configuration.editable(declared):
             raise Http404(f"{index_name} has no field {self.field_name!r}.")
         return declared, configuration.code_defaults(declared), None
 
+    def _values(self) -> changes.FieldValues:
+        """The field's settings as saved, a fresh copy to change."""
+        return (
+            changes.FieldValues.of(self.row)
+            if self.row is not None
+            else changes.FieldValues()
+        )
+
     def _display(self, data: Any = None) -> Any:
         """The rows of how values look, for a keyword field; else ``None``."""
-        declared, _code, _added = self._load()
+        declared, _code, _added = self.loaded
         if not can_have_looks(declared):
             return None
-        values = changes.field_values(self.index, self.field_name)
+        values = self._values()
         return display.DisplayFormSet(
             data,
             prefix="display",
-            initial=display.rows(self.index, self.field_name, values.groups or []),
+            initial=display.rows(
+                self.index, self.request, self.field_name, values.groups or []
+            ),
         )
 
     def _sources(self, data: Any = None) -> Any:
-        declared, _code, _added = self._load()
+        declared, _code, _added = self.loaded
         if not can_have_looks(declared):
             return None
         return display.SourcesForm(
@@ -428,8 +449,8 @@ class FieldPage(IndexPage):
         )
 
     def _form(self, data: Any = None) -> FieldForm:
-        declared, code, added = self._load()
-        values = changes.field_values(self.index, self.field_name)
+        declared, code, added = self.loaded
+        values = self._values()
         initial = {
             **{
                 flag: _tri(getattr(values, flag), added=added is not None)
@@ -540,9 +561,9 @@ class FieldPage(IndexPage):
         return self._page(request, form, shown or self._display(), sources)
 
     def _save(self, form: FieldForm) -> None:
-        declared, code, added = self._load()
+        declared, code, added = self.loaded
         data = form.cleaned_data
-        values = changes.field_values(self.index, self.field_name)
+        values = self._values()
         for flag in FLAGS:
             if form.fields[flag].disabled:
                 continue
@@ -570,14 +591,14 @@ class FieldPage(IndexPage):
         sources: Any = None,
         variant_error: str = "",
     ) -> HttpResponse:
-        declared, code, added = self._load()
+        declared, code, added = self.loaded
         inner = _inner(declared)
         data = self.context(request)
-        setting = FieldConfig.objects.filter(
-            index_name=self.index._meta.name,
-            name=self.field_name,
-            origin=FieldConfig.Origin.CODE,
-        ).first()
+        setting = (
+            self.row
+            if self.row is not None and self.row.origin == FieldConfig.Origin.CODE
+            else None
+        )
         pending = pending_fields(data)
         data["crumbs"][-1]["url"] = self.host.url("fields", self.index._meta.name)
         data["crumbs"].append({"label": self.field_name, "url": ""})
@@ -599,7 +620,9 @@ class FieldPage(IndexPage):
                 )
                 if shown is not None
                 else [],
-                "looks_preview": display.saved_preview(self.index, self.field_name)
+                "looks_preview": display.saved_preview(
+                    self.index, request, self.field_name
+                )
                 if shown is not None
                 else None,
                 "looks_url": self.host.url(
@@ -855,7 +878,11 @@ class FieldLooksPreview(FieldPage):
             result = {"error": _("Fix the marked values to preview them.")}
         else:
             result = display.preview(
-                self.index, self.field_name, shown, sources.cleaned_data["sources"]
+                self.index,
+                request,
+                self.field_name,
+                shown,
+                sources.cleaned_data["sources"],
             )
         return TemplateResponse(request, self.template_name, {"preview": result})
 
@@ -868,7 +895,7 @@ class FieldVariantsPreview(FieldPage):
     edit_permissions = ()
 
     def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
-        declared, _code, _added = self._load()
+        declared, _code, _added = self.loaded
         recipes = variants.recipes_for(declared)
         previews = variant_preview.preview(
             self.index,

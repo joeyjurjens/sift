@@ -12,11 +12,12 @@ from typing import Any
 
 from django import forms
 from django.forms import formset_factory
+from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
 
 from django_sift import configuration
 from django_sift.configuration.looks import KINDS, SOURCES
-from django_sift.console.editors.value_groups import raw_values
+from django_sift.console.previews.value_groups import raw_values
 from sift.display.grouping import Grouping
 from sift.display.looks import first
 from sift.schema.index import Index
@@ -112,7 +113,10 @@ DisplayFormSet = formset_factory(DisplayForm, extra=1, max_num=MAX_ROWS * 3)
 
 
 def rows(
-    index: type[Index], name: str, groups: list[dict[str, Any]]
+    index: type[Index],
+    request: HttpRequest,
+    name: str,
+    groups: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """The initial rows: what a facet of the field shows, with its looks."""
     set_ = configuration.value_looks(index._meta.name, name)
@@ -122,7 +126,7 @@ def rows(
     for group in groups:
         counts[str(group["label"])] = 0
         grouped.add(str(group["label"]))
-    for value, count in _values(index, name):
+    for value, count in _values(index, request, name):
         label = grouping.group_of(value) if grouping else None
         key = label or value
         if label is None and len(counts) >= MAX_ROWS:
@@ -159,12 +163,14 @@ def rows(
     return found
 
 
-def _values(index: type[Index], name: str) -> list[tuple[str, int]]:
+def _values(
+    index: type[Index], request: HttpRequest, name: str
+) -> list[tuple[str, int]]:
     declared = index.get_fields().get(name)
     if declared is None or not declared.facetable:
         return []  # not counted by the engine; reading documents is too slow here
     try:
-        values, _source = raw_values(index, name, index._meta.backends[0])
+        values, _source = raw_values(index, request, name, index._meta.backends[0])
     except Exception:  # noqa: BLE001 - an engine that's down shouldn't break the page
         logger.warning("Couldn't read %s's values.", name, exc_info=True)
         return []
@@ -215,7 +221,11 @@ def source_cards(sources: Any, rows_: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def preview(
-    index: type[Index], name: str, formset: Any, sources: list[str]
+    index: type[Index],
+    request: HttpRequest,
+    name: str,
+    formset: Any,
+    sources: list[str],
 ) -> dict[str, Any]:
     """The field's facet as visitors see it with the looks on its page as
     they stand, saved or not. ``formset`` must be valid."""
@@ -225,17 +235,21 @@ def preview(
         if kind in KINDS and any(values.values())
     ]
     looks += [SOURCES[source].look() for source in sources if source in SOURCES]
-    return facet_preview(index, name, looks)
+    return facet_preview(index, request, name, looks)
 
 
-def saved_preview(index: type[Index], name: str) -> dict[str, Any]:
+def saved_preview(
+    index: type[Index], request: HttpRequest, name: str
+) -> dict[str, Any]:
     """The field's facet as visitors see it now."""
     return facet_preview(
-        index, name, list(configuration.stored_looks(index._meta.name, name))
+        index, request, name, list(configuration.stored_looks(index._meta.name, name))
     )
 
 
-def facet_preview(index: type[Index], name: str, looks: list[Any]) -> dict[str, Any]:
+def facet_preview(
+    index: type[Index], request: HttpRequest, name: str, looks: list[Any]
+) -> dict[str, Any]:
     """The index's default form's facet for ``name`` (its widget, real
     values and counts) with ``looks``."""
     from django.http import QueryDict
@@ -255,7 +269,7 @@ def facet_preview(index: type[Index], name: str, looks: list[Any]) -> dict[str, 
     field.param = base.param.with_looks(*looks)
     field.hide_empty = False
     try:
-        results = form.get_search(console_search(index)).cache(False).execute()
+        results = form.get_search(console_search(index, request)).cache(False).execute()
     except Exception as exc:  # noqa: BLE001 - shown in the preview
         return {"error": f"{type(exc).__name__}: {exc}"}
     form.update_from(results)

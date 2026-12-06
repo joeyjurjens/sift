@@ -8,7 +8,10 @@ what the editor shows is what the index will hold.
 
 import re
 from collections import Counter
+from itertools import batched, islice
 from typing import Any
+
+from django.http import HttpRequest
 
 from django_sift import configuration
 from django_sift.console.base import console_search
@@ -19,17 +22,19 @@ from sift.schema.index import Index
 
 MAX_VALUES = 1000
 MAX_DOCUMENTS = 2000
+BATCH_SIZE = 200
+"""Documents prepared at once: a model index loads related rows per batch."""
 
 
 def raw_values(
-    index: type[Index], name: str, backend: str
+    index: type[Index], request: HttpRequest, name: str, backend: str
 ) -> tuple[list[tuple[str, int]], str]:
     """The field's values with their document counts, most common first:
     from the engine when the field is a facet, else from the documents."""
     declared = index.get_fields()[name]
     if declared.facetable:
         results = (
-            console_search(index)
+            console_search(index, request)
             .using(backend)
             .cache(False)
             .page(1, size=1)
@@ -38,22 +43,26 @@ def raw_values(
         )
         return [(str(b.value), b.count) for b in results.facets[name].buckets], "index"
     counts: Counter[str] = Counter()
-    for position, obj in enumerate(index.get_documents()):
-        if position >= MAX_DOCUMENTS:
-            break
-        value = index.prepare_many([obj], embed=False)[0].data.get(name)
-        values = value if isinstance(value, list) else [value]
-        counts.update({str(v) for v in values if v not in (None, "")})
+    read = islice(index.get_documents(), MAX_DOCUMENTS)
+    for batch in batched(read, BATCH_SIZE):
+        for document in index.prepare_many(batch, embed=False):
+            value = document.data.get(name)
+            values = value if isinstance(value, list) else [value]
+            counts.update({str(v) for v in values if v not in (None, "")})
     return counts.most_common(MAX_VALUES), "documents"
 
 
 def preview(
-    index: type[Index], name: str, raw: list[dict[str, Any]], backend: str
+    index: type[Index],
+    request: HttpRequest,
+    name: str,
+    raw: list[dict[str, Any]],
+    backend: str,
 ) -> dict[str, Any]:
     """Each raw value with its group, and the facet the groups make, with
     the colours set under how values look."""
     grouping = Grouping.from_json(raw)
-    values, source = raw_values(index, name, backend)
+    values, source = raw_values(index, request, name, backend)
     rows: list[dict[str, Any]] = [
         {"value": value, "count": count, "group": grouping.group_of(value)}
         for value, count in values
@@ -84,10 +93,12 @@ def preview(
     }
 
 
-def suggest(index: type[Index], name: str, backend: str) -> list[dict[str, Any]]:
+def suggest(
+    index: type[Index], request: HttpRequest, name: str, backend: str
+) -> list[dict[str, Any]]:
     """Colour families when the values look like colours, and spelling
     variants ("XL", "xl", "X-L") of the same value."""
-    values, _ = raw_values(index, name, backend)
+    values, _ = raw_values(index, request, name, backend)
     groups: list[dict[str, Any]] = []
     covered: set[str] = set()
     for label, (swatch, words) in FAMILIES.items():

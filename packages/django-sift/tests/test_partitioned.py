@@ -86,7 +86,7 @@ def test_the_console_counts_and_searches_every_partition():
     assert backend_statuses(Catalog, documents=True)[0].documents == 2, "both catalogs"
     request = RequestFactory().get("/", {"sift_partition": "globex"})
     assert console_search(Catalog, request).stored_index().partition == "globex"
-    assert console_search(Catalog).stored_index().partition == "acme", "the first"
+    assert console_search(Catalog, None).stored_index().partition == "acme", "the first"
 
 
 @pytest.fixture

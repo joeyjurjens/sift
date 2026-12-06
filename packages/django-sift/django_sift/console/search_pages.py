@@ -146,7 +146,7 @@ class SearchPageBuilder(IndexPage):
             buckets_url=self.host.url("buckets", name),
             preview_url=self.host.url("form_preview", name, managed.key),
             try_url=f"{self.host.url('search', name)}?sift_form={managed.key}",
-            preview=page_preview(managed),
+            preview=page_preview(managed, request),
         )
         return self.respond(request, context)
 
@@ -160,7 +160,9 @@ class SearchPagePreview(SearchPageBuilder):
 
     def get(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         return TemplateResponse(
-            request, self.template_name, {"preview": page_preview(self.managed())}
+            request,
+            self.template_name,
+            {"preview": page_preview(self.managed(), request)},
         )
 
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
@@ -176,12 +178,13 @@ class SearchPagePreview(SearchPageBuilder):
             with managed_forms.trying(
                 managed.key, editor.tried(), rules.tried(), picking.tried()
             ):
-                preview = page_preview(managed, tried, about.dict())
+                preview = page_preview(managed, request, tried, about.dict())
         return TemplateResponse(request, self.template_name, {"preview": preview})
 
 
 def page_preview(
     managed: managed_forms.ManagedForm,
+    request: HttpRequest,
     data: QueryDict | None = None,
     about: dict[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -196,7 +199,11 @@ def page_preview(
             # The builder shows every facet, empty ones too, to place them.
             field.hide_empty = False
     try:
-        results = form.get_search(console_search(managed.index)).cache(False).execute()
+        results = (
+            form.get_search(console_search(managed.index, request))
+            .cache(False)
+            .execute()
+        )
     except (SiftError, ValueError, TypeError) as exc:
         return {"error": f"{type(exc).__name__}: {exc}", "form": form}
     form.update_from(results)

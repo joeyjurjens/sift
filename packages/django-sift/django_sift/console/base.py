@@ -78,37 +78,46 @@ def pending_fields(context: dict[str, Any]) -> set[str]:
     }
 
 
-def console_search(index: type[Index], request: HttpRequest | None = None) -> Any:
-    """A search the console can run on any index. A partitioned one
-    (``sift.schema.partitions``) reads the partition the page picked
-    (``?sift_partition=``), else its default, else its first; language
-    partitions follow the language, as visitors' searches do."""
-    search = index.search()
+def _partitions(index: type[Index]) -> list[str]:
+    """The partitions a console page picks from: none for an index without
+    them, or whose partitions follow the language (as visitors' do)."""
     partitions = index._meta.partitions
     if partitions is None or partitions.language:
-        return search
-    values = partitions.all()
+        return []
+    return list(partitions.all())
+
+
+def _pick(index: type[Index], values: list[str], request: HttpRequest | None) -> str:
     if not values:
-        return search
-    wanted = request.GET.get("sift_partition", "") if request is not None else ""
-    return search.partition(
-        wanted if wanted in values else (partitions.default or values[0])
-    )
+        return ""
+    wanted = ""
+    if request is not None:
+        wanted = request.GET.get("sift_partition") or request.POST.get(
+            "sift_partition", ""
+        )
+    default = index._meta.partitions.default if index._meta.partitions else None
+    return wanted if wanted in values else (default or values[0])
+
+
+def chosen_partition(index: type[Index], request: HttpRequest | None) -> str:
+    """The partition a console page reads: the one picked
+    (``sift_partition``), else the default, else the first; ``""`` where
+    there's none to pick."""
+    return _pick(index, _partitions(index), request)
+
+
+def console_search(index: type[Index], request: HttpRequest | None) -> Any:
+    """A search the console can run on any index, of the partition the page
+    picked (``chosen_partition``)."""
+    search = index.search()
+    partition = chosen_partition(index, request)
+    return search.partition(partition) if partition else search
 
 
 def partition_choices(index: type[Index], request: HttpRequest) -> dict[str, Any]:
     """For pages that search: the partitions to pick from, and the one picked."""
-    partitions = index._meta.partitions
-    if partitions is None or partitions.language:
-        return {"partitions": [], "partition": ""}
-    values = list(partitions.all())
-    wanted = request.GET.get("sift_partition", "")
-    return {
-        "partitions": values,
-        "partition": wanted
-        if wanted in values
-        else (partitions.default or (values[0] if values else "")),
-    }
+    values = _partitions(index)
+    return {"partitions": values, "partition": _pick(index, values, request)}
 
 
 GLOBAL_NAV = (("analyzers", "analyzers", "Analyzers"),)
