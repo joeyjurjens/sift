@@ -9,7 +9,7 @@ sift is designed so request input can only do what your index and your search pa
 
 **Cursors** are opaque to clients. Their sort values are type-checked against the sort they continue before any backend sees them. Call `sift.query.cursor.set_secret(key)` at startup to also sign them, so only cursors your application issued are accepted; django-sift does this with `SECRET_KEY`.
 
-**Code only, never request input:** `RawQuery`, `.native()` hooks, `Search.using()` with a user-chosen alias, and index or field names from the request. (django-sift's admin sandbox takes filter lines, behind its own permission; see [Security in Django](django/security.md).)
+**Code only, never request input:** `RawQuery`, `.native()` hooks, `Search.using()` with a user-chosen alias, and index or field names from the request. (django-sift's admin search preview, which picks the index from the request and shows every stored field, is behind its own permission; see [Security in Django](django/security.md).)
 
 **Output**
 - **Highlights are safe HTML.** Backends mark matches with private markers, which text fields strip from indexed text. The core HTML-escapes the fragment and only then adds `<mark>` tags. Render them with `|safe`: markup in indexed text comes out escaped, whatever the engine does.

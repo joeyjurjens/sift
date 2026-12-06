@@ -14,7 +14,7 @@ from wagtail.models import Page
 from wagtail.search.backends import get_search_backend
 
 from django_sift_modelsearch import indexes
-from django_sift_modelsearch.backend import SiftSearchBackend
+from django_sift_modelsearch.backend import SearchBackend
 from sift import indexing
 from sift.registry import registry
 from tests.site.models import BlogPage, Notice, Product
@@ -60,7 +60,7 @@ def titles(results) -> list[str]:
 
 
 def test_the_backend_is_wagtails():
-    assert isinstance(get_search_backend(), SiftSearchBackend)
+    assert isinstance(get_search_backend(), SearchBackend)
 
 
 def test_an_index_is_made_from_search_fields():
@@ -200,7 +200,7 @@ def test_model_viewsets_search_with_sift():
 
 
 def test_listings_search_with_the_projects_sift_options(settings):
-    from django_sift_wagtail.views import sift_backend
+    from django_sift_wagtail.views import search_backend
 
     settings.WAGTAILSEARCH_BACKENDS = {
         "default": {"BACKEND": "modelsearch.backends.database"},
@@ -210,12 +210,12 @@ def test_listings_search_with_the_projects_sift_options(settings):
             "USING": "default",
         },
     }
-    backend = sift_backend()
+    backend = search_backend()
     assert (backend.candidates, backend.alias) == (50, "default")
     settings.WAGTAILSEARCH_BACKENDS = {
         "default": {"BACKEND": "django_sift_modelsearch.backend", "CANDIDATES": 7}
     }
-    assert sift_backend().candidates == 7
+    assert search_backend().candidates == 7
 
 
 def test_wagtails_scoping_goes_on_as_a_sift_search(pages):

@@ -57,8 +57,10 @@ COMPARISONS = {
 }
 
 
-def _plain(value: Any) -> Any:
-    """A value as the index stores it, or ``Untranslatable``."""
+def plain_value(value: Any, *, strict: bool = True) -> Any:
+    """A value as the index stores it: ids, text, numbers, dates. Any other
+    value is ``Untranslatable`` when ``strict`` (a filter must mean exactly
+    what the database's does); else, when indexing, it's kept as its text."""
     if isinstance(value, Enum):
         value = value.value
     if isinstance(value, models.Model):
@@ -66,10 +68,14 @@ def _plain(value: Any) -> Any:
     if isinstance(value, uuid.UUID):
         return str(value)
     if value is None or isinstance(
-        value, str | int | float | bool | Decimal | dt.date | dt.datetime
+        value, str | int | float | bool | Decimal | dt.date | dt.time
     ):
         return value
-    raise Untranslatable(f"a value of type {type(value).__name__}")
+    if strict:
+        raise Untranslatable(f"a value of type {type(value).__name__}")
+    if isinstance(value, list | tuple):
+        return value
+    return str(value)
 
 
 def translate(
@@ -125,22 +131,22 @@ def _lookup(
     if name == PK:
         # The document ids are the primary keys, as text.
         if kind == "exact" and rhs is not None:
-            return DocumentIds((str(_plain(rhs)),))
+            return DocumentIds((str(plain_value(rhs)),))
         if kind == "in":
-            return DocumentIds(tuple(str(_plain(value)) for value in rhs))
+            return DocumentIds(tuple(str(plain_value(value)) for value in rhs))
         raise Untranslatable(f"the {kind!r} lookup on the primary key")
     if kind == "exact":
-        value = _plain(rhs)
+        value = plain_value(rhs)
         return (
             Not(Exists(name)) if value is None else Compare(name, Comparison.EQ, value)
         )
     if kind == "in":
-        return AnyOf(name, tuple(_plain(value) for value in rhs))
+        return AnyOf(name, tuple(plain_value(value) for value in rhs))
     if kind in COMPARISONS:
-        return Compare(name, COMPARISONS[kind], _plain(rhs))
+        return Compare(name, COMPARISONS[kind], plain_value(rhs))
     if kind == "range":
         low, high = rhs
-        return Range(name, gte=_plain(low), lte=_plain(high))
+        return Range(name, gte=plain_value(low), lte=plain_value(high))
     if kind == "startswith" and isinstance(rhs, str):
         return StartsWith(name, rhs)
     if kind == "isnull":

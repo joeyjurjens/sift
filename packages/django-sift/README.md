@@ -5,7 +5,7 @@ backend-agnostic search with:
 
 - model indexes
 - automatic change tracking, with batching, a transactional outbox and retries
-- admin pages: index management, a search sandbox, synonyms and curations
+- admin pages: index management, a search preview, synonyms and curations
 - forms and class-based views, sync and async
 - Django REST Framework and django-filter support
 - PostgreSQL and SQLite backends on your existing database

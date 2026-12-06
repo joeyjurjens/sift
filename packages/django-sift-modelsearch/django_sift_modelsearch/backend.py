@@ -16,7 +16,8 @@ stopwords, analytics.
 How a search runs:
 
 - The query (text, or modelsearch's ``PlainText``, ``Phrase``, ``Fuzzy``,
-  ``And``/``Or``/``Not``, ``MatchAll``) becomes sift's; ``fields=`` names
+  ``And``/``Or``/``Not``, ``MatchAll``) becomes sift's (``Boost`` raises
+  ``UnsupportedFeature``: sift boosts fields, not queries); ``fields=`` names
   the searched fields as ``search_fields`` does; ``autocomplete()``
   matches the last word as a prefix.
 - The queryset's filters become sift filters where they mean the same
@@ -50,6 +51,7 @@ from django_sift.indexes import ModelIndex
 from django_sift.indexing import tracking
 from django_sift_modelsearch import filters, indexes
 from sift import indexing
+from sift.exceptions import UnsupportedFeature
 from sift.query.facets import TermsFacet
 from sift.query.nodes import (
     And,
@@ -73,7 +75,7 @@ class Plan:
 
     def __init__(
         self,
-        backend: "SiftSearchBackend",
+        backend: "SearchBackend",
         index: type[ModelIndex],
         queryset: models.QuerySet[Any],
         query: Any,
@@ -231,7 +233,16 @@ def _query_node(
         if isinstance(item, ms_query.Fuzzy):
             return Fuzzy(item.query_string, fields=boosts)
         if isinstance(item, ms_query.Boost):
-            return convert(item.subquery)
+            # sift weighs fields, not parts of a query, and several engines
+            # only rank fields relative to each other: no exact equivalent.
+            raise UnsupportedFeature(
+                "Boost",
+                backend="django_sift_modelsearch.backend",
+                hint=(
+                    "sift can't boost part of a query; weigh fields instead, "
+                    "with SearchField(boost=...) or a field's boost in the admin."
+                ),
+            )
         if isinstance(item, ms_query.And | ms_query.Or):
             parts = [part for sub in item.subqueries if (part := convert(sub))]
             joined = And if isinstance(item, ms_query.And) else Or
@@ -266,7 +277,7 @@ def _fields(index: type[ModelIndex], names: list[str] | None) -> tuple[FieldBoos
     return tuple(found)
 
 
-class SiftSearchResults(BaseSearchResults):
+class SearchResults(BaseSearchResults):
     supports_facet = True
 
     def _do_search(self) -> list[Any]:
@@ -283,11 +294,11 @@ class SiftSearchResults(BaseSearchResults):
         return self.query_compiler.facet(field_name)
 
 
-class SiftIndex(BaseIndex):
+class BackendIndex(BaseIndex):
     """modelsearch's handle on one sift index, for ``update_index`` and the
     save/delete signals."""
 
-    def __init__(self, backend: "SiftSearchBackend", index: type[ModelIndex]) -> None:
+    def __init__(self, backend: "SearchBackend", index: type[ModelIndex]) -> None:
         super().__init__(backend)
         self.index = index
 
@@ -313,7 +324,7 @@ class SiftIndex(BaseIndex):
         indexing.delete(self.index, [str(item.pk)], using=self.backend.using)
 
 
-class Rebuilt(SiftIndex):
+class Rebuilt(BackendIndex):
     """After sift's own rebuild, the chunks ``update_index`` sends are
     already in."""
 
@@ -321,14 +332,14 @@ class Rebuilt(SiftIndex):
         pass
 
 
-class SiftRebuilder:
+class Rebuilder:
     """``update_index``: sift rebuilds the index itself, swapping the new
     documents in at once where the engine can."""
 
-    def __init__(self, index: SiftIndex) -> None:
+    def __init__(self, index: BackendIndex) -> None:
         self.index = index
 
-    def start(self) -> SiftIndex:
+    def start(self) -> BackendIndex:
         indexing.rebuild(self.index.index, using=self.index.backend.using)
         return Rebuilt(self.index.backend, self.index.index)
 
@@ -336,9 +347,9 @@ class SiftRebuilder:
         pass
 
 
-class SiftSearchBackend(BaseSearchBackend):
-    results_class = SiftSearchResults
-    rebuilder_class = SiftRebuilder
+class SearchBackend(BaseSearchBackend):
+    results_class = SearchResults
+    rebuilder_class = Rebuilder
     catch_indexing_errors = True
 
     def __init__(self, params: dict[str, Any]) -> None:
@@ -351,11 +362,11 @@ class SiftSearchBackend(BaseSearchBackend):
         """For sift's indexing: the chosen backend, or the index's own."""
         return [self.alias] if self.alias else None
 
-    def get_index_for_model(self, model: type[models.Model]) -> SiftIndex:
+    def get_index_for_model(self, model: type[models.Model]) -> BackendIndex:
         index = indexes.index_for(model)
         if index is None:
             raise ValueError(f"{model._meta.label} isn't indexed.")
-        return SiftIndex(self, index)
+        return BackendIndex(self, index)
 
     def add(self, obj: Any) -> None:
         # With sift's change tracking on, sift already indexes the save.
@@ -433,6 +444,3 @@ class SiftSearchBackend(BaseSearchBackend):
             operator=operator,
             order_by_relevance=order_by_relevance,
         )
-
-
-SearchBackend = SiftSearchBackend

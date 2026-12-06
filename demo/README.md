@@ -29,4 +29,4 @@ uv run python manage.py sift rebuild
 | `/autocomplete/?q=cast ir` | suggestions |
 | `/api/search/` | DRF search API with facets, plus django-filter filters (`?min_rating=4.5&ordering=-price`) |
 | `/api/products/?q=copper` | DRF model viewset with `SearchFilter` |
-| `/admin/` | search indexes, jobs and the sandbox |
+| `/admin/` | search indexes, jobs and the search preview |

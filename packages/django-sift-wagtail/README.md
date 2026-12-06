@@ -35,17 +35,17 @@ Models that inherit modelsearch's `Indexed` already search with sift everywhere 
 from wagtail.admin.viewsets.model import ModelViewSet
 from wagtail.snippets.views.snippets import SnippetViewSet
 
-from django_sift_wagtail.views import SiftIndexView, SiftModelIndexView
+from django_sift_wagtail.views import ModelIndexView, SnippetIndexView
 
 
 class ProductViewSet(SnippetViewSet):
     model = Product
-    index_view_class = SiftIndexView
+    index_view_class = SnippetIndexView
 
 
 class SupplierViewSet(ModelViewSet):
     model = Supplier
-    index_view_class = SiftModelIndexView
+    index_view_class = ModelIndexView
 ```
 
 The search matches as you type when the index has `autocomplete=True` fields, by whole words otherwise.
