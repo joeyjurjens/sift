@@ -20,6 +20,14 @@ from sift.backends.base.features import Feature, Features
 from sift.backends.base.pinning import PINNED_SCORE
 from sift.query import ranking, spelling
 from sift.query.cursor import InvalidCursor
+from sift.query.evaluate import (
+    ID_KEY,
+    Data,
+    Predicate,
+    PredicateCompiler,
+    haversine_km,
+    stored_values,
+)
 from sift.query.facets import (
     Bucket,
     CalendarInterval,
@@ -33,17 +41,9 @@ from sift.query.facets import (
 )
 from sift.query.nodes import (
     And,
-    AnyOf,
     Autocomplete,
-    Compare,
-    Comparison,
-    DocumentIds,
     Everything,
-    Exists,
     FieldBoost,
-    GeoBox,
-    GeoDistance,
-    GeoPolygon,
     Match,
     Nearest,
     Node,
@@ -52,11 +52,8 @@ from sift.query.nodes import (
     Or,
     Phrase,
     Pinned,
-    Range,
     Similarity,
-    StartsWith,
     TextNode,
-    Within,
 )
 from sift.query.sorting import SCORE, by_score
 from sift.results import FacetResults, Highlights, Hit, Results
@@ -67,21 +64,10 @@ if TYPE_CHECKING:
     from sift.query.search import SearchSpec
     from sift.schema.index import Index
 
-type Data = Mapping[str, Any]
-type Predicate = Callable[[Data], bool]
 type Scorer = Callable[[Data], float]
 type Row = tuple[str, Data, float | None]
 
 _WORD = re.compile(r"\w+")
-ID_KEY = "\x00id"
-_COMPARATORS: dict[Comparison, Callable[[Any, Any], bool]] = {
-    Comparison.EQ: lambda a, b: a == b,
-    Comparison.NE: lambda a, b: a != b,
-    Comparison.GT: lambda a, b: a > b,
-    Comparison.GTE: lambda a, b: a >= b,
-    Comparison.LT: lambda a, b: a < b,
-    Comparison.LTE: lambda a, b: a <= b,
-}
 
 
 def _tokens(value: Any) -> list[str]:
@@ -90,12 +76,6 @@ def _tokens(value: Any) -> list[str]:
     if isinstance(value, list | tuple):
         return [token for item in value for token in _tokens(item)]
     return _WORD.findall(str(value).lower())
-
-
-def _values(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    return list(value) if isinstance(value, list | tuple) else [value]
 
 
 GEO_KEY = "\x00geo:"
@@ -114,22 +94,12 @@ def _distance(data: Data, name: str) -> float | None:
     point = data.get(field)
     if point is None:
         return None
-    return _haversine_km(point.lat, point.lon, float(lat), float(lon))
+    return haversine_km(point.lat, point.lon, float(lat), float(lon))
 
 
 def _in_range(value: Any, bounds: tuple[Any, Any]) -> bool:
     lower, upper = bounds
     return (lower is None or value >= lower) and (upper is None or value < upper)
-
-
-def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi, dlambda = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
-    a = (
-        math.sin(dphi / 2) ** 2
-        + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    )
-    return 6371.0 * 2 * math.asin(math.sqrt(a))
 
 
 def _compare(
@@ -146,111 +116,6 @@ def _compare(
         smaller = left < right
         return (1 if smaller else -1) if descending else (-1 if smaller else 1)
     return (a[-1] > b[-1]) - (a[-1] < b[-1])
-
-
-class FilterCompiler(Compiler[Predicate]):
-    """Compiles filter nodes to predicates over a stored document."""
-
-    @handles(And)
-    def and_(self, node: And) -> Predicate:
-        parts = [self.compile(child) for child in node.children]
-        return lambda data: all(part(data) for part in parts)
-
-    @handles(Or)
-    def or_(self, node: Or) -> Predicate:
-        parts = [self.compile(child) for child in node.children]
-        return lambda data: any(part(data) for part in parts)
-
-    @handles(Not)
-    def not_(self, node: Not) -> Predicate:
-        inner = self.compile(node.child)
-        return lambda data: not inner(data)
-
-    @handles(Within)
-    def within(self, node: Within) -> Predicate:
-        inner = self.compile(node.child)
-        prefix = f"{node.path}."
-
-        def matches(data: Data) -> bool:
-            return any(
-                inner({prefix + key: value for key, value in element.items()})
-                for element in data.get(node.path) or ()
-            )
-
-        return matches
-
-    @handles(Compare)
-    def compare(self, node: Compare) -> Predicate:
-        compare = _COMPARATORS[node.op]
-        # For multi-valued fields "!=" must hold for every value, the rest for any.
-        quantifier = all if node.op is Comparison.NE else any
-        return lambda data: quantifier(
-            compare(v, node.value) for v in _values(data.get(node.field))
-        )
-
-    @handles(AnyOf)
-    def any_of(self, node: AnyOf) -> Predicate:
-        wanted = set(node.values)
-        return lambda data: any(v in wanted for v in _values(data.get(node.field)))
-
-    @handles(Range)
-    def range(self, node: Range) -> Predicate:
-        def matches(value: Any) -> bool:
-            return (node.gte is None or value >= node.gte) and (
-                node.lte is None or value <= node.lte
-            )
-
-        return lambda data: any(matches(v) for v in _values(data.get(node.field)))
-
-    @handles(Exists)
-    def exists(self, node: Exists) -> Predicate:
-        return lambda data: bool(_values(data.get(node.field)))
-
-    @handles(StartsWith)
-    def startswith(self, node: StartsWith) -> Predicate:
-        return lambda data: any(
-            str(v).startswith(node.value) for v in _values(data.get(node.field))
-        )
-
-    @handles(GeoDistance)
-    def geo_distance(self, node: GeoDistance) -> Predicate:
-        def matches(data: Data) -> bool:
-            point = data.get(node.field)
-            return (
-                point is not None
-                and _haversine_km(point.lat, point.lon, node.lat, node.lon) <= node.km
-            )
-
-        return matches
-
-    @handles(GeoBox)
-    def geo_box(self, node: GeoBox) -> Predicate:
-        def matches(data: Data) -> bool:
-            point = data.get(node.field)
-            if point is None or not node.bottom <= point.lat <= node.top:
-                return False
-            if node.left <= node.right:
-                return node.left <= point.lon <= node.right
-            return point.lon >= node.left or point.lon <= node.right
-
-        return matches
-
-    @handles(GeoPolygon)
-    def geo_polygon(self, node: GeoPolygon) -> Predicate:
-        def matches(data: Data) -> bool:
-            point = data.get(node.field)
-            return point is not None and node.contains(point.lat, point.lon)
-
-        return matches
-
-    @handles(DocumentIds)
-    def document_ids(self, node: DocumentIds) -> Predicate:
-        wanted = set(node.ids)
-        return lambda data: data.get(ID_KEY) in wanted
-
-    @handles(TextNode)
-    def text(self, node: TextNode) -> Predicate:
-        raise TypeError("Text queries belong in search(), not filter().")
 
 
 class TextCompiler(Compiler[Scorer]):
@@ -457,7 +322,7 @@ class MemoryBackend(BaseBackend):
                 {
                     token.lower()
                     for name in fields
-                    for value in _values(data.get(name))
+                    for value in stored_values(data.get(name))
                     for token in _WORD.findall(str(value))
                 }
             )
@@ -494,7 +359,7 @@ class MemoryBackend(BaseBackend):
         return WriteResult(self.alias, len(ids))
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        filters = FilterCompiler()
+        filters = PredicateCompiler()
         similarities = {
             name: field.similarity
             for name, field in index.get_fields().items()
@@ -608,7 +473,7 @@ class MemoryBackend(BaseBackend):
         for _, data, _ in matched:
             if not all(select(data) for select in active):
                 continue
-            values = _values(data.get(facet.field))
+            values = stored_values(data.get(facet.field))
             seen.extend(values)
             if isinstance(facet, RangeFacet):
                 values = [
@@ -743,7 +608,7 @@ class MemoryBackend(BaseBackend):
         result: dict[str, tuple[str, ...]] = {}
         for name in fields:
             fragments = []
-            for value in _values(data.get(name)):
+            for value in stored_values(data.get(name)):
                 text = str(value)
                 marked = _WORD.sub(
                     lambda m: (

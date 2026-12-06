@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 
 from sift.backends.base.base import FACET_SCAN
 from sift.query import facets
+from sift.query.evaluate import element_test
 from sift.query.facets import Bucket, FacetResult, TermsFacet
 from sift.query.nodes import And, AnyOf, Node, Within
 from sift.results import FacetResults
@@ -151,20 +152,17 @@ def _count(
 ) -> FacetResult:
     """``facet``'s values counted on the elements meeting ``others``: a
     product counts once per value one of its qualifying elements has."""
-    from sift.backends.memory import FilterCompiler
-
-    path = facet.field.split(".", 1)[0]
-    sub = facet.field.split(".", 1)[1]
+    path, _dot, sub = facet.field.partition(".")
     test = (
-        FilterCompiler().compile(others.child)
+        element_test(path, others.child)
         if isinstance(others, Within)
-        else (lambda data: True)
+        else (lambda element: True)
     )
     tally: dict[Any, int] = {}
     for hit in found.hits:
         values: set[Any] = set()
         for element in hit.doc._data.get(path) or ():
-            if test({f"{path}.{key}": value for key, value in element.items()}):
+            if test(element):
                 value = element.get(sub)
                 for item in value if isinstance(value, list) else [value]:
                     if item is not None:

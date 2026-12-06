@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 
 from sift.query.facets import selection_filters
 from sift.query.nodes import (
-    And,
     AnyOf,
     Compare,
     Comparison,
@@ -23,6 +22,7 @@ from sift.query.nodes import (
     Not,
     Pinned,
     TextNode,
+    required,
 )
 from sift.query.synonyms import words
 
@@ -80,21 +80,12 @@ def narrowed_to(
     Fields are named as declared, so a translated or per-group field's
     stored name (``category_nl``) counts as its own (``category``)."""
     found: set[tuple[str, str]] = set()
-    for node in _required((*spec.filters, *selection_filters(spec.facets))):
+    for node in required((*spec.filters, *selection_filters(spec.facets))):
         if isinstance(node, Compare) and node.op is Comparison.EQ:
             found.add((_declared(index, node.field), str(node.value)))
         elif isinstance(node, AnyOf):
             found |= {(_declared(index, node.field), str(v)) for v in node.values}
     return found
-
-
-def _required(nodes: Iterable[Node]) -> Iterable[Node]:
-    """The filters every hit passes: the given ones, and the parts of ands."""
-    for node in nodes:
-        if isinstance(node, And):
-            yield from _required(node.children)
-        else:
-            yield node
 
 
 def _declared(index: "type[Index] | None", name: str) -> str:

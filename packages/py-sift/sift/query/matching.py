@@ -24,37 +24,25 @@ on one field: an element meeting any of them. A field ``only()`` left out
 has no elements to tell.
 """
 
-from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from sift.query.nodes import And, Node, Within
+from sift.query.evaluate import Predicate, element_test
+from sift.query.nodes import Within, required
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
     from sift.results import Results
 
 
-def required(nodes: Iterable[Node]) -> Iterator[Within]:
-    """The ``match()`` filters every hit meets."""
-    for node in nodes:
-        if isinstance(node, Within):
-            yield node
-        elif isinstance(node, And):
-            yield from required(node.children)
-
-
 def annotate(spec: "SearchSpec", results: "Results[Any]") -> "Results[Any]":
     """``results`` with each hit's matched elements (``Hit.matched``)."""
-    matches = list(required(spec.filters))
+    matches = [node for node in required(spec.filters) if isinstance(node, Within)]
     if not matches or not results.hits:
         return results
-    from sift.backends.memory import FilterCompiler
-
-    compiler = FilterCompiler()
-    tests: dict[str, list[Any]] = {}
+    tests: dict[str, list[Predicate]] = {}
     for node in matches:
-        tests.setdefault(node.path, []).append(compiler.compile(node.child))
+        tests.setdefault(node.path, []).append(element_test(node.path, node.child))
     hits = []
     for hit in results.hits:
         matched: dict[str, list[Any]] = {}
@@ -63,14 +51,10 @@ def annotate(spec: "SearchSpec", results: "Results[Any]") -> "Results[Any]":
             elements = hit.doc._data.get(path)
             if not isinstance(elements, list):
                 continue
-            prefix = f"{path}."
             found = tuple(
                 position
                 for position, element in enumerate(elements)
-                if any(
-                    test({prefix + key: value for key, value in element.items()})
-                    for test in predicates
-                )
+                if any(test(element) for test in predicates)
             )
             objects = getattr(hit.doc, path, None) or []
             matched[path] = [objects[position] for position in found]

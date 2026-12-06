@@ -6,7 +6,7 @@ nodes. Backend-specific nodes set ``family`` and are rejected by every other
 backend during validation.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, fields, is_dataclass, replace
 from enum import StrEnum
 from typing import Any, ClassVar
@@ -334,6 +334,17 @@ def transform(node: Node, change: Callable[[Node], Node]) -> Node:
             if any(a is not b for a, b in zip(children, value, strict=True)):
                 changes[item.name] = children
     return change(replace(node, **changes) if changes else node)
+
+
+def required(nodes: Iterable[Node]) -> Iterator[Node]:
+    """The filters every hit meets: ``nodes`` themselves and the parts of
+    their ands, not what sits under an or or a not (a hit may be there for
+    another reason)."""
+    for node in nodes:
+        if isinstance(node, And):
+            yield from required(node.children)
+        else:
+            yield node
 
 
 @dataclass(frozen=True)

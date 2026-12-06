@@ -10,7 +10,7 @@ import pytest
 
 import sift
 from sift import indexing
-from sift.backends.memory import FilterCompiler
+from sift.query.evaluate import PredicateCompiler
 from sift.query.lookups import lookups
 from sift.query.nodes import (
     And,
@@ -160,17 +160,17 @@ class TestCompiler:
         class IsEven(FieldNode):
             pass
 
-        @FilterCompiler.register(IsEven)
+        @PredicateCompiler.register(IsEven)
         def is_even(compiler, node):
             return lambda data: data.get(node.field, 1) % 2 == 0
 
         try:
-            predicate = FilterCompiler().compile(
+            predicate = PredicateCompiler().compile(
                 IsEven("price") & Range("price", lte=150)
             )
             assert predicate({"price": 120}) and not predicate({"price": 121})
         finally:
-            del FilterCompiler._handlers[IsEven]
+            del PredicateCompiler._handlers[IsEven]
 
     def test_unknown_nodes_fail_clearly(self):
         @dataclass(frozen=True)
@@ -178,7 +178,7 @@ class TestCompiler:
             pass
 
         with pytest.raises(TypeError, match="can't compile .*Mystery"):
-            FilterCompiler().compile(Mystery("price"))
+            PredicateCompiler().compile(Mystery("price"))
 
 
 class TestIndexing:
