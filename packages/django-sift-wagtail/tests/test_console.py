@@ -23,6 +23,7 @@ def test_the_console_is_in_wagtails_admin(admin_client):
     page = admin_client.get("/admin/sift/").content.decode()
     assert "Search indexes" in page and "wagtailcore.page" in page
     assert "django_sift/console/console.css" in page, "the console's look"
+    assert "django_sift/console/variants.js" in page, "the same scripts as the admin"
     fields = admin_client.get("/admin/sift/wagtailcore.page/fields/").content.decode()
     assert "title_filter" in fields and "featured" in fields
 
