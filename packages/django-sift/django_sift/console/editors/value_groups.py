@@ -14,6 +14,7 @@ from django_sift import configuration
 from django_sift.console.base import console_search
 from sift.display.looks import FAMILIES
 from sift.query.facets import TermsFacet
+from sift.schema.fields import ListField
 from sift.schema.grouping import Grouping, normalized
 from sift.schema.index import Index
 
@@ -70,7 +71,7 @@ def preview(
         entry["values"] += 1
         if label in colours:
             entry["colour"] = colours[label]
-    many = getattr(index.get_fields()[name], "inner", None) is not None
+    many = isinstance(index.get_fields()[name], ListField)
     return {
         "values": rows,
         "facet": sorted(
