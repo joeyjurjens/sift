@@ -18,3 +18,4 @@ from sift.backends import postgres
 
 class PostgresBackend(DjangoDatabase, postgres.PostgresBackend):
     vendor = "postgresql"
+    check_id = "django_sift.E010"
