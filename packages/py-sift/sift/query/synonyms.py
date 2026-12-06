@@ -9,7 +9,6 @@ Terms may have several words (``new york, nyc``). Expansion only touches
 ``Match`` text; phrases, fuzzy and autocomplete queries are left as typed.
 """
 
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
@@ -25,17 +24,13 @@ from sift.query.nodes import (
     transform,
 )
 from sift.query.rewrite import RuleSource
+from sift.text.words import words
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
     from sift.schema.index import Index
 
-_WORD = re.compile(r"\w+")
 MAX_TERM_WORDS = 4
-
-
-def words(text: str) -> tuple[str, ...]:
-    return tuple(_WORD.findall(text.lower()))
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from sift.query import cursor
-from sift.query.facets import FacetResult
 from sift.query.sorting import by_score
 from sift.schema.fields import Field
 
@@ -56,6 +55,28 @@ class Hit[I: "Index"]:
                 else {}
             ),
         }
+
+
+@dataclass(frozen=True)
+class Stats:
+    min: Any
+    max: Any
+
+
+@dataclass(frozen=True)
+class Bucket:
+    value: Any
+    count: int
+    selected: bool = False
+
+
+@dataclass(frozen=True)
+class FacetResult:
+    field: str
+    buckets: tuple[Bucket, ...]
+    stats: Stats | None = None
+    """Minimum and maximum, for ``StatsFacet`` and ``RangeFacet(stats=True)``;
+    ``Stats(None, None)`` when no matching document has a value."""
 
 
 class FacetResults(Mapping[str, FacetResult]):

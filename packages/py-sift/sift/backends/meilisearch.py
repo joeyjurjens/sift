@@ -56,6 +56,7 @@ from sift.backends.base.base import (
     WriteResult,
 )
 from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from sift.backends.base.features import (
     Feature,
     Features,
@@ -76,17 +77,7 @@ from sift.backends.hosted import (
 )
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.query import spelling, stopwords, synonyms, syntax
-from sift.query.facets import (
-    TEXT_TYPES,
-    Bucket,
-    FacetResult,
-    HistogramFacet,
-    RangeFacet,
-    Stats,
-    StatsFacet,
-    TermsFacet,
-    value_matches,
-)
+from sift.query.facets import HistogramFacet, RangeFacet, StatsFacet, TermsFacet
 from sift.query.nodes import (
     And,
     AnyOf,
@@ -118,7 +109,7 @@ from sift.query.nodes import (
     UserQuery,
 )
 from sift.query.sorting import SCORE
-from sift.results import FacetResults, Hit, Results
+from sift.results import Bucket, FacetResult, FacetResults, Hit, Results, Stats
 from sift.schema.fields import GeoPointField, VectorField
 from sift.schema.index import Document
 from sift.text import languages
@@ -1326,7 +1317,7 @@ class MeilisearchBackend(BaseBackend):
                             token = encoded[start : start + length].decode(
                                 errors="ignore"
                             )
-                            matched.update(spelling.words(token))
+                            matched.update(spelling.typed_words(token))
                 for token in matched:
                     counts[token] = counts.get(token, 0) + 1
             found[word] = counts

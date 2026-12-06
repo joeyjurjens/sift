@@ -13,8 +13,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from sift.query.facets import Bucket, FacetResult, RangeFacet, selection_filters
-from sift.results import FacetResults
+from sift.query.facets import RangeFacet, selection_filters
+from sift.results import Bucket, FacetResult, FacetResults
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec

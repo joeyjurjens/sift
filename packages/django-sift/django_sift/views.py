@@ -43,11 +43,10 @@ from django_sift.configuration import rewrites
 from django_sift.forms import CLEAR, FacetField, QueryField, SearchForm
 from django_sift.throttling import ThrottleMixin
 from sift.exceptions import InvalidCursor
-from sift.query.facets import Bucket
 from sift.query.nodes import Autocomplete
 from sift.query.search import Search
 from sift.query.spelling import Suggestion
-from sift.results import Results
+from sift.results import Bucket, Results
 from sift.schema.fields import Field
 from sift.schema.index import Index
 

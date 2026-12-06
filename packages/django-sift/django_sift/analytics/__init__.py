@@ -37,7 +37,7 @@ from django.db import IntegrityError, models, transaction
 from django.db.models import F
 from django.utils import timezone
 
-from sift.query.spelling import words
+from sift.query.spelling import typed_words
 from sift.results import Results
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ def enabled() -> bool:
 
 
 def normalise(text: str) -> str:
-    return " ".join(words(text))[:200]
+    return " ".join(typed_words(text))[:200]
 
 
 def record(results: Results[Any]) -> None:

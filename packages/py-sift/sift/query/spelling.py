@@ -6,16 +6,17 @@ choice is made here, the same way everywhere: the smallest edit distance
 alphabetical. A word that is itself indexed is kept as typed.
 """
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-WORD = re.compile(r"\w+")
+from sift.text.words import WORD, words
+
 MAX_WORDS = 10
 
 
-def words(text: str) -> list[str]:
-    return [word.lower() for word in WORD.findall(text)][:MAX_WORDS]
+def typed_words(text: str) -> list[str]:
+    """The words to correct: the first ``MAX_WORDS`` of ``text``."""
+    return list(words(text)[:MAX_WORDS])
 
 
 def max_distance(word: str) -> int:

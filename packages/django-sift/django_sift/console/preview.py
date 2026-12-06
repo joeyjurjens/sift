@@ -30,9 +30,9 @@ from django_sift.forms import FacetField, SortField
 from django_sift.views import describe_facet_values
 from sift.backends.base.handler import backends
 from sift.exceptions import SiftError
-from sift.query.synonyms import words
 from sift.schema.fields import ListField, TextField
 from sift.schema.index import Index
+from sift.text.words import words
 
 PAGE_SIZE = 20
 OWN = ("sift_form", "sift_backend", "sift_partition", "sift_facet", "sift_facet_q")

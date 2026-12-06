@@ -1,3 +1,7 @@
+"""Facets a search asks for: value counts, histograms, ranges and stats,
+and the filters their selections make. What they count is in
+``sift.results`` (``FacetResult``, ``Bucket``, ``Stats``)."""
+
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -5,6 +9,11 @@ from typing import Any, ClassVar, Self
 
 from sift.backends.base.features import Feature
 from sift.query.nodes import And, AnyOf, Compare, Comparison, Exists, Node, Or
+
+FACET_SCAN = 1000
+"""Values or documents sift looks through where it counts facets itself:
+the values an emulated ``facet_values()`` searches, the products a
+``pick_within`` facet is counted from."""
 
 
 class CalendarInterval(StrEnum):
@@ -115,40 +124,3 @@ class StatsFacet(Facet):
     e.g. for a range slider."""
 
     requires = Feature.FACET_STATS
-
-
-@dataclass(frozen=True)
-class Stats:
-    min: Any
-    max: Any
-
-
-@dataclass(frozen=True)
-class Bucket:
-    value: Any
-    count: int
-    selected: bool = False
-
-
-@dataclass(frozen=True)
-class FacetResult:
-    field: str
-    buckets: tuple[Bucket, ...]
-    stats: Stats | None = None
-    """Minimum and maximum, for ``StatsFacet`` and ``RangeFacet(stats=True)``;
-    ``Stats(None, None)`` when no matching document has a value."""
-
-
-TEXT_TYPES = frozenset({"text", "keyword"})
-"""Field types engines can search facet values of natively."""
-
-
-def value_matches(value: object, prefix: str) -> bool:
-    """Whether a facet value has a word starting with ``prefix`` (ignoring case)."""
-    import re
-
-    text = str(value).lower()
-    prefix = prefix.lower()
-    return text.startswith(prefix) or any(
-        word.startswith(prefix) for word in re.findall(r"\w+", text)
-    )

@@ -29,13 +29,10 @@ from sift.query.evaluate import (
     stored_values,
 )
 from sift.query.facets import (
-    Bucket,
     CalendarInterval,
     Facet,
-    FacetResult,
     HistogramFacet,
     RangeFacet,
-    Stats,
     StatsFacet,
     TermsFacet,
 )
@@ -56,7 +53,15 @@ from sift.query.nodes import (
     TextNode,
 )
 from sift.query.sorting import SCORE, by_score
-from sift.results import FacetResults, Highlights, Hit, Results
+from sift.results import (
+    Bucket,
+    FacetResult,
+    FacetResults,
+    Highlights,
+    Hit,
+    Results,
+    Stats,
+)
 from sift.schema.fields import VectorField
 from sift.schema.index import Document
 

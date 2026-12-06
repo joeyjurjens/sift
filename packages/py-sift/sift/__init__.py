@@ -45,12 +45,9 @@ from sift.exceptions import (
 )
 from sift.params import InvalidParams, ParamError, SearchParams
 from sift.query.facets import (
-    Bucket,
     CalendarInterval,
-    FacetResult,
     HistogramFacet,
     RangeFacet,
-    Stats,
     StatsFacet,
     TermsFacet,
 )
@@ -80,7 +77,7 @@ from sift.query.rewrite import register_rewriter
 from sift.query.search import Search, SearchSpec
 from sift.query.sorting import Sort, score
 from sift.registry import register, registry
-from sift.results import Highlights, Hit, Results
+from sift.results import Bucket, FacetResult, Highlights, Hit, Results, Stats
 from sift.schema.attributes import Attributes
 from sift.schema.catalogs import visible_to
 from sift.schema.fields import (

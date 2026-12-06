@@ -6,26 +6,21 @@ every other backend sift emulates it: it reads the documents, takes their
 and searches those words, leaving out the documents themselves.
 """
 
-import re
 from collections import Counter
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from sift.query import stopwords
 from sift.query.nodes import DocumentIds, Match, Not, SimilarTo
+from sift.text.words import COMMON, words
 
 if TYPE_CHECKING:
     from sift.backends.base.base import BaseBackend
     from sift.query.search import SearchSpec
     from sift.schema.index import Index
 
-_WORD = re.compile(r"\w{3,}")
-# A small, language-neutral-ish default; admin or code stopwords add to it.
-COMMON = frozenset(
-    "the and for with that this from are was were has have had not but you your "
-    "our their they them his her its will can all any into about over more than "
-    "een het van voor met dat die zijn niet aan ook als bij der und die das mit".split()
-)
+MIN_LENGTH = 3
+"""Shorter words say too little about a text to find others like it."""
 
 
 def find(spec: "SearchSpec") -> SimilarTo | None:
@@ -56,12 +51,14 @@ def emulate(
                     continue
                 counts.update(
                     word
-                    for word in (w.lower() for w in _WORD.findall(str(item)))
-                    if word not in common and not word.isdigit()
+                    for word in words(str(item))
+                    if len(word) >= MIN_LENGTH
+                    and word not in common
+                    and not word.isdigit()
                 )
-    words = [word for word, _ in counts.most_common(node.terms)]
+    frequent = [word for word, _ in counts.most_common(node.terms)]
     excluded = Not(DocumentIds(node.ids))
-    if not words:
+    if not frequent:
         return replace(spec, query=None, filters=(*spec.filters, DocumentIds(())))
-    query = Match(" ".join(words), fields=node.fields)
+    query = Match(" ".join(frequent), fields=node.fields)
     return replace(spec, query=query, filters=(*spec.filters, excluded))

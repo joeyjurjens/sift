@@ -6,16 +6,13 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from sift.backends.base.cache import ResultCache
+from sift.backends.base.facet_values import value_matches
 from sift.backends.base.features import Feature, Features, WriteVisibility
 from sift.exceptions import InvalidCursor, UnsupportedFeature
 from sift.query import cursor, embedding, hybrid, range_selection, similar, spelling
-from sift.query.facets import (
-    Bucket,
-    TermsFacet,
-    selection_filters,
-    value_matches,
-)
+from sift.query.facets import FACET_SCAN, TermsFacet, selection_filters
 from sift.query.sorting import SCORE, by_score
+from sift.results import Bucket
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
@@ -25,8 +22,6 @@ if TYPE_CHECKING:
     from sift.text.analysis import Analyzer, Stage
 
 
-FACET_SCAN = 1000
-"""How many values emulated facet_values() looks through."""
 MAX_PREFIX = 100
 REBUILD_CHECK_INTERVAL = 1.0
 """Seconds a process trusts its last look for a running rebuild."""
@@ -505,7 +500,7 @@ class BaseBackend:
     ) -> "Suggestion | None":
         """A corrected ``text``, or None; see ``sift.query.spelling``."""
         self.require(Feature.SUGGEST)
-        typed = spelling.words(text)
+        typed = spelling.typed_words(text)
         if not typed:
             return None
         candidates = self._spelling_candidates(index, typed, list(fields))

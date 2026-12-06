@@ -42,12 +42,9 @@ from sift.exceptions import (
 )
 from sift.query import stopwords, synonyms, syntax
 from sift.query.facets import (
-    Bucket,
     CalendarInterval,
-    FacetResult,
     HistogramFacet,
     RangeFacet,
-    Stats,
     StatsFacet,
     TermsFacet,
 )
@@ -81,7 +78,7 @@ from sift.query.nodes import (
 )
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE, by_score
-from sift.results import FacetResults, Hit, Results
+from sift.results import Bucket, FacetResult, FacetResults, Hit, Results, Stats
 from sift.schema.fields import Field, GeoPointField, ListField, TextField, VectorField
 from sift.schema.index import Document
 from sift.schema.objects import ElementsField, NestedField

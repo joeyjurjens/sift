@@ -22,16 +22,7 @@ from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.sql.connection import EngineConnection, SqlConnection
 from sift.exceptions import ConfigurationError, InvalidCursor
-from sift.query.facets import (
-    Bucket,
-    Facet,
-    FacetResult,
-    HistogramFacet,
-    RangeFacet,
-    Stats,
-    StatsFacet,
-    TermsFacet,
-)
+from sift.query.facets import Facet, HistogramFacet, RangeFacet, StatsFacet, TermsFacet
 from sift.query.nodes import (
     And,
     AnyOf,
@@ -55,7 +46,7 @@ from sift.query.nodes import (
 )
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
-from sift.results import FacetResults, Hit, Results
+from sift.results import Bucket, FacetResult, FacetResults, Hit, Results, Stats
 from sift.schema.fields import Field, ListField
 from sift.schema.index import Document
 

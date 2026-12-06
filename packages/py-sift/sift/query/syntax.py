@@ -16,9 +16,9 @@ import re
 from dataclasses import dataclass, field
 
 from sift.query.nodes import And, FieldBoost, Match, Node, Not, Operator, Or, Phrase
+from sift.text.words import WORD
 
 _TOKEN = re.compile(r'(-?)"([^"]*)"?|(-?)([^\s"]+)')
-_WORD = re.compile(r"\w+")
 MAX_ITEMS = 20
 
 
@@ -45,7 +45,7 @@ def parse(text: str) -> Parsed:
     for match in _TOKEN.finditer(text):
         minus_quoted, quoted, minus, bare = match.groups()
         if quoted is not None:
-            words = tuple(_WORD.findall(quoted))
+            words = tuple(WORD.findall(quoted))
             if words:
                 items.append(
                     Item(words, phrase=len(words) > 1, excluded=bool(minus_quoted))
@@ -54,7 +54,7 @@ def parse(text: str) -> Parsed:
         if bare.lower() == "or" and not minus:
             items.append("or")
             continue
-        words = tuple(_WORD.findall(bare))
+        words = tuple(WORD.findall(bare))
         if words:
             items.append(Item(words, phrase=len(words) > 1, excluded=bool(minus)))
     groups: list[list[Item]] = []

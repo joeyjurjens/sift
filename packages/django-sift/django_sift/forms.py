@@ -45,11 +45,11 @@ from django_sift import managed_forms
 from django_sift import widgets as sift_widgets
 from sift import params
 from sift.params import ParamError, SearchParams
-from sift.query.facets import Bucket, TermsFacet
+from sift.query.facets import TermsFacet
 from sift.query.nodes import FieldBoost, Range
 from sift.query.search import Search
 from sift.query.sorting import Sort
-from sift.results import Results
+from sift.results import Bucket, Results
 from sift.schema.fields import Field, ListField
 from sift.schema.index import Index
 

@@ -4,7 +4,7 @@ import pytest
 
 from sift.display import looks
 from sift.params import Facet
-from sift.query.facets import Bucket
+from sift.results import Bucket
 from sift.schema.fields import KeywordField
 
 

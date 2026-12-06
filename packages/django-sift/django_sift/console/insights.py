@@ -34,7 +34,7 @@ from django_sift.models import (
     SuggestedSearch,
 )
 from sift.exceptions import SiftError
-from sift.query.synonyms import words
+from sift.text.words import words
 
 REFORMULATIONS_MIN = 2
 """How often a pair happened before Insights shows it."""

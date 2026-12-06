@@ -225,7 +225,7 @@ class Curation(models.Model):
     def described(self) -> str:
         """What it's for, in words: “summer sale”, “category: shoes”,
         “summer sale · category: shoes”, or “pages without search text”."""
-        from sift.query.synonyms import words
+        from sift.text.words import words
 
         parts = [f"“{self.query}”"] if words(self.query) else []
         if self.when_field:
@@ -233,7 +233,7 @@ class Curation(models.Model):
         return " · ".join(parts) or str(_("pages without search text"))
 
     def clean(self) -> None:
-        from sift.query.synonyms import words
+        from sift.text.words import words
 
         errors = {}
         if self.query.strip() and not words(self.query):

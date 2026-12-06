@@ -22,7 +22,7 @@ it, the selections on the field's facets hold for one element together:
   (its own left out, so values stay pickable together, red *and* blue):
   with "M" ticked, the colour facet counts products with an M variant of
   that colour. The elements come with the documents, so sift counts them
-  itself, alike on every engine: exact up to ``SCAN`` (1,000) products a
+  itself, alike on every engine: exact up to ``FACET_SCAN`` (1,000) products a
   facet's count search finds (fewer where an engine pages less), and
   from those first ones beyond. One extra request per facet in a group
   with a selection.
@@ -32,21 +32,16 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from sift.backends.base.base import FACET_SCAN
 from sift.query import facets
 from sift.query.evaluate import element_test
-from sift.query.facets import Bucket, FacetResult, TermsFacet
+from sift.query.facets import FACET_SCAN, TermsFacet
 from sift.query.nodes import And, AnyOf, Node, Within
-from sift.results import FacetResults
+from sift.results import Bucket, FacetResult, FacetResults
 
 if TYPE_CHECKING:
     from sift.query.search import Search, SearchSpec
     from sift.results import Results
     from sift.schema.index import Index
-
-
-SCAN = FACET_SCAN
-"""Products a grouped facet's counts are taken from, at most."""
 
 
 def facets_per_nested(index: type["Index"], faceted: Iterable[str]) -> dict[str, int]:
@@ -137,10 +132,10 @@ def plan(
                 snapshot=None,
                 fields=(path,),
                 page=1,
-                page_size=SCAN,
+                page_size=FACET_SCAN,
             )
             limit = count.get_backend().features.limits.max_page_size
-            if limit is not None and limit < SCAN:
+            if limit is not None and limit < FACET_SCAN:
                 count = count._with(page_size=limit)
             others = _within(path, [f for f in group if f is not facet])
             counts.append((facet, count, others))

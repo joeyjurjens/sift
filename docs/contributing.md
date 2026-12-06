@@ -110,16 +110,19 @@ packages/
 │   ├── query/             building searches: search.py (Search, SearchSpec), nodes.py (the
 │   │                      query tree), facets.py, sorting.py, lookups.py, rewrite.py and the
 │   │                      rewrites (synonyms, curation, stopwords), matching.py and picking.py
-│   │                      (nested fields), profiles.py, hybrid.py, multi.py, cursor.py, …
-│   ├── text/              how text is analysed: analysis.py, normalizers.py, languages.py
+│   │                      (nested fields), evaluate.py (filters checked in Python),
+│   │                      profiles.py, hybrid.py, multi.py and fusion.py, cursor.py, …
+│   ├── text/              how text is analysed: analysis.py, normalizers.py, languages.py,
+│   │                      words.py (sift's own word splitting)
 │   ├── display/           how facet values show: looks.py, grouping.py, colours.py
 │   ├── backends/          the engines: memory, elasticsearch, opensearch, solr, meilisearch,
 │   │   │                  typesense, postgres, sqlite; esfamily/, sql/ and hosted.py are
 │   │   │                  shared by engine families
 │   │   └── base/          what every backend shares: base.py (BaseBackend), features.py,
 │   │                      compiler.py, handler.py (configured backends), cache.py,
-│   │                      highlight.py, variants.py, vectors.py, loops.py
-│   ├── results.py         Results, Hit, facet results
+│   │                      highlight.py, variants.py, vectors.py, loops.py,
+│   │                      facet_values.py
+│   ├── results.py         Results, Hit, facet results (FacetResult, Bucket, Stats)
 │   ├── indexing.py        update, rebuild, delete, clear
 │   ├── params.py          request parameters to a search, for any framework
 │   ├── configuration.py   settings an admin layers over the code's indexes

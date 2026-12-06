@@ -31,7 +31,7 @@ from sift.backends.base.highlight import Snippets
 from sift.configuration import AddedField, FieldSettings, IndexSettings
 from sift.display.grouping import Grouping, ValueGroup
 from sift.exceptions import InvalidCursor, UnsupportedFeature
-from sift.query.facets import CalendarInterval, Stats
+from sift.query.facets import CalendarInterval
 from sift.query.nodes import (
     Autocomplete,
     DocumentIds,
@@ -47,6 +47,7 @@ from sift.query.nodes import (
 from sift.query.profiles import Matching, Profile, Searched
 from sift.query.search import Search
 from sift.query.sorting import score
+from sift.results import Stats
 from sift.schema.attributes import Attributes
 from sift.schema.fields import (
     DateField,

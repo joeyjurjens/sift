@@ -21,7 +21,7 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from sift.display.looks import COLOUR, IMAGE, SYMBOL
-from sift.query.facets import Bucket
+from sift.results import Bucket
 from sift.schema.fields import Field, ListField
 
 if TYPE_CHECKING:

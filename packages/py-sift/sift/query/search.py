@@ -9,7 +9,7 @@ from sift.backends.base.highlight import Snippets
 from sift.exceptions import FieldError
 from sift.query import cursor as cursor_tokens
 from sift.query import matching, picking
-from sift.query.facets import Bucket, Facet
+from sift.query.facets import Facet
 from sift.query.hybrid import check_hybrid
 from sift.query.lookups import Q
 from sift.query.nodes import (
@@ -32,6 +32,7 @@ from sift.query.profiles import MAIN, Profile
 from sift.query.ranking import Boost
 from sift.query.rewrite import resolvers, rewrite, rewriters
 from sift.query.sorting import SCORE, Sort, by_score
+from sift.results import Bucket
 from sift.schema import translations
 from sift.schema.fields import Field, ListField
 

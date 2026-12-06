@@ -57,6 +57,7 @@ from sift.backends.base.base import (
     WriteResult,
 )
 from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from sift.backends.base.features import Feature, Features, Limits
 from sift.backends.base.loops import PerLoop
 from sift.backends.hosted import (
@@ -77,17 +78,7 @@ from sift.exceptions import (
     UnsupportedFeature,
 )
 from sift.query import spelling, stopwords, synonyms, syntax
-from sift.query.facets import (
-    TEXT_TYPES,
-    Bucket,
-    FacetResult,
-    HistogramFacet,
-    RangeFacet,
-    Stats,
-    StatsFacet,
-    TermsFacet,
-    value_matches,
-)
+from sift.query.facets import HistogramFacet, RangeFacet, StatsFacet, TermsFacet
 from sift.query.nodes import (
     And,
     AnyOf,
@@ -120,7 +111,7 @@ from sift.query.nodes import (
     Within,
 )
 from sift.query.sorting import SCORE
-from sift.results import FacetResults, Hit, Results
+from sift.results import Bucket, FacetResult, FacetResults, Hit, Results, Stats
 from sift.schema.fields import Field, GeoPointField, ListField, VectorField
 from sift.schema.index import Document
 from sift.schema.objects import NestedField
@@ -1423,7 +1414,7 @@ class TypesenseBackend(BaseBackend):
                         for token in tokens:
                             parts = token if isinstance(token, list) else [token]
                             for part in parts:
-                                matched.update(spelling.words(str(part)))
+                                matched.update(spelling.typed_words(str(part)))
                 for token in matched:
                     counts[token] = counts.get(token, 0) + 1
             found[word] = counts

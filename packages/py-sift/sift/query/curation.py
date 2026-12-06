@@ -25,7 +25,7 @@ from sift.query.nodes import (
     required,
 )
 from sift.query.rewrite import RuleSource
-from sift.query.synonyms import words
+from sift.text.words import words
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec

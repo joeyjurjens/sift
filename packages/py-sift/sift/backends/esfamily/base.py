@@ -23,8 +23,9 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from sift.backends.base import highlight, variants
-from sift.backends.base.base import FACET_SCAN, BaseBackend, Rebuild, WriteResult
+from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
 from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from sift.backends.base.features import (
     Feature,
     Features,
@@ -35,17 +36,13 @@ from sift.backends.base.pinning import PINNED_SCORE
 from sift.exceptions import ConfigurationError, InvalidCursor, UnsupportedFeature
 from sift.query.embedding import find_text
 from sift.query.facets import (
-    TEXT_TYPES,
-    Bucket,
+    FACET_SCAN,
     CalendarInterval,
     Facet,
-    FacetResult,
     HistogramFacet,
     RangeFacet,
-    Stats,
     StatsFacet,
     TermsFacet,
-    value_matches,
 )
 from sift.query.nodes import (
     And,
@@ -79,7 +76,7 @@ from sift.query.nodes import (
 )
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE, by_score
-from sift.results import FacetResults, Hit, Results
+from sift.results import Bucket, FacetResult, FacetResults, Hit, Results, Stats
 from sift.schema.fields import Field, ListField, TextField, VectorField
 from sift.schema.index import Document
 from sift.schema.objects import ElementsField, nested_parent

@@ -28,7 +28,7 @@ from django_sift.models import Curation
 from sift.exceptions import SiftError
 from sift.query import curation as core
 from sift.query.nodes import DocumentIds
-from sift.query.synonyms import words
+from sift.text.words import words
 
 PREVIEW_SIZE = 12
 FOUND_SIZE = 8
