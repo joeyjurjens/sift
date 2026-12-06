@@ -111,27 +111,9 @@ def test_presets_fill_the_add_page(admin_client: Client):
     assert "<q>zoe saldana</q> finds <q>Zoë Saldaña</q>" in page
 
 
-def test_try_it_shows_each_step_and_where_a_search_meets(
-    admin_client: Client, settings
-):
-    settings.SEARCH_BACKENDS = {
-        **settings.SEARCH_BACKENDS,
-        "explaining": {"BACKEND": f"{__name__}.ExplainingBackend"},
-    }
-    backends.close_all()
-    analyzer = prefixes()
-    page = admin_client.get(
-        f"/admin/django_sift/analyzer/{analyzer.pk}/change/",
-        {"try_text": "Desk Lamp", "try_query": "DESK"},
-    ).content.decode()
-    assert "Stored text becomes" in page
-    assert '<span class="sift-tag sift-meets">desk</span>' in page
-    assert "The search finds this text." in page
-
-
-def test_try_it_explains_when_no_backend_can(admin_client: Client):
+def test_the_change_form_links_to_trying_it_in_the_console(admin_client: Client):
     analyzer = prefixes()
     page = admin_client.get(
         f"/admin/django_sift/analyzer/{analyzer.pk}/change/"
     ).content.decode()
-    assert "needs a backend with custom analysis" in page
+    assert f'href="/admin/django_sift/searchindex/analyzers/{analyzer.name}/"' in page

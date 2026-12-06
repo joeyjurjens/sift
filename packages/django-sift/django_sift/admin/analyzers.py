@@ -1,19 +1,15 @@
-"""Admin for analyzers: steps explained, presets to start from, and a
-"Try it" panel showing what an engine makes of some text, step by step."""
+"""Admin for analyzers: steps explained and presets to start from. Trying
+one on an engine is on its console page, which the change form links to."""
 
-from dataclasses import dataclass
 from typing import Any
 
 from django.contrib import admin
 from django.http import HttpRequest, HttpResponse
+from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext_lazy as _
 
 from django_sift.models import Analyzer, AnalyzerStep
-from sift.backends.base.features import Feature
-from sift.backends.base.handler import backends
-from sift.text.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
-
-MAX_TRY_TEXT = 500
+from sift.text.analysis import FILTERS, PRESETS, TOKENIZERS
 
 
 class AnalyzerStepInline(admin.TabularInline):
@@ -26,36 +22,6 @@ class AnalyzerStepInline(admin.TabularInline):
     def explanation(self, step: AnalyzerStep) -> str:
         kind = FILTERS.get(step.kind)
         return f"{kind.explanation} ({kind.example})" if kind else ""
-
-
-@dataclass
-class Trial:
-    """The "Try it" panel: an analyzer applied to stored text and a search."""
-
-    backend: str
-    text: str
-    query: str
-    stored: list[Stage]
-    searched: list[Stage]
-    error: str = ""
-
-    @property
-    def meets(self) -> list[tuple[str, bool]]:
-        """The stored tokens, each marked when a searched token equals it."""
-        wanted = set(self.searched[-1].tokens) if self.searched else set()
-        final = self.stored[-1].tokens if self.stored else ()
-        return [(token, token in wanted) for token in final]
-
-    @property
-    def matches(self) -> bool:
-        """Whether every searched token is among the stored ones."""
-        if not self.searched or not self.stored:
-            return False
-        return set(self.searched[-1].tokens) <= set(self.stored[-1].tokens)
-
-
-def analyzing_backends() -> list[str]:
-    return backends.supporting(Feature.ANALYZERS)
 
 
 @admin.register(Analyzer)
@@ -120,29 +86,18 @@ class AnalyzerAdmin(admin.ModelAdmin):
             "tokenizers": TOKENIZERS,
             "steps": FILTERS,
         }
-        if object_id is not None and request.method == "GET":
+        if object_id is not None:
             analyzer = self.get_object(request, object_id)
             if analyzer is not None:
-                context["trial"] = self.trial(request, analyzer)
-                preset = PRESETS.get(analyzer.name)
-                context["example"] = preset.example if preset else ()
-                context["analyzing_backends"] = analyzing_backends()
+                context["console_url"] = self._console_url(analyzer)
         return super().changeform_view(request, object_id, form_url, context)
 
-    @staticmethod
-    def trial(request: HttpRequest, analyzer: Analyzer) -> Trial | None:
-        text = request.GET.get("try_text", "")[:MAX_TRY_TEXT]
-        query = request.GET.get("try_query", "")[:MAX_TRY_TEXT]
-        aliases = analyzing_backends()
-        alias = request.GET.get("try_backend") or (aliases[0] if aliases else "")
-        if not text or alias not in aliases:
-            return Trial(alias, text, query, [], [])
-        spec = analyzer.to_spec()
+    def _console_url(self, analyzer: Analyzer) -> str:
+        """The analyzer's console page, where it can be tried on each engine."""
         try:
-            stored = backends[alias].explain(spec, text)
-            searched = (
-                backends[alias].explain(spec, query, searching=True) if query else []
+            return reverse(
+                f"{self.admin_site.name}:django_sift_searchindex_analyzer",
+                args=[analyzer.name],
             )
-        except Exception as exc:  # noqa: BLE001 - shown in the admin
-            return Trial(alias, text, query, [], [], f"{type(exc).__name__}: {exc}")
-        return Trial(alias, text, query, stored, searched)
+        except NoReverseMatch:
+            return ""
