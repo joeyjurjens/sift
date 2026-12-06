@@ -52,7 +52,7 @@ Put indexes in a `sift.py` module of your app and decorate them with `@sift.regi
 - **A backend's `CACHE`** setting stores results in one of Django's `CACHES` (`"ALIAS"`, default `"default"`); see [Caching](../caching.md).
 - **`SECRET_KEY`** signs pagination cursors.
 
-All of them are listed in [Settings](../settings.md). `manage.py check` reports configuration problems, such as a PostgreSQL backend pointed at a SQLite database.
+All of them are listed in [Settings](../settings.md). `manage.py check` reports configuration problems, such as a PostgreSQL backend pointed at a SQLite database; `manage.py check --deploy` also asks each engine whether it answers.
 
 ## Async
 

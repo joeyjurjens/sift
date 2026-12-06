@@ -65,7 +65,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 
 **Storage is created by sift**, like a search engine creates its index: run `manage.py sift setup` (or let the first update or rebuild do it). Index changes never need Django migrations. When you add fields, `setup` applies them in place where the engine can. When it can't, it tells you to run `sift rebuild`.
 
-`manage.py check` reports configuration problems, such as a PostgreSQL backend pointed at a SQLite database.
+`manage.py check` reports configuration problems, such as a PostgreSQL backend pointed at a SQLite database; `manage.py check --deploy` also asks each engine whether it answers.
 
 ## What each backend supports
 

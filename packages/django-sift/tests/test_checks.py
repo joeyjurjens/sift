@@ -42,6 +42,22 @@ def test_the_project_passes_on_its_own_backends():
     assert not [message for message in found if message.is_serious()], found
 
 
+def test_engines_are_asked_whether_they_answer_only_on_deploy_checks(monkeypatch):
+    from sift.backends.base.base import BaseBackend, Issue, Level
+
+    asked = []
+
+    def unreachable(backend):
+        asked.append(backend.alias)
+        return [Issue(Level.WARNING, "unreachable", id="sift.W010")]
+
+    monkeypatch.setattr(BaseBackend, "check", unreachable)
+    checks.run_checks(tags=["search"])
+    assert not asked, "not on every runserver start"
+    found = checks.run_checks(tags=["search"], include_deployment_checks=True)
+    assert asked and any(message.id == "django_sift.W010" for message in found)
+
+
 def test_each_search_form_is_checked():
     names = [what for what, _ in django_checks.search_forms(_article_index())]
     assert "search page 'testapp.articles'" in names
