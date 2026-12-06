@@ -19,7 +19,7 @@ class SiftConfig(AppConfig):
         from django_sift.configuration import rewrites
         from django_sift.indexing import tracking
         from sift.backends.base.handler import backends
-        from sift.query import cursor, stopwords, synonyms
+        from sift.query import cursor, rewrite, stopwords, synonyms
         from sift.query.rewrite import register_resolver, register_rewriter
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
@@ -47,5 +47,7 @@ class SiftConfig(AppConfig):
         register_rewriter(rewrites.apply)
         # A queryset filter as document ids, on backends that can't run SQL.
         register_resolver(orm.resolve)
+        # Both read the ORM: from async searches, as Django runs ORM calls.
+        rewrite.run_blocking = rewrites.run_blocking
         synonyms.set_source(rewrites.index_synonyms)
         stopwords.set_source(rewrites.index_stopwords)

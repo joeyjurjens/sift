@@ -8,7 +8,8 @@ natively, like synonyms on Meilisearch), and the result cache keys on the
 rewritten search, so changing a rule changes which entries are used.
 """
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,6 +18,18 @@ if TYPE_CHECKING:
     from sift.schema.index import Index
 
 type Rewriter = Callable[[type["Index"], "SearchSpec", "BaseBackend"], "SearchSpec"]
+
+type Blocking = Callable[[Callable[[], "SearchSpec"]], Awaitable["SearchSpec"]]
+
+
+async def _in_thread(work: Callable[[], "SearchSpec"]) -> "SearchSpec":
+    return await asyncio.to_thread(work)
+
+
+run_blocking: Blocking = _in_thread
+"""How async searches run rewriters and resolvers, which may read a
+database: in a worker thread here. A framework whose database connections
+belong to a thread sets its own (django-sift: ``sync_to_async``)."""
 
 rewriters: list[Rewriter] = []
 
@@ -57,6 +70,16 @@ def rewrite(
     for rewriter in rewriters:
         spec = rewriter(index, spec, backend)
     return spec
+
+
+async def arewrite(
+    index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+) -> "SearchSpec":
+    """``rewrite`` from async code: off the event loop (``run_blocking``)
+    when rewriters or resolvers are registered."""
+    if rewriters or resolvers:
+        return await run_blocking(lambda: rewrite(index, spec, backend))
+    return rewrite(index, spec, backend)
 
 
 def _user_syntax(spec: "SearchSpec", backend: "BaseBackend") -> "SearchSpec":
