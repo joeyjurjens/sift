@@ -233,6 +233,17 @@ def test_what_people_search_next_is_counted(enabled):
     assert (pair.from_query, pair.to_query, pair.count) == ("lantern", "lamp", 2)
 
 
+def test_counting_a_reformulation_again_keeps_it_from_being_pruned(enabled):
+    from django_sift.models import SearchReformulation
+
+    analytics.record_reformulation("testapp.article", "lantern", "lamp")
+    long_ago = timezone.now() - dt.timedelta(days=200)
+    SearchReformulation.objects.update(last_seen=long_ago)
+    analytics.record_reformulation("testapp.article", "lantern", "lamp")
+    analytics.prune()
+    assert SearchReformulation.objects.get().count == 2
+
+
 def test_insights_offer_fixes_for_searches_that_found_nothing(enabled, admin_client):
     from django_sift.models import SearchReformulation
 

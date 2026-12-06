@@ -33,11 +33,12 @@ import logging
 from typing import Any
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import F
 from django.utils import timezone
 
 from sift.query.spelling import words
+from sift.results import Results
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ def normalise(text: str) -> str:
     return " ".join(words(text))[:200]
 
 
-def record(results: Any) -> None:
+def record(results: Results[Any]) -> None:
     """Count a search, if analytics are on and it was a first page of text."""
     if (
         not enabled()
@@ -71,8 +72,8 @@ def record(results: Any) -> None:
     empty = 1 if not results.total else 0
     key = {"index_name": results.index._meta.name, "query": query}
     try:
-        _count(SearchQuery, key, empty, last_seen=timezone.now())
-        _count(SearchQueryDay, {**key, "day": timezone.localdate()}, empty)
+        _count_search(SearchQuery, key, empty, last_seen=timezone.now())
+        _count_search(SearchQueryDay, {**key, "day": timezone.localdate()}, empty)
     except Exception:  # noqa: BLE001 - analytics must never break a search
         logger.warning("Couldn't record a search query.", exc_info=True)
 
@@ -157,26 +158,44 @@ def record_reformulation(index_name: str, previous: str, current: str) -> None:
 
     key = {"index_name": index_name, "from_query": before, "to_query": after}
     try:
-        if SearchReformulation.objects.filter(**key).update(count=F("count") + 1):
-            return
-        with transaction.atomic():
-            SearchReformulation.objects.create(**key, count=1)
-    except IntegrityError:  # made meanwhile by another request
-        SearchReformulation.objects.filter(**key).update(count=F("count") + 1)
+        # last_seen is auto_now, which update() doesn't touch: set it, or
+        # prune() takes pairs still being made.
+        increment(
+            SearchReformulation,
+            key,
+            {"count": 1},
+            also={"last_seen": timezone.now()},
+        )
     except Exception:  # noqa: BLE001 - analytics must never break a search
         logger.warning("Couldn't record a reformulation.", exc_info=True)
 
 
-def _count(model: Any, key: dict[str, Any], empty: int, **also: Any) -> None:
+def _count_search(
+    model: type[models.Model], key: dict[str, Any], empty: int, **also: Any
+) -> None:
     """Add one search to ``model``'s row for ``key``, made if it's new."""
-    counted = {"searches": F("searches") + 1, "zero_results": F("zero_results") + empty}
-    if model.objects.filter(**key).update(**counted, **also):
+    increment(model, key, {"searches": 1, "zero_results": empty}, also=also)
+
+
+def increment(
+    model: type[models.Model],
+    key: dict[str, Any],
+    amounts: dict[str, Any],
+    *,
+    also: dict[str, Any] | None = None,
+) -> None:
+    """Add ``amounts`` to ``model``'s row for ``key``, made with them if it's
+    new; ``also`` sets other columns. Concurrent requests may both find no
+    row: the one whose insert fails adds to the other's."""
+    added = {name: F(name) + amount for name, amount in amounts.items()}
+    rows = model._default_manager.filter(**key)
+    if rows.update(**added, **(also or {})):
         return
     try:
         with transaction.atomic():
-            model.objects.create(**key, searches=1, zero_results=empty)
+            model._default_manager.create(**key, **amounts, **(also or {}))
     except IntegrityError:  # made meanwhile by another request
-        model.objects.filter(**key).update(**counted)
+        rows.update(**added, **(also or {}))
 
 
 def prune() -> int:
