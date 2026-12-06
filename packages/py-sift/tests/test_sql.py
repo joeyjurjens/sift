@@ -1,5 +1,6 @@
 """The SQL backends on plain SQLAlchemy engines, as Flask or FastAPI use them."""
 
+import datetime as dt
 from collections.abc import Iterator
 from typing import Any
 
@@ -11,7 +12,16 @@ from sift.backends.base.handler import backends
 from sift.backends.postgres import PostgresBackend
 from sift.backends.sql.base import SqlRequest
 from sift.exceptions import ConfigurationError
-from sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
+from sift.query.nodes import Similarity
+from sift.query.ranking import Boost
+from sift.schema.fields import IntegerField, KeywordField, VectorField
+from sift.schema.index import Index
+from sift.testing import (
+    PLACES,
+    BackendConformance,
+    ConformanceDutchIndex,
+    ConformancePlaceIndex,
+)
 
 
 class TestSQLiteEngine(BackendConformance):
@@ -112,6 +122,15 @@ class TestPostgresEngine(BackendConformance):
         assert search.filter(index.kind == "x' OR '1'='1").execute().total == 0
         assert search.query("sea'); DROP TABLE x; --").execute().total == 3
 
+    def test_text_in_chosen_fields_is_narrowed_by_the_indexed_vector(
+        self, backend, search
+    ) -> None:
+        title = ConformancePlaceIndex.title
+        request = backend.request(
+            ConformancePlaceIndex, search.query("sea", fields=[title]).spec
+        )
+        assert "sift_engine.search @@" in request["sql"]
+
 
 def test_wrong_database_is_refused(search_backends: dict[str, Any]) -> None:
     search_backends["sql"] = {
@@ -134,6 +153,83 @@ def test_postgres_analyze_shows_stemming_and_stopwords(search_backends, postgres
         ConformancePlaceIndex, "title", "The running cottages"
     )
     assert tokens == ["run", "cottag"]
+
+
+@pytest.fixture
+def postgres(search_backends: dict[str, Any], postgres_url: str) -> PostgresBackend:
+    url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
+    search_backends["pg"] = {
+        "BACKEND": "sift.backends.postgres.PostgresBackend",
+        "OPTIONS": {"url": url, "vectors": True, "table": "sift_engine_checks"},
+    }
+    backends.close_all()
+    backend = backends["pg"]
+    assert isinstance(backend, PostgresBackend)
+    return backend
+
+
+@pytest.mark.containers
+def test_postgres_analyze_uses_the_field_language(postgres: PostgresBackend) -> None:
+    # Dutch stemming makes "fiets" of "fietsen"; English leaves it.
+    assert postgres.analyze(ConformanceDutchIndex, "text", "fietsen") == ["fiets"]
+
+
+@pytest.mark.containers
+def test_postgres_date_boosts_ignore_the_session_time_zone(
+    postgres: PostgresBackend,
+) -> None:
+    index = ConformancePlaceIndex
+    postgres.setup(index)
+    postgres.upsert(index, [index.prepare(place) for place in PLACES]).wait()
+    boost = Boost("listed", 1.0, half_life=30 * 86400.0)
+    expected = boost.factor(dt.date(2026, 1, 5))
+    table = postgres.table
+    with postgres.connection.atomic():
+        postgres.run(sa.text("SET LOCAL TIME ZONE 'Pacific/Kiritimati'"))
+        [(factor,)] = postgres.run(
+            sa.select(postgres.boost_factor(index, boost)).where(
+                table.c.index_name == index._meta.name, table.c.doc_id == "1"
+            )
+        )
+    assert factor == pytest.approx(expected, rel=1e-3, abs=0)
+
+
+@pytest.mark.containers
+def test_postgres_replaces_indexes_of_changed_fields(
+    postgres: PostgresBackend,
+) -> None:
+    def field_indexes() -> set[str]:
+        prefix = postgres._index_prefix(ConformancePlaceIndex)
+        rows = postgres.run(
+            sa.text(
+                "SELECT indexname FROM pg_indexes WHERE tablename = 'sift_engine_checks'"
+            )
+        )
+        return {name for (name,) in rows if name.startswith(prefix)}
+
+    class Before(Index):
+        rating = IntegerField(sortable=True)
+        embedding = VectorField(dims=3)
+
+        class Meta:
+            name = ConformancePlaceIndex._meta.name
+
+    class After(Index):
+        rating = KeywordField(sortable=True)
+        embedding = VectorField(dims=3, similarity=Similarity.L2)
+
+        class Meta:
+            name = ConformancePlaceIndex._meta.name
+
+    postgres.setup(Before)
+    before = field_indexes()
+    assert len(before) == 2
+    postgres.setup(After)
+    after = field_indexes()
+    assert len(after) == 2
+    assert not before & after
+    postgres.setup(After)
+    assert field_indexes() == after
 
 
 class TestPostgresAsyncEngine(BackendConformance):

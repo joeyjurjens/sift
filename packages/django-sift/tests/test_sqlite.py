@@ -2,10 +2,32 @@ from collections.abc import Iterator
 
 import pytest
 import sqlalchemy as sa
+from asgiref.sync import async_to_sync
 
 from sift.backends.base.handler import backends
 from sift.backends.sql.base import SqlRequest
-from sift.testing import BackendConformance, ConformancePlaceIndex
+from sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
+
+
+@pytest.mark.django_db
+def test_async_searches_see_the_tests_uncommitted_data(settings) -> None:
+    """Async SQL work runs on Django's thread, in its transaction (as a
+    request does under ``TestCase``), not on a worker thread's connection."""
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "sqlite": {"BACKEND": "django_sift.backends.sqlite.SQLiteBackend"},
+    }
+    backends.close_all()
+    backend = backends["sqlite"]
+    index = ConformancePlaceIndex
+    backend.setup(index)
+    backend.upsert(index, [index.prepare(place) for place in PLACES]).wait()
+    search = index.search().using("sqlite")
+    buckets = async_to_sync(backend.afacet_values)(index, search.spec, "kind", "cab", 5)
+    assert [(bucket.value, bucket.count) for bucket in buckets] == [("cabin", 1)]
+    cabins = search.query("cabin").spec
+    results = async_to_sync(backend.aexecute)(index, cabins)
+    assert [hit.id for hit in results] == ["3"]
 
 
 @pytest.mark.django_db(transaction=True)

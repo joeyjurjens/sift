@@ -291,7 +291,7 @@ class BaseBackend:
         if similar.find(spec) is not None and not self.features.has(
             Feature.MORE_LIKE_THIS
         ):
-            spec = await asyncio.to_thread(similar.emulate, self, index, spec)
+            spec = await self.run_blocking(lambda: similar.emulate(self, index, spec))
         if hybrid.find_hybrid(spec) is not None and not self.native_hybrid(index, spec):
             self.require(Feature.HYBRID_SEARCH)
             return await hybrid.aexecute(self, index, spec)
@@ -454,8 +454,8 @@ class BaseBackend:
         prefix: str,
         size: int,
     ) -> list[Bucket]:
-        return await asyncio.to_thread(
-            self.facet_values, index, spec, field, prefix, size
+        return await self.run_blocking(
+            lambda: self.facet_values(index, spec, field, prefix, size)
         )
 
     def _facet_values(
@@ -521,7 +521,7 @@ class BaseBackend:
     async def asuggest(
         self, index: type["Index"], text: str, fields: Sequence[str]
     ) -> "Suggestion | None":
-        return await asyncio.to_thread(self.suggest, index, text, fields)
+        return await self.run_blocking(lambda: self.suggest(index, text, fields))
 
     def _spelling_candidates(
         self, index: type["Index"], words: list[str], fields: list[str]
@@ -570,7 +570,13 @@ class BaseBackend:
     async def _aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
-        return await asyncio.to_thread(self._execute, index, spec)
+        return await self.run_blocking(lambda: self._execute(index, spec))
+
+    async def run_blocking[T](self, work: Callable[[], T]) -> T:
+        """Run sync engine work from async code: in a worker thread here;
+        backends whose connections belong to a thread or have an async
+        driver run it there instead."""
+        return await asyncio.to_thread(work)
 
     def _upsert(self, index: type["Index"], docs: list["Document"]) -> WriteResult:
         raise NotImplementedError

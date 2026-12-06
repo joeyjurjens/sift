@@ -7,9 +7,10 @@ django-sift runs them on Django's connections, so search writes join the
 framework's transactions.
 """
 
+import asyncio
 import weakref
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -37,12 +38,17 @@ class SqlConnection(Protocol):
         """Run ``statement`` once per row; rows bind its named ``bindparam()``s."""
         ...
 
-    def atomic(self) -> Any:
-        """A context manager: one transaction, or a savepoint inside one."""
+    def atomic(self) -> AbstractContextManager[None]:
+        """One transaction, or a savepoint inside one."""
         ...
 
     def on_connect(self, setup: Callable[[Any], None]) -> None:
         """Run ``setup`` with each DB-API connection, e.g. to register functions."""
+        ...
+
+    async def run_async[T](self, work: Callable[[], T]) -> T:
+        """Run ``work`` (sync code issuing statements) from async code, on
+        connections it may use there without blocking the event loop."""
         ...
 
 
@@ -122,11 +128,13 @@ class EngineConnection:
         return engine
 
     async def run_async[T](self, work: Callable[[], T]) -> T:
-        """Run ``work`` (sync code issuing statements) on the async engine.
+        """On the async engine if there is one, else in a worker thread.
 
-        SQLAlchemy's ``run_sync`` runs it in a greenlet on an async
+        SQLAlchemy's ``run_sync`` runs ``work`` in a greenlet on an async
         connection, so its statements don't block the event loop.
         """
+        if self.async_engines is None:
+            return await asyncio.to_thread(work)
 
         def bound(connection: Connection) -> T:
             token = self._current.set(connection)

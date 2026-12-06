@@ -8,10 +8,13 @@ show up in ``connection.queries`` and the debug toolbar, and tests get
 Django's test databases.
 """
 
+import weakref
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from contextlib import AbstractContextManager
+from typing import Any, ClassVar
 
 from django.db import connections, transaction
+from django.db.backends.base.base import BaseDatabaseWrapper
 
 import sqlalchemy as sa
 from asgiref.sync import sync_to_async
@@ -22,7 +25,7 @@ from sqlalchemy.sql.expression import Executable
 
 from django_sift import orm
 from sift.backends.base.base import Issue, Level
-from sift.backends.sql.base import FilterCompiler
+from sift.backends.sql.base import FilterCompiler, SqlBackend
 from sift.backends.sql.connection import Executed
 from sift.exceptions import UnsupportedFeature
 
@@ -47,6 +50,12 @@ class DjangoConnection:
         self.alias = alias
         self.dialect = dialect_for(alias)
         self._setups: list[Callable[[Any], None]] = []
+        # Per Django connection (one per thread), the DB-API connection the
+        # setups last ran on: Django may reconnect at any time. Kept by
+        # identity, since sqlite3 connections can't be weakly referenced.
+        self._prepared: weakref.WeakKeyDictionary[BaseDatabaseWrapper, Any] = (
+            weakref.WeakKeyDictionary()
+        )
 
     def _compile(self, statement: Executable) -> tuple[str, dict[str, Any]]:
         assert isinstance(statement, ClauseElement)
@@ -61,8 +70,10 @@ class DjangoConnection:
         connection = connections[self.alias]
         if self._setups:
             connection.ensure_connection()
-            for setup in self._setups:
-                setup(connection.connection)
+            if self._prepared.get(connection) is not connection.connection:
+                for setup in self._setups:
+                    setup(connection.connection)
+                self._prepared[connection] = connection.connection
         return connection.cursor()
 
     def execute(self, statement: Executable) -> Executed:
@@ -84,27 +95,29 @@ class DjangoConnection:
             cursor.executemany(sql, [{**defaults, **row} for row in rows])
         return len(rows)
 
-    def atomic(self) -> Any:
+    def atomic(self) -> AbstractContextManager[None]:
         return transaction.atomic(using=self.alias)
 
     def on_connect(self, setup: Callable[[Any], None]) -> None:
-        # Django may reconnect at any time; setups are cheap, so run them
-        # before each statement.
         self._setups.append(setup)
 
+    async def run_async[T](self, work: Callable[[], T]) -> T:
+        # Django's connections belong to a thread; run on the one Django
+        # uses, so async searches share its connection and transaction.
+        return await sync_to_async(work, thread_sensitive=True)()
 
-class DjangoDatabase:
-    """Mixin for SQL backends: run on ``OPTIONS["database"]`` (default "default").
+
+class DjangoDatabase(SqlBackend):
+    """Base for SQL backends on ``OPTIONS["database"]`` (default "default").
 
     They also take ``django_sift.in_queryset()`` filters, run as subqueries.
     """
 
     node_families = frozenset({orm.FAMILY})
-    vendor: str = ""
-    params: Mapping[str, Any]
-    options: Mapping[str, Any]
-    _connection: Any
-    _execute: Callable[..., Any]
+    vendor: ClassVar[str] = ""
+    """Django's name for the database the backend needs."""
+    check_id: ClassVar[str] = ""
+    """The system check id reported when the database is another vendor's."""
 
     @property
     def database(self) -> str:
@@ -121,28 +134,16 @@ class DjangoDatabase:
                     Level.ERROR,
                     f"Database {self.database!r} is {vendor}, not {self.vendor}.",
                     hint=f"Point OPTIONS['database'] at a {self.vendor} database.",
-                    id=f"django_sift.E0{10 if self.vendor == 'postgresql' else 20}",
+                    id=self.check_id,
                 )
             ]
         return []
-
-    async def _aexecute(self, index: Any, spec: Any) -> Any:
-        # Django's connections belong to a thread; run on the one Django uses.
-        return await sync_to_async(self._execute, thread_sensitive=True)(index, spec)
-
-    async def asuggest(self, index: Any, text: str, fields: Any) -> Any:
-        return await sync_to_async(self.suggest, thread_sensitive=True)(  # ty: ignore[missing-attribute]
-            index, text, fields
-        )
-
-    def close(self) -> None:
-        self._connection = None
 
 
 @FilterCompiler.register(orm.InQueryset)
 def _in_queryset(compiler: FilterCompiler, node: orm.InQueryset) -> Any:
     backend = compiler.backend
-    database = getattr(backend, "database", None)
+    database = backend.database if isinstance(backend, DjangoDatabase) else None
     if node.database != database:
         raise UnsupportedFeature(
             f"a queryset on database {node.database!r}",

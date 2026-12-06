@@ -36,16 +36,17 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateTable
+from sqlalchemy.sql.selectable import TableValuedAlias
 
 from sift.backends.base import highlight, vectors
-from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.compiler import handles
 from sift.backends.base.features import Feature, Features
 from sift.backends.sql.base import (
     NUMERIC,
-    PINNED_SCORE,
     Condition,
     Expr,
     SqlBackend,
+    SqlTextCompiler,
     TextPart,
 )
 from sift.backends.sql.connection import SqlConnection
@@ -53,18 +54,13 @@ from sift.exceptions import ConfigurationError
 from sift.query import spelling
 from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.query.nodes import (
-    And,
     Autocomplete,
-    Everything,
     FieldBoost,
     Match,
     Nearest,
     Node,
-    Not,
     Operator,
-    Or,
     Phrase,
-    Pinned,
     Similarity,
 )
 from sift.query.ranking import Boost
@@ -132,28 +128,27 @@ def _path(name: str) -> str:
     return f'$."{name}"'
 
 
-class TextCompiler(Compiler[TextPart]):
+class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
     """Text nodes as joined, scored FTS5 subqueries.
 
     Each text node becomes a subquery ``(doc_id, score)`` that the main query
     LEFT JOINs; boolean logic then works on whether a document has a row in
     each subquery, and the rank is the sum of their scores.
+
+    The FTS table holds one row per field, so an FTS expression only sees
+    one field: words that must all match get a subquery each, so they may
+    be found in different fields.
     """
 
     def __init__(
         self, backend: "SQLiteBackend", index: type["Index"], candidates: Condition
     ) -> None:
-        self.backend = backend
-        self.index = index
-        self.candidates = candidates
-        self.default_fields = index.searchable_fields()
+        super().__init__(backend, index, candidates)
         self.joins: list[sa.Subquery] = []
 
-    def _subquery(
-        self, node: Node, fields: tuple[FieldBoost, ...], expression: str
-    ) -> TextPart:
+    def _subquery(self, fields: tuple[FieldBoost, ...], expression: str) -> TextPart:
         if not fields:
-            return TextPart(sa.false(), sa.literal(0.0))
+            return self.empty()
         fts = self.backend.fts
         boosts = sa.case(
             {boost.field: boost.boost for boost in fields}, value=fts.c.field, else_=0
@@ -177,6 +172,18 @@ class TextCompiler(Compiler[TextPart]):
             lambda name: self._highlight(name, expression),
         )
 
+    def _every_term(self, fields: tuple[FieldBoost, ...], terms: list[str]) -> TextPart:
+        """Documents with every term, each in any of ``fields``."""
+        if len(terms) == 1:
+            return self._subquery(fields, terms[0])
+        part = self.combine([self._subquery(fields, term) for term in terms], sa.and_)
+        if part.highlight is None:
+            return part
+        either = " OR ".join(terms)
+        return TextPart(
+            part.condition, part.rank, lambda name: self._highlight(name, either)
+        )
+
     def _highlight(self, name: str, expression: str) -> Expr:
         fts, table = self.backend.fts, self.backend.table
         marked = sa.func.highlight(
@@ -197,49 +204,26 @@ class TextCompiler(Compiler[TextPart]):
     def match(self, node: Match) -> TextPart:
         words = _WORD.findall(node.text)
         if not words:
-            return TextPart(sa.false(), sa.literal(0.0))
-        operator = " AND " if node.operator is Operator.AND else " OR "
-        expression = operator.join(f'"{word}"' for word in words)
-        return self._subquery(node, node.fields or self.default_fields, expression)
+            return self.empty()
+        terms = [f'"{word}"' for word in words]
+        if node.operator is Operator.AND:
+            return self._every_term(self.fields_of(node), terms)
+        return self._subquery(self.fields_of(node), " OR ".join(terms))
 
     @handles(Autocomplete)
     def autocomplete(self, node: Autocomplete) -> TextPart:
         words = _WORD.findall(node.text)
         if not words:
-            return TextPart(sa.false(), sa.literal(0.0))
+            return self.empty()
         terms = [f'"{word}"' for word in words[:-1]] + [f'"{words[-1]}"*']
-        return self._subquery(
-            node, node.fields or self.default_fields, " AND ".join(terms)
-        )
+        return self._every_term(self.fields_of(node), terms)
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> TextPart:
         words = _WORD.findall(node.text)
         if not words:
-            return TextPart(sa.false(), sa.literal(0.0))
-        return self._subquery(
-            node, node.fields or self.default_fields, '"' + " ".join(words) + '"'
-        )
-
-    @handles(Everything)
-    def everything(self, node: Everything) -> TextPart:
-        return TextPart(sa.true(), sa.literal(0.0))
-
-    @handles(Pinned)
-    def pinned(self, node: Pinned) -> TextPart:
-        """Pinned documents match regardless, and outrank everything in their order."""
-        organic = self.compile(node.query)
-        if not node.ids:
-            return organic
-        doc_id = self.backend.table.c.doc_id
-        rank = sa.case(
-            {doc: PINNED_SCORE - position for position, doc in enumerate(node.ids)},
-            value=doc_id,
-            else_=organic.rank,
-        )
-        return TextPart(
-            sa.or_(organic.condition, doc_id.in_(node.ids)), rank, organic.highlight
-        )
+            return self.empty()
+        return self._subquery(self.fields_of(node), '"' + " ".join(words) + '"')
 
     @handles(Nearest)
     def nearest(self, node: Nearest) -> TextPart:
@@ -249,45 +233,17 @@ class TextCompiler(Compiler[TextPart]):
         """
         declared = self.index.get_field(node.field)
         assert isinstance(declared, VectorField)
-        table = self.backend.table
-        stored = sa.func.json_extract(table.c.data, _path(node.field))
+        stored = sa.func.json_extract(self.backend.table.c.data, _path(node.field))
         score = sa.func.sift_vector_score(
             declared.similarity.value, stored, json.dumps(node.vector)
         )
-        closest = (
-            sa.select(table.c.doc_id)
-            .where(self.candidates, stored.is_not(None))
-            .order_by(score.desc())
-            .limit(node.k)
-        )
-        return TextPart(table.c.doc_id.in_(closest), score)
-
-    @handles(And)
-    def and_(self, node: And) -> TextPart:
-        return self._combine(node.children, sa.and_)
-
-    @handles(Or)
-    def or_(self, node: Or) -> TextPart:
-        return self._combine(node.children, sa.or_)
-
-    @handles(Not)
-    def not_(self, node: Not) -> TextPart:
-        inner = self.compile(node.child)
-        return TextPart(sa.not_(inner.condition), sa.literal(0.0))
-
-    def _combine(self, children: tuple[Node, ...], logic: Any) -> TextPart:
-        parts = [self.compile(child) for child in children]
-        highlighters = [part.highlight for part in parts if part.highlight is not None]
-        return TextPart(
-            logic(*(part.condition for part in parts)),
-            sum((part.rank for part in parts), start=sa.literal(0.0)),
-            highlighters[0] if highlighters else None,
-        )
+        return self.closest(node.k, stored.is_not(None), score.desc(), score)
 
 
 class SQLiteBackend(SqlBackend):
     family = "sqlite"
     dialect_name = "sqlite"
+    number_type = sa.Float
     features = Features(
         supported=frozenset(
             {
@@ -355,10 +311,10 @@ class SQLiteBackend(SqlBackend):
     def scalar(self, name: str) -> Expr:
         return sa.func.json_extract(self.table.c.data, _path(name))
 
-    def list_values(self, name: str) -> Any:
+    def list_values(self, name: str) -> TableValuedAlias:
         return sa.func.json_each(self.table.c.data, _path(name)).table_valued("value")
 
-    def element_values(self, name: str) -> Any:
+    def element_values(self, name: str) -> TableValuedAlias:
         return sa.func.json_each(self.table.c.data, _path(name)).table_valued("value")
 
     def element_value(self, element: Expr, attr: str) -> Expr:
@@ -368,23 +324,6 @@ class SQLiteBackend(SqlBackend):
         if declared.type_name in NUMERIC:
             return sa.cast(expr, sa.Float())
         return expr
-
-    def value(self, declared: Field[Any], value: Any) -> Expr:
-        encoded = declared.to_json(value)
-        if declared.type_name in NUMERIC:
-            return sa.cast(sa.literal(str(encoded), sa.Text()), sa.Float())
-        if declared.type_name == "boolean":
-            return sa.literal(1 if encoded else 0, sa.Integer())
-        return sa.literal(
-            encoded if isinstance(encoded, str) else str(encoded), sa.Text()
-        )
-
-    def bind(self, declared: Field[Any], value: Any) -> Expr:
-        if declared.type_name in NUMERIC:
-            return sa.cast(sa.literal(str(value), sa.Text()), sa.Float())
-        if declared.type_name == "boolean":
-            return sa.literal(value, sa.Boolean())
-        return sa.literal(value, sa.Text())
 
     def has_value(self, name: str, is_list: bool) -> Condition:
         data = self.table.c.data
@@ -594,8 +533,4 @@ class SQLiteBackend(SqlBackend):
     ) -> Any:
         if isinstance(facet.interval, CalendarInterval):
             return dt.date.fromisoformat(value)
-        if declared.type_name == "integer" and float(facet.interval).is_integer():
-            return int(value)
-        return (
-            declared.decode(value) if declared.type_name == "decimal" else float(value)
-        )
+        return super().bucket_value(declared, facet, value)

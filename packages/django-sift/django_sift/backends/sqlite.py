@@ -18,3 +18,4 @@ from sift.backends import sqlite
 
 class SQLiteBackend(DjangoDatabase, sqlite.SQLiteBackend):
     vendor = "sqlite"
+    check_id = "django_sift.E020"

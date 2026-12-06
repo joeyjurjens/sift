@@ -13,7 +13,9 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import TableValuedAlias
 
 from sift.backends.base import highlight
 from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
@@ -37,13 +39,16 @@ from sift.query.nodes import (
     Compare,
     Comparison,
     DocumentIds,
+    Everything,
     Exists,
+    FieldBoost,
     GeoBox,
     GeoDistance,
     GeoPolygon,
     Node,
     Not,
     Or,
+    Pinned,
     Range,
     StartsWith,
     TextNode,
@@ -302,17 +307,22 @@ class ElementFilterCompiler(FilterCompiler):
     """Filters on one element of a nested field (inside ``match()``)."""
 
     def __init__(
-        self, backend: "SqlBackend", index: type["Index"], path: str, elements: Any
+        self,
+        backend: "SqlBackend",
+        index: type["Index"],
+        path: str,
+        elements: TableValuedAlias,
     ) -> None:
         super().__init__(backend, index)
         self.prefix = f"{path}."
         self.elements = elements
 
     def element_value(self, name: str) -> tuple[Expr, Field[Any]]:
-        declared = self.index.get_field(name)
-        inner = declared.inner if isinstance(declared, ListField) else declared
         attr = name.removeprefix(self.prefix)
-        return self.backend.element_value(self.elements.c.value, attr), inner
+        return (
+            self.backend.element_value(self.elements.c.value, attr),
+            element(self.index.get_field(name)),
+        )
 
     def on_values(
         self, name: str, condition: Callable[[Expr, Field[Any]], Condition]
@@ -326,6 +336,90 @@ class ElementFilterCompiler(FilterCompiler):
     def exists(self, node: Exists) -> Condition:
         expr, _ = self.element_value(node.field)
         return expr.is_not(None)
+
+
+class SqlTextCompiler[B: "SqlBackend"](Compiler[TextPart]):
+    """Text nodes as a ``TextPart``; dialects add how words match.
+
+    What doesn't depend on the dialect lives here: boolean logic over the
+    parts, pinning, matching everything and the k-nearest shape.
+    """
+
+    def __init__(self, backend: B, index: type["Index"], candidates: Condition) -> None:
+        self.backend = backend
+        self.index = index
+        self.candidates = candidates
+        """The search's filters, so nearest() picks its k among the filtered."""
+        self.default_fields = index.searchable_fields()
+
+    def fields_of(self, node: TextNode) -> tuple[FieldBoost, ...]:
+        return node.fields or self.default_fields
+
+    @staticmethod
+    def empty() -> TextPart:
+        """Matches nothing: a query without words, or without fields."""
+        return TextPart(sa.false(), sa.literal(0.0))
+
+    @staticmethod
+    def combine(parts: Sequence[TextPart], logic: Callable[..., Condition]) -> TextPart:
+        """Parts joined by ``logic``, ranked by their summed ranks; the first
+        highlightable part marks the terms, which is good enough for combined
+        queries (they rarely highlight)."""
+        highlighters = [part.highlight for part in parts if part.highlight is not None]
+        return TextPart(
+            logic(*(part.condition for part in parts)),
+            sum((part.rank for part in parts), start=sa.literal(0.0)),
+            highlighters[0] if highlighters else None,
+        )
+
+    def closest(
+        self, k: int, present: Condition, closeness: Any, score: Expr
+    ) -> TextPart:
+        """The ``k`` closest rows (ordered by ``closeness``) among the
+        filtered ones that have a vector (``present``), ranked by ``score``."""
+        table = self.backend.table
+        closest = (
+            sa.select(table.c.doc_id)
+            .where(self.candidates, present)
+            .order_by(closeness)
+            .limit(k)
+        )
+        return TextPart(table.c.doc_id.in_(closest), score)
+
+    @handles(Everything)
+    def everything(self, node: Everything) -> TextPart:
+        # An expression, not a bare constant: rendered inline (Django's
+        # connection), PostgreSQL refuses ORDER BY 0.0.
+        return TextPart(sa.true(), sa.cast(sa.literal(0.0), sa.Float))
+
+    @handles(Pinned)
+    def pinned(self, node: Pinned) -> TextPart:
+        """Pinned documents match regardless, and outrank everything in their order."""
+        organic = self.compile(node.query)
+        if not node.ids:
+            return organic
+        doc_id = self.backend.table.c.doc_id
+        rank = sa.case(
+            {doc: PINNED_SCORE - position for position, doc in enumerate(node.ids)},
+            value=doc_id,
+            else_=organic.rank,
+        )
+        return TextPart(
+            sa.or_(organic.condition, doc_id.in_(node.ids)), rank, organic.highlight
+        )
+
+    @handles(And)
+    def and_(self, node: And) -> TextPart:
+        return self.combine([self.compile(child) for child in node.children], sa.and_)
+
+    @handles(Or)
+    def or_(self, node: Or) -> TextPart:
+        return self.combine([self.compile(child) for child in node.children], sa.or_)
+
+    @handles(Not)
+    def not_(self, node: Not) -> TextPart:
+        inner = self.compile(node.child)
+        return TextPart(sa.not_(inner.condition), sa.literal(0.0))
 
 
 REBUILDING = "__sift_rebuilding__"
@@ -377,6 +471,11 @@ class SqlBackend(BaseBackend):
     """
 
     dialect_name: ClassVar[str] = ""
+    async_capable: ClassVar[bool] = False
+    """Whether the dialect may run searches on an async engine
+    (``async_url``/``async_engine``); else async work runs in a thread."""
+    number_type: ClassVar[type[sa.types.TypeEngine[Any]]] = sa.Numeric
+    """The SQL type numbers compare and sort as."""
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
@@ -412,13 +511,13 @@ class SqlBackend(BaseBackend):
             )
         return EngineConnection(engine, self._async_engines())
 
-    def _async_engines(self) -> Any:
-        """Async engines for ``aexecute()`` searches that don't block the
-        event loop: ``OPTIONS["async_engine"]`` as given, or one per event
-        loop made from ``async_url``."""
-        if self.dialect_name != "postgresql":
-            return None  # SQLite's SQL functions live on sync connections
-        given = self.options.get("async_engine")
+    def _async_engines(self) -> Callable[[], AsyncEngine] | None:
+        """Async engines for async searches that don't block the event loop:
+        ``OPTIONS["async_engine"]`` as given, or one per event loop made from
+        ``async_url``."""
+        if not self.async_capable:
+            return None
+        given: AsyncEngine | None = self.options.get("async_engine")
         if given is not None:
             return lambda: given
         url = self.options.get("async_url")
@@ -430,13 +529,8 @@ class SqlBackend(BaseBackend):
 
         return PerLoop(lambda: create_async_engine(url)).get
 
-    async def _aexecute[I: "Index"](
-        self, index: type[I], spec: "SearchSpec"
-    ) -> "Results[I]":
-        connection = self.connection
-        if isinstance(connection, EngineConnection) and connection.async_engines:
-            return await connection.run_async(lambda: self._execute(index, spec))
-        return await super()._aexecute(index, spec)
+    async def run_blocking[T](self, work: Callable[[], T]) -> T:
+        return await self.connection.run_async(work)
 
     def prepare(self, connection: SqlConnection) -> None:
         """Set up a new connection, e.g. register SQL functions."""
@@ -457,11 +551,11 @@ class SqlBackend(BaseBackend):
         """A field's stored value (one value; lists use ``list_values``)."""
         raise NotImplementedError
 
-    def list_values(self, name: str) -> Any:
+    def list_values(self, name: str) -> TableValuedAlias:
         """A list field's elements, as a table-valued function with column ``value``."""
         raise NotImplementedError
 
-    def element_values(self, name: str) -> Any:
+    def element_values(self, name: str) -> TableValuedAlias:
         """A nested field's elements, as a table-valued function with column
         ``value`` holding each element (a JSON object)."""
         raise NotImplementedError
@@ -476,11 +570,17 @@ class SqlBackend(BaseBackend):
 
     def value(self, declared: Field[Any], value: Any) -> Expr:
         """A filter value, comparable with ``cast(scalar(name))``."""
-        raise NotImplementedError
+        return self.bind(declared, declared.to_json(value))
 
     def bind(self, declared: Field[Any], value: Any) -> Expr:
-        """A cursor's sort value, comparable with the field's sort expression."""
-        raise NotImplementedError
+        """A stored (JSON) value, comparable with ``cast(scalar(name))``: a
+        cursor's sort value, or an encoded filter value."""
+        if declared.type_name in NUMERIC:
+            # Through text, so decimals keep their precision.
+            return sa.cast(sa.literal(str(value), sa.Text()), self.number_type())
+        if declared.type_name == "boolean":
+            return sa.literal(bool(value), sa.Boolean())
+        return sa.literal(value if isinstance(value, str) else str(value), sa.Text())
 
     def equals(self, index: type["Index"], name: str, value: Any) -> Condition | None:
         """A faster equality condition, if the dialect has one."""
@@ -561,7 +661,13 @@ class SqlBackend(BaseBackend):
     def bucket_value(
         self, declared: Field[Any], facet: HistogramFacet, value: Any
     ) -> Any:
-        raise NotImplementedError
+        """A numeric histogram bucket's key as the field's type; dialects
+        handle calendar intervals."""
+        if declared.type_name == "integer" and float(facet.interval).is_integer():
+            return int(value)
+        return (
+            declared.decode(value) if declared.type_name == "decimal" else float(value)
+        )
 
     def decode_data(self, data: Any) -> dict[str, Any]:
         return json.loads(data) if isinstance(data, str | bytes) else dict(data)
@@ -577,7 +683,7 @@ class SqlBackend(BaseBackend):
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> dict[str, Any]:
         """The SQL a spec becomes, for the admin sandbox."""
-        statement, _, _, _ = self._statements(index, spec)
+        statement, _, _, _, _ = self._statements(index, spec)
         compiled = statement.compile(
             dialect=self.connection.dialect,
             compile_kwargs={"render_postcompile": True},
@@ -586,7 +692,19 @@ class SqlBackend(BaseBackend):
 
     def _statements(
         self, index: type["Index"], spec: "SearchSpec"
-    ) -> tuple[sa.Select[Any], SqlRequest, list[Condition], dict[str, Condition]]:
+    ) -> tuple[
+        sa.Select[Any],
+        sa.Select[Any],
+        SqlRequest,
+        list[Condition],
+        dict[str, Condition],
+    ]:
+        """The hits and count queries, the request hooks saw, and the
+        conditions facets start from (``base``, plus ``selections`` by field).
+
+        A cursor only skips hits: the total and the facets count every match,
+        on every page.
+        """
         table = self.table
         filters = FilterCompiler(self, index)
         scope = [
@@ -605,11 +723,12 @@ class SqlBackend(BaseBackend):
         }
         score = self.score(index, spec, text)
         keys = self.sort_keys(index, spec, score)
-        if spec.after is not None:
-            base.append(after_clause(keys, spec.after))
         where = [*base, *selections.values()]
         if spec.collapse is not None:
             where.append(self._collapsed(spec.collapse, source, where, keys))
+        paging = after_clause(keys, spec.after) if spec.after is not None else None
+        if paging is not None:
+            where.append(paging)
         request = SqlRequest(
             table=table,
             source=source,
@@ -650,13 +769,15 @@ class SqlBackend(BaseBackend):
             .offset(request.offset)
         )
         request.extra["headlines"] = len(headlines)
-        return statement, request, base, selections
+        count = (
+            sa.select(sa.func.count())
+            .select_from(request.source)
+            .where(*(c for c in request.where if c is not paging))
+        )
+        return statement, count, request, base, selections
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        statement, request, base, selections = self._statements(index, spec)
-        count = (
-            sa.select(sa.func.count()).select_from(request.source).where(*request.where)
-        )
+        statement, count, request, base, selections = self._statements(index, spec)
         with self.connection.atomic():
             self.before_search(spec)
             total = self.run(count)[0][0]

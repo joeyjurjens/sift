@@ -404,6 +404,31 @@ class BackendConformance:
         _requires(backend, Feature.TEXT_PHRASE)
         assert ids(search.query(Phrase("sea view"))) == ["4"]
 
+    def test_phrases_stay_within_one_field(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_PHRASE)
+        index = ConformancePlaceIndex
+        # "City loft" then "Modern loft in the city": "loft modern" spans both.
+        assert ids(search.query(Phrase("loft modern"))) == []
+        fields = (index.title.boosted(1), index.body.boosted(1))
+        assert ids(search.query(Phrase("loft modern", fields=fields))) == []
+
+    def test_all_words_may_be_in_different_fields(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH)
+        index = ConformancePlaceIndex
+        # "seaside" is only in a title, "garden" only in bodies.
+        both = Match("seaside garden", operator=Operator.AND)
+        assert ids(search.query(both)) == ["1"]
+        fields = (index.title.boosted(1), index.body.boosted(1))
+        explicit = Match("seaside garden", operator=Operator.AND, fields=fields)
+        assert ids(search.query(explicit)) == ["1"]
+        if backend.features.has(Feature.TEXT_AUTOCOMPLETE):
+            typed = Autocomplete("seaside gard", fields=fields)
+            assert ids(search.query(typed)) == ["1"]
+
     def test_autocomplete_matches_prefixes_of_the_last_word(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
@@ -734,6 +759,19 @@ class BackendConformance:
         assert everything == ["2", "4", "1", "3"]
         assert self._walk(boosted, 1) == everything
         assert self._walk(boosted, 3) == everything
+
+    def test_cursor_pages_keep_the_total_and_facet_counts(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.CURSOR_PAGINATION, Feature.FACET_TERMS)
+        index = ConformancePlaceIndex
+        ordered = search.order_by(index.price.desc()).facet(index.kind.terms())
+        first = ordered.page(1, size=2).execute()
+        second = ordered.page(1, size=2).after(first.next_cursor).execute()
+        assert [hit.id for hit in second] == ["1", "3"]
+        assert second.total == first.total == 4
+        counts = {b.value: b.count for b in second.facets[index.kind].buckets}
+        assert counts == {"apartment": 2, "cabin": 1, "cottage": 1}
 
     def test_cursors_must_match_the_sort(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
