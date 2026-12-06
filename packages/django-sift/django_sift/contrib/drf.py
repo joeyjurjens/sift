@@ -28,6 +28,7 @@ from typing import Any, Literal, cast
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Page, Paginator
 from django.db.models import Case, IntegerField, QuerySet, When
+from django.http import HttpResponseRedirect
 from django.template.loader import render_to_string
 
 from rest_framework import serializers
@@ -42,8 +43,8 @@ from rest_framework.settings import api_settings
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.views import APIView
 
-from django_sift import analytics
-from django_sift.forms import FacetField, SearchForm
+from django_sift.forms import SearchForm
+from django_sift.searching import SearchRequest, suggestion_for
 from django_sift.throttling import SearchRateThrottle
 from sift.params import MAX_TEXT_LENGTH
 from sift.query.cursor import InvalidCursor
@@ -52,6 +53,30 @@ from sift.results import Results
 from sift.schema.index import Index
 
 ALL_FIELDS = "__all__"
+
+EXTRA_SCHEMA: dict[str, Any] = {
+    "facets": {
+        "type": "object",
+        "additionalProperties": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "value": {},
+                    "label": {"type": "string"},
+                    "count": {"type": "integer"},
+                    "selected": {"type": "boolean"},
+                },
+            },
+        },
+    },
+    "suggestion": {
+        "type": "string",
+        "nullable": True,
+        "description": "A spelling suggestion when nothing was found.",
+    },
+}
+"""The OpenAPI schema of what search responses add to DRF's pages."""
 
 
 class SearchPagination(PageNumberPagination):
@@ -63,7 +88,9 @@ class SearchPagination(PageNumberPagination):
 
     page_size = 20
     max_results = 10_000
-    facets: dict[str, Any]
+    extra: dict[str, Any]
+    """What the response holds besides DRF's own keys: ``facets`` and
+    ``suggestion``."""
 
     def get_search_page(self, request: Request) -> tuple[int, int]:
         """The requested (page number, page size); a 404 for invalid pages."""
@@ -92,11 +119,11 @@ class SearchPagination(PageNumberPagination):
             )
 
     def bind(
-        self, request: Request, results: Results[Any], facets: dict[str, Any]
+        self, request: Request, results: Results[Any], extra: dict[str, Any]
     ) -> None:
         """Expose the results as a Django page, which DRF's link helpers use."""
         self.request = request
-        self.facets = facets
+        self.extra = extra
         paginator = Paginator(
             cast(Sequence[Any], range(min(results.total, self.max_results))),
             results.page_size,
@@ -105,26 +132,12 @@ class SearchPagination(PageNumberPagination):
 
     def get_paginated_response(self, data: Any) -> Response:
         response = super().get_paginated_response(data)
-        response.data["facets"] = self.facets
+        response.data.update(self.extra)
         return response
 
     def get_paginated_response_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         paginated = super().get_paginated_response_schema(schema)
-        paginated["properties"]["facets"] = {
-            "type": "object",
-            "additionalProperties": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "value": {},
-                        "label": {"type": "string"},
-                        "count": {"type": "integer"},
-                        "selected": {"type": "boolean"},
-                    },
-                },
-            },
-        }
+        paginated["properties"].update(EXTRA_SCHEMA)
         return paginated
 
 
@@ -153,11 +166,11 @@ class SearchCursorPagination(SearchPagination):
         pass
 
     def bind(
-        self, request: Request, results: Results[Any], facets: dict[str, Any]
+        self, request: Request, results: Results[Any], extra: dict[str, Any]
     ) -> None:
         self.request = request
         self.search_request = request
-        self.facets = facets
+        self.extra = extra
         self.results = results
 
     def get_paginated_response(self, data: Any) -> Response:
@@ -175,7 +188,7 @@ class SearchCursorPagination(SearchPagination):
                     ("next", next_link),
                     ("previous", None),
                     ("results", data),
-                    ("facets", self.facets),
+                    *self.extra.items(),
                 ]
             )
         )
@@ -277,6 +290,9 @@ class SearchAPIView(GenericAPIView):
     document_fields: Collection[str] | Literal["__all__"] | None = None
     filterset_class: type[Any] | None = None
     using: str | None = None
+    follow_redirects: bool = True
+    """Answer searches the admin redirects (a curation's "redirect to")
+    with ``{"redirect": url}`` instead of results, as the JSON views do."""
 
     def get_form(self) -> SearchForm:
         return self.form_class(
@@ -290,17 +306,17 @@ class SearchAPIView(GenericAPIView):
 
     def get_queryset(self) -> Any:
         """Empty: search views don't filter a queryset; DRF's tooling asks for one."""
-        get_model = getattr(self.form_class().index, "get_model", None)
+        get_model = getattr(self.get_index(), "get_model", None)
         return get_model()._default_manager.none() if callable(get_model) else []
 
     def get_index(self) -> type[Index]:
         """The form class's ``Meta.index``."""
-        index = getattr(getattr(self.form_class, "Meta", None), "index", None)
-        if index is None:
-            raise ImproperlyConfigured(
-                f"{type(self).__name__}.form_class needs Meta.index."
-            )
-        return index
+        return self.form_class.get_index()
+
+    def search_request(self, form: SearchForm) -> SearchRequest:
+        """What every search endpoint does with ``form`` and this request
+        (``django_sift.searching``)."""
+        return SearchRequest(form, self.request.query_params, self.request.path)
 
     def get_base_search(self) -> Search[Any]:
         """The search before form fields apply: override to scope it for the
@@ -321,17 +337,29 @@ class SearchAPIView(GenericAPIView):
             search = filterset.search
         return search.using(self.using) if self.using else search
 
-    def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+    def get(
+        self, request: Request, *args: Any, **kwargs: Any
+    ) -> Response | HttpResponseRedirect:
         form = self.get_form()
+        handled = self.search_request(form)
+        if (url := handled.removal_url()) is not None:
+            return HttpResponseRedirect(url)
         if form.is_bound and not form.is_valid():
             raise serializers.ValidationError(form.errors.get_json_data())
+        if self.follow_redirects and (url := handled.admin_redirect()):
+            return Response({"redirect": url})
         pagination = cast(SearchPagination, self.paginator)
         search = pagination.paginate_search(self.build_search(form), request)
         results = search.execute()
-        analytics.record(results)
+        handled.record(results)
+        suggestion = suggestion_for(results)
         pagination.check(results)
         form.update_from(results)
-        pagination.bind(request, results, self.serialize_facets(form, results))
+        extra = {
+            "facets": handled.facets_json(results, results.to_json()["facets"]),
+            "suggestion": suggestion.text if suggestion else None,
+        }
+        pagination.bind(request, results, extra)
         return pagination.get_paginated_response(self.serialize_hits(results))
 
     def serialize_hits(self, results: Results[Any]) -> Any:
@@ -344,19 +372,6 @@ class SearchAPIView(GenericAPIView):
             )
         fields = None if self.document_fields == ALL_FIELDS else self.document_fields
         return [hit.to_json(fields) for hit in results]
-
-    def serialize_facets(
-        self, form: SearchForm, results: Results[Any]
-    ) -> dict[str, Any]:
-        facets = results.to_json()["facets"]
-        for name, items in facets.items():
-            field = form.fields.get(name)
-            if isinstance(field, FacetField):
-                for item, bucket in zip(
-                    items, results.facets[name].buckets, strict=True
-                ):
-                    item["label"] = field.label_for(bucket)
-        return OrderedDict(facets)
 
 
 class SearchFilter(BaseFilterBackend):

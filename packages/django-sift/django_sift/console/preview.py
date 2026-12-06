@@ -27,7 +27,7 @@ from django_sift.configuration import rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search, partition_choices
 from django_sift.forms import FacetField, SortField
-from django_sift.views import describe_facet_values
+from django_sift.searching import facet_values_json
 from sift.backends.base.handler import backends
 from sift.exceptions import SiftError
 from sift.query.synonyms import words
@@ -205,7 +205,7 @@ class Preview(IndexPage):
             buckets = search.facet_values(field.index_field, text, size=10)
         except SiftError as exc:
             return JsonResponse({"error": str(exc)}, status=400)
-        return JsonResponse(describe_facet_values(form, name, field, buckets))
+        return JsonResponse(facet_values_json(form, name, field, buckets))
 
     def _cards(self, results: Any, pinned: set[str]) -> list[ResultCard]:
         title_field = _title_field(self.index)

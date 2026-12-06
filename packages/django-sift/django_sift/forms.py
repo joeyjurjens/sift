@@ -610,12 +610,27 @@ class SearchForm(forms.Form):
             )
         return cleaned
 
+    @classmethod
+    def get_index(cls) -> type[Index]:
+        """``Meta.index``: what views, the API and checks search with this form."""
+        index = getattr(getattr(cls, "Meta", None), "index", None)
+        if index is None:
+            raise ImproperlyConfigured(f"{cls.__name__} needs Meta.index.")
+        return index
+
     @property
     def index(self) -> type[Index]:
-        index = getattr(getattr(self, "Meta", None), "index", None)
-        if index is None:
-            raise ImproperlyConfigured(f"{type(self).__name__} needs Meta.index.")
-        return index
+        return self.get_index()
+
+    def typed(self) -> str:
+        """The text the visitor searched for, from the search boxes."""
+        if not self.is_valid():
+            return ""
+        return " ".join(
+            str(self.cleaned_data.get(name) or "")
+            for name, field in self.fields.items()
+            if isinstance(field, QueryField)
+        ).strip()
 
     def search_values(self) -> dict[str, Any]:
         if not self.is_bound:
