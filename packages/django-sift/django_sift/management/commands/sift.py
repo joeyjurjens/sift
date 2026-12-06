@@ -4,7 +4,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
 
-from django_sift import configuration
+from django_sift.configuration import drift
 from sift import indexing
 from sift.backends.base.features import Feature
 from sift.backends.base.handler import backends
@@ -189,7 +189,7 @@ class Command(BaseCommand):
     ) -> None:
         for alias in aliases:
             indexing.setup(index, using=[alias])
-            configuration.record_applied(index, alias, first_only=True)
+            drift.record_applied(index, alias, first_only=True)
             self.stdout.write(f"Set up {index._meta.name} on {alias}.")
 
     def update(
@@ -199,7 +199,7 @@ class Command(BaseCommand):
             index, using=aliases, batch_size=options["batch_size"]
         )
         for alias in aliases:
-            configuration.record_applied(index, alias)
+            drift.record_applied(index, alias)
             count = sum(result.count for result in results if result.backend == alias)
             self.stdout.write(
                 f"Indexed {count} {index._meta.name} documents on {alias}."
@@ -224,7 +224,7 @@ class Command(BaseCommand):
             index, using=aliases, batch_size=options["batch_size"]
         )
         for alias in aliases:
-            configuration.record_applied(index, alias)
+            drift.record_applied(index, alias)
             count = sum(result.count for result in results if result.backend == alias)
             atomic = backends[alias].features.has(Feature.ATOMIC_REBUILD)
             how = (

@@ -1,0 +1,87 @@
+"""Admin rows cached per process, reloaded when another process changes them.
+
+Saving or deleting a row bumps a version key in Django's cache; every
+process checks that key at most every ``CHECK_INTERVAL`` seconds and
+reloads when it moved. The process that saved reloads at once.
+"""
+
+import asyncio
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+
+from django.core.cache import cache
+from django.core.exceptions import SynchronousOnlyOperation
+from django.db import DatabaseError, close_old_connections
+
+CHECK_INTERVAL = 1.0
+"""Seconds between checks of a loader's version key."""
+
+
+class VersionedLoader[T]:
+    """What ``load`` builds from the rows, kept until the version moves.
+
+    Searches read it everywhere, also inside event loops, where Django
+    refuses database access: there the rows are read in a worker thread.
+    While the database can't be read (before migrations, at import time,
+    in tests that block it), ``empty()`` stands in and the next call tries
+    again.
+    """
+
+    def __init__(
+        self, version_key: str, load: Callable[[], T], empty: Callable[[], T]
+    ) -> None:
+        self.version_key = version_key
+        self.load = load
+        self.empty = empty
+        self._lock = threading.Lock()
+        self._loaded: T | None = None
+        self._version: object = None
+        self._checked_at = 0.0
+
+    def invalidate(self) -> None:
+        """Tell every process to reload; call it once the change is committed."""
+        cache.set(self.version_key, time.time_ns(), None)
+        self.forget()
+
+    def forget(self) -> None:
+        """Drop this process's copy, so the next read loads again."""
+        self._loaded = None
+
+    def get(self) -> T:
+        now = time.monotonic()
+        if self._loaded is not None and now - self._checked_at < CHECK_INTERVAL:
+            return self._loaded
+        version = cache.get(self.version_key)
+        with self._lock:
+            if self._loaded is None or version != self._version:
+                loaded = self._load_safely()
+                if loaded is None:
+                    return self.empty()
+                self._loaded = loaded
+                self._version = version
+            self._checked_at = now
+            return self._loaded
+
+    def _load_safely(self) -> T | None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            in_loop = False
+        else:
+            in_loop = True
+        try:
+            if in_loop:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    return pool.submit(self._load_closing).result()
+            return self.load()
+        except (DatabaseError, RuntimeError, SynchronousOnlyOperation):
+            # RuntimeError: e.g. test runners that block database access.
+            return None
+
+    def _load_closing(self) -> T:
+        try:
+            return self.load()
+        finally:
+            close_old_connections()

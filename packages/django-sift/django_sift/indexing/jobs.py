@@ -13,7 +13,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from django_sift import configuration
+from django_sift.configuration import drift
 from django_sift.models import IndexJob
 from sift import indexing
 from sift.registry import registry
@@ -74,15 +74,15 @@ def run_job(job_id: int) -> None:
             case IndexJob.Action.SETUP:
                 indexing.setup(target, using=[job.backend])
                 if whole:
-                    configuration.record_applied(index, job.backend, first_only=True)
+                    drift.record_applied(index, job.backend, first_only=True)
             case IndexJob.Action.UPDATE:
                 indexing.update(target, using=[job.backend], progress=progress)
                 if whole:
-                    configuration.record_applied(index, job.backend)
+                    drift.record_applied(index, job.backend)
             case IndexJob.Action.REBUILD:
                 indexing.rebuild(target, using=[job.backend], progress=progress)
                 if whole:
-                    configuration.record_applied(index, job.backend)
+                    drift.record_applied(index, job.backend)
             case IndexJob.Action.CLEAR:
                 removed = sum(
                     result.wait().count or 0

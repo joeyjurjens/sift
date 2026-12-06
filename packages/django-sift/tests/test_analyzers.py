@@ -6,6 +6,7 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
+from django_sift.configuration import drift
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
 from sift.backends.base.features import Feature
 from sift.backends.base.handler import backends
@@ -59,22 +60,18 @@ def test_an_analyzer_becomes_the_portable_definition():
 
 
 def test_fields_get_analyzers_and_changes_need_a_rebuild():
-    configuration.record_applied(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     analyzer = prefixes()
     FieldConfig.objects.create(
         index_name="testapp.article", name="title", analyzer=analyzer
     )
     reload()
     assert ArticleIndex.get_field("title").analyzer.name == "typing"
-    assert "title: analyzer changed" in configuration.pending_changes(
-        ArticleIndex, "default"
-    )
-    configuration.record_applied(ArticleIndex, "default")
+    assert "title: analyzer changed" in drift.pending_changes(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     AnalyzerStep.objects.create(analyzer=analyzer, position=5, kind="asciifolding")
     reload()
-    assert configuration.pending_changes(ArticleIndex, "default"), (
-        "editing steps counts"
-    )
+    assert drift.pending_changes(ArticleIndex, "default"), "editing steps counts"
 
 
 def test_the_fields_tab_picks_analyzers(admin_client: Client):

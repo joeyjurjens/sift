@@ -2,32 +2,25 @@
 
 The rows become ``sift.configuration`` settings, so every index's
 effective fields follow the admin (see ``sift.configuration``). Like the
-search rules, they're cached per process; saving or deleting a row bumps a
-version key in Django's cache, so other processes reload within
-``CHECK_INTERVAL``.
+search rules, they're cached per process by a ``VersionedLoader``.
 
 Code stays the default: a setting only overrides what it sets. When the
 code changes under an override, or an added field no longer fits the code
-(its source was removed, a code field took its name), ``notices()`` says
-so for the admin, and the provider leaves the broken parts out rather than
+(its source was removed, a code field took its name), ``drift.notices()``
+says so for the admin, and the provider leaves the broken parts out rather than
 failing searches.
 """
 
-import asyncio
 import dataclasses
-import threading
-import time
-from collections.abc import Collection, Generator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from django.core.cache import cache
-from django.core.exceptions import SynchronousOnlyOperation
-from django.db import DatabaseError, close_old_connections, transaction
+from django.db import transaction
 
+from django_sift.configuration.loading import VersionedLoader
 from sift import configuration, params
 from sift.configuration import (
     FIELD_TYPES,
@@ -46,17 +39,6 @@ if TYPE_CHECKING:
     from sift.schema.index import Index
 
 VERSION_KEY = "sift:configuration:version"
-CHECK_INTERVAL = 1.0
-"""Seconds between checks of the version key."""
-OVERRIDABLE = (
-    "searchable",
-    "filterable",
-    "facetable",
-    "sortable",
-    "boost",
-    "language",
-    "label",
-)
 
 
 @dataclass(frozen=True)
@@ -116,67 +98,6 @@ class Loaded:
     """How values look, per (index, field): kind → value → data."""
     sources: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     """Look sources a field uses, per (index, field)."""
-
-
-class Loader:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._loaded: Loaded | None = None
-        self._version: Any = None
-        self._checked_at = 0.0
-
-    def invalidate(self) -> None:
-        cache.set(VERSION_KEY, time.time_ns(), None)
-        self._loaded = None
-
-    def get(self) -> Loaded:
-        now = time.monotonic()
-        if self._loaded is not None and now - self._checked_at < CHECK_INTERVAL:
-            return self._loaded
-        version = cache.get(VERSION_KEY)
-        with self._lock:
-            if self._loaded is None or version != self._version:
-                loaded = load_safely()
-                if loaded is None:
-                    # No database yet (before migrations, at import time):
-                    # the code's settings, and another try next time.
-                    return Loaded()
-                self._loaded = loaded
-                self._version = version
-            self._checked_at = now
-            return self._loaded
-
-
-loader = Loader()
-
-
-def load_safely() -> Loaded | None:
-    """``load()``, or ``None`` when the database can't be read now.
-
-    Fields are looked up everywhere, also inside event loops, where Django
-    refuses database access; there the rows are read in a worker thread.
-    """
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        in_loop = False
-    else:
-        in_loop = True
-    try:
-        if in_loop:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(_load_closing).result()
-        return load()
-    except (DatabaseError, RuntimeError, SynchronousOnlyOperation):
-        # RuntimeError: e.g. test runners that block database access.
-        return None
-
-
-def _load_closing() -> Loaded:
-    try:
-        return load()
-    finally:
-        close_old_connections()
 
 
 def added_field(row: Any) -> AddedField:
@@ -304,6 +225,9 @@ def load() -> Loaded:
             },
         )
     return loaded
+
+
+loader = VersionedLoader(VERSION_KEY, load, Loaded)
 
 
 _trying_profile: ContextVar[tuple[str, str, ProfileSettings] | None] = ContextVar(
@@ -479,157 +403,6 @@ def code_defaults(declared: Field[Any]) -> dict[str, Any]:
         "language": getattr(inner, "language", None) or "",
         "label": declared.label,
     }
-
-
-@dataclass(frozen=True)
-class Notice:
-    """Something about an index's configuration that needs a look."""
-
-    kind: str
-    """``removed`` (setting for a field the code no longer has), ``changed``
-    (the code changed under an override), or ``broken`` (an added field that
-    no longer fits)."""
-    subject: str
-    message: str
-
-
-def notices(index: type["Index"]) -> list[Notice]:
-    """Where the admin's configuration and the code have drifted apart."""
-    from django_sift.models import FieldConfig
-
-    found = []
-    rows = list(
-        FieldConfig.objects.filter(index_name=index._meta.name).select_related(
-            "analyzer"
-        )
-    )
-    for row in rows:
-        if row.origin != FieldConfig.Origin.CODE:
-            continue
-        declared = index._fields.get(row.name)
-        if declared is None:
-            found.append(
-                Notice(
-                    "removed",
-                    row.name,
-                    "The code no longer has this field; its settings do nothing.",
-                )
-            )
-            continue
-        now = code_defaults(declared)
-        for setting in OVERRIDABLE:
-            mine = getattr(row, setting)
-            if mine in (None, ""):
-                continue  # not overridden: the code's new value applies
-            before = (row.code_defaults or {}).get(setting)
-            if setting in (row.code_defaults or {}) and before != now[setting]:
-                found.append(
-                    Notice(
-                        "changed",
-                        row.name,
-                        f"The code changed {setting} from {before!r} to "
-                        f"{now[setting]!r}; this setting still says {mine!r}.",
-                    )
-                )
-    added = [
-        row for row in rows if row.origin != FieldConfig.Origin.CODE and row.enabled
-    ]
-    attributes = {row.name for row in added if not row.variant_of}
-    for row in added:
-        problem = added_problem(index, added_field(row), attributes)
-        if problem:
-            found.append(
-                Notice("broken", row.name, f"Left out of the index: {problem}.")
-            )
-    return found
-
-
-def record_applied(
-    index: type["Index"], alias: str, *, first_only: bool = False
-) -> None:
-    """Remember the configuration documents on ``alias`` were just built with.
-
-    ``first_only`` (after a setup, which doesn't rebuild documents) records
-    a starting point only where nothing was recorded yet.
-    """
-    from django_sift.models import AppliedSchema
-
-    if first_only:
-        AppliedSchema.objects.get_or_create(
-            index_name=index._meta.name,
-            backend=alias,
-            defaults={"signature": configuration.schema_signature(index)},
-        )
-        return
-    AppliedSchema.objects.update_or_create(
-        index_name=index._meta.name,
-        backend=alias,
-        defaults={"signature": configuration.schema_signature(index)},
-    )
-
-
-def applied_signatures(
-    index_names: Collection[str],
-) -> dict[tuple[str, str], dict[str, Any]]:
-    """What the documents of each (index, backend) were built with, for
-    many indexes in one query."""
-    from django_sift.models import AppliedSchema
-
-    return {
-        (row.index_name, row.backend): row.signature
-        for row in AppliedSchema.objects.filter(index_name__in=index_names)
-    }
-
-
-def pending_by_backend(
-    index: type["Index"],
-    applied: Mapping[tuple[str, str], dict[str, Any]] | None = None,
-) -> dict[str, list[str]]:
-    """``pending_changes()`` for each of the index's backends, from
-    ``applied_signatures()`` when given (a page about many indexes reads
-    them all at once), else in one query."""
-    name = index._meta.name
-    if applied is None:
-        applied = applied_signatures([name])
-    now: dict[str, Any] | None = None
-    found = {}
-    for alias in index._meta.backends:
-        before = applied.get((name, alias))
-        if before is None:
-            found[alias] = []
-            continue
-        if now is None:
-            now = configuration.schema_signature(index)
-        found[alias] = _differences(before, now)
-    return found
-
-
-def pending_changes(index: type["Index"], alias: str) -> list[str]:
-    """How the configuration differs from what ``alias``'s documents were
-    built with: what a rebuild would apply. Empty when they match, or when
-    nothing was recorded yet."""
-    name = index._meta.name
-    before = applied_signatures([name]).get((name, alias))
-    if before is None:
-        return []
-    return _differences(before, configuration.schema_signature(index))
-
-
-def _differences(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
-    changes = [f"{name}: added" for name in now if name not in before]
-    changes += [f"{name}: removed" for name in before if name not in now]
-    for name in now:
-        if name not in before:
-            continue
-        # Key by key: a key newer than the stored signature (missing there,
-        # None now) is no change, so new signature keys need no rebuild.
-        keys = {*before[name], *now[name]}
-        changed = sorted(
-            key for key in keys if before[name].get(key) != now[name].get(key)
-        )
-        if changed:
-            changes.append(f"{name}: {', '.join(changed)} changed")
-    return changes
 
 
 def connect() -> None:

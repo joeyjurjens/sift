@@ -7,7 +7,7 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
-from django_sift.configuration import changes, variants
+from django_sift.configuration import changes, drift, variants
 from django_sift.models import FieldConfig
 from sift import indexing
 from tests.helpers import added_field
@@ -103,7 +103,7 @@ def test_a_variant_of_an_added_field_and_when_its_field_goes():
     FieldConfig.objects.filter(name="size").delete()
     configuration.loader.invalidate()
     assert "size_words" not in ArticleIndex.get_fields(), "left out, not breaking"
-    notices = configuration.notices(ArticleIndex)
+    notices = drift.notices(ArticleIndex)
     assert any(n.subject == "size_words" and "is gone" in n.message for n in notices)
 
 

@@ -5,6 +5,7 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
+from django_sift.configuration import drift
 from django_sift.forms import SortField
 from django_sift.managed_forms import default_form
 from django_sift.models import AppliedSchema, FieldConfig
@@ -88,7 +89,7 @@ def test_broken_added_fields_are_left_out_and_reported():
     indexing.update(ArticleIndex)
     assert "gone" not in ArticleIndex.get_fields()
     assert ArticleIndex.search("search").execute().total == 3, "searches still work"
-    kinds = sorted(notice.kind for notice in configuration.notices(ArticleIndex))
+    kinds = sorted(notice.kind for notice in drift.notices(ArticleIndex))
     assert kinds == ["broken", "broken"]
 
 
@@ -100,35 +101,35 @@ def test_code_changes_under_an_override_are_noticed():
         code_defaults={"facetable": False},  # what the code said back then
     )
     FieldConfig.objects.create(index_name="testapp.article", name="removed_field")
-    notices = {notice.subject: notice for notice in configuration.notices(ArticleIndex)}
+    notices = {notice.subject: notice for notice in drift.notices(ArticleIndex)}
     assert notices["category"].kind == "changed"
     assert "facetable" in notices["category"].message
     assert notices["removed_field"].kind == "removed"
 
 
 def test_pending_changes_until_a_rebuild():
-    configuration.record_applied(ArticleIndex, "default")
-    assert configuration.pending_changes(ArticleIndex, "default") == []
+    drift.record_applied(ArticleIndex, "default")
+    assert drift.pending_changes(ArticleIndex, "default") == []
     added_field(index_name="testapp.article", name="size", source="meta", key="size")
     FieldConfig.objects.create(
         index_name="testapp.article", name="category", filterable=False
     )
     reload()
-    changes = configuration.pending_changes(ArticleIndex, "default")
+    changes = drift.pending_changes(ArticleIndex, "default")
     assert "size: added" in changes
     assert "category: filterable changed" in changes
     FieldConfig.objects.create(
         index_name="testapp.article", name="title", label="Headline"
     )
     reload()
-    assert len(configuration.pending_changes(ArticleIndex, "default")) == 2, (
+    assert len(drift.pending_changes(ArticleIndex, "default")) == 2, (
         "labels don't count"
     )
 
 
 def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
     indexing.update(ArticleIndex)
-    configuration.record_applied(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     added_field(index_name="testapp.article", name="size", source="meta", key="size")
     reload()
     overview = admin_client.get(DETAIL).content.decode()
@@ -144,12 +145,12 @@ def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
 def test_rebuilding_from_the_admin_applies_the_configuration(
     admin_client: Client, django_capture_on_commit_callbacks
 ):
-    configuration.record_applied(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     added_field(index_name="testapp.article", name="size", source="meta", key="size")
     reload()
     with django_capture_on_commit_callbacks(execute=True):
         admin_client.post(f"{DETAIL}run/", {"action": "rebuild", "backend": "default"})
-    assert configuration.pending_changes(ArticleIndex, "default") == []
+    assert drift.pending_changes(ArticleIndex, "default") == []
     assert (
         AppliedSchema.objects.get(backend="default").signature["size"]["type"]
         == "keyword"

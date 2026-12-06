@@ -9,7 +9,7 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
-from django_sift.configuration import changes
+from django_sift.configuration import changes, drift
 from django_sift.forms import FacetField
 from django_sift.managed_forms import default_form
 from django_sift.models import FieldConfig
@@ -100,15 +100,13 @@ def test_groups_are_checked():
 
 
 def test_the_field_page_saves_groups_and_a_rebuild_is_due(admin_client: Client):
-    configuration.record_applied(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     admin_client.post(
         FIELDS + "category/", field_data("category", groups=json.dumps(COLOURS))
     )
     assert FieldConfig.objects.get(name="category").groups == COLOURS
     reload()
-    assert "category_grouped: added" in configuration.pending_changes(
-        ArticleIndex, "default"
-    )
+    assert "category_grouped: added" in drift.pending_changes(ArticleIndex, "default")
     page = admin_client.get(FIELDS + "category/").content.decode()
     assert 'class="sift-value-groups"' in page and "value-groups.js" in page
 
@@ -165,12 +163,12 @@ def test_spelling_variants_group_under_the_commonest(settings, admin_client: Cli
 def test_older_recorded_schemas_need_no_rebuild_for_new_signature_keys():
     from django_sift.models import AppliedSchema
 
-    configuration.record_applied(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     applied = AppliedSchema.objects.get(index_name="testapp.article", backend="default")
     for entry in applied.signature.values():
         entry.pop("grouping")  # as recorded before groups existed
     applied.save()
-    assert configuration.pending_changes(ArticleIndex, "default") == []
+    assert drift.pending_changes(ArticleIndex, "default") == []
 
 
 def test_suggested_colours_go_to_the_colour_look(articles, admin_client: Client):

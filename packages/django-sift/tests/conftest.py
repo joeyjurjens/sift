@@ -43,10 +43,10 @@ def fresh_rewrites(
     """Admin rewrites are read from the database; tests without one see none."""
     from django_sift.configuration import rewrites
 
-    rewrites.loader._rules = None
+    rewrites.loader.forget()
     uses_db = request.node.get_closest_marker("django_db") or {
         "db",
         "transactional_db",
     } & set(request.fixturenames)
     if not uses_db:
-        monkeypatch.setattr(rewrites, "load", rewrites.Rules)
+        monkeypatch.setattr(rewrites.loader, "load", rewrites.Rules)

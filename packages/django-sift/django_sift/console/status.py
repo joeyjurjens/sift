@@ -25,11 +25,11 @@ def backend_statuses(
 ) -> list[BackendStatus]:
     """The index's state on each of its backends. Counting ``documents``
     costs a request per backend and partition, so only pages showing
-    counts ask; ``applied`` is ``configuration.applied_signatures()`` for
+    counts ask; ``applied`` is ``drift.applied_signatures()`` for
     pages about many indexes."""
-    from django_sift import configuration
+    from django_sift.configuration import drift
 
-    pending = configuration.pending_by_backend(index, applied)
+    pending = drift.pending_by_backend(index, applied)
     statuses = [
         BackendStatus(alias, pending=pending[alias]) for alias in index._meta.backends
     ]

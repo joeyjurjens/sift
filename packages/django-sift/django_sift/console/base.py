@@ -8,7 +8,7 @@ from django.http import Http404, HttpRequest
 from django.template.response import TemplateResponse
 from django.views import View
 
-from django_sift import configuration
+from django_sift.configuration import drift
 from django_sift.console import access
 from django_sift.console.hosts import Host
 from django_sift.console.status import backend_statuses
@@ -83,7 +83,7 @@ def index_context(
         "tabs": {key: host.url(page, name) for key, page, _ in NAV},
         "backends": statuses,
         "pending_any": any(status.pending for status in statuses),
-        "notices": configuration.notices(index),
+        "notices": drift.notices(index),
         "run_url": host.url("run", name),
         "indexes_url": host.url("changelist"),
         "can_run": access.has_perm(request, access.RUN),

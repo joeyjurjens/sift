@@ -12,7 +12,8 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views import View
 
-from django_sift import configuration, managed_forms
+from django_sift import managed_forms
+from django_sift.configuration import drift
 from django_sift.console import access
 from django_sift.console.base import GLOBAL_NAV
 from django_sift.console.hosts import Host
@@ -67,7 +68,7 @@ class Home(View):
             raise PermissionDenied
         found = sorted(registry, key=lambda index: index._meta.name)
         names = [index._meta.name for index in found]
-        applied = configuration.applied_signatures(names)
+        applied = drift.applied_signatures(names)
         waiting = _waiting(names)
         last_jobs = _last_jobs(names)
         indexes = []
