@@ -54,6 +54,64 @@ def test_overview_shows_indexes_and_document_counts(admin_client):
     assert "Recorded searches" in content, "where the rest of search lives"
 
 
+def test_the_home_page_reads_the_database_once_for_all_indexes(
+    admin_client, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from django.utils import timezone
+
+    from django_sift.console import home
+    from django_sift.models import PendingChange
+
+    def copy(name: str) -> type[ArticleIndex]:
+        # Not registered: the page is handed its indexes below.
+        meta = type("Meta", (), {"name": name})
+        return type(name.replace(".", "_"), (ArticleIndex,), {"Meta": meta})
+
+    every = [ArticleIndex, copy("testapp.copy1"), copy("testapp.copy2")]
+    for index in every:
+        name = index._meta.name
+        IndexJob.objects.create(index_name=name, backend="default", action="update")
+        PendingChange.objects.create(
+            index_name=name, object_pk="1", attempts=1, changed_at=timezone.now()
+        )
+    admin_client.get("/admin/django_sift/searchindex/")
+
+    def queries(indexes):
+        monkeypatch.setattr(home, "registry", indexes)
+        with CaptureQueriesContext(connection) as captured:
+            page = admin_client.get("/admin/django_sift/searchindex/")
+        assert page.status_code == 200
+        assert "1 change failed to sync" in page.content.decode()
+        return len(captured)
+
+    assert queries(every[:1]) == queries(every)
+
+
+def test_only_pages_showing_document_counts_ask_the_engines(admin_client, monkeypatch):
+    from django_sift.console import status
+
+    counted = []
+    monkeypatch.setattr(status, "_count", lambda index, found: counted.append(index))
+    admin_client.get(DETAIL + "fields/")
+    admin_client.get(SEARCH)
+    assert not counted
+    admin_client.get(DETAIL)
+    assert counted == [ArticleIndex]
+
+
+def test_the_home_page_shows_each_index_its_latest_job(admin_client):
+    IndexJob.objects.create(
+        index_name="testapp.article", backend="default", action="update"
+    )
+    IndexJob.objects.create(
+        index_name="testapp.article", backend="default", action="clear"
+    )
+    content = admin_client.get("/admin/django_sift/searchindex/").content.decode()
+    assert "Last job: Clear" in content
+
+
 def test_overview_shows_backends_their_health_and_actions(admin_client):
     content = admin_client.get(DETAIL).content.decode()
     assert "Up to date" in content and "Memory" in content, "each backend's engine"
@@ -126,6 +184,39 @@ def test_pinning_and_hiding_from_the_preview(admin_client):
     admin_client.post(curate, {"q": "search", "target": "unpin:2", "next": SEARCH})
     admin_client.post(curate, {"q": "search", "target": "unhide:3", "next": SEARCH})
     assert not Curation.objects.exists(), "nothing left to curate"
+
+
+def test_unpinning_keeps_a_curation_that_holds_more(admin_client):
+    from django_sift.models import Curation
+
+    Curation.objects.create(
+        index_name="testapp.article", query="search", pinned=["2"], note="Campaign"
+    )
+    curate = DETAIL + "preview/curate/"
+    admin_client.post(curate, {"q": "search", "target": "unpin:2", "next": SEARCH})
+    kept = Curation.objects.get()
+    assert (kept.pinned, kept.note) == ([], "Campaign")
+
+
+def test_pinning_into_a_curation_that_is_off_is_refused(admin_client):
+    from django_sift.models import Curation
+
+    Curation.objects.create(index_name="testapp.article", query="search", enabled=False)
+    curate = DETAIL + "preview/curate/"
+    response = admin_client.post(
+        curate, {"q": "search", "target": "pin:2", "next": SEARCH}, follow=True
+    )
+    assert "is turned off" in response.content.decode()
+    assert Curation.objects.get().pinned == []
+    page = admin_client.get(SEARCH, {"q": "search"}).content.decode()
+    assert "do nothing until it" in page
+
+
+def test_curating_with_bad_input_is_a_bad_request(admin_client):
+    curate = DETAIL + "preview/curate/"
+    assert admin_client.post(curate, {"q": "", "target": "pin:2"}).status_code == 400
+    assert admin_client.post(curate, {"q": "x", "target": "pin:"}).status_code == 400
+    assert admin_client.post(curate, {"q": "x", "target": "boost:2"}).status_code == 400
 
 
 def test_curating_needs_its_permissions():

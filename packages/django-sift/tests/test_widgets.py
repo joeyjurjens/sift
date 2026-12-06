@@ -228,7 +228,8 @@ def test_rating_buckets_show_as_stars():
     form.update_from(form.get_search(Rated.search()).execute())
     html = str(form["rating"].as_field_group())
     assert html.count("sift-star-on") == 6, "4 stars, then 2"
-    assert 'aria-label="4 stars &amp; up"' in html and "& up (2)" in html
+    assert "4 stars &amp; up</span>" in html, "each box is named in words"
+    assert "& up</span> (2)" in html
     from django_sift.widgets import Stars
 
     keyword = ShopIndex.get_field("colour")

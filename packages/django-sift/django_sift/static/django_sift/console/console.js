@@ -60,10 +60,12 @@
   });
 
   // Menus (details) close when you click elsewhere or press Escape.
+  document.addEventListener("click", (event) => {
+    for (const menu of document.querySelectorAll("details[data-sift-menu][open]")) {
+      if (!menu.contains(event.target)) menu.open = false;
+    }
+  });
   sift.start("details[data-sift-menu]", (menu) => {
-    document.addEventListener("click", (event) => {
-      if (menu.open && !menu.contains(event.target)) menu.open = false;
-    });
     menu.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         menu.open = false;
@@ -95,22 +97,39 @@
     return !dirtyForm() || window.confirm("Leave without saving your changes?");
   }
 
+  // Loads `url` into the app. Only when the request itself fails (offline,
+  // blocked) does it answer false, so a form can be posted natively: once a
+  // response came back the server has acted, and posting again repeats it.
   async function load(url, init = {}, { push = true, keepScroll = false } = {}) {
     document.body.append(progress);
     progress.classList.add("sift-progress-on");
+    const posting = Boolean(init.method && init.method !== "GET");
+    let response;
     try {
-      const response = await fetch(url, {
+      response = await fetch(url, {
         ...init,
         credentials: "same-origin",
         headers: { "X-Sift-Navigation": "1", ...(init.headers || {}) },
       });
+    } catch {
+      progress.classList.remove("sift-progress-on");
+      submitting = true;
+      if (posting) return false;
+      location.href = url;
+      return true;
+    }
+    try {
       const type = response.headers.get("Content-Type") || "";
-      if (!type.includes("text/html")) throw new Error("not a page");
       const html = await response.text();
-      const page = new DOMParser().parseFromString(html, "text/html");
-      const incoming = page.querySelector("[data-sift-app]");
+      const page = type.includes("text/html")
+        ? new DOMParser().parseFromString(html, "text/html")
+        : null;
+      const incoming = page?.querySelector("[data-sift-app]");
       const finalUrl = new URL(response.url);
-      if (!incoming || !inConsole(finalUrl)) throw new Error("left the console");
+      if (!incoming || !inConsole(finalUrl)) {
+        leaveFor(response, html, posting);
+        return true;
+      }
       swap(page, incoming);
       const target = finalUrl.href;
       if (push && target !== location.href) history.pushState({ sift: true }, "", target);
@@ -119,17 +138,24 @@
       if (error) error.scrollIntoView({ block: "center" });
       else if (!keepScroll) window.scrollTo({ top: 0 });
       focusHeading();
-    } catch {
-      submitting = true;
-      if (init.method && init.method !== "GET") {
-        // A form we couldn't follow in place: let the browser post it.
-        return false;
-      }
-      location.href = url;
     } finally {
       progress.classList.remove("sift-progress-on");
     }
     return true;
+  }
+
+  // A response that isn't a console page: go where it is, as the browser
+  // would have. A redirect's target, or a GET, is loaded by its URL; a
+  // post's own answer (an error page, say) is shown as it came, unrepeated.
+  function leaveFor(response, body, posting) {
+    submitting = true;
+    if (!posting || response.redirected) {
+      location.href = response.url;
+      return;
+    }
+    document.open();
+    document.write(body);
+    document.close();
   }
 
   function swap(page, incoming) {
@@ -176,7 +202,8 @@
     form.dataset.dirtyNow = "false";
     const done = await load(action.href, { method, body: data }, { keepScroll: true });
     if (!done) {
-      form.dataset.siftNative = ""; // this time, the browser's own submit
+      // The post never reached the server: this time, the browser's own submit.
+      form.dataset.siftNative = "";
       form.requestSubmit(event.submitter);
     }
   });

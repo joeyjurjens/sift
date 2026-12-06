@@ -11,10 +11,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.http import (
     HttpRequest,
     HttpResponse,
+    HttpResponseBadRequest,
     HttpResponseRedirect,
     JsonResponse,
     QueryDict,
@@ -27,7 +27,6 @@ from django_sift.configuration import rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search, partition_choices
 from django_sift.forms import FacetField, SortField
-from django_sift.models import Curation
 from django_sift.views import describe_facet_values
 from sift.backends.base.handler import backends
 from sift.exceptions import SiftError
@@ -97,7 +96,7 @@ class Preview(IndexPage):
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         context = self.context(request)
-        if not access.has_perm(request, access.SANDBOX):
+        if not access.has_perm(request, access.PREVIEW):
             # Results show every stored field: that's a permission of its own.
             context.update(title=f"Search preview · {name}", not_allowed=True)
             return self.respond(request, context)
@@ -162,6 +161,7 @@ class Preview(IndexPage):
             (key for key, value in form.fields.items() if isinstance(value, SortField)),
             None,
         )
+        curation = rewrites.find_exact_curation(name, text)
         context.update(
             sort_field=form[sort_name] if sort_name else None,
             title=f"Search preview · {name}",
@@ -182,7 +182,8 @@ class Preview(IndexPage):
             can_curate=access.has_perm(request, *access.CURATE),
             curate_url=self.host.url("curate", name),
             here=here,
-            curation=self._curation(text),
+            curation=curation,
+            curation_inactive=rewrites.inactive_reason(curation) if curation else "",
         )
         return self.respond(request, context)
 
@@ -258,20 +259,6 @@ class Preview(IndexPage):
             )
         return cards
 
-    def _curation(self, text: str) -> Curation | None:
-        """The exact-match curation for this search, the one pins and hides go to."""
-        typed = words(text)
-        if not typed:
-            return None
-        for row in Curation.objects.filter(
-            index_name=self.index._meta.name,
-            match_type=Curation.MatchType.EXACT,
-            when_field="",
-        ):
-            if words(row.query) == typed:
-                return row
-        return None
-
 
 class Curate(IndexPage):
     """Pin, unpin, hide or unhide one result for one search, from the preview."""
@@ -289,37 +276,21 @@ class Curate(IndexPage):
             back, allowed_hosts={request.get_host()}
         ):
             back = self.host.url("search", name)
-        if (
-            not words(text)
-            or not document
-            or action not in ("pin", "unpin", "hide", "unhide")
-        ):
-            raise PermissionDenied("Pin or hide needs a search and a result.")
-        typed = words(text)
-        curation = next(
-            (
-                row
-                for row in Curation.objects.filter(
-                    index_name=name, match_type=Curation.MatchType.EXACT, when_field=""
-                )
-                if words(row.query) == typed
-            ),
-            None,
-        ) or Curation(
-            index_name=name, query=" ".join(typed), match_type=Curation.MatchType.EXACT
-        )
-        pinned = [doc for doc in curation.pinned if doc != document]
-        hidden = [doc for doc in curation.hidden if doc != document]
-        if action == "pin":
-            pinned.insert(0, document)
-        elif action == "hide":
-            hidden.append(document)
-        curation.pinned, curation.hidden = pinned, hidden
-        if not pinned and not hidden and not curation.redirect:
-            if curation.pk:
-                curation.delete()
-        else:
-            curation.save()
+        doing = {
+            "pin": lambda: rewrites.pin(name, text, document),
+            "unpin": lambda: rewrites.pin(name, text, document, pinned=False),
+            "hide": lambda: rewrites.hide(name, text, document),
+            "unhide": lambda: rewrites.hide(name, text, document, hidden=False),
+        }.get(action)
+        if doing is None or not words(text) or not document:
+            return HttpResponseBadRequest(
+                "Pinning or hiding needs a search (q) and a target such as pin:<id>."
+            )
+        try:
+            doing()
+        except rewrites.CurationError as exc:
+            messages.error(request, str(exc))
+            return HttpResponseRedirect(back)
         said = {
             "pin": _("Pinned %(doc)s to the top for “%(q)s”."),
             "unpin": _("Unpinned %(doc)s for “%(q)s”."),

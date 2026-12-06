@@ -1,5 +1,6 @@
 {% load i18n %}{% if field.field.shown %}<fieldset class="sift-facet sift-facet-stars">
   <legend>{{ field.label }}</legend>
-  {% for choice in field %}<label class="sift-facet-option" title="{{ choice.choice_label }}">{{ choice.tag }}<span class="sift-stars" aria-hidden="true">{% for on in choice.data.stars %}<span class="sift-star{% if on %} sift-star-on{% endif %}">{% if on %}★{% else %}☆{% endif %}</span>{% endfor %}{% if choice.data.open %} {% translate "& up" %}{% endif %}{% if choice.data.count is not None %} ({{ choice.data.count }}){% endif %}</span></label>{% empty %}<p class="sift-facet-empty">{% translate "No values here." %}</p>{% endfor %}
+  {% comment %}The stars are pictures: the band's label names each box, hidden from sight but read by screen readers.{% endcomment %}
+  {% for choice in field %}<label class="sift-facet-option" title="{{ choice.choice_label }}">{{ choice.tag }}<span class="sift-visually-hidden" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap">{{ choice.choice_label }}</span><span class="sift-stars" aria-hidden="true">{% for on in choice.data.stars %}<span class="sift-star{% if on %} sift-star-on{% endif %}">{% if on %}★{% else %}☆{% endif %}</span>{% endfor %}{% if choice.data.open %} {% translate "& up" %}{% endif %}</span>{% if choice.data.count is not None %} ({{ choice.data.count }}){% endif %}</label>{% empty %}<p class="sift-facet-empty">{% translate "No values here." %}</p>{% endfor %}
   {{ field.errors }}
 </fieldset>{% endif %}

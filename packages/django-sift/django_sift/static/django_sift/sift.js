@@ -201,7 +201,7 @@ export function searchForm(form, options = {}) {
   const endpoint = new URL(options.url || form.getAttribute("action") || location.pathname, location.href);
   let controller = null;
   // The search the shown results came from, for counting clicks on them.
-  let shown = new URLSearchParams(location.search);
+  let shownSearch = new URLSearchParams(location.search);
 
   // What the visitor searched just before, sent along so the site can see
   // what people try after a search that didn't help ("couch", then "sofa").
@@ -252,7 +252,7 @@ export function searchForm(form, options = {}) {
         params = new URL(response.url).searchParams;
         syncForm(form, params);
       }
-      shown = params;
+      shownSearch = params;
       settle(typing);
       if (mode === "json") {
         const data = await response.json();
@@ -317,7 +317,7 @@ export function searchForm(form, options = {}) {
   const onClick = (event) => {
     clicked(event);
     const link = event.target.closest("a[href]");
-    if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.button !== 0) return;
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const href = new URL(link.href);
     if (href.origin !== location.origin || href.pathname !== location.pathname) return;
     if (!form.contains(link) && !targets.some((selector) => link.closest(selector))) return;
@@ -338,7 +338,7 @@ export function searchForm(form, options = {}) {
     const position = Number.parseInt(hit.dataset.siftPosition, 10);
     if (!Number.isInteger(position) || position < 1 || !navigator.sendBeacon) return;
     const url = new URL(endpoint);
-    url.search = shown.toString();
+    url.search = shownSearch.toString();
     const body = new FormData();
     body.set("sift_click", String(position));
     body.set("sift_hit", hit.dataset.siftHit || "");
@@ -355,8 +355,8 @@ export function searchForm(form, options = {}) {
     if (!typing || !navigator.sendBeacon) return;
     settling = setTimeout(() => {
       const url = new URL(endpoint);
-      url.search = shown.toString();
-      rephrased(url, shown);
+      url.search = shownSearch.toString();
+      rephrased(url, shownSearch);
       const body = new FormData();
       body.set("sift_settled", "1");
       navigator.sendBeacon(url, body);

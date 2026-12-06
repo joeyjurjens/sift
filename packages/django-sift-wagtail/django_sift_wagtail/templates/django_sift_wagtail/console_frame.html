@@ -1,26 +1,12 @@
 {% extends "wagtailadmin/base.html" %}
-{% load i18n static %}
+{% load i18n %}
 {% comment %}sift's console inside Wagtail's admin: its sidebar, header and login
 around the console's pages. The console's colours follow Wagtail's theme.{% endcomment %}
 
 {% block titletag %}{{ title }}{% endblock %}
 
 {% block extra_css %}{{ block.super }}
-<link rel="stylesheet" href="{% static 'django_sift/console/console.css' %}">
-{% endblock %}
-
-{% block extra_js %}{{ block.super }}
-{% comment %}Every console script loads on every page: in-place navigation brings
-pages in without reloading, and each script starts its parts when they appear.{% endcomment %}
-<script src="{% static 'django_sift/console/console.js' %}" defer></script>
-<script src="{% static 'django_sift/bucket-editor.js' %}" defer></script>
-<script src="{% static 'django_sift/value-groups.js' %}" defer></script>
-<script src="{% static 'django_sift/console/preview.js' %}" defer></script>
-<script src="{% static 'django_sift/console/search-pages.js' %}" defer></script>
-<script src="{% static 'django_sift/console/merchandising.js' %}" defer></script>
-<script src="{% static 'django_sift/console/profile.js' %}" defer></script>
-<script src="{% static 'django_sift/console/analyzers.js' %}" defer></script>
-<script src="{% static 'django_sift/console/looks.js' %}" defer></script>
+{% include "sift/console/assets.html" %}
 {% endblock %}
 
 {% block content %}

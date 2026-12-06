@@ -242,6 +242,26 @@ def test_the_forms_tab_needs_its_permissions(client: Client):
     assert client.post(MANAGED, form_page_data()).status_code == 403
 
 
+def test_saving_a_search_page_needs_every_permission_it_writes_with(client: Client):
+    editor = User.objects.create_user("editor", is_staff=True, password="x")
+    editor.user_permissions.set(
+        Permission.objects.filter(
+            codename__in=[
+                "view_indexjob",
+                *(
+                    f"{action}_{model}"
+                    for model in ("formsetting", "formrule")
+                    for action in ("add", "change", "delete")
+                ),
+            ]
+        )
+    )
+    client.force_login(editor)
+    assert client.post(MANAGED, form_page_data()).status_code == 403, (
+        "the page saves picking too"
+    )
+
+
 def test_the_builder_previews_changes_without_saving_them(
     articles, admin_client: Client
 ):
@@ -394,6 +414,20 @@ def test_rules_are_checked():
         save_rules(rule("tags"))
     with pytest.raises(changes.ChangeError, match="keep one"):
         save_rules(rule("tags", show="hide"), rule("tags", label="Again"))
+
+
+def test_rules_that_fail_to_save_leave_the_old_ones(monkeypatch):
+    from django_sift.models import FormRule
+
+    save_rules(rule("views", show="hide"))
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(FormRule.objects, "bulk_create", broken)
+    with pytest.raises(RuntimeError):
+        save_rules(rule("tags", show="show"))
+    assert list(FormRule.objects.values_list("name", flat=True)) == ["views"]
 
 
 def test_the_builder_saves_and_previews_rules(articles, admin_client: Client):

@@ -1,24 +1,9 @@
 {% extends "admin/base_site.html" %}
-{% load i18n static %}
+{% load i18n %}
 {% comment %}The console inside the Django admin: its header, sidebar and login, our pages.{% endcomment %}
 
 {% block extrastyle %}{{ block.super }}
-<link rel="stylesheet" href="{% static 'django_sift/console/console.css' %}">
-{% endblock %}
-
-{% block extrahead %}{{ block.super }}
-{% comment %}Every console script loads on every page: in-place navigation brings
-pages in without reloading, and each script starts its parts when they appear.{% endcomment %}
-<script src="{% static 'django_sift/console/console.js' %}" defer></script>
-<script src="{% static 'django_sift/bucket-editor.js' %}" defer></script>
-<script src="{% static 'django_sift/value-groups.js' %}" defer></script>
-<script src="{% static 'django_sift/console/preview.js' %}" defer></script>
-<script src="{% static 'django_sift/console/search-pages.js' %}" defer></script>
-<script src="{% static 'django_sift/console/merchandising.js' %}" defer></script>
-<script src="{% static 'django_sift/console/profile.js' %}" defer></script>
-<script src="{% static 'django_sift/console/analyzers.js' %}" defer></script>
-<script src="{% static 'django_sift/console/looks.js' %}" defer></script>
-<script src="{% static 'django_sift/console/variants.js' %}" defer></script>
+{% include "sift/console/assets.html" %}
 {% endblock %}
 
 {% block messages %}{% comment %}Shown by the console, as toasts that come along with in-place navigation.{% endcomment %}{% endblock %}

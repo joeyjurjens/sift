@@ -467,7 +467,6 @@ class FieldPage(IndexPage):
                 return self._page(
                     request, self._form(), self._display(), variant_error=str(exc)
                 )
-            configuration.loader.invalidate()
             messages.success(
                 request,
                 _("Added %(name)s. A rebuild fills it.") % {"name": made.name},
@@ -483,7 +482,6 @@ class FieldPage(IndexPage):
             except changes.ChangeError as exc:
                 messages.error(request, str(exc))
             else:
-                configuration.loader.invalidate()
                 messages.success(
                     request,
                     _(
@@ -497,14 +495,16 @@ class FieldPage(IndexPage):
             FieldConfig.objects.filter(
                 index_name=name, name=field, origin=FieldConfig.Origin.CODE
             ).delete()
-            configuration.loader.invalidate()
             messages.success(
                 request, _("%(field)s follows the code again.") % {"field": field}
             )
             return HttpResponseRedirect(here)
         if action == "remove":
-            changes.remove_added_field(self.index, field)
-            configuration.loader.invalidate()
+            try:
+                changes.remove_added_field(self.index, field)
+            except changes.ChangeError as exc:
+                messages.error(request, str(exc))
+                return HttpResponseRedirect(here)
             messages.success(
                 request,
                 _("Removed %(field)s. A rebuild drops it from the documents.")
@@ -539,7 +539,6 @@ class FieldPage(IndexPage):
             except changes.ChangeError as exc:
                 form.add_error(None, str(exc))
             else:
-                configuration.loader.invalidate()
                 messages.success(request, _("Saved %(field)s.") % {"field": field})
                 return HttpResponseRedirect(here)
         return self._page(request, form, shown or self._display(), sources)
@@ -814,7 +813,6 @@ class AddFieldPage(IndexPage):
             else:
                 created.append(data["name"])
         if created and len(created) == len(chosen):
-            configuration.loader.invalidate()
             messages.success(
                 request,
                 _("Added %(names)s. A rebuild fills them in.")

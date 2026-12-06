@@ -159,7 +159,7 @@ Steps for stored text only (prefixes) aren't applied to searches, so "lam" finds
 | `django_sift.view_indexjob` | viewing the index pages and job history |
 | `django_sift.add_indexjob` | running set up, update, rebuild and clear |
 | `django_sift.use_sandbox` | **Try a search**, which shows every stored field of every document |
-| the models' own permissions | editing synonym rules, stopword lists and curations |
+| the models' own add, change and delete permissions | editing what they store: fields (`fieldconfig`), search pages (`formsetting`, `formrule` and `formpicking`), analyzers, search profiles, synonym rules, stopword lists, curations and suggested searches. All of a page's permissions are listed in `django_sift.console.access` |
 
 Superusers have all of them.
 

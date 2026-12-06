@@ -57,6 +57,7 @@ def engine_of(alias: str) -> str:
 class Overview(IndexPage):
     tab = "overview"
     template_name = "sift/console/overview.html"
+    counts_documents = True
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         context = self.context(request)

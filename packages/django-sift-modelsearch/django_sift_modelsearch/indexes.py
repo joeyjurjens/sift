@@ -371,17 +371,36 @@ class ModelSearchIndex(ModelIndex, abstract=True):
     def get_documents(cls) -> Iterable[Any]:
         # Each model's own objects: get_indexed_objects() may be only the
         # rows of exactly that type (Wagtail's pages), so each lists its own.
-        for model in family(cls.root()) or [cls.root()]:
+        # Under plain multi-table inheritance a parent's rows include its
+        # children's: deepest models go first, and rows they gave are skipped
+        # later, so each document comes once, as its most specific type.
+        models_first = sorted(
+            family(cls.root()) or [cls.root()],
+            key=lambda model: len(model.__mro__),
+            reverse=True,
+        )
+        given: set[Any] = set()
+        for model in models_first:
             source = cast(Any, model)
             objects = (
                 source.get_indexed_objects()
                 if hasattr(source, "get_indexed_objects")
                 else source._default_manager.all()
             )
+            # Only rows a parent will list again need remembering.
+            listed_again = any(
+                other is not model and issubclass(model, other)
+                for other in models_first
+            )
             for obj in objects.iterator(chunk_size=500):
+                if obj.pk in given:
+                    continue
                 specific = specific_of(obj)
-                if specific is not None:
-                    yield specific
+                if specific is None:
+                    continue
+                if listed_again:
+                    given.add(obj.pk)
+                yield specific
 
     @classmethod
     def prepare_many(cls, objs: Iterable[Any], *, embed: bool = True) -> Any:
@@ -419,14 +438,6 @@ class ModelSearchIndex(ModelIndex, abstract=True):
     @classmethod
     def translated_class(cls) -> type | None:
         return None
-
-    @classmethod
-    def queryset_field(cls, target: Any) -> str:
-        return queryset_field(cls, target)
-
-    @classmethod
-    def queryset_types(cls, model: type[models.Model]) -> tuple[Any, ...]:
-        return queryset_types(cls, model)
 
 
 class MadeIndex(ModelSearchIndex, abstract=True):

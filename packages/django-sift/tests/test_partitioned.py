@@ -12,7 +12,7 @@ import pytest
 
 import sift
 from django_sift.console.base import console_search
-from django_sift.console.status import backend_status
+from django_sift.console.status import backend_statuses
 from sift import indexing
 
 pytestmark = pytest.mark.django_db
@@ -83,7 +83,7 @@ def test_a_view_picks_the_customers_catalog():
 
 
 def test_the_console_counts_and_searches_every_partition():
-    assert backend_status(Catalog, "default").documents == 2, "both catalogs"
+    assert backend_statuses(Catalog, documents=True)[0].documents == 2, "both catalogs"
     request = RequestFactory().get("/", {"sift_partition": "globex"})
     assert console_search(Catalog, request).stored_index().partition == "globex"
     assert console_search(Catalog).stored_index().partition == "acme", "the first"

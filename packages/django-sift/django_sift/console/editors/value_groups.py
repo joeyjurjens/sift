@@ -20,9 +20,6 @@ from sift.schema.index import Index
 MAX_VALUES = 1000
 MAX_DOCUMENTS = 2000
 
-# Colour families and their words, shared with the colour-names look.
-COLOURS = FAMILIES
-
 
 def raw_values(
     index: type[Index], name: str, backend: str
@@ -93,7 +90,7 @@ def suggest(index: type[Index], name: str, backend: str) -> list[dict[str, Any]]
     values, _ = raw_values(index, name, backend)
     groups: list[dict[str, Any]] = []
     covered: set[str] = set()
-    for label, (swatch, words) in COLOURS.items():
+    for label, (swatch, words) in FAMILIES.items():
         used = []
         for word in words:
             pattern = re.compile(rf"(?<!\w){re.escape(word)}(?!\w)")

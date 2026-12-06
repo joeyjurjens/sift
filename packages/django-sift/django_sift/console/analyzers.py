@@ -37,12 +37,6 @@ MAX_TEXT = 500
 MAX_COMPARED = 3
 DEFAULT_COMPARED = ("standard", "text_en")
 EXTRA_STEPS = 1
-VIEW = (access.VIEW, "django_sift.view_analyzer")
-EDIT = (
-    "django_sift.add_analyzer",
-    "django_sift.change_analyzer",
-    "django_sift.delete_analyzer",
-)
 
 
 @dataclass
@@ -186,7 +180,7 @@ def _try_state(data: Any) -> dict[str, Any]:
 class Analyzers(ConsolePage):
     section = "analyzers"
     template_name = "sift/console/analyzers/list.html"
-    permissions = VIEW
+    permissions = access.VIEW_ANALYZERS
 
     def get(self, request: HttpRequest) -> HttpResponse:
         context = self.context(request, _("Analyzers"))
@@ -219,7 +213,7 @@ class Analyzers(ConsolePage):
             else [],
             try_url=self.host.url("analyzer_try"),
             new_url=self.host.url("analyzer_new"),
-            can_edit=access.has_perm(request, *EDIT),
+            can_edit=access.has_perm(request, *access.EDIT_ANALYZERS),
         )
         return self.respond(request, context)
 
@@ -362,7 +356,7 @@ class AnalyzerEditor:
 class AnalyzerPage(ConsolePage):
     section = "analyzers"
     template_name = "sift/console/analyzers/page.html"
-    permissions = VIEW
+    permissions = access.VIEW_ANALYZERS
 
     def analyzer(self, name: str | None) -> Analyzer:
         if name is None:
@@ -379,7 +373,7 @@ class AnalyzerPage(ConsolePage):
         return self._page(request, editor)
 
     def post(self, request: HttpRequest, name: str | None = None) -> HttpResponse:
-        if not access.has_perm(request, *EDIT):
+        if not access.has_perm(request, *access.EDIT_ANALYZERS):
             raise PermissionDenied
         analyzer = self.analyzer(name)
         if request.POST.get("action") == "delete" and analyzer.pk:
@@ -442,7 +436,7 @@ class AnalyzerPage(ConsolePage):
             trials=self._trials(editor, state),
             list_url=self.host.url("analyzers"),
             try_url=self.host.url("analyzer_try"),
-            can_edit=access.has_perm(request, *EDIT),
+            can_edit=access.has_perm(request, *access.EDIT_ANALYZERS),
         )
         return self.respond(request, context)
 
@@ -463,7 +457,7 @@ class AnalyzerTry(ConsolePage):
 
     section = "analyzers"
     template_name = "sift/console/analyzers/trials.html"
-    permissions = VIEW
+    permissions = access.VIEW_ANALYZERS
 
     def post(self, request: HttpRequest) -> HttpResponse:
         state = _try_state(request.POST)

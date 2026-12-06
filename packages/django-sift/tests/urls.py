@@ -5,6 +5,7 @@ from django.views.generic import TemplateView
 from rest_framework.routers import SimpleRouter
 
 from tests.testapp import api, views
+from tests.testapp.every_widget import EveryWidgetView
 
 router = SimpleRouter()
 router.register("api/articles", api.ArticleViewSet)
@@ -13,6 +14,7 @@ urlpatterns = [
     path("live/", views.LiveSearchView.as_view()),
     path("live/widgets/", views.LiveWidgetsView.as_view()),
     path("ranked/", views.RankedSearchView.as_view()),
+    path("every-widget/", EveryWidgetView.as_view()),
     path("popular/", views.PopularFirstView.as_view()),
     path("live-json/", TemplateView.as_view(template_name="testapp/live_json.html")),
     path(

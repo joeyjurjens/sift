@@ -113,6 +113,13 @@ def test_insights_compare_periods_and_check_what_found_nothing(enabled, admin_cl
     assert "ancient" in longer
 
 
+def test_insights_read_an_odd_period_as_the_usual_one(admin_client):
+    for days in ("x", "", "12"):
+        response = admin_client.get(INSIGHTS, {"days": days})
+        assert response.status_code == 200
+        assert response.context["days"] == 30
+
+
 def test_insights_say_when_nothing_is_recorded(admin_client, settings):
     settings.SEARCH_ANALYTICS = {}
     page = admin_client.get(INSIGHTS).content.decode()
