@@ -205,7 +205,7 @@ def _field_mapping(
             mapping["search_analyzer"] = analysis.search_analyzer_name(inner.analyzer)
         elif language is not None:
             # The language's built-in analyzer, unless the options name another.
-            mapping["analyzer"] = language.elasticsearch
+            mapping["analyzer"] = analysis.language_analyzer(language)
     mapping.update(field.options.get(family, {}))
     return _named(mapping)
 

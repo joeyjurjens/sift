@@ -12,9 +12,15 @@ from sift.text.analysis import FILTERS, TOKENIZERS, Analyzer, Stage, Step
 type Json = dict[str, Any]
 
 
+def language_analyzer(language: languages.Language) -> str:
+    """The engines' built-in analyzer for a language, which also names its
+    stemmer and stopword list: the language's English name, lowercased."""
+    return language.name.lower()
+
+
 def _language(code: Any, default: str = "english") -> str:
     language = languages.get(code)
-    return language.elasticsearch if language else default
+    return language_analyzer(language) if language else default
 
 
 def token_filter(step: Step) -> str | Json:
