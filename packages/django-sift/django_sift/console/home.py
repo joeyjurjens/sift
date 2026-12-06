@@ -26,7 +26,7 @@ ELSEWHERE = (
 )
 """Search settings still kept as admin lists, until the console has a
 section for them: model name and label."""
-SECTION_PERMISSIONS = {"analyzers": ("django_sift.view_analyzer",)}
+SECTION_PERMISSIONS = {"analyzers": access.VIEW_ANALYZERS}
 """What a console section needs beyond viewing the console."""
 
 

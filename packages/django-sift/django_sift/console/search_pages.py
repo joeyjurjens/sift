@@ -37,15 +37,6 @@ from django_sift.forms import FacetField, QueryField, SortField
 from django_sift.models import FormSetting
 from sift.exceptions import SiftError
 
-EDIT_FORMS = (
-    "django_sift.add_formsetting",
-    "django_sift.change_formsetting",
-    "django_sift.delete_formsetting",
-    "django_sift.add_formrule",
-    "django_sift.change_formrule",
-    "django_sift.delete_formrule",
-)
-
 
 def _code_path(managed: managed_forms.ManagedForm) -> str:
     return f"{managed.form_class.__module__}.{managed.form_class.__qualname__}"
@@ -105,7 +96,7 @@ class SearchPageBuilder(IndexPage):
         )
 
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
-        if not access.has_perm(request, *EDIT_FORMS):
+        if not access.has_perm(request, *access.EDIT_FORMS):
             raise PermissionDenied
         managed = self.managed()
         editor = FormEditor(managed, request.POST)
@@ -151,7 +142,7 @@ class SearchPageBuilder(IndexPage):
             editor=editor,
             rules=rules,
             picking=picking,
-            can_edit=access.has_perm(request, *EDIT_FORMS),
+            can_edit=access.has_perm(request, *access.EDIT_FORMS),
             code_path=_code_path(managed),
             pages_url=self.host.url("forms", name),
             buckets_url=self.host.url("buckets", name),

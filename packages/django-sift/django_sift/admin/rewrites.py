@@ -34,7 +34,7 @@ def index_field(db_field: ModelField, *, allow_all: bool) -> forms.Field:
     )
 
 
-def sandbox_url(index_name: str, query: str) -> str:
+def preview_url(index_name: str, query: str) -> str:
     url = reverse("admin:django_sift_searchindex_search", args=[index_name])
     return f"{url}?{urlencode({'q': query})}"
 
@@ -188,7 +188,7 @@ class CurationAdmin(admin.ModelAdmin):
         if curation.index_name not in registry:
             return "—"
         return format_html(
-            '<a href="{}">Search</a>', sandbox_url(curation.index_name, curation.query)
+            '<a href="{}">Search</a>', preview_url(curation.index_name, curation.query)
         )
 
     @admin.display(description="Pinned, as found")
@@ -220,7 +220,7 @@ class CurationAdmin(admin.ModelAdmin):
         )
         link = format_html(
             '<a href="{}">Try this search</a>',
-            sandbox_url(curation.index_name, curation.query),
+            preview_url(curation.index_name, curation.query),
         )
         return format_html(
             "<ul style='margin: 0; padding-left: 1rem'>{}</ul>{}", rows, link

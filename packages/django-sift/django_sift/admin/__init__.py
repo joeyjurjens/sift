@@ -1,45 +1,33 @@
-"""Admin pages for search: index overview and detail, a search sandbox, job history.
+"""Admin entries for search: the console behind "Search indexes", job
+history and the outbox of changes waiting to sync.
 
 Indexes live in code, so "Search indexes" is backed by the registry and the
-backends rather than a table. Viewing needs ``django_sift.view_indexjob``;
-running jobs needs ``django_sift.add_indexjob``; the search sandbox, which
-shows every stored field, needs ``django_sift.use_sandbox``.
+backends rather than a table; its pages are the console's
+(``django_sift.console``), and who may see them is ``console.access``.
 """
 
 from typing import Any
 
 from django.contrib import admin, messages
-from django.contrib.auth.models import AnonymousUser, PermissionsMixin
 from django.http import HttpRequest
 from django.urls import URLPattern
 
 from django_sift.admin import analyzers as analyzers_admin  # noqa: F401 - registers
 from django_sift.admin import fields as fields_admin  # noqa: F401 - registers
 from django_sift.admin import rewrites as rewrites
+from django_sift.console import access
 from django_sift.console.hosts import Host, admin_host
 from django_sift.console.urls import console_urls
 from django_sift.models import IndexJob, PendingChange, SearchIndex
-
-VIEW_PERMISSION = "django_sift.view_indexjob"
-RUN_PERMISSION = "django_sift.add_indexjob"
-# Separate from viewing: the sandbox shows every stored field of every document.
-SANDBOX_PERMISSION = "django_sift.use_sandbox"
-
-
-def has_perm(request: HttpRequest, permission: str) -> bool:
-    user = request.user
-    return isinstance(user, PermissionsMixin | AnonymousUser) and user.has_perm(
-        permission
-    )
 
 
 @admin.register(SearchIndex)
 class SearchIndexAdmin(admin.ModelAdmin):
     def has_module_permission(self, request: HttpRequest) -> bool:
-        return has_perm(request, VIEW_PERMISSION)
+        return access.has_perm(request, access.VIEW)
 
     def has_view_permission(self, request: HttpRequest, obj: Any = None) -> bool:
-        return has_perm(request, VIEW_PERMISSION)
+        return access.has_perm(request, access.VIEW)
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

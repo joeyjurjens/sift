@@ -242,6 +242,26 @@ def test_the_forms_tab_needs_its_permissions(client: Client):
     assert client.post(MANAGED, form_page_data()).status_code == 403
 
 
+def test_saving_a_search_page_needs_every_permission_it_writes_with(client: Client):
+    editor = User.objects.create_user("editor", is_staff=True, password="x")
+    editor.user_permissions.set(
+        Permission.objects.filter(
+            codename__in=[
+                "view_indexjob",
+                *(
+                    f"{action}_{model}"
+                    for model in ("formsetting", "formrule")
+                    for action in ("add", "change", "delete")
+                ),
+            ]
+        )
+    )
+    client.force_login(editor)
+    assert client.post(MANAGED, form_page_data()).status_code == 403, (
+        "the page saves picking too"
+    )
+
+
 def test_the_builder_previews_changes_without_saving_them(
     articles, admin_client: Client
 ):

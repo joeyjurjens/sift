@@ -97,7 +97,7 @@ class Preview(IndexPage):
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         context = self.context(request)
-        if not access.has_perm(request, access.SANDBOX):
+        if not access.has_perm(request, access.PREVIEW):
             # Results show every stored field: that's a permission of its own.
             context.update(title=f"Search preview · {name}", not_allowed=True)
             return self.respond(request, context)

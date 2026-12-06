@@ -34,21 +34,6 @@ from sift.query import stopwords
 from sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
 from sift.query.synonyms import InvalidRule, parse
 
-EDIT_SYNONYMS = (
-    "django_sift.add_synonymrule",
-    "django_sift.change_synonymrule",
-    "django_sift.delete_synonymrule",
-)
-EDIT_STOPWORDS = (
-    "django_sift.add_stopwordlist",
-    "django_sift.change_stopwordlist",
-    "django_sift.delete_stopwordlist",
-)
-EDIT_PROFILES = (
-    "django_sift.add_searchprofile",
-    "django_sift.change_searchprofile",
-    "django_sift.delete_searchprofile",
-)
 ALL = "all"
 
 
@@ -122,7 +107,7 @@ class Relevance(IndexPage):
         here = self.host.url("relevance", name)
         if action == "stopwords":
             return self._save_stopwords(request, here)
-        if not access.has_perm(request, *EDIT_SYNONYMS):
+        if not access.has_perm(request, *access.EDIT_SYNONYMS):
             raise PermissionDenied
         found = self._rule(request.POST.get("pk"))
         if action == "delete" and found is not None:
@@ -154,7 +139,7 @@ class Relevance(IndexPage):
         ).first()
 
     def _save_stopwords(self, request: HttpRequest, here: str) -> HttpResponse:
-        if not access.has_perm(request, *EDIT_STOPWORDS):
+        if not access.has_perm(request, *access.EDIT_STOPWORDS):
             raise PermissionDenied
         form = StopwordsForm(request.POST)
         form.is_valid()
@@ -226,9 +211,9 @@ class Relevance(IndexPage):
             shared_stopwords=sorted(
                 {word for row in shared for word in stopwords.parse(row.words)}
             ),
-            can_edit_synonyms=access.has_perm(request, *EDIT_SYNONYMS),
-            can_edit_stopwords=access.has_perm(request, *EDIT_STOPWORDS),
-            can_edit_profiles=access.has_perm(request, *EDIT_PROFILES),
+            can_edit_synonyms=access.has_perm(request, *access.EDIT_SYNONYMS),
+            can_edit_stopwords=access.has_perm(request, *access.EDIT_STOPWORDS),
+            can_edit_profiles=access.has_perm(request, *access.EDIT_PROFILES),
             new_profile_url=self.host.url("profile_new", name),
         )
         return self.respond(request, context)
@@ -399,7 +384,7 @@ class ProfilePage(IndexPage):
     def post(
         self, request: HttpRequest, name: str, key: str | None = None
     ) -> HttpResponse:
-        if not access.has_perm(request, *EDIT_PROFILES):
+        if not access.has_perm(request, *access.EDIT_PROFILES):
             raise PermissionDenied
         here = self.host.url("relevance", name)
         if request.POST.get("action") == "reset" and key:
@@ -449,7 +434,7 @@ class ProfilePage(IndexPage):
                 and SearchProfile.objects.filter(index_name=name, key=self.key).exists()
             ),
             in_code=in_code,
-            can_edit=access.has_perm(request, *EDIT_PROFILES),
+            can_edit=access.has_perm(request, *access.EDIT_PROFILES),
             back_url=self.host.url("relevance", name),
             preview_url=self.host.url("profile_preview", name),
         )

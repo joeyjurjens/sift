@@ -36,11 +36,6 @@ from django_sift.models import (
 from sift.exceptions import SiftError
 from sift.query.synonyms import words
 
-SUGGEST = (
-    "django_sift.add_suggestedsearch",
-    "django_sift.change_suggestedsearch",
-    "django_sift.delete_suggestedsearch",
-)
 REFORMULATIONS_MIN = 2
 """How often a pair happened before Insights shows it."""
 PERIODS = (7, 30, 90)
@@ -169,13 +164,12 @@ class Insights(IndexPage):
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         context = self.context(request)
         context["title"] = _("Insights · %(index)s") % {"index": name}
-        if not access.has_perm(request, "django_sift.view_searchquery"):
+        if not access.has_perm(request, access.VIEW_QUERIES):
             # What people type can be personal: a permission of its own.
             context["not_allowed"] = True
             return self.respond(request, context)
-        days = int(request.GET.get("days", 30))
-        if days not in PERIODS:
-            days = 30
+        asked = request.GET.get("days", "")
+        days = int(asked) if asked in {str(period) for period in PERIODS} else 30
         today = timezone.localdate()
         start = today - dt.timedelta(days=days - 1)
         before = start - dt.timedelta(days=days)
@@ -239,13 +233,13 @@ class Insights(IndexPage):
             recorded=rows.exists(),
             reformulations=self._reformulations(),
             suggested=self._suggested(),
-            can_suggest=access.has_perm(request, *SUGGEST),
+            can_suggest=access.has_perm(request, *access.SUGGEST),
         )
         return self.respond(request, context)
 
     def post(self, request: HttpRequest, name: str) -> HttpResponse:
         """Hide, show again or add a suggested search."""
-        if not access.has_perm(request, *SUGGEST):
+        if not access.has_perm(request, *access.SUGGEST):
             raise PermissionDenied
         query = analytics.normalise(request.POST.get("query", ""))
         action = request.POST.get("action", "")
@@ -334,7 +328,7 @@ class Insights(IndexPage):
         }
         relevance = (
             self.host.url("relevance", name)
-            if access.has_perm(self.request, "django_sift.add_synonymrule")
+            if access.has_perm(self.request, access.ADD_SYNONYM)
             else ""
         )
         found = []
@@ -455,14 +449,14 @@ class Insights(IndexPage):
     def _links(self, row: QueryRow) -> None:
         name = self.index._meta.name
         row.try_url = f"{self.host.url('search', name)}?{urlencode({'q': row.query})}"
-        if access.has_perm(self.request, "django_sift.view_curation"):
+        if access.has_perm(self.request, *access.VIEW_CURATIONS):
             existing = self._curations.get(tuple(words(row.query)))
             row.curate_url = (
                 self.host.url("curation", name, existing)
                 if existing is not None
                 else f"{self.host.url('curation_new', name)}?{urlencode({'q': row.query})}"
             )
-        if access.has_perm(self.request, "django_sift.add_synonymrule"):
+        if access.has_perm(self.request, access.ADD_SYNONYM):
             relevance = self.host.url("relevance", name)
             row.synonym_url = f"{relevance}?{urlencode({'rule': f'{row.query}, '})}"
             fix = row.did_you_mean if row.did_you_mean_finds else row.then_searched

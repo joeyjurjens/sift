@@ -210,7 +210,7 @@ def titles(index: Any, ids: list[str]) -> dict[str, str]:
 class Merchandising(IndexPage):
     tab = "merchandising"
     template_name = "sift/console/merchandising/list.html"
-    permissions = (access.VIEW, "django_sift.view_curation")
+    permissions = access.VIEW_CURATIONS
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         context = self.context(request)
@@ -233,7 +233,7 @@ class Merchandising(IndexPage):
 class CurationPage(IndexPage):
     tab = "merchandising"
     template_name = "sift/console/merchandising/page.html"
-    permissions = (access.VIEW, "django_sift.view_curation")
+    permissions = access.VIEW_CURATIONS
 
     def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
         super().setup(request, *args, **kwargs)
@@ -366,7 +366,7 @@ class CurationPreview(IndexPage):
 
     tab = "merchandising"
     template_name = "sift/console/merchandising/preview.html"
-    permissions = (access.VIEW, "django_sift.view_curation")
+    permissions = access.VIEW_CURATIONS
 
     def post(self, request: HttpRequest, name: str) -> HttpResponse:
         pk = request.POST.get("pk") or None
@@ -386,7 +386,7 @@ class CurationFind(IndexPage):
 
     tab = "merchandising"
     template_name = "sift/console/merchandising/found.html"
-    permissions = (access.VIEW, "django_sift.view_curation")
+    permissions = access.VIEW_CURATIONS
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         text = request.GET.get("q", "").strip()[:100]
