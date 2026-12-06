@@ -16,13 +16,11 @@ from typing import TYPE_CHECKING, Any
 
 from sift.query.nodes import (
     And,
-    Hybrid,
     Match,
     Node,
-    Not,
     Operator,
     Or,
-    Pinned,
+    transform,
 )
 
 if TYPE_CHECKING:
@@ -124,6 +122,10 @@ def expand(node: Node | None, synonyms: Synonyms) -> Node | None:
     """``node`` with the words of its ``Match`` queries expanded."""
     if node is None or not synonyms:
         return node
+    return transform(node, lambda found: _expanded(found, synonyms))
+
+
+def _expanded(node: Node, synonyms: Synonyms) -> Node:
     if isinstance(node, Match):
         tokens = words(node.text)
         groups = _groups(tokens, synonyms)
@@ -150,16 +152,6 @@ def expand(node: Node | None, synonyms: Synonyms) -> Node | None:
                 for group in groups
             )
         )
-    if isinstance(node, And):
-        return And(tuple(expand(child, synonyms) or child for child in node.children))
-    if isinstance(node, Or):
-        return Or(tuple(expand(child, synonyms) or child for child in node.children))
-    if isinstance(node, Not):
-        return Not(expand(node.child, synonyms) or node.child)
-    if isinstance(node, Pinned):
-        return Pinned(node.ids, expand(node.query, synonyms) or node.query)
-    if isinstance(node, Hybrid):
-        return replace(node, text=expand(node.text, synonyms) or node.text)
     return node
 
 

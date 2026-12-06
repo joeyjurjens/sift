@@ -91,6 +91,26 @@ def test_customer_partitions_must_be_picked():
     indexing.clear(Catalog)
 
 
+def test_language_partitions_read_a_locale_by_its_language():
+    partitions = sift.Partitions(("en", "pt", "pt-br"), language=True)
+    assert partitions.choose("shop", "pt_BR") == "pt-br"
+    assert partitions.choose("shop", "pt_PT") == "pt"
+    assert partitions.choose("shop", "de") == "en"
+
+
+def test_translation_partitions_need_languages():
+    class Leaflet(sift.Index):
+        title = sift.TextField(searchable=True)
+
+        class Meta:
+            name = "partitions_leaflet"
+            translations = sift.Translations("partitions")
+
+    assert translations.source() is None
+    with pytest.raises(ConfigurationError, match="Translations\\(languages="):
+        Leaflet._meta.partitions
+
+
 def test_partition_values_are_safe_in_index_names():
     with pytest.raises(ConfigurationError, match="letters, digits"):
         sift.Partitions(("a b",)).all()

@@ -1,3 +1,5 @@
+import asyncio
+import threading
 from dataclasses import replace
 
 import pytest
@@ -15,6 +17,7 @@ from sift.query.nodes import (
     Operator,
     Or,
     Pinned,
+    UserQuery,
 )
 from sift.query.synonyms import InvalidRule, expand, parse
 from sift.testing import PLACES, ConformancePlaceIndex
@@ -182,3 +185,52 @@ class TestCurationsWhere:
         spec = curation.apply(PlaceIndex.search().spec, [Curation("", pinned=("4",))])
         found = PlaceIndex.search().query(spec.query).execute()
         assert [hit.id for hit in found][0] == "4" and found.total == 4
+
+
+class TestUserSyntax:
+    @pytest.fixture(autouse=True)
+    def places(self):
+        indexing.update(PlaceIndex, PLACES)
+
+    def found(self, node):
+        return sorted(hit.id for hit in PlaceIndex.search().query(node).execute())
+
+    def test_user_queries_inside_and_or_and_hybrid_are_parsed(self):
+        sea = self.found(UserQuery("sea"))
+        cabin = self.found(UserQuery("cabin"))
+        assert self.found(Or((UserQuery("sea"), UserQuery("cabin")))) == sorted(
+            set(sea) | set(cabin)
+        )
+        assert self.found(And((UserQuery("sea"), UserQuery("-apartment")))) == sorted(
+            set(sea) - set(self.found(Match("apartment")))
+        )
+        hybrid = PlaceIndex.search().hybrid(
+            UserQuery("sea"), PlaceIndex.embedding.nearest([1.0, 0.0, 0.0], k=4)
+        )
+        assert hybrid.execute().total >= len(sea)
+
+    def test_an_empty_user_query_under_pins_finds_everything_after_the_pins(self):
+        results = PlaceIndex.search().query(Pinned(("3",), UserQuery("!!!"))).execute()
+        assert results.hits[0].id == "3"
+        assert results.total == len(PLACES)
+
+
+def test_resolvers_run_off_the_event_loop():
+    indexing.update(PlaceIndex, PLACES)
+    threads = []
+
+    def resolver(index, spec, backend):
+        threads.append(threading.get_ident())
+        return spec
+
+    registered = list(rewrite.rewriters)
+    rewrite.rewriters.clear()
+    rewrite.register_resolver(resolver)
+    try:
+        asyncio.run(PlaceIndex.search().aexecute())
+        asyncio.run(PlaceIndex.search().afacet_values(PlaceIndex.kind, "a"))
+    finally:
+        rewrite.resolvers.remove(resolver)
+        rewrite.rewriters[:] = registered
+    assert len(threads) == 2
+    assert threading.get_ident() not in threads

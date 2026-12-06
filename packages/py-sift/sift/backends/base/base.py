@@ -9,8 +9,12 @@ from sift.backends.base.cache import ResultCache
 from sift.backends.base.features import Feature, Features, WriteVisibility
 from sift.exceptions import UnsupportedFeature
 from sift.query import cursor, embedding, hybrid, range_selection, similar, spelling
-from sift.query.facets import Bucket, RangeFacet, TermsFacet, value_matches
-from sift.query.nodes import AnyOf
+from sift.query.facets import (
+    Bucket,
+    TermsFacet,
+    selection_filters,
+    value_matches,
+)
 from sift.query.sorting import SCORE
 
 if TYPE_CHECKING:
@@ -423,18 +427,12 @@ class BaseBackend:
         prefix = prefix.strip()[:MAX_PREFIX]
         if not prefix or size < 1:
             return []
-        selected = tuple(
-            AnyOf(f.field, f.selected)
-            for f in spec.facets
-            if isinstance(f, TermsFacet) and f.selected and f.field != field
-        ) + tuple(
-            selection
-            for f in spec.facets
-            if isinstance(f, RangeFacet) and (selection := f.selection()) is not None
-        )
         narrowed = replace(
             spec,
-            filters=(*spec.filters, *selected),
+            filters=(
+                *spec.filters,
+                *selection_filters(spec.facets, leaving_out=field),
+            ),
             facets=(),
             highlight=(),
             snippets=None,

@@ -13,8 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from sift.query.facets import Bucket, FacetResult, RangeFacet, TermsFacet
-from sift.query.nodes import AnyOf, Node
+from sift.query.facets import Bucket, FacetResult, RangeFacet, selection_filters
 from sift.results import FacetResults
 
 if TYPE_CHECKING:
@@ -26,34 +25,18 @@ def _selected(spec: "SearchSpec") -> list[RangeFacet]:
     return [f for f in spec.facets if isinstance(f, RangeFacet) and f.selected]
 
 
-def _filters(
-    spec: "SearchSpec", *, leaving_out: RangeFacet | None = None
-) -> list[Node]:
-    """Range selections as filters; for an own-counts search, also the
-    terms selections (which a backend otherwise applies from the facets)."""
-    found: list[Node] = []
-    for facet in spec.facets:
-        if facet is leaving_out:
-            continue
-        if isinstance(facet, RangeFacet) and facet.selected:
-            selection = facet.selection()
-            if selection is not None:
-                found.append(selection)
-        elif (
-            leaving_out is not None and isinstance(facet, TermsFacet) and facet.selected
-        ):
-            found.append(AnyOf(facet.field, facet.selected))
-    return found
-
-
 def _narrowed(spec: "SearchSpec") -> "SearchSpec":
-    return replace(spec, filters=(*spec.filters, *_filters(spec)))
+    # Terms selections stay with their facets: the backend applies those.
+    return replace(spec, filters=(*spec.filters, *selection_filters(_selected(spec))))
 
 
 def _own_counts(spec: "SearchSpec", facet: RangeFacet) -> "SearchSpec":
     return replace(
         spec,
-        filters=(*spec.filters, *_filters(spec, leaving_out=facet)),
+        filters=(
+            *spec.filters,
+            *selection_filters(spec.facets, leaving_out=facet.field),
+        ),
         facets=(replace(facet, selected=()),),
         highlight=(),
         snippets=None,

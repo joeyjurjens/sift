@@ -96,6 +96,12 @@ class IndexOptions:
             if languages is None:
                 current = translations.source()
                 languages = tuple(current.languages()) if current is not None else ()
+            if not languages:
+                raise ConfigurationError(
+                    f"{self.name} stores an index per language, but has no "
+                    "languages: register a translation source or give "
+                    "Translations(languages=...)."
+                )
             return Partitions(tuple(languages), language=True)
         return None
 
@@ -307,7 +313,7 @@ class Index(Record):
         those configured outside the code (``configuration.ProfileSettings``),
         which replace the code's of the same name."""
         return {
-            **profiles.defaults(cls._default_searchable(), cls._marked_autocomplete()),
+            **profiles.defaults(cls.searchable_fields(), cls._marked_autocomplete()),
             **cls._profiles,
             **cls._configured_profiles(),
         }
@@ -351,12 +357,10 @@ class Index(Record):
             ) from None
 
     @classmethod
-    def _default_searchable(cls) -> tuple[FieldBoost, ...]:
-        return tuple(
-            FieldBoost(name, getattr(field, "boost", 1.0))
-            for name, field in cls.get_fields().items()
-            if field.searchable
-        )
+    def _declared_profile(cls, name: str) -> Profile | None:
+        """The profile ``name`` as configured, else as the code declares it;
+        ``None`` where only the default made from the fields would be."""
+        return cls._configured_profiles().get(name) or cls._profiles.get(name)
 
     @classmethod
     def _marked_autocomplete(cls) -> tuple[FieldBoost, ...]:
@@ -370,17 +374,10 @@ class Index(Record):
     def autocomplete_fields(cls) -> tuple[FieldBoost, ...]:
         """Fields ``Autocomplete`` uses by default: the ``autocomplete``
         profile's, else those declared ``autocomplete=True``."""
-        declared = cls._configured_profiles().get(
-            profiles.AUTOCOMPLETE
-        ) or cls._profiles.get(profiles.AUTOCOMPLETE)
+        declared = cls._declared_profile(profiles.AUTOCOMPLETE)
         if declared is not None:
             return tuple(FieldBoost(e.name, e.boost) for e in declared.entries)
-        marked = tuple(
-            FieldBoost(name, field.boost)
-            for name, field in cls.get_fields().items()
-            if isinstance(field, TextField) and field.autocomplete
-        )
-        return marked or cls.searchable_fields()
+        return cls._marked_autocomplete() or cls.searchable_fields()
 
     @classmethod
     def search(

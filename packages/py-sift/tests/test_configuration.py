@@ -134,3 +134,22 @@ def test_sample_lists_keys_with_examples_and_a_guessed_type():
     assert found["watts"].type == "integer"
     assert found["color"].examples == ("red",)
     assert found["dimmable"].type == "keyword"
+
+
+def test_text_searches_read_a_configured_main_profile():
+    from sift.query.nodes import FieldBoost, Match
+    from sift.query.profiles import Searched
+
+    class NoteIndex(sift.Index):
+        title = sift.TextField()
+        body = sift.TextField()
+
+        class Meta:
+            name = "config_notes"
+
+    settings = IndexSettings(
+        profiles={"main": configuration.ProfileSettings((Searched("body", 4),))}
+    )
+    configuration.use(lambda index: settings if index is NoteIndex else None)
+    query = NoteIndex.search("kettle").spec.query
+    assert query == Match("kettle", fields=(FieldBoost("body", 4),))

@@ -10,6 +10,7 @@ highlights come from the text side; ``total`` counts the text matches plus
 vector hits the text didn't find.
 """
 
+import asyncio
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -107,8 +108,7 @@ async def aexecute[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> "Results[I]":
     text, vector = split(spec)
-    return fuse(
-        spec,
-        await backend.aexecute(index, text),
-        await backend.aexecute(index, vector),
+    found = await asyncio.gather(
+        backend.aexecute(index, text), backend.aexecute(index, vector)
     )
+    return fuse(spec, *found)

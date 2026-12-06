@@ -33,12 +33,13 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from sift.backends.base.base import FACET_SCAN
+from sift.query import facets
 from sift.query.facets import Bucket, FacetResult, TermsFacet
 from sift.query.nodes import And, AnyOf, Node, Within
 from sift.results import FacetResults
 
 if TYPE_CHECKING:
-    from sift.query.search import Search
+    from sift.query.search import Search, SearchSpec
     from sift.results import Results
     from sift.schema.index import Index
 
@@ -59,13 +60,13 @@ def facets_per_nested(index: type["Index"], faceted: Iterable[str]) -> dict[str,
     return counts
 
 
-def _grouped(search: "Search[Any]") -> dict[str, list[TermsFacet]]:
+def _grouped(spec: "SearchSpec") -> dict[str, list[TermsFacet]]:
     """The facets each picked field groups, when one has a selection."""
     found: dict[str, list[TermsFacet]] = {}
-    for path in search.spec.picks:
+    for path in spec.picks:
         group = [
             facet
-            for facet in search.spec.facets
+            for facet in spec.facets
             if isinstance(facet, TermsFacet) and facet.field.startswith(f"{path}.")
         ]
         if any(facet.selected for facet in group):
@@ -73,14 +74,32 @@ def _grouped(search: "Search[Any]") -> dict[str, list[TermsFacet]]:
     return found
 
 
-def _within(path: str, facets: Sequence[TermsFacet]) -> Node | None:
-    """One element holding every selection of ``facets``."""
+def _within(path: str, group: Sequence[TermsFacet]) -> Node | None:
+    """One element holding every selection of ``group``."""
     parts: list[Node] = [
-        AnyOf(facet.field, tuple(facet.selected)) for facet in facets if facet.selected
+        AnyOf(facet.field, tuple(facet.selected)) for facet in group if facet.selected
     ]
     if not parts:
         return None
     return Within(path, parts[0] if len(parts) == 1 else And(tuple(parts)))
+
+
+def selection_filters(
+    spec: "SearchSpec", *, leaving_out: TermsFacet | None = None
+) -> tuple[Node, ...]:
+    """Every facet selection of ``spec`` as filters, but ``leaving_out``'s:
+    a picked field's as one element holding them all, the others each on
+    their own. What a search without the facets filters by."""
+    grouped = _grouped(spec)
+    in_groups = {id(facet) for group in grouped.values() for facet in group}
+    found = [
+        node
+        for path, group in grouped.items()
+        if (node := _within(path, [f for f in group if f is not leaving_out]))
+        is not None
+    ]
+    found += facets.selection_filters(f for f in spec.facets if id(f) not in in_groups)
+    return tuple(found)
 
 
 def plan(
@@ -88,28 +107,33 @@ def plan(
 ) -> tuple["Search[Any]", list[tuple[TermsFacet, "Search[Any]", Node | None]]] | None:
     """The main search and a count search per grouped facet; None when
     nothing needs picking."""
-    grouped = _grouped(search)
+    spec = search.spec
+    grouped = _grouped(spec)
     if not grouped:
         return None
-    grouped_facets = {id(facet) for facets in grouped.values() for facet in facets}
-    filters = list(search.spec.filters)
-    for path, facets in grouped.items():
-        node = _within(path, facets)
-        if node is not None:
-            filters.append(node)
+    grouped_facets = {id(facet) for group in grouped.values() for facet in group}
+    within = [
+        node
+        for path, group in grouped.items()
+        if (node := _within(path, group)) is not None
+    ]
     main = search._with(
-        filters=tuple(filters),
-        facets=tuple(f for f in search.spec.facets if id(f) not in grouped_facets),
+        filters=(*spec.filters, *within),
+        facets=tuple(f for f in spec.facets if id(f) not in grouped_facets),
     )
     counts = []
-    for path, facets in grouped.items():
-        for facet in facets:
-            others = _within(path, [f for f in facets if f is not facet])
+    for path, group in grouped.items():
+        for facet in group:
             count = search._with(
-                filters=(*search.spec.filters, *([others] if others else [])),
+                filters=(*spec.filters, *selection_filters(spec, leaving_out=facet)),
                 facets=(),
                 sort=(),
                 highlight=(),
+                snippets=None,
+                collapse=None,
+                after=None,
+                after_sort="",
+                snapshot=None,
                 fields=(path,),
                 page=1,
                 page_size=SCAN,
@@ -117,6 +141,7 @@ def plan(
             limit = count.get_backend().features.limits.max_page_size
             if limit is not None and limit < SCAN:
                 count = count._with(page_size=limit)
+            others = _within(path, [f for f in group if f is not facet])
             counts.append((facet, count, others))
     return main, counts
 

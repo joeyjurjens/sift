@@ -22,14 +22,14 @@ from sift.query.nodes import (
     NearestText,
     Node,
     Not,
-    Or,
     Pinned,
     SimilarTo,
     TextNode,
+    transform,
 )
 from sift.query.profiles import MAIN, Profile
 from sift.query.ranking import Boost
-from sift.query.rewrite import rewrite, rewriters
+from sift.query.rewrite import resolvers, rewrite, rewriters
 from sift.query.sorting import SCORE, Sort
 from sift.schema import translations
 from sift.schema.fields import Field, ListField
@@ -103,6 +103,7 @@ class SearchSpec:
     """The sort key to continue after (from a cursor), instead of an offset."""
     after_sort: str = ""
     fields: tuple[str, ...] | None = None
+    """The document fields to return (``Search.only()``); ``None`` is all."""
     picks: tuple[str, ...] = ()
     """Nested fields whose facets' selections hold within one element
     (``Search.pick_within``; see ``sift.query.picking``)."""
@@ -112,7 +113,6 @@ class SearchSpec:
     language: str | None = None
     """The language translated fields are read in (``sift.schema.translations``);
     ``None`` is the active one."""
-    """The document fields to return (``Search.only()``); ``None`` is all."""
     snapshot: cursor_tokens.Snapshot | None = None
     """Page over a point-in-time view (``Search.snapshot()``)."""
     native: tuple[Callable[[Any], Any], ...] = field(
@@ -387,7 +387,16 @@ class Search[I: "Index"]:
 
     def _scanning(self, backend: "BaseBackend", size: int) -> Self:
         backend.require(Feature.CURSOR_PAGINATION, hint="scan() pages with cursors.")
-        search = self._with(facets=(), highlight=(), snippets=None, after=None)
+        # Ticked facet values narrow the hits; without the facets, they
+        # become filters.
+        search = self._with(
+            filters=(*self.spec.filters, *picking.selection_filters(self.spec)),
+            facets=(),
+            picks=(),
+            highlight=(),
+            snippets=None,
+            after=None,
+        )
         search = search.page(1, size=size)
         if self.spec.query is not None and not self.spec.sort:
             backend.require(
@@ -483,9 +492,7 @@ class Search[I: "Index"]:
         self, field: Field[Any], prefix: str, *, size: int = 10
     ) -> list["Bucket"]:
         self._require_flag(field.name, "facetable")
-        spec = (
-            await asyncio.to_thread(self.rewritten) if rewriters else self.rewritten()
-        )
+        spec = await self._arewritten()
         return await self.get_backend().afacet_values(
             self.stored_index(), spec, self._stored(field.name), prefix, size
         )
@@ -534,6 +541,13 @@ class Search[I: "Index"]:
         """The spec as the backend will see it, after rewriters."""
         return rewrite(self.stored_index(), self.spec, self.get_backend())
 
+    async def _arewritten(self) -> SearchSpec:
+        # Rewriters and resolvers may read from a database; keep that off
+        # the event loop.
+        if rewriters or resolvers:
+            return await asyncio.to_thread(self.rewritten)
+        return self.rewritten()
+
     def pick_within(self, *fields: Any) -> Self:
         """Facet selections on these nested fields' sub-fields hold within
         one element: "red" and "M" find a red M variant, not a red S next to
@@ -576,10 +590,7 @@ class Search[I: "Index"]:
                     )
                 ],
             )
-        # Rewriters may read rules from a database; keep that off the event loop.
-        spec = (
-            await asyncio.to_thread(self.rewritten) if rewriters else self.rewritten()
-        )
+        spec = await self._arewritten()
         backend = self.get_backend()
         return self._annotate(
             await backend.aexecute(self.stored_index(), spec), backend.alias
@@ -603,25 +614,19 @@ class Search[I: "Index"]:
             return self.index.get_profile(profile)
         if profile is not None:
             return profile
-        return self.index._profiles.get(MAIN)
+        # Not the default made from the searchable fields: without a
+        # profile of its own, the backend searches those itself.
+        return self.index._declared_profile(MAIN)
 
     def _resolve_autocomplete(self, node: Node) -> Node:
         """Give ``Autocomplete`` nodes without fields the index's autocomplete fields."""
-        if isinstance(node, Autocomplete) and not node.fields:
-            return replace(node, fields=self.index.autocomplete_fields())
-        if isinstance(node, And):
-            return And(
-                tuple(self._resolve_autocomplete(child) for child in node.children)
-            )
-        if isinstance(node, Or):
-            return Or(
-                tuple(self._resolve_autocomplete(child) for child in node.children)
-            )
-        if isinstance(node, Not):
-            return Not(self._resolve_autocomplete(node.child))
-        if isinstance(node, Pinned):
-            return Pinned(node.ids, self._resolve_autocomplete(node.query))
-        return node
+
+        def resolved(found: Node) -> Node:
+            if isinstance(found, Autocomplete) and not found.fields:
+                return replace(found, fields=self.index.autocomplete_fields())
+            return found
+
+        return transform(node, resolved)
 
     def _with(self, **changes: Any) -> Self:
         return replace(self, spec=replace(self.spec, **changes))
@@ -645,7 +650,7 @@ class Search[I: "Index"]:
                 raise TypeError(
                     f"{method}() takes query expressions such as `Index.field == value`, "
                     f"got {node!r}. Text fields can't be compared; put text in "
-                    "search() or use a KeywordField."
+                    "query() or use a KeywordField."
                 )
         result = nodes + ((Q(**lookups),) if lookups else ())
         if any(

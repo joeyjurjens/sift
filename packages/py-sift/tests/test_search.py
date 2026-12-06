@@ -3,6 +3,7 @@
 Backend behaviour lives in the shared conformance suite (see test_memory.py).
 """
 
+import asyncio
 from dataclasses import dataclass
 
 import pytest
@@ -201,3 +202,27 @@ class TestRegistry:
         registry.replace(CustomPlaceIndex)
         assert registry.get(PlaceIndex._meta.name) is CustomPlaceIndex
         assert "rating" in CustomPlaceIndex.get_fields()
+
+
+def test_async_hybrid_searches_run_both_sides_at_once():
+    from sift.query import hybrid
+
+    indexing.update(PlaceIndex, PLACES)
+    backend = PlaceIndex.search().get_backend()
+    both_started = asyncio.Event()
+    started = 0
+
+    class Waiting:
+        async def aexecute(self, index, spec):
+            nonlocal started
+            started += 1
+            if started == 2:
+                both_started.set()
+            await asyncio.wait_for(both_started.wait(), timeout=1)
+            return await backend.aexecute(index, spec)
+
+    search = PlaceIndex.search().hybrid(
+        "sea", PlaceIndex.embedding.nearest([1.0, 0.0, 0.0], k=4)
+    )
+    results = asyncio.run(hybrid.aexecute(Waiting(), PlaceIndex, search.spec))  # ty: ignore[invalid-argument-type]
+    assert results.total >= 1

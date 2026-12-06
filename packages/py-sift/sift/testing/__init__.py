@@ -945,6 +945,28 @@ class BackendConformance:
         assert picked(["blue"], ["S"]).total == 1
         assert picked(["blue"], ["XL"]).total == 0
 
+    def test_picked_facets_count_with_the_other_facets_selections(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_NESTED, Feature.FACET_TERMS)
+        index = ConformanceProductIndex
+        variants = index.variants
+        results = (
+            products.pick_within(variants)
+            .facet(
+                variants.color.terms(multi=True).select("red"),
+                variants.size.terms(multi=True),
+                index.author.country.terms().select("nl"),
+            )
+            .execute()
+        )
+        assert [hit.id for hit in results] == ["1"]
+        # Only product 1 is by an author from "nl": its red variant is M.
+        sizes = {b.value: b.count for b in results.facets[variants.size].buckets}
+        assert sizes == {"M": 1}
+        colors = {b.value: b.count for b in results.facets[variants.color].buckets}
+        assert colors == {"red": 1, "blue": 1}
+
     def test_nested_values_sort_and_filter_by_their_smallest_and_largest(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]
     ) -> None:
@@ -1052,6 +1074,28 @@ class BackendConformance:
             ]
 
         assert asyncio.run(collect()) == ["3", "1", "4", "2"]
+
+    def test_scan_keeps_ticked_facet_values(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.CURSOR_PAGINATION, Feature.FACET_TERMS)
+        index = ConformancePlaceIndex
+        apartments = search.facet(index.kind.terms().select("apartment")).order_by(
+            index.price.asc()
+        )
+        assert [hit.id for hit in apartments.scan(size=1)] == ["4", "2"]
+        if backend.features.has(Feature.FACET_RANGES):
+            cheap = search.facet(
+                index.price.ranges([(None, 130), (130, None)]).select((None, 130))
+            )
+            assert sorted(
+                hit.id for hit in cheap.order_by(index.price.asc()).scan(size=1)
+            ) == ["1", "3"]
+
+        async def collect() -> list[str]:
+            return [hit.id async for hit in apartments.ascan(size=1)]
+
+        assert asyncio.run(collect()) == ["4", "2"]
 
     def test_engine_embedding(self, backend: BaseBackend, alias: str) -> None:
         if not os.environ.get("SIFT_TEST_ENGINE_EMBEDDING"):

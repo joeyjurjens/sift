@@ -6,8 +6,8 @@ nodes. Backend-specific nodes set ``family`` and are rejected by every other
 backend during validation.
 """
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, fields, is_dataclass, replace
 from enum import StrEnum
 from typing import Any, ClassVar
 
@@ -308,6 +308,32 @@ class Hybrid(Node):
         yield self
         yield from self.text.walk()
         yield from self.vector.walk()
+
+
+def transform(node: Node, change: Callable[[Node], Node]) -> Node:
+    """``node`` rebuilt bottom-up with ``change`` applied to every node in it.
+
+    Children are transformed first, then ``change`` sees their parent
+    rebuilt around them, so what it returns isn't descended into again.
+    Children are fields holding a node or a tuple of nodes, so every
+    container (``And``, ``Within``, ``Pinned``, ``Hybrid``, an engine's own)
+    is covered without being listed. Untouched parts stay the same objects.
+    """
+    # Every node class is a dataclass; the checks tell the type checker so.
+    if not is_dataclass(node) or isinstance(node, type):
+        return change(node)
+    changes: dict[str, Any] = {}
+    for item in fields(node):
+        value = getattr(node, item.name)
+        if isinstance(value, Node):
+            mapped = transform(value, change)
+            if mapped is not value:
+                changes[item.name] = mapped
+        elif isinstance(value, tuple) and value and isinstance(value[0], Node):
+            children = tuple(transform(child, change) for child in value)
+            if any(a is not b for a, b in zip(children, value, strict=True)):
+                changes[item.name] = children
+    return change(replace(node, **changes) if changes else node)
 
 
 @dataclass(frozen=True)

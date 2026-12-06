@@ -9,7 +9,7 @@ rewritten search, so changing a rule changes which entries are used.
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from sift.backends.base.base import BaseBackend
@@ -68,16 +68,18 @@ def _user_syntax(spec: "SearchSpec", backend: "BaseBackend") -> "SearchSpec":
 
     from sift.backends.base.features import Feature
     from sift.query import syntax
-    from sift.query.nodes import Pinned, UserQuery
+    from sift.query.nodes import Everything, Node, UserQuery, transform
 
-    if backend.features.has(Feature.USER_SYNTAX):
+    if backend.features.has(Feature.USER_SYNTAX) or spec.query is None:
         return spec
 
-    def expand(node: Any) -> Any:
-        if isinstance(node, UserQuery):
-            return syntax.to_node(syntax.parse(node.text), node.fields)
-        if isinstance(node, Pinned):
-            return Pinned(node.ids, expand(node.query))
-        return node
+    def expand(node: Node) -> Node:
+        if not isinstance(node, UserQuery):
+            return node
+        # Nothing searchable typed ("!!!"): it finds what no text would.
+        return syntax.to_node(syntax.parse(node.text), node.fields) or Everything()
 
-    return replace(spec, query=expand(spec.query)) if spec.query is not None else spec
+    query = transform(spec.query, expand)
+    if isinstance(spec.query, UserQuery) and isinstance(query, Everything):
+        return replace(spec, query=None)
+    return replace(spec, query=query)

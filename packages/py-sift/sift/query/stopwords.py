@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from sift.query.nodes import And, Hybrid, Match, Node, Not, Or, Pinned
+from sift.query.nodes import Match, Node, transform
 
 if TYPE_CHECKING:
     from sift.schema.index import Index
@@ -42,6 +42,10 @@ def remove(node: Node | None, stopwords: frozenset[str]) -> Node | None:
     """``node`` with stopwords left out of its ``Match`` texts."""
     if node is None or not stopwords:
         return node
+    return transform(node, lambda found: _without(found, stopwords))
+
+
+def _without(node: Node, stopwords: frozenset[str]) -> Node:
     if isinstance(node, Match):
         kept = [
             word for word in _WORD.findall(node.text) if word.lower() not in stopwords
@@ -49,16 +53,6 @@ def remove(node: Node | None, stopwords: frozenset[str]) -> Node | None:
         if not kept or len(kept) == len(_WORD.findall(node.text)):
             return node
         return replace(node, text=" ".join(kept))
-    if isinstance(node, And):
-        return And(tuple(remove(child, stopwords) or child for child in node.children))
-    if isinstance(node, Or):
-        return Or(tuple(remove(child, stopwords) or child for child in node.children))
-    if isinstance(node, Not):
-        return Not(remove(node.child, stopwords) or node.child)
-    if isinstance(node, Pinned):
-        return Pinned(node.ids, remove(node.query, stopwords) or node.query)
-    if isinstance(node, Hybrid):
-        return replace(node, text=remove(node.text, stopwords) or node.text)
     return node
 
 

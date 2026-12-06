@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from sift.query.facets import selection_filters
 from sift.query.nodes import (
     And,
     AnyOf,
@@ -79,14 +80,11 @@ def narrowed_to(
     Fields are named as declared, so a translated or per-group field's
     stored name (``category_nl``) counts as its own (``category``)."""
     found: set[tuple[str, str]] = set()
-    for node in _required(spec.filters):
+    for node in _required((*spec.filters, *selection_filters(spec.facets))):
         if isinstance(node, Compare) and node.op is Comparison.EQ:
             found.add((_declared(index, node.field), str(node.value)))
         elif isinstance(node, AnyOf):
             found |= {(_declared(index, node.field), str(v)) for v in node.values}
-    for facet in spec.facets:
-        for value in getattr(facet, "selected", ()):
-            found.add((_declared(index, facet.field), str(value)))
     return found
 
 

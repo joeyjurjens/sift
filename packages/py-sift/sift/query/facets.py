@@ -1,9 +1,10 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, ClassVar, Self
 
 from sift.backends.base.features import Feature
-from sift.query.nodes import And, Compare, Comparison, Exists, Node, Or
+from sift.query.nodes import And, AnyOf, Compare, Comparison, Exists, Node, Or
 
 
 class CalendarInterval(StrEnum):
@@ -34,6 +35,10 @@ class TermsFacet(Facet):
 
     def select(self, *values: Any) -> Self:
         return replace(self, selected=tuple(values))
+
+    def selection(self) -> "Node | None":
+        """The filter the selected values make: any one of them."""
+        return AnyOf(self.field, self.selected) if self.selected else None
 
 
 @dataclass(frozen=True)
@@ -85,6 +90,23 @@ class RangeFacet(Facet):
             else:
                 parts.append(bounds[0] if len(bounds) == 1 else And(tuple(bounds)))
         return parts[0] if len(parts) == 1 else Or(tuple(parts))
+
+
+def selection_filters(
+    facets: Iterable[Facet], *, leaving_out: str | None = None
+) -> tuple[Node, ...]:
+    """The filters the facets' selections make, except the facet on
+    ``leaving_out`` (counting a facet's own values leaves its selection out,
+    so they stay pickable). For searches that run without the facets
+    themselves, whose selections would otherwise be lost."""
+    found: list[Node] = []
+    for facet in facets:
+        if facet.field == leaving_out or not isinstance(facet, TermsFacet | RangeFacet):
+            continue
+        selection = facet.selection()
+        if selection is not None:
+            found.append(selection)
+    return tuple(found)
 
 
 @dataclass(frozen=True)

@@ -9,7 +9,7 @@ from collections.abc import Collection
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from sift.query.nodes import Hybrid, NearestText, Node, Pinned
+from sift.query.nodes import Hybrid, NearestText, Node, Pinned, transform
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
@@ -26,32 +26,27 @@ def find_text(node: Node | None) -> NearestText | None:
 
 
 def needs_embedding(spec: "SearchSpec", engine_embedded: Collection[str]) -> bool:
-    found = find_text(spec.query)
-    return found is not None and found.field not in engine_embedded
+    return spec.query is not None and any(
+        isinstance(node, NearestText) and node.field not in engine_embedded
+        for node in spec.query.walk()
+    )
 
 
 def resolve(
     index: type["Index"], spec: "SearchSpec", engine_embedded: Collection[str]
 ) -> "SearchSpec":
     """``spec`` with query text embedded, unless the engine embeds it."""
-    if not needs_embedding(spec, engine_embedded):
+    if spec.query is None or not needs_embedding(spec, engine_embedded):
         return spec
-    return replace(spec, query=_embedded(index, spec.query))
 
-
-def _embedded(index: type["Index"], node: Node | None) -> Node | None:
-    if isinstance(node, Pinned):
-        inner = _embedded(index, node.query)
-        assert inner is not None
-        return replace(node, query=inner)
-    if isinstance(node, Hybrid) and isinstance(node.vector, NearestText):
-        vector = _embedded(index, node.vector)
-        return replace(node, vector=vector)
-    if isinstance(node, NearestText):
+    def embedded(node: Node) -> Node:
+        if not isinstance(node, NearestText) or node.field in engine_embedded:
+            return node
         # Imported here, so sift.backends imports before sift.schema.fields does.
         from sift.schema.fields import VectorField
 
         declared = index.get_field(node.field)
         assert isinstance(declared, VectorField)
         return declared.embed_query(node)
-    return node
+
+    return replace(spec, query=transform(spec.query, embedded))

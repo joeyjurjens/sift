@@ -64,11 +64,9 @@ class Partitions:
         if self.language:
             from sift.schema import translations
 
-            requested = (language or translations.active() or "").lower()
-            for candidate in (requested, requested.split("-")[0]):
-                if candidate in values:
-                    return candidate
-            return self.default or values[0]
+            return translations.resolve_language(
+                language or translations.active(), values, self.default or values[0]
+            )
         if self.default is not None:
             return self.default
         raise ConfigurationError(

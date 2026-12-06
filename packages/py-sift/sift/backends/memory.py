@@ -534,9 +534,10 @@ class MemoryBackend(BaseBackend):
             matched = matched[: nearest.k + len(pins)]
 
         selections = {
-            facet.field: filters.compile(AnyOf(facet.field, facet.selected))
+            facet.field: filters.compile(selection)
             for facet in spec.facets
-            if isinstance(facet, TermsFacet) and facet.selected
+            if isinstance(facet, TermsFacet)
+            and (selection := facet.selection()) is not None
         }
         rows = [
             row

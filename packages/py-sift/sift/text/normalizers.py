@@ -70,53 +70,39 @@ INSENSITIVE = Normalizer("lowercase", "asciifolding", "trim", "collapse_spaces")
 """Case, accents and spacing don't matter: what people mean by "exactly"."""
 
 
-def _normalizer(index: type["Index"], name: str) -> Normalizer | None:
-    declared = index.get_fields().get(name)
-    if declared is None:
-        return None
-    inner = getattr(declared, "inner", declared)
-    return getattr(inner, "normalizer", None)
-
-
 def normalize_spec(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
     """``spec`` comparing normalized fields with normalized values."""
-    if not any(_normalizer(index, name) for name in index.get_fields()):
+    from sift.query.nodes import transform
+
+    normalizers = {
+        name: found
+        for name, declared in index.get_fields().items()
+        if (found := getattr(getattr(declared, "inner", declared), "normalizer", None))
+        is not None
+    }
+    if not normalizers:
         return spec
+
+    def normalized(node: Any) -> Any:
+        found = normalizers.get(getattr(node, "field", None))
+        if found is None or not is_dataclass(node):
+            return node
+        changes = {
+            item.name: _values(found, getattr(node, item.name))
+            for item in fields(node)
+            if item.name in ("value", "values", "selected")
+        }
+        return replace(node, **changes) if changes else node
+
     return replace(
         spec,
-        query=_node(index, spec.query) if spec.query is not None else None,
-        filters=tuple(_node(index, f) for f in spec.filters),
-        facets=tuple(_node(index, f) for f in spec.facets),
+        query=transform(spec.query, normalized) if spec.query is not None else None,
+        filters=tuple(transform(node, normalized) for node in spec.filters),
+        facets=tuple(normalized(facet) for facet in spec.facets),
     )
 
 
-def _node(index: type["Index"], node: Any) -> Any:
-    if not is_dataclass(node) or isinstance(node, type):
-        return node
-    found = (
-        _normalizer(index, node.field)
-        if isinstance(getattr(node, "field", None), str)
-        else None
-    )
-    changes: dict[str, Any] = {}
-    for item in fields(node):
-        value = getattr(node, item.name)
-        if found is not None and item.name in ("value", "values", "selected"):
-            changes[item.name] = (
-                tuple(found(v) for v in value)
-                if isinstance(value, tuple)
-                else found(value)
-            )
-        elif is_dataclass(value) and not isinstance(value, type):
-            mapped = _node(index, value)
-            if mapped is not value:
-                changes[item.name] = mapped
-        elif (
-            isinstance(value, tuple)
-            and value
-            and all(is_dataclass(v) and not isinstance(v, type) for v in value)
-        ):
-            mapped_all = tuple(_node(index, v) for v in value)
-            if any(a is not b for a, b in zip(mapped_all, value, strict=True)):
-                changes[item.name] = mapped_all
-    return replace(node, **changes) if changes else node
+def _values(normalizer: Normalizer, value: Any) -> Any:
+    if isinstance(value, tuple):
+        return tuple(normalizer(item) for item in value)
+    return normalizer(value)

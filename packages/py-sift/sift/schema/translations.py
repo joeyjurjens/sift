@@ -38,7 +38,7 @@ from dataclasses import dataclass, fields, is_dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from sift.exceptions import ConfigurationError
-from sift.query.nodes import FieldBoost, Node, TextNode
+from sift.query.nodes import FieldBoost, Node, TextNode, transform
 from sift.schema import dimensions
 from sift.schema.fields import Field, ListField, TextField
 
@@ -222,16 +222,20 @@ class Translation:
         return f"{name}_{language}"
 
     def resolve(self, requested: str | None) -> str:
-        """One of the languages for ``requested`` ("nl-be" → "nl"), else the
-        default."""
-        if requested:
-            code = requested.lower().replace("_", "-")
-            if code in self.languages:
-                return code
-            primary = code.split("-")[0]
-            if primary in self.languages:
-                return primary
-        return self.default
+        return resolve_language(requested, self.languages, self.default)
+
+
+def resolve_language(
+    requested: str | None, available: Collection[str], default: str
+) -> str:
+    """One of ``available`` for ``requested``: itself, as a locale
+    ("pt_BR" is "pt-br") or its language ("nl-be" → "nl"), else ``default``."""
+    if requested:
+        code = requested.lower().replace("_", "-")
+        for candidate in (code, code.split("-")[0]):
+            if candidate in available:
+                return candidate
+    return default
 
 
 def settings_of(index: type["Index"]) -> Translations | None:
@@ -474,7 +478,15 @@ class Localized:
         return tuple(dict.fromkeys(found))
 
     def node(self, node: Any) -> Any:
-        """``node`` with its translated field names in the search's language."""
+        """``node`` (a query node, a facet, a sort or a boost) with its
+        translated field names in the search's language."""
+        if isinstance(node, Node):
+            return transform(node, self._own_names)
+        return self._own_names(node)
+
+    def _own_names(self, node: Any) -> Any:
+        """``node``'s own field names in the search's language; its child
+        nodes are left to ``transform``."""
         if not is_dataclass(node):
             return node
         changes: dict[str, Any] = {}
@@ -506,18 +518,6 @@ class Localized:
                 )
                 if mapped != value:
                     changes["fields"] = mapped
-            elif isinstance(value, Node):
-                mapped = self.node(value)
-                if mapped is not value:
-                    changes[item.name] = mapped
-            elif (
-                isinstance(value, tuple)
-                and value
-                and all(isinstance(v, Node) for v in value)
-            ):
-                mapped_children = tuple(self.node(v) for v in value)
-                if any(a is not b for a, b in zip(mapped_children, value, strict=True)):
-                    changes[item.name] = mapped_children
         return replace(node, **changes) if changes else node
 
 
@@ -548,8 +548,6 @@ def localized(
                 unpicked[name] = str(exc)
                 continue
             names[name] = varying.field_name(name, key)
-            for other in varying.keys:
-                languages[varying.field_name(name, other)] = name
             continue
         translation = logical.translation
         chosen = translation.resolve(requested)
