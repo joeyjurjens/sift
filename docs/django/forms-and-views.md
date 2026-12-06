@@ -222,7 +222,7 @@ Typing is debounced (`debounce`, 300 ms), outdated requests are cancelled, and p
 - Back and forward put the form's values (text, checkboxes, selects, ranges) back and reload the results.
 - On load, the form takes its values from the URL, so shared and reloaded links show the same search. In JSON mode, call `start()` once to render the first results: it searches with what the URL says, since controls built from the answer (facets) don't exist yet, and doesn't add a history entry. `refresh()` searches with the form as it is.
 
-**Rendering a JSON form.** `SearchJsonView`'s response includes `form`: every field's `label`, `kind` (`query`, `facet`, `range`, `sort`, `boolean`), current `value`, a range's input `names` and a sort's `choices`. A JavaScript page can build the whole form from it; the demo's JSON page does.
+**Rendering a JSON form.** `SearchJsonView`'s response includes `form`: every field's `label`, `kind` (`query`, `facet`, `range`, `period`, `sort`, `boolean`), current `value`, a range's or period's input `names` and a sort's `choices`. A JavaScript page can build the whole form from it; the demo's JSON page does.
 
 **`autocomplete(input, options)`** turns an input into an accessible combobox (ARIA roles, arrow keys, Enter, Escape) fed by an `AutocompleteView`. Escape closes the suggestions and keeps the typed text; a second Escape clears a search input as usual. It reads `data-autocomplete-url` (set by `QueryField(autocomplete_url=...)`) unless you pass `url`. By default each suggestion shows the server's `highlighted` label. Pass `render(item, query)` to build your own: return a DOM node, or an HTML string (escape what you add yourself). For example, an image from a field listed in `document_fields`:
 

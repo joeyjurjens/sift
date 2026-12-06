@@ -339,8 +339,61 @@ class RangeWidget(forms.MultiWidget):
         return list(value) if value else [None, None]
 
 
-class RangeField(SearchInput, forms.MultiValueField):
+class BoundsField(SearchInput, forms.MultiValueField):
+    """Two inputs for the ends of a span (``<name>_<suffix>`` each), either
+    left empty: what ranges and periods share. Forms read ``suffixes`` for
+    the query keys a filter takes, to show, remove and count it."""
+
+    param: params.Range | params.Period
+    suffixes: tuple[str, str]
+    kind: str
+    """What ``SearchForm.describe()`` calls it, for JavaScript front ends."""
+
+    def __init__(
+        self, *, input_type: str, ends: Sequence[tuple[str, str, str]], **kwargs: Any
+    ) -> None:
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("require_all_fields", False)
+        kwargs.setdefault("widget", RangeWidget(input_type, ends))
+        super().__init__(
+            fields=(forms.CharField(required=False), forms.CharField(required=False)),
+            **kwargs,
+        )
+
+    @property
+    def index_field(self) -> Any:
+        return self.param.field
+
+    def keys(self, name: str) -> list[str]:
+        """The query keys for this field as ``name`` (with the form's prefix)."""
+        return [f"{name}_{suffix}" for suffix in self.suffixes]
+
+    def get_bound_field(
+        self, form: forms.BaseForm, field_name: str
+    ) -> forms.BoundField:
+        # The label as it is when rendered: the admin may have changed it.
+        if isinstance(self.widget, RangeWidget):
+            self.widget.field_label = str(self.label or field_name.replace("_", " "))
+        return super().get_bound_field(form, field_name)
+
+    def compress(self, data_list: list[Any]) -> tuple[Any, Any] | None:
+        ends = (list(data_list or []) + ["", ""])[:2]
+        if not any(ends):
+            return None
+        try:
+            return self.param.convert(ends)
+        except ParamError as error:
+            raise _invalid(error) from error
+
+    def apply(self, search: Search[Any], value: Any) -> Search[Any]:
+        return self.param.apply(search, value)
+
+
+class RangeField(BoundsField):
     """Min/max inputs (``<name>_min``, ``<name>_max``) for a number or date field."""
+
+    suffixes = ("min", "max")
+    kind = "range"
 
     def __init__(
         self,
@@ -360,43 +413,20 @@ class RangeField(SearchInput, forms.MultiValueField):
         input_type = {"date": "date", "datetime": "datetime-local"}.get(
             param.field.type_name, "number"
         )
-        kwargs.setdefault("required", False)
-        kwargs.setdefault("require_all_fields", False)
-        kwargs.setdefault("widget", RangeWidget(input_type))
         super().__init__(
-            fields=(forms.CharField(required=False), forms.CharField(required=False)),
+            input_type=input_type,
+            ends=(("min", _("minimum"), _("min")), ("max", _("maximum"), _("max"))),
             **kwargs,
         )
 
-    @property
-    def index_field(self) -> Any:
-        return self.param.field
 
-    def get_bound_field(
-        self, form: forms.BaseForm, field_name: str
-    ) -> forms.BoundField:
-        # The label as it is when rendered: the admin may have changed it.
-        if isinstance(self.widget, RangeWidget):
-            self.widget.field_label = str(self.label or field_name.replace("_", " "))
-        return super().get_bound_field(form, field_name)
-
-    def compress(self, data_list: list[Any]) -> tuple[Any, Any] | None:
-        bounds = (list(data_list or []) + ["", ""])[:2]
-        if not any(bounds):
-            return None
-        try:
-            return self.param.convert(bounds)
-        except ParamError as error:
-            raise _invalid(error) from error
-
-    def apply(self, search: Search[Any], value: Any) -> Search[Any]:
-        return self.param.apply(search, value)
-
-
-class PeriodField(SearchInput, forms.MultiValueField):
+class PeriodField(BoundsField):
     """First and last day inputs (``<name>_from``, ``<name>_to``) for a
     period field (``sift.Period``): one period must cover the days, or
     overlap them or lie within them (``relation``)."""
+
+    suffixes = ("from", "to")
+    kind = "period"
 
     def __init__(
         self,
@@ -417,42 +447,11 @@ class PeriodField(SearchInput, forms.MultiValueField):
         input_type = (
             "datetime-local" if param.field.start.type_name == "datetime" else "date"
         )
-        kwargs.setdefault("required", False)
-        kwargs.setdefault("require_all_fields", False)
-        kwargs.setdefault(
-            "widget",
-            RangeWidget(
-                input_type,
-                (("from", _("first day"), _("from")), ("to", _("last day"), _("to"))),
-            ),
-        )
         super().__init__(
-            fields=(forms.CharField(required=False), forms.CharField(required=False)),
+            input_type=input_type,
+            ends=(("from", _("first day"), _("from")), ("to", _("last day"), _("to"))),
             **kwargs,
         )
-
-    @property
-    def index_field(self) -> Any:
-        return self.param.field
-
-    def get_bound_field(
-        self, form: forms.BaseForm, field_name: str
-    ) -> forms.BoundField:
-        if isinstance(self.widget, RangeWidget):
-            self.widget.field_label = str(self.label or field_name.replace("_", " "))
-        return super().get_bound_field(form, field_name)
-
-    def compress(self, data_list: list[Any]) -> tuple[Any, Any] | None:
-        days = (list(data_list or []) + ["", ""])[:2]
-        if not any(days):
-            return None
-        try:
-            return self.param.convert(days)
-        except ParamError as error:
-            raise _invalid(error) from error
-
-    def apply(self, search: Search[Any], value: Any) -> Search[Any]:
-        return self.param.apply(search, value)
 
 
 class SortField(SearchInput, forms.ChoiceField):
@@ -553,15 +552,15 @@ class SearchForm(forms.Form):
     def _filter_keys(self, name: str, field: Any) -> list[str]:
         """The query keys a filter field reads, with the form's prefix."""
         key = self.add_prefix(name)
-        if isinstance(field, RangeField):
-            return [f"{key}_min", f"{key}_max"]
+        if isinstance(field, BoundsField):
+            return field.keys(key)
         return [key]
 
     def _filters(self) -> dict[str, Any]:
         return {
             name: field
             for name, field in self.fields.items()
-            if isinstance(field, FacetField | RangeField)
+            if isinstance(field, FacetField | BoundsField)
         }
 
     def _without_removed(self, data: QueryDict) -> QueryDict:
@@ -753,7 +752,7 @@ class SearchForm(forms.Form):
         (labels, sort options, current values) without repeating it.
 
         ``kind`` is ``query``, ``facet`` (its values and counts are in the
-        results' facets), ``range`` (inputs ``names``), ``sort`` (with
+        results' facets), ``range`` or ``period`` (inputs ``names``), ``sort`` (with
         ``choices``), ``boolean`` or ``other``.
         """
         described: dict[str, dict[str, Any]] = {}
@@ -769,11 +768,11 @@ class SearchForm(forms.Form):
                     options=getattr(field.widget, "configured", {}),
                     searchable=getattr(field.widget, "searchable", False),
                 )
-            elif isinstance(field, RangeField):
+            elif isinstance(field, BoundsField):
                 raw = bound.value() or ["", ""]
                 entry.update(
-                    kind="range",
-                    names=[f"{name}_min", f"{name}_max"],
+                    kind=field.kind,
+                    names=field.keys(bound.html_name),
                     values=[value or "" for value in raw],
                 )
             elif isinstance(field, SortField):
@@ -820,6 +819,8 @@ def formfield_for(param: params.Param[Any]) -> forms.Field | None:
         return FacetField(param=param, label=label)
     if isinstance(param, params.Range):
         return RangeField(param=param, label=label or f"{param.name} range")
+    if isinstance(param, params.Period):
+        return PeriodField(param=param, label=label or param.name)
     if isinstance(param, params.Sort):
         return SortField(param=param, label=label)
     return None
