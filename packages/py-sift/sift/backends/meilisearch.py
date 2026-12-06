@@ -634,6 +634,9 @@ class Plan:
     """The query string and its parameters, for follow-up queries."""
     narrowed: str | None = None
     """Filters plus facet selections, for follow-up queries."""
+    counts: Json | None = None
+    """On a cursor page: the total and facets without the cursor's filter,
+    which only narrows the hits."""
 
     def queries(self) -> list[Json]:
         pinned = (
@@ -641,7 +644,8 @@ class Plan:
             if self.pinned
             else []
         )
-        return [self.main, *pinned, *self.facets.values()]
+        counts = [self.counts] if self.counts is not None else []
+        return [self.main, *counts, *pinned, *self.facets.values()]
 
 
 def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan:
@@ -689,8 +693,8 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
     if keys and not by_distance and not text.pinned:
         result.cursor_keys = keys
         if spec.after is not None:
-            narrowed = all_of([narrowed or "", keyset(keys, spec.after)])
-            main["filter"] = narrowed
+            main["filter"] = all_of([narrowed or "", keyset(keys, spec.after)])
+            result.counts = {**common, "filter": narrowed, "page": 1, "hitsPerPage": 0}
     if spec.fields is not None:
         # Sort fields too: cursors are built from the last hit's values.
         sorted_by = [
@@ -741,7 +745,9 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
     if not text.pinned:
         main.update(page=spec.page, hitsPerPage=spec.page_size)
         if plain_facets:
-            main["facets"] = plain_facets
+            (result.counts if result.counts is not None else main)["facets"] = (
+                plain_facets
+            )
         return result
     pinned_filter = filters.compile(DocumentIds(text.pinned))
     result.pinned = PinnedPlan(
@@ -1199,6 +1205,10 @@ class MeilisearchBackend(BaseBackend):
             start = (spec.page - 1) * spec.page_size
             hits = pinned_hits[start : start + spec.page_size] + hits
             total = counts["totalHits"] + len(pinned["hits"]) - matching["totalHits"]
+            distribution.update(counts.get("facetDistribution") or {})
+        elif search_plan.counts is not None:
+            counts, *facet_responses = rest
+            total = counts["totalHits"]
             distribution.update(counts.get("facetDistribution") or {})
         else:
             facet_responses = rest

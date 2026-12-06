@@ -67,6 +67,7 @@ from sift.query.nodes import (
     Nearest,
     NearestText,
     Not,
+    Operator,
     Or,
     Phrase,
     Pinned,
@@ -342,6 +343,28 @@ def _autocomplete_names(index: type["Index"]) -> frozenset[str]:
     )
 
 
+def _each_word(text: str, fields: list[str]) -> Json:
+    """Every whitespace-separated word of ``text``, each in any of ``fields``.
+
+    A word the analyzer drops (a stopword) leaves no terms; ``zero_terms_query``
+    keeps it from vetoing the whole search.
+    """
+    return _bool(
+        must=[
+            {
+                "multi_match": {
+                    "query": word,
+                    "fields": fields,
+                    "type": "most_fields",
+                    "operator": "and",
+                    "zero_terms_query": "all",
+                }
+            }
+            for word in text.split()
+        ]
+    )
+
+
 def _bool(**clauses: list[Json]) -> Json:
     return {"bool": clauses}
 
@@ -527,10 +550,15 @@ class TextCompiler(Compiler[Json]):
     @handles(Match)
     def match(self, node: Match) -> Json:
         # most_fields sums the per-field scores, like the database backends.
+        fields = self._fields(node)
+        if node.operator is Operator.AND:
+            # multi_match's "and" holds per field; every word must be found,
+            # but each may be in another field (a title word, a body word).
+            return _each_word(node.text, fields)
         return {
             "multi_match": {
                 "query": node.text,
-                "fields": self._fields(node),
+                "fields": fields,
                 "type": "most_fields",
                 "operator": node.operator.value,
             }
@@ -569,14 +597,28 @@ class TextCompiler(Compiler[Json]):
             if boost.field in self.shingled:
                 names += [f"{boost.field}._2gram", f"{boost.field}._3gram"]
             fields += [f"{name}^{boost.boost}" for name in names]
-        return {
+        words = node.text.split()
+        last = {
             "multi_match": {
-                "query": node.text,
+                "query": words[-1] if words else node.text,
                 "fields": fields,
                 "type": "bool_prefix",
-                "operator": "and",
             }
         }
+        if len(words) < 2:
+            return last
+        # The typed words before the last are whole words, each in any field;
+        # the whole text again scores word order (the shingled fields).
+        whole = {
+            "multi_match": {"query": node.text, "fields": fields, "type": "bool_prefix"}
+        }
+        # One word has no shingles: the plain fields only, or a word clause
+        # would match everything (zero terms).
+        plain = self._fields(node)
+        return _bool(
+            must=[*_each_word(" ".join(words[:-1]), plain)["bool"]["must"], last],
+            should=[whole],
+        )
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> Json:
