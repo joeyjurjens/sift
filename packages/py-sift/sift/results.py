@@ -1,5 +1,5 @@
 from collections.abc import Collection, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from sift.query import cursor
@@ -223,3 +223,22 @@ class Results[I: "Index"]:
             }
             for bucket in self.facets[name].buckets
         ]
+
+
+def trimmed[I: "Index"](
+    results: Results[I], fields: tuple[str, ...] | None
+) -> Results[I]:
+    """``results`` with only ``fields`` left in each document, for backends
+    that can't return fewer (``Search.only()``)."""
+    if fields is None:
+        return results
+    hits = tuple(
+        replace(
+            hit,
+            doc=type(hit.doc)(
+                {name: hit.doc._data.get(name) for name in fields}, id=hit.id
+            ),
+        )
+        for hit in results.hits
+    )
+    return replace(results, hits=hits)

@@ -32,7 +32,7 @@ from sift.query.profiles import MAIN, Profile
 from sift.query.ranking import Boost
 from sift.query.rewrite import resolvers, rewrite, rewriters
 from sift.query.sorting import SCORE, Sort, by_score
-from sift.results import Bucket
+from sift.results import Bucket, trimmed
 from sift.schema import translations
 from sift.schema.fields import Field, ListField
 from sift.schema.objects import Object
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from sift.schema.index import Index
 
 
-def stored_names(index: type["Index"], names: Sequence[str]) -> tuple[str, ...]:
+def _stored_names(index: type["Index"], names: Sequence[str]) -> tuple[str, ...]:
     """The stored fields behind ``names``: an object stands for its
     sub-fields; a nested field, or one of its sub-fields, for its elements
     and all their sub-fields (which are derived from the elements)."""
@@ -63,24 +63,6 @@ def stored_names(index: type["Index"], names: Sequence[str]) -> tuple[str, ...]:
             found[composite.name] = None
         found.update(dict.fromkeys(leaf.name for leaf in composite.leaves.values()))
     return tuple(found)
-
-
-def trimmed[I: "Index"](
-    results: "Results[I]", fields: tuple[str, ...] | None
-) -> "Results[I]":
-    """``results`` with only ``fields`` left in each document."""
-    if fields is None:
-        return results
-    hits = tuple(
-        replace(
-            hit,
-            doc=type(hit.doc)(
-                {name: hit.doc._data.get(name) for name in fields}, id=hit.id
-            ),
-        )
-        for hit in results.hits
-    )
-    return replace(results, hits=hits)
 
 
 @dataclass(frozen=True)
@@ -274,7 +256,7 @@ class Search[I: "Index"]:
         if not fields:
             raise ValueError("Name at least one field.")
         names = [self._path(item, "only") for item in fields]
-        return self._with(fields=stored_names(self.index, names))
+        return self._with(fields=_stored_names(self.index, names))
 
     def highlight(
         self,
