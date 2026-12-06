@@ -1,6 +1,6 @@
 """Buckets: named ranges of a number or date field, as checkboxes with
 counts. In code, per search form in the admin (with live counts and
-suggestions), on pages, and from the MCP tools."""
+suggestions) and on pages."""
 
 import json
 
@@ -8,7 +8,7 @@ from django.test import Client
 
 import pytest
 
-from django_sift import changes, configuration, mcp_tools
+from django_sift import changes, configuration
 from django_sift.forms import FacetField, searchform_factory
 from django_sift.managed_forms import default_form
 from django_sift.models import FieldConfig, FormSetting
@@ -184,16 +184,6 @@ def test_suggestions_are_round_and_skip_empty_bands(
         API + "buckets/", {"field": "views", "buckets": json.dumps(suggested)}
     ).json()
     assert 0 not in counts["counts"] and counts["uncovered"] == 0
-
-
-def test_the_assistant_sets_buckets_too(articles, faceted_views):
-    changed = mcp_tools.configure_form(
-        "testapp.article", "views", buckets=[{"label": "Popular", "from": 100}]
-    )
-    views = next(entry for entry in changed["entries"] if entry["name"] == "views")
-    assert views["buckets"] == [{"label": "Popular", "from": 100, "to": None}]
-    mcp_tools.configure_form("testapp.article", "views", buckets=[])
-    assert not FormSetting.objects.exists(), "back to the form's own"
 
 
 def test_whole_numbers_stay_whole_in_urls_and_storage():

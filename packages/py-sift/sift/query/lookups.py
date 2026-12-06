@@ -81,7 +81,7 @@ def Q(**kwargs: Any) -> Node:  # noqa: N802 - mirrors django.db.models.Q
 
     Lookup names follow Django's (``exact``, ``in``, ``gte``, ``isnull``…).
     Meant for callers whose field names are only known at runtime (forms,
-    URL parameters, admin configuration, MCP); code that knows its fields
+    URL parameters, admin configuration); code that knows its fields
     should use typed expressions such as ``ArticleIndex.price >= 10``.
     """
     if not kwargs:

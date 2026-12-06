@@ -11,7 +11,7 @@ from django.test import Client
 
 import pytest
 
-from django_sift import changes, configuration, managed_forms, mcp_tools
+from django_sift import changes, configuration, managed_forms
 from django_sift.admin.form_editor import FormEditor
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm
 from django_sift.models import FieldConfig, FormSetting
@@ -241,44 +241,6 @@ def test_the_forms_tab_needs_its_permissions(client: Client):
     assert client.post(MANAGED, form_page_data()).status_code == 403
 
 
-def test_the_assistant_adjusts_forms(articles):
-    listed = {form["key"]: form for form in mcp_tools.list_forms("testapp.article")}
-    assert [entry["name"] for entry in listed["testapp.articles"]["entries"]][:2] == [
-        "q",
-        "category",
-    ]
-    changed = mcp_tools.configure_form(
-        "testapp.article",
-        "category",
-        form="testapp.articles",
-        label="Section",
-        facet_size=5,
-    )
-    category = next(e for e in changed["entries"] if e["name"] == "category")
-    assert (category["label"], category["facet_size"]) == ("Section", 5)
-    added = mcp_tools.add_to_form("testapp.article", "topics", form="testapp.articles")
-    assert any(entry["name"] == "topics" for entry in added["entries"])
-    mcp_tools.remove_from_form("testapp.article", "topics", form="testapp.articles")
-    assert not FormSetting.objects.filter(name="topics").exists()
-
-
-def test_the_assistant_sets_widget_options(articles):
-    listed = {form["key"]: form for form in mcp_tools.list_forms("testapp.article")}
-    entries = {e["name"]: e for e in listed["testapp.articles"]["entries"]}
-    checkboxes = next(
-        w for w in entries["category"]["widgets"] if w["name"] == "checkboxes"
-    )
-    assert set(checkboxes["options"]) == {"visible", "search"}
-    changed = mcp_tools.configure_form(
-        "testapp.article",
-        "category",
-        form="testapp.articles",
-        widget_options={"visible": 2},
-    )
-    category = next(e for e in changed["entries"] if e["name"] == "category")
-    assert category["widget_options"] == {"visible": 2}
-
-
 def test_the_builder_previews_changes_without_saving_them(
     articles, admin_client: Client
 ):
@@ -471,20 +433,6 @@ def test_the_builder_saves_and_previews_rules(articles, admin_client: Client):
         },
     ).content.decode()
     assert "changes nothing" in bad
-
-
-def test_the_assistant_sets_rules():
-    result = mcp_tools.set_form_rules(
-        "testapp.article",
-        [{"when": "category", "equals": "food", "entry": "views", "show": "hide"}],
-        form="testapp.articles",
-    )
-    assert result["rules"][0]["entry"] == "views"
-    assert "views" not in ManagedArticleForm({"category": ["food"]}).fields
-    listed = {form["key"]: form for form in mcp_tools.list_forms("testapp.article")}
-    assert listed["testapp.articles"]["rules"][0]["equals"] == "food"
-    mcp_tools.set_form_rules("testapp.article", [], form="testapp.articles")
-    assert "views" in ManagedArticleForm({"category": ["food"]}).fields
 
 
 def test_the_builder_asks_about_nested_facets_only_where_a_page_has_them(

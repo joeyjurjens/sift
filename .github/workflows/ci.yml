@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tox-env: [core, django52, django60, django61, mcptools]
+        tox-env: [core, django52, django60, django61]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0

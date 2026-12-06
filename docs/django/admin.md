@@ -78,7 +78,6 @@ A number or date entry's **Buckets** button opens an editor in the entry, for na
 - **Suggest from the data.** Ratings (values within 0–5) get "4★ & up", "3★ & up" and "2★ & up". Dates get a bucket per year (or decade). Other numbers get round bands ("Under 200", "200 – 400", "400 & up") with empty ones merged into their neighbours. Adjust the result, or start over.
 - **Facets.** Buckets count values, so the field has to be a facet: set Facet to Yes on the Fields tab (that needs a rebuild). The buckets themselves apply as soon as you save.
 
-The [MCP tools](mcp.md) set buckets too (`sift_configure_form(..., buckets=[...])`).
 
 ### Value groups
 
@@ -90,7 +89,6 @@ A keyword field's **Value groups** button, on the Fields tab, opens an editor fo
 - **Suggest groups.** When the values are colours, colour families with swatches (Blue for blue, navy, marine, teal…; Red for red, burgundy, ruby…), using only the words the values use. For any field, spelling variants of one value ("XL", "xl", "X-L") under the commonest.
 - **When it applies.** Groups are stored with the documents, so counts are exact (a product in navy and sky blue counts once under Blue); after saving, the index's page offers the rebuild. The default form then offers the groups in the field's facet, under the field's own name (`?color=Blue`); other forms choose groups or raw values per facet, under Search pages.
 
-The [MCP tools](mcp.md) list a field's values (`sift_list_values`) and set groups (`sift_configure_field(..., groups=[...])`).
 
 ### How values look
 

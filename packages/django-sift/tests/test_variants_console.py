@@ -6,7 +6,7 @@ from django.test import Client
 
 import pytest
 
-from django_sift import changes, configuration, mcp_tools, variants
+from django_sift import changes, configuration, variants
 from django_sift.models import FieldConfig
 from sift import indexing
 from tests.helpers import added_field
@@ -104,14 +104,6 @@ def test_a_variant_of_an_added_field_and_when_its_field_goes():
     assert "size_words" not in ArticleIndex.get_fields(), "left out, not breaking"
     notices = configuration.notices(ArticleIndex)
     assert any(n.subject == "size_words" and "is gone" in n.message for n in notices)
-
-
-def test_the_assistant_adds_variants():
-    result = mcp_tools.add_variant("testapp.article", "title", "typing")
-    assert result["field"]["name"] == "title_typing"
-    assert FieldConfig.objects.get(name="title_typing").analyzer_preset == (
-        "search_as_you_type"
-    )
 
 
 def test_the_field_list_says_what_a_variant_is_of(admin_client):

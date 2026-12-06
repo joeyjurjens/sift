@@ -1,7 +1,7 @@
 """Fields: what an index stores and how. A list of every field, a page per
 field, and adding fields from what the documents' attributes hold.
 
-Everything saves through ``django_sift.changes``, as the MCP tools do, so
+Everything saves through ``django_sift.changes``, so
 a change looks the same wherever it was made.
 """
 

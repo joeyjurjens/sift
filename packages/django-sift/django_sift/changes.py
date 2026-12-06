@@ -1,6 +1,6 @@
 """Changes to how indexes are configured: fields, added fields, analyzers.
 
-The admin's Fields tab and the MCP server both write through these, so a
+The admin's pages write through these, so a
 change looks the same wherever it was made, and the admin shows (and can
 undo) whatever an assistant did. Saving never touches an engine: a change
 that needs a rebuild shows up as pending until one runs.

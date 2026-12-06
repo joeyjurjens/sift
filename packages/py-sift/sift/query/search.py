@@ -84,7 +84,7 @@ class SearchSpec:
     """Everything a backend needs to run a search, as plain data.
 
     This is the contract between ``Search`` (the user-facing builder) and
-    backends, and the part that will serialize for MCP and URLs. ``native``
+    backends, and the part that serializes for URLs and other tools. ``native``
     hooks are code and never serialize.
     """
 

@@ -51,7 +51,7 @@ for hit in results:
 | | |
 |---|---|
 | Using sift | [Indexes](docs/indexes.md) · [Keeping them up to date](docs/indexing.md) · [Searching](docs/searching.md) · [Vectors](docs/vectors.md) · [Relevance tuning](docs/relevance.md) · [Search parameters](docs/search-params.md) · [Caching](docs/caching.md) · [Security](docs/security.md) |
-| Django | [Forms, views, sift.js](docs/django/forms-and-views.md) · [DRF and django-filter](docs/django/api.md) · [Admin](docs/django/admin.md) · [MCP server](docs/django/mcp.md) |
+| Django | [Forms, views, sift.js](docs/django/forms-and-views.md) · [DRF and django-filter](docs/django/api.md) · [Admin](docs/django/admin.md) |
 | Backends | [Overview and support table](docs/backends/README.md) · [PostgreSQL](docs/backends/postgres.md) · [SQLite](docs/backends/sqlite.md) · [Elasticsearch / OpenSearch](docs/backends/elasticsearch.md) · [Meilisearch](docs/backends/meilisearch.md) · [Typesense](docs/backends/typesense.md) · [Solr](docs/backends/solr.md) · [Memory](docs/backends/memory.md) |
 | Reference | [Settings](docs/settings.md) · [Escape hatches](docs/escape-hatches.md) · [Writing a backend](docs/writing-a-backend.md) · [Contributing](docs/contributing.md) |
 

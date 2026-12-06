@@ -8,7 +8,7 @@ from django.test import Client
 
 import pytest
 
-from django_sift import changes, configuration, mcp_tools
+from django_sift import changes, configuration
 from django_sift.forms import FacetField
 from django_sift.managed_forms import default_form
 from django_sift.models import FieldConfig
@@ -161,21 +161,6 @@ def test_spelling_variants_group_under_the_commonest(settings, admin_client: Cli
     assert groups == [{"label": "xl", "values": ["xl", "X-L", "XL"], "contains": []}]
 
 
-def test_the_assistant_lists_values_and_groups_them(articles):
-    indexing.update(ArticleIndex)
-    tried = mcp_tools.list_values(
-        "testapp.article", "category", groups=[{"label": "Warm", "contains": ["red"]}]
-    )
-    assert {row["value"] for row in tried["values"] if row["group"] == "Warm"} == {
-        "red",
-        "RED",
-    }
-    assert not FieldConfig.objects.exists(), "trying doesn't save"
-    changed = mcp_tools.configure_field("testapp.article", "category", groups=COLOURS)
-    assert changed["field"]["groups"] == COLOURS
-    assert mcp_tools.list_values("testapp.article", "category")["ungrouped"] == 2
-
-
 def test_older_recorded_schemas_need_no_rebuild_for_new_signature_keys():
     from django_sift.models import AppliedSchema
 
@@ -242,29 +227,6 @@ def test_the_field_page_sets_how_values_look(articles, admin_client: Client):
     assert "A colour like #1e40af." in page
 
 
-def test_the_assistant_sets_how_values_look(articles):
-    shown = mcp_tools.set_value_looks(
-        "testapp.article",
-        "category",
-        [{"value": "red", "label": "Red", "colour": "#DC2626"}],
-    )
-    assert shown["values"] == [{"value": "red", "label": "Red", "colour": "#dc2626"}]
-    mcp_tools.set_value_looks(
-        "testapp.article", "category", [{"value": "green", "colour": "#16a34a"}]
-    )
-    looks = configuration.value_looks("testapp.article", "category")
-    assert looks["colour"] == {"red": "#dc2626", "green": "#16a34a"}
-    assert looks["label"] == {"red": "Red"}, "kinds not given stay"
-    with pytest.raises(Exception, match="A colour like"):
-        mcp_tools.set_value_looks(
-            "testapp.article", "category", [{"value": "x", "colour": "blue"}]
-        )
-    with pytest.raises(Exception, match="can have looks"):
-        mcp_tools.set_value_looks(
-            "testapp.article", "body", [{"value": "1", "label": "One"}]
-        )
-
-
 def test_the_field_page_turns_look_sources_on(articles, admin_client: Client):
     indexing.update(ArticleIndex)
     page = admin_client.get(FIELDS + "category/").content.decode()
@@ -280,8 +242,6 @@ def test_the_field_page_turns_look_sources_on(articles, admin_client: Client):
     assert admin_client.post(FIELDS + "category/", data).status_code == 302
     reload()
     assert configuration.look_sources("testapp.article", "category") == ["colour_names"]
-    shown = mcp_tools.set_value_looks("testapp.article", "category", sources=[])
-    assert shown["sources"] == []
 
 
 def test_source_cards_show_what_each_gives_this_fields_values(

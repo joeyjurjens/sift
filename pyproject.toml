@@ -7,7 +7,6 @@ members = ["packages/*"]
 [tool.uv.sources]
 py-sift = { workspace = true }
 django-sift = { workspace = true }
-django-mcp-tools = { workspace = true }
 django-sift-modelsearch = { workspace = true }
 django-sift-wagtail = { workspace = true }
 
@@ -39,7 +38,6 @@ dev = [
     "django-sift",
     "django-sift-modelsearch",
     "django-sift-wagtail",
-    "django-mcp-tools",
     "django-stubs>=6.1.2",
     "djangorestframework-stubs>=3.16",
     "py-sift[sql,testing]",
@@ -50,7 +48,7 @@ dev = [
 ]
 
 [tool.tox]
-env_list = ["core", "django52", "django60", "django61", "wagtail74", "siftmodelsearch", "siftwagtail", "siftwagtail74", "mcptools"]
+env_list = ["core", "django52", "django60", "django61", "wagtail74", "siftmodelsearch", "siftwagtail", "siftwagtail74"]
 
 [tool.tox.env_run_base]
 runner = "uv-venv-runner"
@@ -72,19 +70,19 @@ commands = [["pytest", { replace = "posargs", extend = true }]]
 
 [tool.tox.env.django52]
 description = "django-sift on Django 5.2 LTS"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=5.2,<5.3"]
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=5.2,<5.3"]
 
 [tool.tox.env.django60]
 description = "django-sift on Django 6.0"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=6.0,<6.1"]
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=6.0,<6.1"]
 
 [tool.tox.env.django61]
 description = "django-sift on Django 6.1 (current)"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=6.1,<6.2"]
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=6.1,<6.2"]
 
 [tool.tox.env.wagtail74]
 description = "The Wagtail adapter on the LTS releases: Wagtail 7.4 on Django 5.2"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
 commands = [["pytest", "tests/test_wagtail.py", "tests/test_translated_fields.py", { replace = "posargs", extend = true }]]
 
 [tool.tox.env.siftmodelsearch]
@@ -105,12 +103,6 @@ change_dir = "packages/django-sift-wagtail"
 deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch", "-e packages/django-sift-wagtail", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
 commands = [["pytest", { replace = "posargs", extend = true }]]
 
-[tool.tox.env.mcptools]
-description = "django-mcp-tools"
-change_dir = "packages/django-mcp-tools"
-deps = ["-e packages/django-mcp-tools"]
-commands = [["pytest", { replace = "posargs", extend = true }]]
-
 [tool.ty.src]
 exclude = ["**/migrations"]
 
@@ -124,7 +116,7 @@ select = ["E", "F", "I", "T20", "BLE", "C4", "B006", "B904"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["sift", "django_sift", "django_sift_modelsearch", "django_sift_wagtail", "django_mcp_tools"]
+known-first-party = ["sift", "django_sift", "django_sift_modelsearch", "django_sift_wagtail"]
 section-order = [
     "future",
     "standard-library",

@@ -7,7 +7,7 @@ class Feature(StrEnum):
     """Capabilities a backend may offer.
 
     Values are dotted so they group naturally ("text.*", "facets.*") when
-    exposed as data to the admin or to MCP tool generation.
+    exposed as data to the admin or to other tools.
     """
 
     TEXT_MATCH = "text.match"
