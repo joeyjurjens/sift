@@ -1,7 +1,7 @@
 import pytest
 
 from sift import GeoPoint, indexing
-from sift.fields import MAX_POLYGON_POINTS
+from sift.schema.fields import MAX_POLYGON_POINTS
 from sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex

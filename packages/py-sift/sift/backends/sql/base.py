@@ -15,13 +15,11 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 
-from sift.backends import highlight
-from sift.backends.base import BaseBackend, Rebuild, WriteResult
-from sift.backends.compiler import Compiler, handles
+from sift.backends.base import highlight
+from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
+from sift.backends.base.compiler import Compiler, handles
 from sift.backends.sql.connection import EngineConnection, SqlConnection
 from sift.exceptions import ConfigurationError
-from sift.fields import Field, ListField
-from sift.index import Document
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
     Bucket,
@@ -54,10 +52,12 @@ from sift.query.nodes import (
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
+from sift.schema.fields import Field, ListField
+from sift.schema.index import Document
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 type Expr = ColumnElement[Any]
 type Condition = ColumnElement[bool]
@@ -426,7 +426,7 @@ class SqlBackend(BaseBackend):
             return None
         from sqlalchemy.ext.asyncio import create_async_engine
 
-        from sift.backends.loops import PerLoop
+        from sift.backends.base.loops import PerLoop
 
         return PerLoop(lambda: create_async_engine(url)).get
 

@@ -213,7 +213,7 @@
           <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a></td>
         </tr>
       {% empty %}
-        <tr><td colspan="6" class="sift-empty">{% blocktranslate %}No conversions recorded in this period. Mark results with <code>data-sift-hit</code> so clicks are remembered, then call <code>django_sift.conversions.record(request, obj, "purchase")</code> when a visitor buys, books or signs up; a button on a result marked <code>data-sift-convert="add_to_cart"</code> counts at once.{% endblocktranslate %}</td></tr>
+        <tr><td colspan="6" class="sift-empty">{% blocktranslate %}No conversions recorded in this period. Mark results with <code>data-sift-hit</code> so clicks are remembered, then call <code>django_sift.analytics.conversions.record(request, obj, "purchase")</code> when a visitor buys, books or signs up; a button on a result marked <code>data-sift-convert="add_to_cart"</code> counts at once.{% endblocktranslate %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

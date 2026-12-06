@@ -127,7 +127,7 @@ def test_viewing_and_editing_need_their_permissions():
 
 
 def curate(**values) -> Curation:
-    from django_sift import rewrites
+    from django_sift.configuration import rewrites
 
     row = Curation.objects.create(index_name="testapp.article", **values)
     rewrites.loader.invalidate()

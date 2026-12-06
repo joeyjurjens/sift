@@ -47,22 +47,22 @@ from typing import TYPE_CHECKING, Any
 import meilisearch
 from meilisearch.errors import MeilisearchApiError
 
-from sift import languages
-from sift.backends import highlight
-from sift.backends.base import (
+from sift.backends.base import highlight
+from sift.backends.base.base import (
     BaseBackend,
     Issue,
     Level,
     Rebuild,
     WriteResult,
 )
-from sift.backends.compiler import Compiler, handles
-from sift.backends.features import (
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.features import (
     Feature,
     Features,
     Limits,
     WriteVisibility,
 )
+from sift.backends.base.vectors import find_nearest
 from sift.backends.hosted import (
     NUMBER_PREFIX,
     NUMERIC_SHADOW,
@@ -74,10 +74,7 @@ from sift.backends.hosted import (
     numbers,
     stored_number,
 )
-from sift.backends.vectors import find_nearest
 from sift.exceptions import SiftError, UnsupportedFeature
-from sift.fields import GeoPointField, VectorField
-from sift.index import Document
 from sift.query import spelling, stopwords, synonyms, syntax
 from sift.query.facets import (
     TEXT_TYPES,
@@ -122,10 +119,13 @@ from sift.query.nodes import (
 )
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
+from sift.schema.fields import GeoPointField, VectorField
+from sift.schema.index import Document
+from sift.text import languages
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 type Json = dict[str, Any]
 

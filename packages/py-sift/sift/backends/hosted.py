@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from sift.fields import Field, ListField
+from sift.schema.fields import Field, ListField
 
 NUMBER_PREFIX = "sift_n_"
 NUMERIC_SHADOW = frozenset({"date", "datetime", "decimal"})

@@ -28,16 +28,12 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from sift import analysis, languages
-from sift.backends import highlight, variants
-from sift.backends.base import BaseBackend, Issue, Level, Rebuild, WriteResult
-from sift.backends.compiler import Compiler, handles
-from sift.backends.features import Feature, Features, WriteVisibility
-from sift.backends.loops import PerLoop
+from sift.backends.base import highlight, variants
+from sift.backends.base.base import BaseBackend, Issue, Level, Rebuild, WriteResult
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.features import Feature, Features, WriteVisibility
+from sift.backends.base.loops import PerLoop
 from sift.exceptions import ConfigurationError, SiftError, UnsupportedFeature
-from sift.fields import Field, GeoPointField, ListField, TextField, VectorField
-from sift.index import Document
-from sift.objects import ElementsField, NestedField
 from sift.query import stopwords, synonyms, syntax
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
@@ -81,10 +77,14 @@ from sift.query.nodes import (
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
+from sift.schema.fields import Field, GeoPointField, ListField, TextField, VectorField
+from sift.schema.index import Document
+from sift.schema.objects import ElementsField, NestedField
+from sift.text import analysis, languages
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 type Json = dict[str, Any]
 
@@ -382,7 +382,7 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
 
 def copy_fields_for(index: type["Index"]) -> list[Json]:
     """The ``copyField`` rules that fill variants from their source
-    (``sift.backends.variants``), as Schema API definitions."""
+    (``sift.backends.base.variants``), as Schema API definitions."""
     return [
         {"source": solr_name(source), "dest": solr_name(name)}
         for name, source in variants.native_variants(index).items()

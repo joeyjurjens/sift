@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from sift.backends.esfamily.base import FilterCompiler, Json, TextCompiler
-from sift.fields import Field
 from sift.query.nodes import Node
+from sift.schema.fields import Field
 
 type DecayFunction = Literal["gauss", "exp", "linear"]
 type ScoreMode = Literal["multiply", "sum", "avg", "first", "max", "min"]

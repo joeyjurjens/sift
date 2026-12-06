@@ -26,7 +26,7 @@ The search console runs inside the admin's frame: its home lists every index, an
 
 On every page, a button says when changes wait for a rebuild, with a **Rebuild** per backend, and warnings show where the configuration and the code have drifted apart. **Index jobs** is the history of every run: status, documents written (updated during the run), duration, errors and who started it.
 
-Jobs run as Django tasks when the tasks framework is available (Django 6+, or the `django-tasks` backport), so a configured worker runs long rebuilds in the background. Otherwise they run during the request. From code, `django_sift.jobs.start_job(index, alias, "rebuild")` records and runs a job the same way.
+Jobs run as Django tasks when the tasks framework is available (Django 6+, or the `django-tasks` backport), so a configured worker runs long rebuilds in the background. Otherwise they run during the request. From code, `django_sift.indexing.jobs.start_job(index, alias, "rebuild")` records and runs a job the same way.
 
 ## Managing fields
 
@@ -188,7 +188,7 @@ Seeing it needs the permission to view search queries, since what people type ca
 - **What searches lead to (conversions):** a click on a marked result is also remembered in the visitor's session (the search, the result, the time; Django's sessions are needed). When the visitor later buys, books or signs up, say so, and it counts for the search that led there:
 
   ```python
-  from django_sift import conversions
+  from django_sift.analytics import conversions
 
   for line in order.lines.all():
       conversions.record(request, line.product, "purchase", value=line.total)

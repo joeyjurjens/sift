@@ -9,7 +9,7 @@ from django_sift.forms import SortField
 from django_sift.managed_forms import default_form
 from django_sift.models import AppliedSchema, FieldConfig
 from sift import indexing
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from tests.helpers import added_field
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
@@ -289,7 +289,7 @@ API = DETAIL + "api/"
 
 def field_data(name, **changed):
     """A field page's form as the browser submits it, with ``changed`` applied."""
-    from django_sift import changes
+    from django_sift.configuration import changes
 
     values = changes.field_values(ArticleIndex, name)
     added = FieldConfig.objects.exclude(origin="code").filter(name=name).exists()

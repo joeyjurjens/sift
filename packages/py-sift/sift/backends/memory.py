@@ -13,12 +13,10 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from sift.backends import highlight, vectors
-from sift.backends.base import BaseBackend, Rebuild, WriteResult
-from sift.backends.compiler import Compiler, handles
-from sift.backends.features import Feature, Features
-from sift.fields import VectorField
-from sift.index import Document
+from sift.backends.base import highlight, vectors
+from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.features import Feature, Features
 from sift.query import ranking, spelling
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
@@ -61,10 +59,12 @@ from sift.query.nodes import (
 )
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Highlights, Hit, Results
+from sift.schema.fields import VectorField
+from sift.schema.index import Document
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 type Data = Mapping[str, Any]
 type Predicate = Callable[[Data], bool]

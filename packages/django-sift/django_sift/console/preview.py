@@ -22,17 +22,18 @@ from django.http import (
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 
-from django_sift import managed_forms, rewrites
+from django_sift import managed_forms
+from django_sift.configuration import rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search, partition_choices
 from django_sift.forms import FacetField, SortField
 from django_sift.models import Curation
 from django_sift.views import describe_facet_values
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.exceptions import SiftError
-from sift.fields import ListField, TextField
-from sift.index import Index
 from sift.query.synonyms import words
+from sift.schema.fields import ListField, TextField
+from sift.schema.index import Index
 
 PAGE_SIZE = 20
 OWN = ("sift_form", "sift_backend", "sift_partition", "sift_facet", "sift_facet_q")

@@ -6,7 +6,8 @@ from django.test import Client
 
 import pytest
 
-from django_sift import changes, configuration, variants
+from django_sift import configuration
+from django_sift.configuration import changes, variants
 from django_sift.models import FieldConfig
 from sift import indexing
 from tests.helpers import added_field
@@ -135,7 +136,7 @@ def test_recipes_show_what_they_store_for_the_fields_values(articles, admin_clie
 def test_recipes_show_engine_tokens_where_analyzers_apply(
     articles, admin_client, settings
 ):
-    from sift.backends.handler import backends
+    from sift.backends.base.handler import backends
 
     settings.SEARCH_BACKENDS = {
         **settings.SEARCH_BACKENDS,

@@ -11,7 +11,10 @@ import pytest
 
 pytest.importorskip("django.tasks")
 
-from django_sift import outbox, tracking  # noqa: E402
+from django_sift.indexing import (
+    outbox,
+    tracking,  # noqa: E402
+)
 from django_sift.models import PendingChange  # noqa: E402
 from tests.testapp.models import Article  # noqa: E402
 from tests.testapp.sift import ArticleIndex  # noqa: E402

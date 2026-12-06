@@ -37,9 +37,9 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateTable
 
-from sift.backends import highlight, vectors
-from sift.backends.compiler import Compiler, handles
-from sift.backends.features import Feature, Features
+from sift.backends.base import highlight, vectors
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.features import Feature, Features
 from sift.backends.sql.base import (
     NUMERIC,
     PINNED_SCORE,
@@ -50,8 +50,6 @@ from sift.backends.sql.base import (
 )
 from sift.backends.sql.connection import SqlConnection
 from sift.exceptions import ConfigurationError
-from sift.fields import Field, VectorField
-from sift.index import Document
 from sift.query import spelling
 from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.query.nodes import (
@@ -70,9 +68,11 @@ from sift.query.nodes import (
     Similarity,
 )
 from sift.query.ranking import Boost
+from sift.schema.fields import Field, VectorField
+from sift.schema.index import Document
 
 if TYPE_CHECKING:
-    from sift.index import Index
+    from sift.schema.index import Index
 
 _WORD = re.compile(r"\w+")
 # FTS rows of a document get rowids ``document id * _FIELDS + field position``,

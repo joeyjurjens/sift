@@ -12,9 +12,9 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from sift.backends.base import BaseBackend
-    from sift.index import Index
+    from sift.backends.base.base import BaseBackend
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 type Rewriter = Callable[[type["Index"], "SearchSpec", "BaseBackend"], "SearchSpec"]
 
@@ -44,8 +44,8 @@ def register_resolver(resolver: Rewriter) -> Rewriter:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
-    from sift.normalizers import normalize_spec
-    from sift.translations import localize
+    from sift.schema.translations import localize
+    from sift.text.normalizers import normalize_spec
 
     # Always: translated fields are read in the search's language, and
     # normalized fields compared with normalized values.
@@ -66,7 +66,7 @@ def _user_syntax(spec: "SearchSpec", backend: "BaseBackend") -> "SearchSpec":
     """
     from dataclasses import replace
 
-    from sift.backends.features import Feature
+    from sift.backends.base.features import Feature
     from sift.query import syntax
     from sift.query.nodes import Pinned, UserQuery
 

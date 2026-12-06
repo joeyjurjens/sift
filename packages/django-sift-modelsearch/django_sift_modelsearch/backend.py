@@ -46,8 +46,8 @@ from modelsearch.backends.base import (
     EmptySearchResults,
 )
 
-from django_sift import tracking
 from django_sift.indexes import ModelIndex
+from django_sift.indexing import tracking
 from django_sift_modelsearch import filters, indexes
 from sift import indexing
 from sift.query.facets import TermsFacet

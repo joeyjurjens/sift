@@ -4,7 +4,6 @@ Nothing here may import Django (enforced by a ruff rule and a test);
 framework integrations such as django-sift build on it.
 """
 
-from sift.attributes import Attributes
 from sift.backends import (
     BaseBackend,
     Compiler,
@@ -16,15 +15,23 @@ from sift.backends import (
 from sift.backends import (
     backends as search_backends,
 )
-from sift.backends.features import (
+from sift.backends.base.features import (
     Feature,
     Features,
     Limits,
     Support,
     WriteVisibility,
 )
-from sift.backends.highlight import Snippets
-from sift.catalogs import visible_to
+from sift.backends.base.highlight import Snippets
+from sift.display.looks import (
+    ColourNames,
+    Colours,
+    Flags,
+    Images,
+    Labels,
+    Look,
+    Symbols,
+)
 from sift.exceptions import (
     ConfigurationError,
     FieldError,
@@ -33,29 +40,7 @@ from sift.exceptions import (
     SiftError,
     UnsupportedFeature,
 )
-from sift.fields import (
-    BooleanField,
-    DateField,
-    DateTimeField,
-    DecimalField,
-    Field,
-    FloatField,
-    GeoPoint,
-    GeoPointField,
-    IntegerField,
-    KeywordField,
-    ListField,
-    TextField,
-    VectorField,
-)
-from sift.index import Document, Index
-from sift.looks import ColourNames, Colours, Flags, Images, Labels, Look, Symbols
-from sift.normalizers import Normalizer
-from sift.objects import NestedField, Object, ObjectField
 from sift.params import InvalidParams, ParamError, SearchParams
-from sift.partitions import Partitions
-from sift.periods import Period
-from sift.profiles import Matching, Profile, Searched
 from sift.query.facets import (
     Bucket,
     CalendarInterval,
@@ -87,12 +72,35 @@ from sift.query.nodes import (
     Similarity,
     UserQuery,
 )
+from sift.query.profiles import Matching, Profile, Searched
 from sift.query.rewrite import register_rewriter
 from sift.query.search import Search, SearchSpec
 from sift.query.sorting import Sort, score
 from sift.registry import register, registry
 from sift.results import Highlights, Hit, Results
-from sift.translations import Translate, Translations
+from sift.schema.attributes import Attributes
+from sift.schema.catalogs import visible_to
+from sift.schema.fields import (
+    BooleanField,
+    DateField,
+    DateTimeField,
+    DecimalField,
+    Field,
+    FloatField,
+    GeoPoint,
+    GeoPointField,
+    IntegerField,
+    KeywordField,
+    ListField,
+    TextField,
+    VectorField,
+)
+from sift.schema.index import Document, Index
+from sift.schema.objects import NestedField, Object, ObjectField
+from sift.schema.partitions import Partitions
+from sift.schema.periods import Period
+from sift.schema.translations import Translate, Translations
+from sift.text.normalizers import Normalizer
 
 __all__ = [
     "Normalizer",

@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING
 from sift.query.nodes import Hybrid, NearestText, Node, Pinned
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 
 def find_text(node: Node | None) -> NearestText | None:
@@ -48,8 +48,8 @@ def _embedded(index: type["Index"], node: Node | None) -> Node | None:
         vector = _embedded(index, node.vector)
         return replace(node, vector=vector)
     if isinstance(node, NearestText):
-        # Imported here, so sift.backends imports before sift.fields does.
-        from sift.fields import VectorField
+        # Imported here, so sift.backends imports before sift.schema.fields does.
+        from sift.schema.fields import VectorField
 
         declared = index.get_field(node.field)
         assert isinstance(declared, VectorField)

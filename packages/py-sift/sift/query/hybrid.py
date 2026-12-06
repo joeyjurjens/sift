@@ -17,9 +17,9 @@ from sift.query.nodes import Hybrid, Pinned
 from sift.results import Hit, Results
 
 if TYPE_CHECKING:
-    from sift.backends.base import BaseBackend
-    from sift.index import Index
+    from sift.backends.base.base import BaseBackend
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 K = 60
 MAX_WINDOW = 1000

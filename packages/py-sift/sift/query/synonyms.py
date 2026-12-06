@@ -26,7 +26,7 @@ from sift.query.nodes import (
 )
 
 if TYPE_CHECKING:
-    from sift.index import Index
+    from sift.schema.index import Index
 
 _WORD = re.compile(r"\w+")
 MAX_TERM_WORDS = 4
@@ -170,7 +170,7 @@ def use(rules: Source) -> None:
     ``backend.set_synonyms()`` pushes changes); other backends get expanded
     queries. django-sift does this for its admin-managed rules.
     """
-    from sift.backends.features import Feature, Support
+    from sift.backends.base.features import Feature, Support
     from sift.query.rewrite import register_rewriter
 
     set_source(rules)

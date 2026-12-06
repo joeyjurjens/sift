@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, ClassVar, Self
 
-from sift.backends.features import Feature
+from sift.backends.base.features import Feature
 from sift.query.nodes import And, Compare, Comparison, Exists, Node, Or
 
 

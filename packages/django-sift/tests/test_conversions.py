@@ -8,7 +8,7 @@ from django.test import Client, RequestFactory
 
 import pytest
 
-from django_sift import conversions
+from django_sift.analytics import conversions
 from django_sift.models import SearchConversion
 from sift import indexing
 from tests.testapp.models import Article

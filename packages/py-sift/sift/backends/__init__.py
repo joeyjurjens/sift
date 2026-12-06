@@ -1,12 +1,12 @@
-from sift.backends.base import (
+from sift.backends.base.base import (
     BaseBackend,
     Issue,
     Level,
     Rebuild,
     WriteResult,
 )
-from sift.backends.compiler import Compiler, handles
-from sift.backends.handler import BackendHandler, backends
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.handler import BackendHandler, backends
 
 __all__ = [
     "BackendHandler",

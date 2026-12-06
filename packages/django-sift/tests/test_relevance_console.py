@@ -6,7 +6,7 @@ from django.test import Client
 
 import pytest
 
-from django_sift import rewrites
+from django_sift.configuration import rewrites
 from django_sift.models import SearchProfile, StopwordList, SynonymRule
 
 pytestmark = pytest.mark.django_db

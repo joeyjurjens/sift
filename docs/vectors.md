@@ -24,7 +24,7 @@ You can bring the vectors yourself, as above, or let the field embed its text wi
 ## Embedders
 
 ```python
-from sift.embedders import CachedEmbedder, SentenceTransformerEmbedder
+from sift.schema.embedders import CachedEmbedder, SentenceTransformerEmbedder
 
 embedder = CachedEmbedder(SentenceTransformerEmbedder("all-MiniLM-L6-v2"))
 

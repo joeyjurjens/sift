@@ -2,7 +2,7 @@
 and a customer's searches are filtered to its own."""
 
 import sift
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 
 
 class Products(sift.Index):

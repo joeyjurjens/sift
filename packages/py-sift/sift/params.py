@@ -35,20 +35,21 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, Self, cast
 
-from sift import looks as looks_
-from sift import periods, picking
+from sift.display import looks as looks_
 from sift.exceptions import SiftError
-from sift.fields import Field, ListField
+from sift.query import picking
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import Bucket
 from sift.query.nodes import FieldBoost, UserQuery
 from sift.query.sorting import Sort as SortOrder
 from sift.query.sorting import score
+from sift.schema import periods
+from sift.schema.fields import Field, ListField
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import Search
     from sift.results import Results
+    from sift.schema.index import Index
 
 type Labels = Mapping[Any, str] | Callable[[Any], str]
 
@@ -192,7 +193,7 @@ class Text(Param[str]):
     ``syntax=True`` reads what people type into search boxes: quoted
     phrases, ``-exclusions`` and ``or`` (``sift.UserQuery``), with every
     other word required. ``profile`` names the search profile the text is
-    read with (``sift.profiles``), instead of the index's ``main`` one.
+    read with (``sift.query.profiles``), instead of the index's ``main`` one.
     """
 
     def __init__(
@@ -249,7 +250,7 @@ class Facet(Param[list[Any]]):
 
     ``multi=True`` (the default) makes the facet disjunctive, so users can
     pick several values, at most ``max_selected``. ``looks`` say how values
-    show: labels, colours, images (``sift.looks``); ``labels`` is short for
+    show: labels, colours, images (``sift.display.looks``); ``labels`` is short for
     a ``Labels`` look.
     """
 
@@ -944,7 +945,7 @@ def pick_within(
     chosen: Mapping[str, bool] | None = None,
 ) -> "Search[Any]":
     """``search`` with the nested fields whose facets pick within one
-    element (``Search.pick_within``; see ``sift.picking``).
+    element (``Search.pick_within``; see ``sift.query.picking``).
 
     It matters where a form has facets on two or more sub-fields of one
     nested field (``faceted`` names the form's facet fields). There, a

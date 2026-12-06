@@ -9,11 +9,11 @@ from django.template.response import TemplateResponse
 from django.views import View
 
 from django_sift import configuration
-from django_sift.admin.status import backend_status
 from django_sift.console import access
 from django_sift.console.hosts import Host
-from sift.index import Index
+from django_sift.console.status import backend_status
 from sift.registry import registry
+from sift.schema.index import Index
 
 NAV = (
     ("overview", "detail", "Overview"),
@@ -126,7 +126,7 @@ class IndexPage(View):
 
 def console_search(index: type[Index], request: HttpRequest | None = None) -> Any:
     """A search the console can run on any index. A partitioned one
-    (``sift.partitions``) reads the partition the page picked
+    (``sift.schema.partitions``) reads the partition the page picked
     (``?sift_partition=``), else its default, else its first; language
     partitions follow the language, as visitors' searches do."""
     search = index.search()

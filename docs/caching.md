@@ -28,7 +28,7 @@ Where results are stored depends on the framework:
 The core needs a store with `get`/`set` (and `aget`/`aset` for async), e.g. a thin wrapper around Redis. Give the backends handler a factory that builds a `ResultCache` from a backend's `CACHE` setting:
 
 ```python
-from sift.backends.cache import ResultCache
+from sift.backends.base.cache import ResultCache
 
 sift.search_backends.cache_factory = lambda config: ResultCache(
     store=MyRedisStore(),

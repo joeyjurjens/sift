@@ -20,8 +20,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from django_sift import rewrites
-from django_sift.admin.rewrites import IdLinesField
+from django_sift.configuration import rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
 from django_sift.console.preview import _title_field
@@ -44,6 +43,27 @@ def _ids(text: str) -> list[str]:
     """Ids one per line (or comma-separated), in order, without repeats."""
     found = [item.strip() for line in text.splitlines() for item in line.split(",")]
     return list(dict.fromkeys(item for item in found if item))
+
+
+class IdLinesField(forms.Field):
+    """A list of document ids, edited one per line (or comma-separated)."""
+
+    widget = forms.Textarea(attrs={"rows": 4, "cols": 40})
+
+    def prepare_value(self, value: Any) -> str:
+        if isinstance(value, list | tuple):
+            return "\n".join(str(item) for item in value)
+        return value or ""
+
+    def to_python(self, value: Any) -> list[str]:
+        if isinstance(value, list | tuple):
+            return [str(item) for item in value]
+        items = (
+            item.strip()
+            for line in str(value or "").splitlines()
+            for item in line.split(",")
+        )
+        return list(dict.fromkeys(item for item in items if item))
 
 
 class CurationForm(forms.ModelForm):

@@ -17,12 +17,13 @@ from django.http import (
 )
 from django.urls import URLPattern, path
 
-from django_sift import changes, configuration
-from django_sift.admin import buckets as bucket_editor
-from django_sift.admin import value_groups
+from django_sift import configuration
+from django_sift.configuration import changes
 from django_sift.console import access
 from django_sift.console.analyzers import AnalyzerPage, Analyzers, AnalyzerTry
 from django_sift.console.base import IndexPage
+from django_sift.console.editors import buckets as bucket_editor
+from django_sift.console.editors import value_groups
 from django_sift.console.fields import (
     AddFieldPage,
     FieldList,
@@ -47,7 +48,7 @@ from django_sift.console.search_pages import (
     SearchPagePreview,
     SearchPages,
 )
-from django_sift.jobs import start_job
+from django_sift.indexing.jobs import start_job
 from django_sift.models import IndexJob
 from sift.exceptions import SiftError
 

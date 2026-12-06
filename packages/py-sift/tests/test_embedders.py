@@ -2,7 +2,7 @@ import pytest
 
 import sift
 from sift import indexing
-from sift.embedders import CachedEmbedder, FunctionEmbedder
+from sift.schema.embedders import CachedEmbedder, FunctionEmbedder
 
 WORDS = ("sea", "forest", "city")
 calls: list[list[str]] = []

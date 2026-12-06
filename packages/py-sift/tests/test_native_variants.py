@@ -4,7 +4,7 @@ OpenSearch and Solr are sent (the document carries the value once)."""
 import json
 
 import sift
-from sift.backends import variants
+from sift.backends.base import variants
 from sift.backends.esfamily.base import concrete_name, mapping_for, source_for
 from sift.backends.solr import copy_fields_for, to_solr
 from sift.testing import TITLED, ConformanceTitledIndex

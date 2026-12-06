@@ -21,7 +21,7 @@ from sqlalchemy.sql.elements import ClauseElement
 from sqlalchemy.sql.expression import Executable
 
 from django_sift import orm
-from sift.backends.base import Issue, Level
+from sift.backends.base.base import Issue, Level
 from sift.backends.sql.base import FilterCompiler
 from sift.backends.sql.connection import Executed
 from sift.exceptions import UnsupportedFeature

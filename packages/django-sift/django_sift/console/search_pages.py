@@ -8,7 +8,7 @@ stand, saved or not, with real values and counts from the engine, so the
 effect of a change is visible before saving it. Changes apply at once on
 saving, without a rebuild.
 
-Saving goes through ``django_sift.changes``, as the assistant's tools do.
+Saving goes through ``django_sift.configuration.changes``, as the assistant's tools do.
 """
 
 from typing import Any
@@ -26,12 +26,13 @@ from django.http import (
 from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
 
-from django_sift import changes, managed_forms
-from django_sift.admin.form_editor import FormEditor
-from django_sift.admin.form_picking import PickingEditor
-from django_sift.admin.form_rules import RuleEditor
+from django_sift import managed_forms
+from django_sift.configuration import changes
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
+from django_sift.console.editors.form_entries import FormEditor
+from django_sift.console.editors.form_picking import PickingEditor
+from django_sift.console.editors.form_rules import RuleEditor
 from django_sift.forms import FacetField, QueryField, SortField
 from django_sift.models import FormSetting
 from sift.exceptions import SiftError

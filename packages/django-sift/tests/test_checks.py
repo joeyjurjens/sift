@@ -10,7 +10,7 @@ import pytest
 
 from django_sift import checks as django_checks
 from django_sift import configuration
-from sift.backends.handler import BackendHandler
+from sift.backends.base.handler import BackendHandler
 
 pytestmark = pytest.mark.django_db
 

@@ -26,8 +26,8 @@ from sift.query.nodes import (
 from sift.query.synonyms import words
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 
 class MatchType(StrEnum):

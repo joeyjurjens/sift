@@ -23,6 +23,7 @@ from opensearchpy import helpers as os_helpers
 from opensearchpy.helpers.query import Query
 from opensearchpy.helpers.search import Search
 
+from sift.backends.base.loops import PerLoop
 from sift.backends.esfamily.base import (
     ESFamilyBackend,
     Json,
@@ -30,16 +31,15 @@ from sift.backends.esfamily.base import (
     has_vectors,
     mapping_for,
 )
-from sift.backends.loops import PerLoop
 from sift.exceptions import ConfigurationError
-from sift.fields import VectorField
-from sift.index import Document
 from sift.query.cursor import Snapshot
 from sift.query.nodes import Hybrid
+from sift.schema.fields import VectorField
+from sift.schema.index import Document
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 
 class HybridQuery(Query):

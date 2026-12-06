@@ -121,7 +121,8 @@ def test_one_facet_alone_has_nothing_to_pick_with():
 def test_the_admin_can_let_each_facet_stand_on_its_own(
     django_capture_on_commit_callbacks,
 ):
-    from django_sift import changes, managed_forms
+    from django_sift import managed_forms
+    from django_sift.configuration import changes
 
     managed = managed_forms.get(Shirts, "tests.shirts")
     assert managed is not None
@@ -140,7 +141,7 @@ def test_the_admin_can_let_each_facet_stand_on_its_own(
 @pytest.mark.django_db
 def test_the_builder_previews_the_choice_before_it_is_saved():
     from django_sift import managed_forms
-    from django_sift.admin.form_picking import PickingEditor
+    from django_sift.console.editors.form_picking import PickingEditor
 
     managed = managed_forms.get(Shirts, "tests.shirts")
     assert managed is not None

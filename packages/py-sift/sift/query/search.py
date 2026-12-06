@@ -4,13 +4,11 @@ from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
-from sift import matching, picking, translations
-from sift.backends.features import Feature
-from sift.backends.highlight import Snippets
+from sift.backends.base.features import Feature
+from sift.backends.base.highlight import Snippets
 from sift.exceptions import FieldError
-from sift.fields import Field, ListField
-from sift.profiles import MAIN, Profile
 from sift.query import cursor as cursor_tokens
+from sift.query import matching, picking
 from sift.query.facets import Bucket, Facet
 from sift.query.lookups import Q
 from sift.query.nodes import (
@@ -29,22 +27,25 @@ from sift.query.nodes import (
     SimilarTo,
     TextNode,
 )
+from sift.query.profiles import MAIN, Profile
 from sift.query.ranking import Boost
 from sift.query.rewrite import rewrite, rewriters
 from sift.query.sorting import SCORE, Sort
+from sift.schema import translations
+from sift.schema.fields import Field, ListField
 
 if TYPE_CHECKING:
-    from sift.backends.base import BaseBackend
-    from sift.index import Index
+    from sift.backends.base.base import BaseBackend
     from sift.query.spelling import Suggestion
     from sift.results import Hit, Results
+    from sift.schema.index import Index
 
 
 def stored_names(index: type["Index"], names: Sequence[str]) -> tuple[str, ...]:
     """The stored fields behind ``names``: an object stands for its
     sub-fields; a nested field, or one of its sub-fields, for its elements
     and all their sub-fields (which are derived from the elements)."""
-    from sift.objects import NestedField
+    from sift.schema.objects import NestedField
 
     found: dict[str, None] = {}
     for name in names:
@@ -104,12 +105,12 @@ class SearchSpec:
     fields: tuple[str, ...] | None = None
     picks: tuple[str, ...] = ()
     """Nested fields whose facets' selections hold within one element
-    (``Search.pick_within``; see ``sift.picking``)."""
+    (``Search.pick_within``; see ``sift.query.picking``)."""
     within: tuple[tuple[str, str], ...] = ()
-    """Keys picked per dimension (``sift.dimensions``): ``(("customer_group",
+    """Keys picked per dimension (``sift.schema.dimensions``): ``(("customer_group",
     "wholesale"),)``."""
     language: str | None = None
-    """The language translated fields are read in (``sift.translations``);
+    """The language translated fields are read in (``sift.schema.translations``);
     ``None`` is the active one."""
     """The document fields to return (``Search.only()``); ``None`` is all."""
     snapshot: cursor_tokens.Snapshot | None = None
@@ -143,7 +144,7 @@ class Search[I: "Index"]:
         profile: "Profile | str | None" = None,
     ) -> Self:
         """Search for ``query``: text, or a query node. Text is read as a
-        profile says (``sift.profiles``): ``profile``, else the index's
+        profile says (``sift.query.profiles``): ``profile``, else the index's
         ``main`` one; ``fields`` instead searches just those fields."""
         if query is None or query == "":
             return self._with(query=None)
@@ -413,7 +414,7 @@ class Search[I: "Index"]:
         return self.alias or self.index._meta.backends[0]
 
     def get_backend(self) -> "BaseBackend":
-        from sift.backends.handler import backends
+        from sift.backends.base.handler import backends
 
         return backends[self.backend_alias]
 
@@ -498,13 +499,13 @@ class Search[I: "Index"]:
         return found.names.get(name, name) if found is not None else name
 
     def partition(self, value: str) -> Self:
-        """Read one partition of a partitioned index (``sift.partitions``):
+        """Read one partition of a partitioned index (``sift.schema.partitions``):
         a language, a customer's catalog."""
         return replace(self, index=self.index.in_partition(value))
 
     def stored_index(self) -> type[I]:
         """The index the backend reads: the search's partition, chosen if
-        the search didn't pick one (``sift.partitions``)."""
+        the search didn't pick one (``sift.schema.partitions``)."""
         partitions = self.index._meta.partitions
         if partitions is None or self.index.partition is not None:
             return self.index
@@ -513,7 +514,7 @@ class Search[I: "Index"]:
         )
 
     def within(self, **keys: str) -> Self:
-        """Read varying fields (``sift.dimensions``) for these keys, e.g.
+        """Read varying fields (``sift.schema.dimensions``) for these keys, e.g.
         ``within(customer_group="wholesale")``: ``price`` reads
         ``price_wholesale``."""
         picked = {**dict(self.spec.within), **keys}
@@ -536,7 +537,7 @@ class Search[I: "Index"]:
     def pick_within(self, *fields: Any) -> Self:
         """Facet selections on these nested fields' sub-fields hold within
         one element: "red" and "M" find a red M variant, not a red S next to
-        a blue M; see ``sift.picking``."""
+        a blue M; see ``sift.query.picking``."""
         paths = []
         for nested in fields:
             path = getattr(nested, "_path", None) or getattr(nested, "name", "")

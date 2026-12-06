@@ -99,42 +99,47 @@ Findings come as a list per area, each with where, what and a proposed fix; noth
 
 ## Package layout
 
+Each directory holds one kind of thing; its name says which.
+
 ```
 packages/
 ├── py-sift/sift/          the framework-agnostic core; must not import Django
-│   ├── fields.py          field types: typed query references and document values
-│   ├── index.py           Index: what gets indexed, from what source
-│   ├── registry.py        registered indexes
-│   ├── query/             building searches
-│   │   ├── search.py      Search, the immutable builder, and SearchSpec
-│   │   ├── nodes.py       the query tree: text, filters, boolean logic, vectors
-│   │   ├── lookups.py     Q() and keyword lookups (field__gte=...)
-│   │   ├── facets.py      terms and histogram facets, buckets
-│   │   ├── sorting.py     Sort and score
-│   │   ├── rewrite.py     the query rewrite pipeline
-│   │   ├── synonyms.py, curation.py   rewrites for synonyms and pinned/hidden results
-│   │   └── hybrid.py      hybrid search by reciprocal rank fusion
+│   ├── schema/            defining indexes: index.py (Index), fields.py, objects.py and
+│   │                      periods.py (structured values), attributes.py, dimensions.py,
+│   │                      partitions.py, translations.py, catalogs.py, embedders.py
+│   ├── query/             building searches: search.py (Search, SearchSpec), nodes.py (the
+│   │                      query tree), facets.py, sorting.py, lookups.py, rewrite.py and the
+│   │                      rewrites (synonyms, curation, stopwords), matching.py and picking.py
+│   │                      (nested fields), profiles.py, hybrid.py, multi.py, cursor.py, …
+│   ├── text/              how text is analysed: analysis.py, normalizers.py, languages.py
+│   ├── display/           how facet values show: looks.py, grouping.py, colours.py
+│   ├── backends/          the engines: memory, elasticsearch, opensearch, solr, meilisearch,
+│   │   │                  typesense, postgres, sqlite; esfamily/, sql/ and hosted.py are
+│   │   │                  shared by engine families
+│   │   └── base/          what every backend shares: base.py (BaseBackend), features.py,
+│   │                      compiler.py, handler.py (configured backends), cache.py,
+│   │                      highlight.py, variants.py, vectors.py, loops.py
 │   ├── results.py         Results, Hit, facet results
 │   ├── indexing.py        update, rebuild, delete, clear
-│   ├── backends/
-│   │   ├── base.py, compiler.py, features.py, handler.py   the backend contract
-│   │   ├── cache.py, highlight.py, vectors.py              shared machinery
-│   │   ├── memory.py, elasticsearch.py, opensearch.py, meilisearch.py, typesense.py
-│   │   ├── postgres.py, sqlite.py   SQL backends, built on SQLAlchemy Core
-│   │   ├── sql/           what they share: connection.py (SqlConnection, EngineConnection), base.py
-│   │   ├── esfamily/      shared by Elasticsearch and OpenSearch
-│   │   └── hosted.py      value helpers shared by Meilisearch and Typesense
+│   ├── params.py          request parameters to a search, for any framework
+│   ├── configuration.py   settings an admin layers over the code's indexes
+│   ├── checks.py, registry.py, exceptions.py
 │   └── testing/           the shared backend test suite, container services, pytest fixtures
 └── django-sift/django_sift/
     ├── indexes.py         ModelIndex
-    ├── backends/          connection.py (Django's connections for the SQL backends), postgres.py, sqlite.py
-    ├── tracking.py, throttle.py, outbox.py, tasks.py, jobs.py   keeping indexes in sync
-    ├── cache.py           result caching on Django's cache framework
-    ├── rewrites.py        admin-managed synonyms and curations
-    ├── forms.py, views.py search forms and views
-    ├── admin/             the admin: index pages, sandbox, synonyms, curations
+    ├── forms.py, views.py, widgets.py, managed_forms.py   search pages
+    ├── indexing/          keeping indexes in step with the database: tracking.py, outbox.py,
+    │                      batching.py, tasks.py, jobs.py
+    ├── configuration/     what the admin configures: the loader (__init__), changes.py
+    │                      (writing it), rewrites.py, looks.py, variants.py
+    ├── analytics/         recording searches (__init__) and conversions.py
+    ├── console/           the search console's pages; editors/ holds the editors inside them
+    ├── admin/             Django admin registrations, and the console hosted in the admin
+    ├── models/            the models, one module per concern
+    ├── backends/          Django's connections for the SQL backends
     ├── contrib/           drf.py, filters.py
-    └── apps.py, checks.py, models.py, management/, templates/, migrations/, static/
+    ├── orm.py, cache.py, translations.py, throttling.py, checks.py
+    └── apps.py, management/, templates/, migrations/, static/
 ```
 
 A ruff rule bans Django imports anywhere in py-sift, and a test imports every py-sift module with Django blocked.

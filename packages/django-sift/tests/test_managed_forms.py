@@ -11,8 +11,9 @@ from django.test import Client
 
 import pytest
 
-from django_sift import changes, configuration, managed_forms
-from django_sift.admin.form_editor import FormEditor
+from django_sift import configuration, managed_forms
+from django_sift.configuration import changes
+from django_sift.console.editors.form_entries import FormEditor
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm
 from django_sift.models import FieldConfig, FormSetting
 from sift import indexing, params

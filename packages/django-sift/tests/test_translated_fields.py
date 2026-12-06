@@ -12,8 +12,9 @@ import django_sift as sift
 from django_sift import managed_forms
 from django_sift.forms import FacetField
 from django_sift.translations import ModelTranslation, Parler
-from sift import indexing, translations
-from sift.backends.handler import backends
+from sift import indexing
+from sift.backends.base.handler import backends
+from sift.schema import translations
 from tests.i18napp.models import Book, Recipe
 
 pytestmark = pytest.mark.django_db

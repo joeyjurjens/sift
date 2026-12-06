@@ -5,9 +5,9 @@ import pytest
 
 import sift
 from sift import configuration
-from sift.attributes import Attributes, sample
 from sift.configuration import AddedField, FieldSettings, IndexSettings, coerce
 from sift.exceptions import ConfigurationError
+from sift.schema.attributes import Attributes, sample
 
 
 class LampIndex(sift.Index):

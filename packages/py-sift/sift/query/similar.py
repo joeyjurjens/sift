@@ -15,9 +15,9 @@ from sift.query import stopwords
 from sift.query.nodes import DocumentIds, Match, Not, SimilarTo
 
 if TYPE_CHECKING:
-    from sift.backends.base import BaseBackend
-    from sift.index import Index
+    from sift.backends.base.base import BaseBackend
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 _WORD = re.compile(r"\w{3,}")
 # A small, language-neutral-ish default; admin or code stopwords add to it.

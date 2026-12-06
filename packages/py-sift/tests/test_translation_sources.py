@@ -5,8 +5,9 @@ a language."""
 import pytest
 
 import sift
-from sift import indexing, translations
-from sift.backends.handler import backends
+from sift import indexing
+from sift.backends.base.handler import backends
+from sift.schema import translations
 
 
 class Product:

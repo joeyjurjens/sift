@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from sift.query.nodes import And, Hybrid, Match, Node, Not, Or, Pinned
 
 if TYPE_CHECKING:
-    from sift.index import Index
+    from sift.schema.index import Index
 
 _WORD = re.compile(r"\w+")
 
@@ -69,7 +69,7 @@ def use(words: Source) -> None:
     ``backend.set_stopwords()`` pushes changes); other backends get queries
     without them.
     """
-    from sift.backends.features import Feature, Support
+    from sift.backends.base.features import Feature, Support
     from sift.query.rewrite import register_rewriter
 
     set_source(words)

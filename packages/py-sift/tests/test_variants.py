@@ -4,8 +4,8 @@ once, with what to do instead."""
 import pytest
 
 from sift.exceptions import ConfigurationError
-from sift.fields import KeywordField, ListField, TextField
-from sift.index import Index
+from sift.schema.fields import KeywordField, ListField, TextField
+from sift.schema.index import Index
 
 
 def test_a_variant_takes_its_fields_value():
@@ -59,7 +59,7 @@ def test_a_variant_has_no_source_of_its_own():
 
 
 def test_profiles_read_what_they_name():
-    from sift.profiles import Matching, Profile, Searched
+    from sift.query.profiles import Matching, Profile, Searched
 
     class Shop(Index):
         title = TextField()
@@ -82,7 +82,7 @@ def test_profiles_read_what_they_name():
     [("search", "can't be named like Index's own"), ("main", "isn't searchable")],
 )
 def test_wrong_profiles_fail_at_once(name, message):
-    from sift.profiles import Profile
+    from sift.query.profiles import Profile
 
     code = KeywordField()
     with pytest.raises(ConfigurationError, match=message):
@@ -91,7 +91,7 @@ def test_wrong_profiles_fail_at_once(name, message):
 
 def test_configured_profiles_replace_or_add_to_the_codes(monkeypatch):
     from sift import configuration
-    from sift.profiles import Matching, Profile, Searched
+    from sift.query.profiles import Matching, Profile, Searched
 
     class Shop(Index):
         title = TextField(searchable=True)

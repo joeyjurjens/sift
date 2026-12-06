@@ -15,11 +15,11 @@ from django.forms import formset_factory
 from django.utils.translation import gettext_lazy as _
 
 from django_sift import configuration
-from django_sift.admin.value_groups import raw_values
-from django_sift.looks import KINDS, SOURCES
-from sift.grouping import Grouping
-from sift.index import Index
-from sift.looks import first
+from django_sift.configuration.looks import KINDS, SOURCES
+from django_sift.console.editors.value_groups import raw_values
+from sift.display.grouping import Grouping
+from sift.display.looks import first
+from sift.schema.index import Index
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ NO_COLOUR = "#888888"
 
 
 class DisplayForm(forms.Form):
-    """One value's row: a column per kind of look (``django_sift.looks``).
+    """One value's row: a column per kind of look (``django_sift.configuration.looks``).
     Colours get a box to say whether there is one: a colour input can't be
     empty."""
 

@@ -9,8 +9,8 @@ from django_sift import managed_forms
 from django_sift.console import access
 from django_sift.console.base import IndexPage
 from django_sift.models import IndexJob
-from sift.backends.features import Feature, Support
-from sift.backends.handler import backends
+from sift.backends.base.features import Feature, Support
+from sift.backends.base.handler import backends
 
 GROUPS = {
     "text": "Text search",
@@ -99,7 +99,7 @@ class Overview(IndexPage):
         return self.respond(request, context)
 
     def _partitions(self) -> dict[str, Any] | None:
-        """For an index stored as several (``sift.partitions``): each
+        """For an index stored as several (``sift.schema.partitions``): each
         partition's documents per backend, to see and rebuild them one by one."""
         partitions = self.index._meta.partitions
         if partitions is None:

@@ -6,7 +6,7 @@ import pytest
 
 import django_sift as sift
 from sift import indexing
-from sift.backends.handler import BackendHandler
+from sift.backends.base.handler import BackendHandler
 from sift.backends.memory import MemoryBackend
 from sift.testing import PLACES, ConformancePlaceIndex
 

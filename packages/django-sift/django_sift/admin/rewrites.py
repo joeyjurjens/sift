@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 
+from django_sift.console.merchandising import IdLinesField
 from django_sift.models import Curation, SearchQuery, StopwordList, SynonymRule
 from sift.query import stopwords
 from sift.query.synonyms import InvalidRule, parse
@@ -122,27 +123,6 @@ class StopwordListAdmin(admin.ModelAdmin):
         return format_html_join(
             " ", '<span class="sift-tag">{}</span>', ((w,) for w in words)
         )
-
-
-class IdLinesField(forms.Field):
-    """A list of document ids, edited one per line (or comma-separated)."""
-
-    widget = forms.Textarea(attrs={"rows": 4, "cols": 40})
-
-    def prepare_value(self, value: Any) -> str:
-        if isinstance(value, list | tuple):
-            return "\n".join(str(item) for item in value)
-        return value or ""
-
-    def to_python(self, value: Any) -> list[str]:
-        if isinstance(value, list | tuple):
-            return [str(item) for item in value]
-        items = (
-            item.strip()
-            for line in str(value or "").splitlines()
-            for item in line.split(",")
-        )
-        return list(dict.fromkeys(item for item in items if item))
 
 
 @admin.register(Curation)

@@ -22,21 +22,16 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from sift import analysis, languages
-from sift.analysis import Analyzer, Stage
-from sift.backends import highlight, variants
-from sift.backends.base import FACET_SCAN, BaseBackend, Rebuild, WriteResult
-from sift.backends.compiler import Compiler, handles
-from sift.backends.features import (
+from sift.backends.base import highlight, variants
+from sift.backends.base.base import FACET_SCAN, BaseBackend, Rebuild, WriteResult
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.features import (
     Feature,
     Features,
     Limits,
     WriteVisibility,
 )
 from sift.exceptions import ConfigurationError, UnsupportedFeature
-from sift.fields import Field, ListField, TextField, VectorField
-from sift.index import Document
-from sift.objects import ElementsField, nested_parent
 from sift.query.cursor import InvalidCursor
 from sift.query.embedding import find_text
 from sift.query.facets import (
@@ -84,10 +79,15 @@ from sift.query.nodes import (
 from sift.query.ranking import Boost
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
+from sift.schema.fields import Field, ListField, TextField, VectorField
+from sift.schema.index import Document
+from sift.schema.objects import ElementsField, nested_parent
+from sift.text import analysis, languages
+from sift.text.analysis import Analyzer, Stage
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 type Json = dict[str, Any]
 
@@ -209,7 +209,7 @@ def _field_mapping(
 
 
 def native_variants(index: type["Index"]) -> dict[str, str]:
-    """The variants the engine fills (``sift.backends.variants``), except
+    """The variants the engine fills (``sift.backends.base.variants``), except
     those completed as you type: their ``search_as_you_type`` subfields
     can't be reached through an alias."""
     autocomplete = _autocomplete_names(index)

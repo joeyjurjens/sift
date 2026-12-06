@@ -114,7 +114,7 @@ class PendingChangeAdmin(admin.ModelAdmin):
 
     @admin.action(description="Retry the selected changes now")
     def retry_now(self, request: HttpRequest, queryset: Any) -> None:
-        from django_sift.outbox import flush
+        from django_sift.indexing.outbox import flush
 
         queryset.update(retry_at=None)
         report = flush()

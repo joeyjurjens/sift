@@ -44,14 +44,14 @@ from django.utils.translation import gettext as _
 from django_sift import managed_forms
 from django_sift import widgets as sift_widgets
 from sift import params
-from sift.fields import Field, ListField
-from sift.index import Index
 from sift.params import ParamError, SearchParams
 from sift.query.facets import Bucket, TermsFacet
 from sift.query.nodes import FieldBoost, Range
 from sift.query.search import Search
 from sift.query.sorting import Sort
 from sift.results import Results
+from sift.schema.fields import Field, ListField
+from sift.schema.index import Index
 
 type Labels = Mapping[Any, str] | Callable[[Any], str]
 
@@ -95,7 +95,7 @@ def _invalid(error: ParamError) -> ValidationError:
 class QueryField(SearchInput, forms.CharField):
     """Free-text input. ``fields`` limits and weights where text is matched;
     ``profile`` names the search profile it's read with instead
-    (``sift.profiles``; default ``main``).
+    (``sift.query.profiles``; default ``main``).
 
     ``autocomplete_url`` (e.g. ``reverse_lazy("article-autocomplete")``) is
     rendered as ``data-autocomplete-url`` for front-end code to use.
@@ -516,7 +516,7 @@ class SearchForm(forms.Form):
 
     Facets on two or more sub-fields of a nested field pick within one
     element: "red" and "M" find a red M variant, and the counts follow
-    (``sift.picking``). ``Meta.pick_within`` lists the nested fields that do
+    (``sift.query.picking``). ``Meta.pick_within`` lists the nested fields that do
     (``[]``: none), and the admin can switch it per form.
     """
 

@@ -4,9 +4,10 @@ customer; writes reach every partition, a search reads one."""
 import pytest
 
 import sift
-from sift import indexing, translations
-from sift.backends.handler import backends
+from sift import indexing
+from sift.backends.base.handler import backends
 from sift.exceptions import ConfigurationError
+from sift.schema import translations
 
 
 class Shop(sift.Index):

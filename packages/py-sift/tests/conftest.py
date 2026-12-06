@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.query import rewrite
 
 pytest_plugins = ["sift.testing.fixtures"]

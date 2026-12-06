@@ -12,7 +12,7 @@ from playwright.sync_api import Page
 
 from django_sift import configuration
 from sift import indexing
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from tests.helpers import added_field
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex

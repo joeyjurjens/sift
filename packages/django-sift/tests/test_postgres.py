@@ -5,7 +5,7 @@ from django.db import connections
 
 import pytest
 
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.backends.sql.base import SqlRequest
 from sift.testing import BackendConformance, ConformancePlaceIndex
 

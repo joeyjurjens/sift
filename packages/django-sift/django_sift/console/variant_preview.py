@@ -13,13 +13,13 @@ from typing import Any
 
 from django.utils.translation import gettext as _
 
+from django_sift.configuration.variants import VariantRecipe
 from django_sift.console.base import console_search
-from django_sift.variants import VariantRecipe
-from sift.analysis import PRESETS
-from sift.backends.features import Feature
-from sift.backends.handler import backends
-from sift.index import Index
-from sift.normalizers import Normalizer
+from sift.backends.base.features import Feature
+from sift.backends.base.handler import backends
+from sift.schema.index import Index
+from sift.text.analysis import PRESETS
+from sift.text.normalizers import Normalizer
 
 SAMPLES = 3
 """Values shown per recipe."""

@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 
 import sift
+from sift.backends.base.handler import backends
 from sift.backends.esfamily import query as es
 from sift.backends.esfamily.base import ESFamilyBackend, mapping_for
-from sift.backends.handler import backends
 from sift.query.cursor import InvalidCursor
 from sift.testing import BackendConformance, ConformancePlaceIndex
 
@@ -233,9 +233,9 @@ def test_dsl_analyzers_define_their_own_settings(family: str) -> None:
 
 
 def test_two_analyzers_sharing_a_name_are_refused() -> None:
-    from sift.analysis import PRESETS, Analyzer, Step
     from sift.backends.esfamily.base import analysis_for
     from sift.exceptions import ConfigurationError
+    from sift.text.analysis import PRESETS, Analyzer, Step
 
     class ClashIndex(sift.Index):
         title = sift.TextField(analyzer=PRESETS["names"])

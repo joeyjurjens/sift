@@ -2,7 +2,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 
 pytest_plugins = ["sift.testing.fixtures"]
 
@@ -27,7 +27,7 @@ def fresh_cache() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def fresh_throttles() -> Iterator[None]:
     """Throttle windows are per process; don't let them carry over between tests."""
-    from django_sift import tracking
+    from django_sift.indexing import tracking
 
     yield
     for throttle in list(tracking._throttles.values()):
@@ -41,7 +41,7 @@ def fresh_rewrites(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Admin rewrites are read from the database; tests without one see none."""
-    from django_sift import rewrites
+    from django_sift.configuration import rewrites
 
     rewrites.loader._rules = None
     uses_db = request.node.get_closest_marker("django_db") or {

@@ -1,5 +1,5 @@
 """How a facet shows its values: checkboxes, one box for yes/no, a
-dropdown. Colours and images set for values (``sift.looks``) show beside
+dropdown. Colours and images set for values (``sift.display.looks``) show beside
 the labels of whichever widget lists them. Each is a Django widget with a template for the whole facet
 (``{{ field.as_field_group }}``), so pages render any facet with one line,
 and a project can override a widget's templates or register its own.
@@ -20,9 +20,9 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
-from sift.fields import Field, ListField
-from sift.looks import COLOUR, IMAGE, SYMBOL
+from sift.display.looks import COLOUR, IMAGE, SYMBOL
 from sift.query.facets import Bucket
+from sift.schema.fields import Field, ListField
 
 if TYPE_CHECKING:
     from django_sift.forms import FacetField
@@ -122,7 +122,7 @@ class FacetWidget(forms.CheckboxSelectMultiple):
     option_template: ClassVar[str | None] = "sift/widgets/option.html"
     """One value's markup, also sent for values a search box finds."""
     shows: ClassVar[tuple[str, ...]] = (COLOUR, IMAGE, SYMBOL)
-    """The kinds of look (``sift.looks``) shown beside each label."""
+    """The kinds of look (``sift.display.looks``) shown beside each label."""
     options_form: ClassVar[type[forms.Form] | None] = ListOptions
     visible: int | None = None
     search: str = "auto"

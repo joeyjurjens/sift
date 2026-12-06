@@ -4,7 +4,7 @@ from sqlalchemy.dialects import postgresql
 import django_sift as sift
 from django_sift.orm import InQueryset, as_text
 from sift import indexing
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.exceptions import UnsupportedFeature
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex

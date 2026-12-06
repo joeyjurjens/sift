@@ -5,7 +5,7 @@ from collections.abc import Iterator
 import pytest
 
 import sift
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.backends.solr import schema_for, solr_name
 from sift.testing import (
     PRODUCTS,

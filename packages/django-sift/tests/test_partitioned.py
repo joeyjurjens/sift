@@ -11,8 +11,8 @@ from django.utils import translation
 import pytest
 
 import sift
-from django_sift.admin.status import backend_status
 from django_sift.console.base import console_search
+from django_sift.console.status import backend_status
 from sift import indexing
 
 pytestmark = pytest.mark.django_db

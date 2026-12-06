@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, ClassVar
 
-from sift.backends.features import Feature
+from sift.backends.base.features import Feature
 
 
 class Node:

@@ -36,17 +36,19 @@ from django.views.generic.edit import FormMixin
 
 from asgiref.sync import sync_to_async
 
-from django_sift import analytics, conversions, managed_forms, rewrites
+from django_sift import analytics, managed_forms
+from django_sift.analytics import conversions
+from django_sift.configuration import rewrites
 from django_sift.forms import CLEAR, FacetField, QueryField, SearchForm
 from django_sift.throttling import ThrottleMixin
-from sift.fields import Field
-from sift.index import Index
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import Bucket
 from sift.query.nodes import Autocomplete
 from sift.query.search import Search
 from sift.query.spelling import Suggestion
 from sift.results import Results
+from sift.schema.fields import Field
+from sift.schema.index import Index
 
 ALL_FIELDS = "__all__"
 
@@ -362,7 +364,7 @@ class ClickMixin:
     ``sift_click`` (the result's position) and ``sift_hit`` (its id) to the
     search view itself, with the page's search as the query string, so
     there's no URL to add. The click is remembered in the visitor's session,
-    for a later conversion (``django_sift.conversions``); ``sift_convert``
+    for a later conversion (``django_sift.analytics.conversions``); ``sift_convert``
     instead counts one at once, from a button on the result (an "add to
     cart" in the result card).
 

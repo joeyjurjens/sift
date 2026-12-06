@@ -12,10 +12,10 @@ from django.utils.translation import gettext_lazy
 from django.views import View
 
 from django_sift import managed_forms
-from django_sift.admin.status import backend_status
 from django_sift.console import access
 from django_sift.console.base import GLOBAL_NAV
 from django_sift.console.hosts import Host
+from django_sift.console.status import backend_status
 from django_sift.models import IndexJob, PendingChange
 from sift.registry import registry
 

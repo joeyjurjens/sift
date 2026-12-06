@@ -47,16 +47,17 @@ from urllib.parse import urlsplit
 import typesense
 from typesense.exceptions import ObjectNotFound
 
-from sift.backends import highlight
-from sift.backends.base import (
+from sift.backends.base import highlight
+from sift.backends.base.base import (
     BaseBackend,
     Issue,
     Level,
     Rebuild,
     WriteResult,
 )
-from sift.backends.compiler import Compiler, handles
-from sift.backends.features import Feature, Features, Limits
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.features import Feature, Features, Limits
+from sift.backends.base.loops import PerLoop
 from sift.backends.hosted import (
     NUMBER_PREFIX,
     NUMERIC_SHADOW,
@@ -68,16 +69,12 @@ from sift.backends.hosted import (
     numbers,
     stored_number,
 )
-from sift.backends.loops import PerLoop
 from sift.exceptions import (
     ConfigurationError,
     FieldError,
     SiftError,
     UnsupportedFeature,
 )
-from sift.fields import Field, GeoPointField, ListField, VectorField
-from sift.index import Document
-from sift.objects import NestedField
 from sift.query import spelling, stopwords, synonyms, syntax
 from sift.query.facets import (
     TEXT_TYPES,
@@ -123,10 +120,13 @@ from sift.query.nodes import (
 )
 from sift.query.sorting import SCORE
 from sift.results import FacetResults, Hit, Results
+from sift.schema.fields import Field, GeoPointField, ListField, VectorField
+from sift.schema.index import Document
+from sift.schema.objects import NestedField
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 type Json = dict[str, Any]
 

@@ -3,7 +3,7 @@ from collections.abc import Iterator
 import pytest
 import sqlalchemy as sa
 
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.backends.sql.base import SqlRequest
 from sift.testing import BackendConformance, ConformancePlaceIndex
 

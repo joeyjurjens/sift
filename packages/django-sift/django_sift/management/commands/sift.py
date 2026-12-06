@@ -6,11 +6,11 @@ from django.core.management.base import BaseCommand, CommandError
 
 from django_sift import configuration
 from sift import indexing
-from sift.backends.features import Feature
-from sift.backends.handler import backends
+from sift.backends.base.features import Feature
+from sift.backends.base.handler import backends
 from sift.exceptions import RegistryError
-from sift.index import Index
 from sift.registry import registry
+from sift.schema.index import Index
 
 ACTIONS = {
     "status": "Show each index, its backends and document counts.",
@@ -104,8 +104,8 @@ class Command(BaseCommand):
 
     def check_searches(self, options: dict[str, Any]) -> None:
         from django_sift.checks import find_issues
-        from sift.backends.base import Level
-        from sift.backends.handler import BackendHandler
+        from sift.backends.base.base import Level
+        from sift.backends.base.handler import BackendHandler
 
         settings = dict(backends.settings)
         if options["aliases"]:
@@ -155,7 +155,7 @@ class Command(BaseCommand):
             raise CommandError(f"{exc} Registered: {known}.") from exc
 
     def flush(self, options: dict[str, Any]) -> None:
-        from django_sift.outbox import flush
+        from django_sift.indexing.outbox import flush
 
         report = flush(include_waiting=options["include_waiting"])
         self.stdout.write(

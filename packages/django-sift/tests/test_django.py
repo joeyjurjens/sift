@@ -75,6 +75,6 @@ def test_results_to_json():
 
 def test_search_backends_handler_is_not_shadowed_by_the_backends_package():
     import sift.backends.memory  # noqa: F401 - makes the package an attribute
-    from sift.backends.handler import BackendHandler
+    from sift.backends.base.handler import BackendHandler
 
     assert isinstance(sift.search_backends, BackendHandler)

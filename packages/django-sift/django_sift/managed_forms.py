@@ -38,9 +38,9 @@ from django_sift import configuration
 from sift import configuration as sift_configuration
 from sift import params
 from sift.configuration import grouped_name
-from sift.fields import Field, ListField
-from sift.index import Index
 from sift.params import SearchParams
+from sift.schema.fields import Field, ListField
+from sift.schema.index import Index
 
 if TYPE_CHECKING:
     from django_sift.forms import SearchForm

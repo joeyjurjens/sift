@@ -2,14 +2,14 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from sift.fields import Field
 from sift.query import cursor
 from sift.query.facets import FacetResult
+from sift.schema.fields import Field
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
     from sift.query.spelling import Suggestion
+    from sift.schema.index import Index
 
 type Highlights = Mapping[str, tuple[str, ...]]
 """Marked-up fragments per field name."""
@@ -25,7 +25,7 @@ class Hit[I: "Index"]:
     """The hit's position in the sort, for cursors; backend-specific values."""
     matched: dict[str, list[Any]] = field(default_factory=dict)
     """A nested field's elements that met the search's ``match()`` filters,
-    by field: ``hit.matched["variants"]``; see ``sift.matching``."""
+    by field: ``hit.matched["variants"]``; see ``sift.query.matching``."""
     matched_positions: dict[str, tuple[int, ...]] = field(
         default_factory=dict, repr=False
     )
@@ -158,8 +158,8 @@ class Results[I: "Index"]:
         return await backend.asuggest(self.index, self.query_text, fields)
 
     def _suggesting_backend(self) -> Any:
-        from sift.backends.features import Feature
-        from sift.backends.handler import backends
+        from sift.backends.base.features import Feature
+        from sift.backends.base.handler import backends
 
         if not self.alias or not self.query_text:
             return None

@@ -1,0 +1,281 @@
+"""Synonyms, stopwords and curations the admin manages."""
+
+from typing import TYPE_CHECKING, Any
+
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
+if TYPE_CHECKING:
+    pass
+
+
+class SynonymRule(models.Model):
+    """One synonym rule, applied to searches by query expansion on every backend."""
+
+    index_name = models.CharField(
+        _("index"),
+        max_length=200,
+        blank=True,
+        help_text=_(
+            "The search index this rule applies to. Leave empty to apply it to every index."
+        ),
+    )
+    rule = models.CharField(
+        _("rule"),
+        max_length=500,
+        help_text=_(
+            "Equivalent terms separated by commas, e.g. “tv, television, telly”: "
+            "searching any of them finds all of them. Or a one-way rule with =>, e.g. "
+            "“i-pod, ipod touch => ipod”: the terms on the left are searched as the "
+            "terms on the right. Terms may have up to four words; case and punctuation "
+            "are ignored."
+        ),
+    )
+    enabled = models.BooleanField(
+        _("enabled"),
+        default=True,
+        help_text=_("Turn the rule off without deleting it."),
+    )
+    note = models.CharField(
+        _("note"),
+        max_length=200,
+        blank=True,
+        help_text=_(
+            "Why this rule exists, for whoever edits it next. Not used in search."
+        ),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["index_name", "rule"]
+        verbose_name = _("synonym rule")
+        verbose_name_plural = _("synonym rules")
+
+    def __str__(self) -> str:
+        return self.rule
+
+    def clean(self) -> None:
+        from sift.query.synonyms import InvalidRule, parse
+
+        try:
+            parse([self.rule])
+        except InvalidRule as exc:
+            raise ValidationError({"rule": str(exc)}) from exc
+
+
+class StopwordList(models.Model):
+    """Common words left out of searches, so they don't match nearly everything."""
+
+    index_name = models.CharField(
+        _("index"),
+        max_length=200,
+        blank=True,
+        help_text=_(
+            "The search index these stopwords apply to. Leave empty to apply them to "
+            "every index."
+        ),
+    )
+    words = models.TextField(
+        _("words"),
+        help_text=_(
+            "The words to leave out of searches, separated by spaces, commas or new "
+            "lines, e.g. “the, a, of, and”. Case is ignored. Phrase searches keep "
+            "every word, and a search made only of these words is kept as typed. "
+            "PostgreSQL's text search already leaves out its language's stopwords."
+        ),
+    )
+    enabled = models.BooleanField(
+        _("enabled"),
+        default=True,
+        help_text=_("Turn the list off without deleting it."),
+    )
+    note = models.CharField(
+        _("note"),
+        max_length=200,
+        blank=True,
+        help_text=_("Why these words are left out, for whoever edits the list next."),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["index_name"]
+        verbose_name = _("stopword list")
+        verbose_name_plural = _("stopword lists")
+
+    def __str__(self) -> str:
+        return self.index_name or str(_("All indexes"))
+
+    def clean(self) -> None:
+        from sift.query.stopwords import parse
+
+        if not parse(self.words):
+            raise ValidationError({"words": _("Enter at least one word.")})
+
+
+class Curation(models.Model):
+    """Hand-picked results: documents pinned to the top of, or hidden from, a
+    search, a category's pages, or both; or a search sent to a page."""
+
+    class MatchType(models.TextChoices):
+        EXACT = "exact", _("Query is exactly")
+        CONTAINS = "contains", _("Query contains")
+
+    index_name = models.CharField(
+        _("index"),
+        max_length=200,
+        help_text=_("The search index whose results this curation changes."),
+    )
+    query = models.CharField(
+        _("query"),
+        max_length=200,
+        blank=True,
+        help_text=_(
+            "The search text this curation is for, e.g. “summer sale”. Case and "
+            "punctuation are ignored. Empty: pages without search text, such as "
+            "a category page (with “where”), or every listing."
+        ),
+    )
+    when_field = models.CharField(
+        _("where field"),
+        max_length=100,
+        blank=True,
+        help_text=_(
+            "Only where the results are narrowed to one value of this field, by "
+            "the page (a category page) or a ticked filter, e.g. “category”. "
+            "Empty: wherever the search is."
+        ),
+    )
+    when_value = models.CharField(
+        _("where value"),
+        max_length=200,
+        blank=True,
+        help_text=_("The field's value, as stored, e.g. “shoes”."),
+    )
+    redirect = models.CharField(
+        _("redirect to"),
+        max_length=500,
+        blank=True,
+        help_text=_(
+            "Send visitors who search this to a page instead of results, e.g. "
+            "“/returns/” for “returns”, or a full URL. JSON responses carry it "
+            "as “redirect”, for the page's script to follow."
+        ),
+    )
+    match_type = models.CharField(
+        _("match"),
+        max_length=20,
+        choices=MatchType.choices,
+        default=MatchType.EXACT,
+        help_text=_(
+            "“Exactly” applies only when the visitor typed these words and nothing "
+            "else; “contains” also applies when they typed more around them, in order."
+        ),
+    )
+    pinned = models.JSONField(
+        _("pinned"),
+        default=list,
+        blank=True,
+        help_text=_(
+            "Document ids to show first, in this order. They're shown only if they "
+            "also match the search's filters."
+        ),
+    )
+    hidden = models.JSONField(
+        _("hidden"),
+        default=list,
+        blank=True,
+        help_text=_("Document ids to leave out of the results."),
+    )
+    enabled = models.BooleanField(
+        _("enabled"),
+        default=True,
+        help_text=_("Turn the curation off without deleting it."),
+    )
+    active_from = models.DateTimeField(
+        _("active from"),
+        null=True,
+        blank=True,
+        help_text=_("Optional start, e.g. for a campaign. Empty means right away."),
+    )
+    active_until = models.DateTimeField(
+        _("active until"),
+        null=True,
+        blank=True,
+        help_text=_("Optional end. Empty means until it's disabled or deleted."),
+    )
+    note = models.CharField(
+        _("note"),
+        max_length=200,
+        blank=True,
+        help_text=_("Why this curation exists, for whoever edits it next."),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["index_name", "query"]
+        verbose_name = _("curation")
+        verbose_name_plural = _("curations")
+
+    def __str__(self) -> str:
+        return f"{self.described} ({self.index_name})"
+
+    @property
+    def described(self) -> str:
+        """What it's for, in words: “summer sale”, “category: shoes”,
+        “summer sale · category: shoes”, or “pages without search text”."""
+        from sift.query.synonyms import words
+
+        parts = [f"“{self.query}”"] if words(self.query) else []
+        if self.when_field:
+            parts.append(f"{self.when_field}: {self.when_value}")
+        return " · ".join(parts) or str(_("pages without search text"))
+
+    def clean(self) -> None:
+        from sift.query.synonyms import words
+
+        errors = {}
+        if self.query.strip() and not words(self.query):
+            errors["query"] = _(
+                "Enter at least one word, or leave it empty for pages without "
+                "search text."
+            )
+        if bool(self.when_field) != bool(self.when_value):
+            errors["when_value"] = _("Give both the field and its value, or neither.")
+        if self.redirect:
+            if not words(self.query):
+                errors["redirect"] = _("A redirect needs the search it's for.")
+            elif self.when_field:
+                errors["redirect"] = _(
+                    "A redirect is for a search wherever it's typed; leave “where” "
+                    "empty."
+                )
+            elif not self.redirect.startswith(("/", "https://", "http://")):
+                errors["redirect"] = _(
+                    "A path on this site (“/returns/”) or a full URL."
+                )
+        elif not self.pinned and not self.hidden:
+            errors["pinned"] = _("Pin or hide at least one document, or redirect.")
+        overlap = set(self.pinned) & set(self.hidden)
+        if overlap:
+            errors["hidden"] = _("Pinned and hidden at once: %(ids)s") % {
+                "ids": ", ".join(sorted(overlap))
+            }
+        if (
+            self.active_from
+            and self.active_until
+            and self.active_until <= self.active_from
+        ):
+            errors["active_until"] = _("Must be after “active from”.")
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        # Ids as text, each once, in order: whatever wrote them.
+        self.pinned = list(
+            dict.fromkeys(str(i).strip() for i in self.pinned or () if str(i).strip())
+        )
+        self.hidden = list(
+            dict.fromkeys(str(i).strip() for i in self.hidden or () if str(i).strip())
+        )
+        super().save(*args, **kwargs)

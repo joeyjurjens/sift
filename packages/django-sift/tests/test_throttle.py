@@ -4,8 +4,8 @@ from django.db import transaction
 
 import pytest
 
-from django_sift import tracking
-from django_sift.throttle import Throttle
+from django_sift.indexing import tracking
+from django_sift.indexing.batching import Throttle
 from sift.backends.memory import MemoryBackend
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex

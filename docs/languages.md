@@ -86,10 +86,10 @@ class ShopI18nConfig(AppConfig):
     name = "shop_i18n"
 
     def ready(self):
-        import sift.translations
+        import sift.schema.translations
         from shop_i18n.search import ShopI18nSource
 
-        sift.translations.register(ShopI18nSource())
+        sift.schema.translations.register(ShopI18nSource())
 ```
 
 The index says nothing about languages:
@@ -162,10 +162,10 @@ class PerObject:
 
 ### Which source is used
 
-- **A package registers one** (`sift.translations.register(...)`, as above): that one.
+- **A package registers one** (`sift.schema.translations.register(...)`, as above): that one.
 - **Else `SEARCH_TRANSLATIONS = "path.to.Source"`** in Django settings.
 - **Else django-sift picks for you:** adapters for the i18n packages installed (`django_sift.translations.ModelTranslation`, `Parler`, `WagtailLocales`, combined when there are several), or, with none, `DjangoColumns`: the site's `LANGUAGES` and a column per language, for fields marked `translate=True`.
-- **Several packages at once** (modeltranslation for products, Wagtail for pages): `sift.translations.Combined(ModelTranslationSource(), WagtailSource())` asks each in turn which classes it translates.
+- **Several packages at once** (modeltranslation for products, Wagtail for pages): `sift.schema.translations.Combined(ModelTranslationSource(), WagtailSource())` asks each in turn which classes it translates.
 - **No i18n:** nothing changes; no field is translated unless an index marks it.
 
 ## Translated fields
@@ -191,11 +191,11 @@ class ProductIndex(sift.ModelIndex):
 
 ```python
 ProductIndex.search().language("nl").query("koperen ketel")
-with sift.translations.using("nl"):
+with sift.schema.translations.using("nl"):
     ProductIndex.search().query("koperen ketel")  # the same
 ```
 
-- **Which language:** `search.language("nl")`; else the active one (`sift.translations.using()`, or in Django the request's language, from `LocaleMiddleware`); else the default. Regional codes find their language ("nl-BE" reads Dutch); a language the field doesn't have reads the default.
+- **Which language:** `search.language("nl")`; else the active one (`sift.schema.translations.using()`, or in Django the request's language, from `LocaleMiddleware`); else the default. Regional codes find their language ("nl-BE" reads Dutch); a language the field doesn't have reads the default.
 - **Fallback:** text also reads the default language at half the weight (`fallback=0.5`; `0` turns it off), so a product without a Dutch title is still found by its English one, after the Dutch matches.
 - **Results** name the field as declared: `hit.doc.title` is the Dutch title, or the English one where there's none; facets are keyed `category`; highlights `title`.
 - **Profiles** name it as declared too: `sift.Profile(sift.Searched(title, boost=3))` reads the search's language. Naming one language's field (`title_de`) reads only that.

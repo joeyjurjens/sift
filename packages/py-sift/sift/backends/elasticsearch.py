@@ -30,18 +30,18 @@ from elasticsearch import (
 from elasticsearch import helpers as es_helpers
 from elasticsearch.dsl import Search
 
+from sift.backends.base.loops import PerLoop
 from sift.backends.esfamily.base import (
     ESFamilyBackend,
     Json,
     expired_snapshot,
     has_vectors,
 )
-from sift.backends.loops import PerLoop
 from sift.exceptions import ConfigurationError
 from sift.query.cursor import Snapshot
 
 if TYPE_CHECKING:
-    from sift.index import Index
+    from sift.schema.index import Index
 
 
 class ElasticsearchBackend(ESFamilyBackend):

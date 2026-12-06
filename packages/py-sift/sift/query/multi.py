@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any, Self
 from sift.results import Hit, Results
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import Search
+    from sift.schema.index import Index
 
 K = 60
 MAX_WINDOW = 1000

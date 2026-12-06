@@ -69,7 +69,7 @@ def test_off_mode_does_nothing(settings, django_capture_on_commit_callbacks):
 def test_search_failures_are_logged_not_raised(settings, caplog):
     settings.SEARCH_INDEXING = {"mode": "inline"}
     settings.SEARCH_BACKENDS = {"default": {"BACKEND": "nowhere.Backend"}}
-    with caplog.at_level(logging.ERROR, logger="django_sift.tracking"):
+    with caplog.at_level(logging.ERROR, logger="django_sift.indexing.tracking"):
         Article.objects.create(title="Alpha", category="dev")
     assert "Couldn't update search index testapp.article" in caplog.text
 

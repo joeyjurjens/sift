@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from sift.exceptions import ConfigurationError
-from sift.index import Index, IndexOptions
+from sift.schema.index import Index, IndexOptions
 
 if TYPE_CHECKING:
     from django.db.models import Model, QuerySet
@@ -59,7 +59,7 @@ class ModelIndex(Index, abstract=True):
     @classmethod
     def translated_class(cls) -> type | None:
         """The model: the translation source says which of its fields are
-        translated (``sift.translations``)."""
+        translated (``sift.schema.translations``)."""
         return cls.get_model()
 
     @classmethod

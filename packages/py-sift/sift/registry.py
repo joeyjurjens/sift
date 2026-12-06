@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 
 from sift.exceptions import RegistryError
-from sift.index import Index
+from sift.schema.index import Index
 
 
 class Registry:

@@ -38,10 +38,10 @@ from sqlalchemy.dialects import postgresql as pg
 from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.types import UserDefinedType
 
-from sift import languages
-from sift.backends import highlight
-from sift.backends.compiler import Compiler, handles
-from sift.backends.features import Feature, Features
+from sift.backends.base import highlight
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.features import Feature, Features
+from sift.backends.base.vectors import find_nearest
 from sift.backends.sql.base import (
     NUMERIC,
     PINNED_SCORE,
@@ -51,10 +51,7 @@ from sift.backends.sql.base import (
     TextPart,
     element,
 )
-from sift.backends.vectors import find_nearest
 from sift.exceptions import ConfigurationError
-from sift.fields import Field, ListField, VectorField
-from sift.index import Document
 from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.query.nodes import (
     And,
@@ -73,10 +70,13 @@ from sift.query.nodes import (
     Similarity,
 )
 from sift.query.ranking import Boost
+from sift.schema.fields import Field, ListField, VectorField
+from sift.schema.index import Document
+from sift.text import languages
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import SearchSpec
+    from sift.schema.index import Index
 
 _WORD = re.compile(r"\w+")
 _RANGED = NUMERIC | {"date", "datetime"}

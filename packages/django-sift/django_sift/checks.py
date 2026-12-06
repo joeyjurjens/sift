@@ -18,12 +18,12 @@ from typing import Any
 from django.core import checks
 
 from sift import checks as sift_checks
-from sift.backends.base import Issue, Level
-from sift.backends.handler import backends
+from sift.backends.base.base import Issue, Level
+from sift.backends.base.handler import backends
 from sift.exceptions import SiftError
-from sift.index import Index
 from sift.query.search import Search
 from sift.registry import registry
+from sift.schema.index import Index
 
 
 def _to_message(issue: Issue, alias: str = "") -> checks.CheckMessage:
@@ -109,7 +109,7 @@ def view_searches(index: type[Index]) -> list[tuple[str, Search[Any]]]:
         except Exception:  # noqa: BLE001 - needs a request this can't make up
             continue
         searched = empty.index
-        # A partition's index (sift.partitions) is its base index's.
+        # A partition's index (sift.schema.partitions) is its base index's.
         if (getattr(searched, "_partition_of", None) or searched) is not index:
             continue
         found.append((what, empty))

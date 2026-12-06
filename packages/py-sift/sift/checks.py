@@ -22,16 +22,16 @@ vector search) are reported instead of silently ignored.
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sift.backends.base import BaseBackend, Issue, Level
-from sift.backends.features import Feature
+from sift.backends.base.base import BaseBackend, Issue, Level
+from sift.backends.base.features import Feature
 from sift.exceptions import SiftError
-from sift.fields import Field, ListField
-from sift.profiles import MAIN
 from sift.query.nodes import Autocomplete
+from sift.query.profiles import MAIN
+from sift.schema.fields import Field, ListField
 
 if TYPE_CHECKING:
-    from sift.index import Index
     from sift.query.search import Search
+    from sift.schema.index import Index
 
 SAMPLE = "sample words"
 """The text checked searches look for; only its shape matters."""

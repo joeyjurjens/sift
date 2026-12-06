@@ -9,9 +9,10 @@ from django.template.loader import render_to_string
 import pytest
 
 import sift
-from django_sift import changes, configuration, managed_forms
+from django_sift import configuration, managed_forms
+from django_sift.configuration import changes
 from django_sift.forms import FacetField, QueryField, SearchForm
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 
 pytestmark = pytest.mark.django_db
 

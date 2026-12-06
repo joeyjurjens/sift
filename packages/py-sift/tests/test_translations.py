@@ -4,9 +4,9 @@ language, with the default language as a fallback."""
 import pytest
 
 import sift
-from sift import translations
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.exceptions import ConfigurationError
+from sift.schema import translations
 
 
 class Shop(sift.Index):

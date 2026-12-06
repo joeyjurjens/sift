@@ -7,7 +7,7 @@ read. Configuration adjusts it on top, per index, at runtime:
   engine options; ``None`` keeps what the code says;
 - ``AddedField`` adds a field read from an ``Attributes`` source;
 - ``groupings`` group a field's values into fewer facet values (see
-  ``sift.grouping``), stored in a ``<field>_grouped`` field.
+  ``sift.display.grouping``), stored in a ``<field>_grouped`` field.
 
 A provider returns the configuration of an index; django-sift's admin is
 one, any other store works through ``use()``:
@@ -33,9 +33,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from sift.analysis import Analyzer
+from sift.display.grouping import Grouping
 from sift.exceptions import ConfigurationError
-from sift.fields import (
+from sift.schema.fields import (
     BooleanField,
     DateField,
     DateTimeField,
@@ -47,11 +47,11 @@ from sift.fields import (
     ListField,
     TextField,
 )
-from sift.grouping import Grouping
+from sift.text.analysis import Analyzer
 
 if TYPE_CHECKING:
-    from sift.index import Index
-    from sift.profiles import Searched
+    from sift.query.profiles import Searched
+    from sift.schema.index import Index
 
 FIELD_TYPES: dict[str, type[Field[Any]]] = {
     "text": TextField,
@@ -109,12 +109,12 @@ class AddedField:
     options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     variant_of: str = ""
     normalizer: tuple[str, ...] = ()
-    """For keyword fields: normalizer steps (``sift.normalizers``)."""
+    """For keyword fields: normalizer steps (``sift.text.normalizers``)."""
 
 
 @dataclass(frozen=True)
 class ProfileSettings:
-    """A search profile as configured outside the code (``sift.profiles``):
+    """A search profile as configured outside the code (``sift.query.profiles``):
     it replaces the code's profile of the same name, or adds one. Entries
     naming fields the index no longer has (or that aren't searchable) are
     left out; a profile left with none keeps the code's."""
@@ -173,7 +173,7 @@ def effective_fields(index: type["Index"]) -> dict[str, Field[Any]]:
     ):
         return index._fields
     # Translated fields depend on the translation source too.
-    from sift import dimensions, translations
+    from sift.schema import dimensions, translations
 
     version = f"{settings.version}:{translations.version()}:{dimensions.version()}"
     cached = _cache.get(index)
@@ -294,7 +294,7 @@ def build(
         raise ConfigurationError(f"Unknown field type {added.type!r}.")
     inner: Field[Any] = kind(null=True)
     if added.normalizer and isinstance(inner, KeywordField):
-        from sift.normalizers import Normalizer
+        from sift.text.normalizers import Normalizer
 
         inner.normalizer = Normalizer(*added.normalizer)
     if isinstance(inner, TextField):

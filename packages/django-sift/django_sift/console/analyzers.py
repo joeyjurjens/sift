@@ -8,7 +8,7 @@ fields that use each, and tries text and a search through several side by
 side on a real engine: the tokens after every step, and whether the search
 meets the text. An analyzer of your own is edited on its page, with the
 same try-out of the unsaved steps. Saving goes through
-``django_sift.changes``, as the assistant's tools do.
+``django_sift.configuration.changes``, as the assistant's tools do.
 """
 
 from dataclasses import dataclass, field
@@ -23,15 +23,15 @@ from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from django_sift import changes, rewrites
+from django_sift.configuration import changes, rewrites
 from django_sift.console import access
 from django_sift.console.base import ConsolePage
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
-from sift.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
-from sift.analysis import Analyzer as Spec
-from sift.backends.features import Feature, Support
-from sift.backends.handler import backends
+from sift.backends.base.features import Feature, Support
+from sift.backends.base.handler import backends
 from sift.registry import registry
+from sift.text.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
+from sift.text.analysis import Analyzer as Spec
 
 MAX_TEXT = 500
 MAX_COMPARED = 3

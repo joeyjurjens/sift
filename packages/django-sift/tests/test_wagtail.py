@@ -8,8 +8,9 @@ import pytest
 
 import django_sift as sift
 from django_sift.translations import WagtailLocales, configured
-from sift import indexing, translations
-from sift.translations import Combined
+from sift import indexing
+from sift.schema import translations
+from sift.schema.translations import Combined
 
 pytest.importorskip("wagtail")
 

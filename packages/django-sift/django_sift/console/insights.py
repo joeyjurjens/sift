@@ -21,7 +21,8 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
-from django_sift import analytics, rewrites
+from django_sift import analytics
+from django_sift.configuration import rewrites
 from django_sift.console import access, charts
 from django_sift.console.base import IndexPage, console_search
 from django_sift.models import (
@@ -77,7 +78,7 @@ class QueryRow:
     curate_url: str = ""
     """Its curation's page, or a new curation for it."""
     conversions: dict[str, int] = field(default_factory=dict)
-    """What it led to in the period, per kind (``django_sift.conversions``)."""
+    """What it led to in the period, per kind (``django_sift.analytics.conversions``)."""
     value: Decimal = Decimal(0)
     """What those were worth, as the project reported them."""
     below_average: bool = False

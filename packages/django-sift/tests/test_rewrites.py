@@ -6,7 +6,7 @@ import pytest
 from django_sift.models import Curation as DjangoCuration
 from django_sift.models import SynonymRule
 from sift import indexing
-from sift.backends.features import Feature
+from sift.backends.base.features import Feature
 from sift.backends.memory import MemoryBackend
 from tests.testapp.sift import ArticleIndex
 

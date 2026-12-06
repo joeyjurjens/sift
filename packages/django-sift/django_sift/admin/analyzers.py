@@ -9,9 +9,9 @@ from django.http import HttpRequest, HttpResponse
 from django.utils.translation import gettext_lazy as _
 
 from django_sift.models import Analyzer, AnalyzerStep
-from sift.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
-from sift.backends.features import Feature
-from sift.backends.handler import backends
+from sift.backends.base.features import Feature
+from sift.backends.base.handler import backends
+from sift.text.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
 
 MAX_TRY_TEXT = 500
 

@@ -1,13 +1,13 @@
 """Writing documents to every backend an index is assigned to, and to each
-of its partitions (``sift.partitions``)."""
+of its partitions (``sift.schema.partitions``)."""
 
 from collections.abc import Callable, Iterable, Sequence
 from itertools import batched
 from typing import Any
 
-from sift.backends.base import WriteResult
-from sift.backends.handler import backends
-from sift.index import Index
+from sift.backends.base.base import WriteResult
+from sift.backends.base.handler import backends
+from sift.schema.index import Index
 
 
 def setup(index: type[Index], *, using: Sequence[str] | None = None) -> None:

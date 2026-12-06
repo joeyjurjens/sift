@@ -8,7 +8,8 @@ from django.test import Client
 
 import pytest
 
-from django_sift import changes, configuration
+from django_sift import configuration
+from django_sift.configuration import changes
 from django_sift.forms import FacetField
 from django_sift.managed_forms import default_form
 from django_sift.models import FieldConfig

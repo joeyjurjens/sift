@@ -56,10 +56,10 @@ class PricingConfig(AppConfig):
     name = "pricing"
 
     def ready(self):
-        import sift.dimensions
+        import sift.schema.dimensions
         from pricing.search import GroupPrices
 
-        sift.dimensions.register("customer_group", GroupPrices())
+        sift.schema.dimensions.register("customer_group", GroupPrices())
 ```
 
 The index doesn't mention groups; the views pick the customer's group:
@@ -140,7 +140,7 @@ class WarehouseStock:
         return product.stock_levels.get(key)  # however you keep it
 
 
-sift.dimensions.register("warehouse", WarehouseStock())
+sift.schema.dimensions.register("warehouse", WarehouseStock())
 ```
 
 A search that uses `stock` must pick a warehouse (`search.within(warehouse="rtm")`, e.g. the visitor's nearest, in the view); one that doesn't is refused with a message saying so, rather than reading some warehouse's stock. Searches that don't touch `stock` need no warehouse.
@@ -148,7 +148,7 @@ A search that uses `stock` must pick a warehouse (`search.within(warehouse="rtm"
 ## Choosing the key
 
 - **Picked:** `search.within(customer_group="wholesale")`, usually in the view's `get_base_search()` for the request's customer.
-- **Else `sift.dimensions.using(customer_group="wholesale")`** around code that searches (a management command, a task).
+- **Else `sift.schema.dimensions.using(customer_group="wholesale")`** around code that searches (a management command, a task).
 - **Else the source's `active_key()`**, if it has one (optional fifth method, e.g. reading a request-local value your middleware sets).
 - **Else the default key**; a dimension without one must be picked when used.
 

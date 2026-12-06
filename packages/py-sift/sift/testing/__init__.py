@@ -24,31 +24,13 @@ from typing import Any
 import pytest
 
 from sift import configuration
-from sift.analysis import PRESETS
-from sift.attributes import Attributes
-from sift.backends.base import BaseBackend
-from sift.backends.features import Feature
-from sift.backends.handler import backends
-from sift.backends.highlight import Snippets
+from sift.backends.base.base import BaseBackend
+from sift.backends.base.features import Feature
+from sift.backends.base.handler import backends
+from sift.backends.base.highlight import Snippets
 from sift.configuration import AddedField, FieldSettings, IndexSettings
+from sift.display.grouping import Grouping, ValueGroup
 from sift.exceptions import UnsupportedFeature
-from sift.fields import (
-    DateField,
-    FloatField,
-    GeoPoint,
-    GeoPointField,
-    IntegerField,
-    KeywordField,
-    ListField,
-    TextField,
-    VectorField,
-)
-from sift.grouping import Grouping, ValueGroup
-from sift.index import Index
-from sift.objects import NestedField, Object, ObjectField
-from sift.partitions import Partitions
-from sift.periods import Period
-from sift.profiles import Matching, Profile, Searched
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import CalendarInterval, Stats
 from sift.query.nodes import (
@@ -63,9 +45,27 @@ from sift.query.nodes import (
     Pinned,
     UserQuery,
 )
+from sift.query.profiles import Matching, Profile, Searched
 from sift.query.search import Search
 from sift.query.sorting import score
-from sift.translations import Translate
+from sift.schema.attributes import Attributes
+from sift.schema.fields import (
+    DateField,
+    FloatField,
+    GeoPoint,
+    GeoPointField,
+    IntegerField,
+    KeywordField,
+    ListField,
+    TextField,
+    VectorField,
+)
+from sift.schema.index import Index
+from sift.schema.objects import NestedField, Object, ObjectField
+from sift.schema.partitions import Partitions
+from sift.schema.periods import Period
+from sift.schema.translations import Translate
+from sift.text.analysis import PRESETS
 
 PLACES: list[dict[str, object]] = [
     {
@@ -309,7 +309,7 @@ class ConformancePartitionedIndex(Index):
 
 
 class ConformancePricedIndex(Index):
-    """A price per customer group (``sift.dimensions``)."""
+    """A price per customer group (``sift.schema.dimensions``)."""
 
     name = TextField(searchable=True)
     price = FloatField(filterable=True, sortable=True, per="customer_group")
@@ -1309,7 +1309,7 @@ class BackendConformance:
     def test_dimensions(self, backend: BaseBackend, alias: str) -> None:
         """A value per customer group: each group's price filters and sorts,
         a group without its own price has the default's."""
-        from sift import dimensions
+        from sift.schema import dimensions
 
         dimensions.register("customer_group", _GroupPrices())
         index = ConformancePricedIndex

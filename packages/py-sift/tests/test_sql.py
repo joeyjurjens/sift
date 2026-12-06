@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.pool import StaticPool
 
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.backends.postgres import PostgresBackend
 from sift.backends.sql.base import SqlRequest
 from sift.exceptions import ConfigurationError

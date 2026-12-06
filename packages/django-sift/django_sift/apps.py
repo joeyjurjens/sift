@@ -13,10 +13,12 @@ class SiftConfig(AppConfig):
         from django.core import checks
         from django.utils.module_loading import autodiscover_modules
 
-        from django_sift import configuration, orm, rewrites, tracking
+        from django_sift import configuration, orm
         from django_sift.cache import result_cache
         from django_sift.checks import check_backends, check_searches
-        from sift.backends.handler import backends
+        from django_sift.configuration import rewrites
+        from django_sift.indexing import tracking
+        from sift.backends.base.handler import backends
         from sift.query import cursor, stopwords, synonyms
         from sift.query.rewrite import register_resolver, register_rewriter
 
@@ -29,7 +31,7 @@ class SiftConfig(AppConfig):
         install()
         # Language partitions prepare documents with their language active,
         # so translated model fields give that language's value.
-        from sift import partitions
+        from sift.schema import partitions
 
         partitions.activate = translation.override
         # Only cursors this site issued are accepted (see sift.query.cursor).

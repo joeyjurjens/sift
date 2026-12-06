@@ -6,8 +6,9 @@ from decimal import Decimal
 import pytest
 
 import sift
-from sift import dimensions, indexing
+from sift import indexing
 from sift.exceptions import ConfigurationError
+from sift.schema import dimensions
 
 
 class Product:

@@ -4,9 +4,9 @@ or stray spaces, on every engine."""
 import pytest
 
 import sift
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.exceptions import ConfigurationError
-from sift.normalizers import INSENSITIVE
+from sift.text.normalizers import INSENSITIVE
 
 
 class People(sift.Index):

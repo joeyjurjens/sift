@@ -40,9 +40,9 @@ from modelsearch import index as ms
 
 from django_sift.indexes import ModelIndex
 from django_sift_modelsearch import filters
-from sift import fields as sift_fields
 from sift.query.nodes import AnyOf
 from sift.registry import registry
+from sift.schema import fields as sift_fields
 
 TYPES = "sift_types"
 """The field holding the model types a document is, as ``app_label.model``."""

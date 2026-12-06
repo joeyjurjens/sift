@@ -2,10 +2,10 @@
 
 import pytest
 
-from sift import looks
-from sift.fields import KeywordField
+from sift.display import looks
 from sift.params import Facet
 from sift.query.facets import Bucket
+from sift.schema.fields import KeywordField
 
 
 def test_colour_names_are_css_names_first():
@@ -23,7 +23,7 @@ def test_colour_names_are_css_names_first():
 
 def test_the_css_names_match_a_browsers():
     """The table is the CSS Color specification's; a browser knows it too."""
-    from sift.css_colours import NAMED
+    from sift.display.colours import NAMED
 
     sync_api = pytest.importorskip("playwright.sync_api")
     with sync_api.sync_playwright() as playwright:

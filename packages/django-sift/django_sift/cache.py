@@ -15,7 +15,7 @@
 
 ``ALIAS`` names an entry in ``CACHES``, so any Django cache backend works
 (Redis, Memcached, database, local memory). See
-``sift.backends.cache`` for how keys and invalidation work.
+``sift.backends.base.cache`` for how keys and invalidation work.
 """
 
 from collections.abc import Mapping
@@ -23,7 +23,7 @@ from typing import Any
 
 from django.core.cache import caches
 
-from sift.backends.cache import ResultCache
+from sift.backends.base.cache import ResultCache
 
 
 class DjangoCacheStore:

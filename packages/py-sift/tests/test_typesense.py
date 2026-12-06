@@ -5,7 +5,7 @@ from collections.abc import Iterator
 import pytest
 
 import sift
-from sift.backends.handler import backends
+from sift.backends.base.handler import backends
 from sift.backends.typesense import TypesenseBackend
 from sift.exceptions import UnsupportedFeature
 from sift.testing import BackendConformance, ConformancePlaceIndex

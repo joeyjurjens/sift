@@ -21,7 +21,8 @@ from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from django_sift import changes, configuration, rewrites
+from django_sift import configuration
+from django_sift.configuration import changes, rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
 from django_sift.console.preview import _title_field
@@ -29,8 +30,8 @@ from django_sift.models import ProfileField, SearchProfile, StopwordList, Synony
 from sift import params
 from sift.configuration import ProfileSettings
 from sift.exceptions import SiftError
-from sift.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
 from sift.query import stopwords
+from sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
 from sift.query.synonyms import InvalidRule, parse
 
 EDIT_SYNONYMS = (

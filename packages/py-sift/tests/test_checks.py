@@ -6,8 +6,8 @@ import pytest
 
 import sift
 from sift import checks
-from sift.backends.features import Feature, Features, Limits, Support
-from sift.backends.handler import BackendHandler
+from sift.backends.base.features import Feature, Features, Limits, Support
+from sift.backends.base.handler import BackendHandler
 from sift.exceptions import InvalidBackend, UnsupportedFeature
 
 MEMORY = "sift.backends.memory.MemoryBackend"
@@ -67,7 +67,7 @@ def test_a_backend_behaving_like_another_refuses_what_that_one_cant_do():
 
 def test_behave_like_must_name_a_backend():
     with pytest.raises(InvalidBackend, match="behave_like"):
-        handler(behave_like="sift.fields.TextField")["dev"]
+        handler(behave_like="sift.schema.fields.TextField")["dev"]
 
 
 def test_checks_find_searches_the_engine_would_refuse():
