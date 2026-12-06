@@ -27,7 +27,6 @@ from sift.backends.base.features import Feature
 from sift.exceptions import SiftError
 from sift.query.nodes import Autocomplete
 from sift.query.profiles import MAIN
-from sift.schema.fields import Field, ListField
 
 if TYPE_CHECKING:
     from sift.query.search import Search
@@ -40,16 +39,12 @@ type Searches = Callable[[type["Index"]], Iterable[tuple[str, "Search[Any]"]]]
 """Named searches to check for an index, e.g. one per search form."""
 
 
-def _inner(declared: Field[Any]) -> Field[Any]:
-    return declared.inner if isinstance(declared, ListField) else declared
-
-
 def check_index(index: type["Index"], backend: BaseBackend) -> list[Issue]:
     """Field settings ``backend`` can't honour."""
     issues: list[Issue] = []
     name = index._meta.name
     for field_name, declared in index.get_fields().items():
-        inner = _inner(declared)
+        inner = declared.element
         where = f"{name}.{field_name}"
         if getattr(inner, "analyzer", None) and not backend.features.has(
             Feature.ANALYZERS

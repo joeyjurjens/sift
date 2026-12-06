@@ -98,10 +98,15 @@ class Grouping:
 
     @property
     def fingerprint(self) -> str:
-        """What indexed documents depend on: the rules."""
+        """What indexed documents depend on: the rules, compared as matching
+        compares them, so respelling a value or word doesn't ask for a rebuild."""
         return repr(
             [
-                (g.label, sorted(map(normalized, g.values)), g.contains)
+                (
+                    g.label,
+                    sorted(map(normalized, g.values)),
+                    sorted(filter(None, map(normalized, g.contains))),
+                )
                 for g in self.groups
             ]
         )

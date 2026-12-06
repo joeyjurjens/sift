@@ -29,7 +29,6 @@ from sift.backends.base.features import Feature
 from sift.backends.base.handler import backends
 from sift.backends.base.highlight import Snippets
 from sift.configuration import AddedField, FieldSettings, IndexSettings
-from sift.display.grouping import Grouping, ValueGroup
 from sift.exceptions import UnsupportedFeature
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import CalendarInterval, Stats
@@ -60,6 +59,7 @@ from sift.schema.fields import (
     TextField,
     VectorField,
 )
+from sift.schema.grouping import Grouping, ValueGroup
 from sift.schema.index import Index
 from sift.schema.objects import NestedField, Object, ObjectField
 from sift.schema.partitions import Partitions

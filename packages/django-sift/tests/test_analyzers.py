@@ -65,7 +65,8 @@ def test_fields_get_analyzers_and_changes_need_a_rebuild():
         index_name="testapp.article", name="title", analyzer=analyzer
     )
     reload()
-    assert ArticleIndex.get_field("title").analyzer.name == "typing"
+    applied = ArticleIndex.get_field("title").analyzer
+    assert applied is not None and applied.name == "typing"
     assert "title: analyzer changed" in configuration.pending_changes(
         ArticleIndex, "default"
     )

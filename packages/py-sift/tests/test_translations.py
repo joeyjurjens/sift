@@ -67,7 +67,8 @@ def test_a_field_per_language_read_from_its_columns():
     assert {"title_en", "title_nl", "category_en", "category_nl"} <= set(fields)
     assert "title" not in fields, "the declared field isn't stored"
     assert fields["title_nl"].language == "nl"
-    assert Shop.get_field("title").translation.languages == ("en", "nl")
+    translation = Shop.get_field("title").translation
+    assert translation is not None and translation.languages == ("en", "nl")
     assert Shop.get_field("sku").translation is None
     doc = Shop.prepare(PRODUCTS[0])
     assert doc.data["title_nl"] == "Koperen ketel"

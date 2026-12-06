@@ -15,15 +15,11 @@ from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
-from sift.schema.fields import Field, ListField, TextField
-
-
-def _inner(declared: Field[Any]) -> Field[Any]:
-    return declared.inner if isinstance(declared, ListField) else declared
+from sift.schema.fields import Field, TextField
 
 
 def _texts(declared: Field[Any]) -> bool:
-    return _inner(declared).type_name in ("text", "keyword")
+    return declared.element.type_name in ("text", "keyword")
 
 
 @dataclass(frozen=True)
@@ -130,7 +126,7 @@ register(
         analyzer="standard",
         flags={"searchable": True},
         example=("Kettle, steel", "steel"),
-        fits=lambda declared: _inner(declared).type_name == "keyword",
+        fits=lambda declared: declared.element.type_name == "keyword",
     )
 )
 register(
@@ -144,7 +140,7 @@ register(
         "_",
         "text",
         flags={"searchable": True},
-        fits=lambda declared: isinstance(_inner(declared), TextField),
+        fits=lambda declared: isinstance(declared.element, TextField),
         language=True,
     )
 )

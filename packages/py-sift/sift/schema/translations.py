@@ -40,7 +40,8 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 from sift.exceptions import ConfigurationError
 from sift.query.nodes import FieldBoost, Node, TextNode, transform
 from sift.schema import dimensions
-from sift.schema.fields import Field, ListField, TextField
+from sift.schema.fields import Field, TextField
+from sift.schema.paths import read_path
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
@@ -146,20 +147,7 @@ class Columns:
         return given(cls)
 
     def value(self, obj: Any, name: str, language: str) -> Any:
-        return _read(obj, self._pattern.format(name=name, language=language))
-
-
-def _read(obj: Any, path: str) -> Any:
-    value = obj
-    for part in path.split("."):
-        if value is None:
-            return None
-        value = (
-            value.get(part)
-            if isinstance(value, Mapping)
-            else getattr(value, part, None)
-        )
-    return value
+        return read_path(obj, self._pattern.format(name=name, language=language))
 
 
 _source: TranslationSource | None = None
@@ -305,7 +293,7 @@ def language_fields(
         stored.translated_from = (name, language)
         if language != translation.default:
             stored.null = True  # a value not translated yet is normal
-        inner = stored.inner if isinstance(stored, ListField) else stored
+        inner = stored.element
         if isinstance(inner, TextField) and not inner.language:
             inner.language = language
         given = translation.source

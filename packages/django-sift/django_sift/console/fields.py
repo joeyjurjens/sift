@@ -46,12 +46,8 @@ FLAGS = {
 DEFAULT, YES, NO = "", "yes", "no"
 
 
-def _inner(declared: Field[Any]) -> Field[Any]:
-    return declared.inner if isinstance(declared, ListField) else declared
-
-
 def type_label(declared: Field[Any]) -> str:
-    kind = _inner(declared).type_name
+    kind = declared.element.type_name
     return f"{kind}, several" if isinstance(declared, ListField) else kind
 
 
@@ -217,7 +213,7 @@ class FieldList(IndexPage):
             }
             for flag, (label, _help) in FLAGS.items()
         ]
-        inner = _inner(current)
+        inner = current.element
         detail = []
         if isinstance(inner, TextField):
             if inner.analyzer is not None:
@@ -234,7 +230,11 @@ class FieldList(IndexPage):
             if inner.boost not in (None, 1, 1.0):
                 detail.append(str(_("boost %(value)g")) % {"value": inner.boost})
         grouped = self.index.get_fields().get(f"{field_name}_grouped")
-        if grouped is not None and grouped.grouped_from == field_name:
+        if (
+            grouped is not None
+            and grouped.grouping is not None
+            and grouped.variant_of == field_name
+        ):
             count = len(grouped.grouping.groups)
             detail.append(str(_("%(count)d value groups")) % {"count": count})
         if getattr(current, "summaries", None):
@@ -575,7 +575,7 @@ class FieldPage(IndexPage):
         variant_error: str = "",
     ) -> HttpResponse:
         declared, code, added = self._load()
-        inner = _inner(declared)
+        inner = declared.element
         data = self.context(request)
         setting = FieldConfig.objects.filter(
             index_name=self.index._meta.name,
@@ -678,7 +678,7 @@ class FieldPage(IndexPage):
         for name, other in self.index.get_fields().items():
             if other.variant_of != self.field_name or other.grouping is not None:
                 continue
-            inner = _inner(other)
+            inner = other.element
             analyzer = getattr(inner, "analyzer", None)
             used = [flag for flag in FLAGS if getattr(other, flag)]
             found.append(

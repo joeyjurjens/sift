@@ -36,9 +36,9 @@ from sift.configuration import (
     IndexSettings,
     ProfileSettings,
 )
-from sift.display.grouping import Grouping
 from sift.query.profiles import Matching, Searched
 from sift.schema.fields import Field, ListField, TextField, VectorField
+from sift.schema.grouping import Grouping
 from sift.schema.objects import ElementsField
 from sift.text.analysis import PRESETS
 
@@ -469,7 +469,7 @@ def added_problem(
 
 def code_defaults(declared: Field[Any]) -> dict[str, Any]:
     """What the code says about a field, for the settings that override it."""
-    inner = declared.inner if isinstance(declared, ListField) else declared
+    inner = declared.element
     return {
         "searchable": declared.searchable,
         "filterable": declared.filterable,

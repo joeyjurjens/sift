@@ -91,7 +91,7 @@ def uses(host: Any) -> dict[str, list[Use]]:
     for index in sorted(registry, key=lambda each: each._meta.name):
         name = index._meta.name
         for field_name, declared in index.get_fields().items():
-            inner = getattr(declared, "inner", declared)
+            inner = declared.element
             analyzer = getattr(inner, "analyzer", None)
             if analyzer is None:
                 continue

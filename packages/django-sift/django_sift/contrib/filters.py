@@ -34,7 +34,7 @@ from sift.query.lookups import Q
 from sift.query.nodes import And, Node, Not, Or
 from sift.query.search import Search
 from sift.query.sorting import Sort
-from sift.schema.fields import Field, ListField
+from sift.schema.fields import Field
 from sift.schema.index import Index
 
 
@@ -109,7 +109,7 @@ _FILTER_TYPES: dict[str, type[filters.Filter]] = {
 
 def filter_for(name: str, field: Field[Any], lookup: str) -> filters.Filter:
     """A django-filter filter for an index field and lookup."""
-    element = field.inner if isinstance(field, ListField) else field
+    element = field.element
     base = _FILTER_TYPES.get(element.type_name)
     if base is None:
         raise TypeError(

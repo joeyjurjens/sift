@@ -77,8 +77,7 @@ def normalize_spec(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
     normalizers = {
         name: found
         for name, declared in index.get_fields().items()
-        if (found := getattr(getattr(declared, "inner", declared), "normalizer", None))
-        is not None
+        if (found := getattr(declared.element, "normalizer", None)) is not None
     }
     if not normalizers:
         return spec

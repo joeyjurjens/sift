@@ -38,6 +38,7 @@ from sift.schema.fields import (
     Record,
     Temporal,
 )
+from sift.schema.paths import read_path
 
 
 class Object(Record):
@@ -150,7 +151,7 @@ class Composite[O: Object]:
         return leaf
 
     def extract(self, obj: Any) -> Any:
-        return _extract_path(self.source or self.name, obj)
+        return read_path(obj, self.source or self.name)
 
     def fill(self, data: MutableMapping[str, Any], value: Any, label: str) -> None:
         """Set the sub-fields of a document being prepared from ``value``."""
@@ -343,19 +344,21 @@ class ElementsField(Field[list[dict[str, Any]]]):
     def __init__(self, parent: NestedField[Any]) -> None:
         super().__init__()
         self.parent = parent
+        self.nested = parent
+        """The nested field these are the elements of (``parent``, typed)."""
 
     def normalize(self, value: Any) -> Any:
         return [] if value is None else list(value)
 
     def encode(self, value: Any) -> Any:
-        fields = self.parent.schema._fields
+        fields = self.nested.schema._fields
         return [
             {attr: fields[attr].to_json(item.get(attr)) for attr in fields}
             for item in value
         ]
 
     def decode(self, value: Any) -> Any:
-        fields = self.parent.schema._fields
+        fields = self.nested.schema._fields
         return [
             {attr: fields[attr].from_json(item.get(attr)) for attr in fields}
             for item in value
@@ -363,7 +366,7 @@ class ElementsField(Field[list[dict[str, Any]]]):
 
     def properties(self) -> dict[str, Field[Any]]:
         """Each sub-field of an element, by attribute: for nested mappings."""
-        return dict(self.parent.schema._fields)
+        return dict(self.nested.schema._fields)
 
 
 _LIST_CLASSES: dict[type[Field[Any]], type[ListField[Any]]] = {}
@@ -387,20 +390,7 @@ def list_of(inner: Field[Any]) -> type[ListField[Any]]:
 
 
 def _extract(field: Field[Any], attr: str, obj: Any) -> Any:
-    return _extract_path(field.source or attr, obj)
-
-
-def _extract_path(path: str, obj: Any) -> Any:
-    value = obj
-    for part in path.split("."):
-        value = (
-            value.get(part)
-            if isinstance(value, Mapping)
-            else getattr(value, part, None)
-        )
-        if value is None:
-            return None
-    return value() if callable(value) else value
+    return read_path(obj, field.source or attr)
 
 
 def is_leaf(field: Field[Any]) -> bool:

@@ -50,7 +50,7 @@ from sift.query.nodes import FieldBoost, Range
 from sift.query.search import Search
 from sift.query.sorting import Sort
 from sift.results import Results
-from sift.schema.fields import Field, ListField
+from sift.schema.fields import Field
 from sift.schema.index import Index
 
 type Labels = Mapping[Any, str] | Callable[[Any], str]
@@ -82,10 +82,6 @@ class SearchInput:
 
     def update_from(self, results: Results[Any], value: Any) -> None:
         """Adjust the field after the search ran, e.g. to show facet counts."""
-
-
-def _element(field: Any) -> Field[Any]:
-    return field.inner if isinstance(field, ListField) else field
 
 
 def _invalid(error: ParamError) -> ValidationError:

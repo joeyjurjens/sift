@@ -106,13 +106,14 @@ packages/
 ├── py-sift/sift/          the framework-agnostic core; must not import Django
 │   ├── schema/            defining indexes: index.py (Index), fields.py, objects.py and
 │   │                      periods.py (structured values), attributes.py, dimensions.py,
-│   │                      partitions.py, translations.py, catalogs.py, embedders.py
+│   │                      partitions.py, translations.py, catalogs.py, embedders.py,
+│   │                      grouping.py (value groups)
 │   ├── query/             building searches: search.py (Search, SearchSpec), nodes.py (the
 │   │                      query tree), facets.py, sorting.py, lookups.py, rewrite.py and the
 │   │                      rewrites (synonyms, curation, stopwords), matching.py and picking.py
 │   │                      (nested fields), profiles.py, hybrid.py, multi.py, cursor.py, …
 │   ├── text/              how text is analysed: analysis.py, normalizers.py, languages.py
-│   ├── display/           how facet values show: looks.py, grouping.py, colours.py
+│   ├── display/           how facet values show: looks.py, colours.py
 │   ├── backends/          the engines: memory, elasticsearch, opensearch, solr, meilisearch,
 │   │   │                  typesense, postgres, sqlite; esfamily/, sql/ and hosted.py are
 │   │   │                  shared by engine families

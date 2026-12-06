@@ -188,7 +188,7 @@ class Results[I: "Index"]:
     def _json_value(self, name: str, value: Any) -> Any:
         """A facet value as JSON; range buckets' ``(lower, upper)`` become a pair."""
         field = self.index.get_field(name)
-        element = getattr(field, "inner", field)
+        element = field.element
         if isinstance(value, tuple):
             return [element.to_json(bound) for bound in value]
         return element.to_json(value)

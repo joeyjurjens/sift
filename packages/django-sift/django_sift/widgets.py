@@ -22,7 +22,7 @@ from django.utils.translation import gettext_lazy as _
 
 from sift.display.looks import COLOUR, IMAGE, SYMBOL
 from sift.query.facets import Bucket
-from sift.schema.fields import Field, ListField
+from sift.schema.fields import Field
 
 if TYPE_CHECKING:
     from django_sift.forms import FacetField
@@ -200,7 +200,7 @@ class Toggle(FacetWidget):
 
     @classmethod
     def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
-        return not bucketed and _inner(source).type_name == "boolean"
+        return not bucketed and source.element.type_name == "boolean"
 
     def facet_choices(
         self, field: "FacetField", buckets: tuple[Bucket, ...]
@@ -239,7 +239,7 @@ class Stars(FacetWidget):
 
     @classmethod
     def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
-        return bucketed and _inner(source).type_name in ("integer", "float", "decimal")
+        return bucketed and source.element.type_name in ("integer", "float", "decimal")
 
     def facet_choices(
         self, field: "FacetField", buckets: tuple[Bucket, ...]
@@ -350,7 +350,3 @@ def default_for(source: Field[Any], *, bucketed: bool) -> str:
 def choices_for(source: Field[Any], *, bucketed: bool) -> list[type[Any]]:
     """The widgets that can show a facet of ``source``."""
     return [w for w in WIDGETS.values() if w.fits(source, bucketed=bucketed)]
-
-
-def _inner(source: Field[Any]) -> Field[Any]:
-    return source.inner if isinstance(source, ListField) else source

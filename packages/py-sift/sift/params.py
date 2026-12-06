@@ -131,10 +131,6 @@ def _json_type(declared: Field[Any]) -> dict[str, Any]:
     }.get(declared.type_name, {"type": "string"})
 
 
-def _element(declared: Any) -> Field[Any]:
-    return declared.inner if isinstance(declared, ListField) else declared
-
-
 class Param[V]:
     """One parameter (or a group, like a range's min and max) of a search.
 
@@ -288,7 +284,7 @@ class Facet(Param[list[Any]]):
                 "Select at most %(limit)d values.",
                 {"limit": self.max_selected},
             )
-        inner = _element(self.field)
+        inner = self.field.element
         try:
             if any(len(value) > 1024 for value in values):
                 raise ValueError("too long")
@@ -307,7 +303,7 @@ class Facet(Param[list[Any]]):
 
     def key(self, value: Any) -> str:
         """The string a choice sends for ``value``, e.g. a checkbox's value."""
-        return str(_element(self.field).to_json(value))
+        return str(self.field.element.to_json(value))
 
     def label(self, value: Any) -> str:
         found = self.look(looks_.LABEL, value)
@@ -334,7 +330,7 @@ class Facet(Param[list[Any]]):
         return self.describe_buckets(self.buckets(results))
 
     def describe_buckets(self, buckets: Sequence[Bucket]) -> list[dict[str, Any]]:
-        inner = _element(self.field)
+        inner = self.field.element
         described = []
         for bucket in buckets:
             item = {
@@ -356,7 +352,7 @@ class Facet(Param[list[Any]]):
     def openapi(self) -> list[dict[str, Any]]:
         schema = {
             "type": "array",
-            "items": _json_type(_element(self.field)),
+            "items": _json_type(self.field.element),
             "maxItems": self.max_selected,
         }
         return [self._parameter(self.name, schema, style="form", explode=True)]

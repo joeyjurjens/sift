@@ -31,7 +31,7 @@ from django_sift.views import describe_facet_values
 from sift.backends.base.handler import backends
 from sift.exceptions import SiftError
 from sift.query.synonyms import words
-from sift.schema.fields import ListField, TextField
+from sift.schema.fields import TextField
 from sift.schema.index import Index
 
 PAGE_SIZE = 20
@@ -82,7 +82,7 @@ def with_highlights(index: type[Index], search: Any, text: str) -> Any:
         declared
         for declared in index.get_fields().values()
         if isinstance(
-            declared.inner if isinstance(declared, ListField) else declared,
+            declared.element,
             TextField,
         )
         and declared.searchable

@@ -7,7 +7,7 @@ read. Configuration adjusts it on top, per index, at runtime:
   engine options; ``None`` keeps what the code says;
 - ``AddedField`` adds a field read from an ``Attributes`` source;
 - ``groupings`` group a field's values into fewer facet values (see
-  ``sift.display.grouping``), stored in a ``<field>_grouped`` field.
+  ``sift.schema.grouping``), stored in a ``<field>_grouped`` field.
 
 A provider returns the configuration of an index; django-sift's admin is
 one, any other store works through ``use()``:
@@ -34,7 +34,6 @@ from dataclasses import asdict, dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
-from sift.display.grouping import Grouping
 from sift.exceptions import ConfigurationError
 from sift.schema.fields import (
     BooleanField,
@@ -48,6 +47,7 @@ from sift.schema.fields import (
     ListField,
     TextField,
 )
+from sift.schema.grouping import Grouping
 from sift.text.analysis import Analyzer
 
 if TYPE_CHECKING:
@@ -346,7 +346,7 @@ def schema_signature(index: type["Index"]) -> dict[str, Any]:
     set up with, documents need a rebuild to match the configuration."""
     signature: dict[str, Any] = {}
     for name, declared in index.get_fields().items():
-        inner = declared.inner if isinstance(declared, ListField) else declared
+        inner = declared.element
         signature[name] = {
             "type": declared.type_name,
             "many": isinstance(declared, ListField),
@@ -367,7 +367,7 @@ def coerce(declared: Field[Any], value: Any) -> Any:
     """An attribute value as ``declared`` stores it: attribute sources often
     give text ("40", "true") for numbers and booleans. Values that don't
     fit are left out (``None``) rather than failing the whole document."""
-    inner = declared.inner if isinstance(declared, ListField) else declared
+    inner = declared.element
     if isinstance(declared, ListField):
         items = value if isinstance(value, list | tuple) else [value]
         return [v for v in (coerce(inner, item) for item in items) if v is not None]

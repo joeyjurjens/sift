@@ -182,11 +182,11 @@ title = sift.TextField(label="Headline", language="nl")
 
 ## Value groups
 
-`sift.configuration` can group a keyword field's values into fewer facet values, stored with the documents in a `<field>_grouped` field (see `sift.display.grouping`):
+`sift.configuration` can group a keyword field's values into fewer facet values, stored with the documents in a `<field>_grouped` field (see `sift.schema.grouping`):
 
 ```python
 from sift.configuration import IndexSettings
-from sift.display.grouping import Grouping, ValueGroup
+from sift.schema.grouping import Grouping, ValueGroup
 
 colours = Grouping(
     (

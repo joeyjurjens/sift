@@ -53,6 +53,7 @@ from sift.query.nodes import (
     StartsWith,
 )
 from sift.query.sorting import Sort
+from sift.schema.paths import read_path
 
 if TYPE_CHECKING:
     from typing_extensions import TypeVar
@@ -68,11 +69,20 @@ else:
 
 
 if TYPE_CHECKING:
-    pass
+    from sift.schema.dimensions import Varying
+    from sift.schema.embedders import Embedder
+    from sift.schema.grouping import Grouping
+    from sift.schema.objects import Composite
+    from sift.schema.translations import Translate, Translation
+    from sift.text.analysis import Analyzer
+    from sift.text.normalizers import Normalizer
 
 
 MAX_POLYGON_POINTS = 100
 """Corners a ``within_polygon()`` filter may have."""
+
+MAX_EMBED_TEXT = 2000
+"""Characters of query text ``nearest_text()`` keeps."""
 
 
 class GeoPoint(NamedTuple):
@@ -90,8 +100,8 @@ class FieldOptions(TypedDict, total=False):
     label: str
     options: Mapping[str, Mapping[str, Any]]
     variant_of: str
-    translate: Any
-    per: Any
+    translate: "bool | Translate | None"
+    per: str | Literal[False] | None
 
 
 class Record:
@@ -103,37 +113,37 @@ class Record:
 class Field[V]:
     type_name: str
     name: str
-    parent: Any = None
+    parent: "Composite[Any] | None" = None
     """The object or nested field this is a sub-field of."""
     language: str | None = None
     """The text's language (``"en"``, ``"nl"``), for engines that analyse
     text per language; ``None`` is the backend's default."""
     attribute: tuple[str, str] | None = None
     """For fields configuration adds: the attribute source and key read."""
-    analyzer: Any = None
+    analyzer: "Analyzer | None" = None
     """A ``sift.text.analysis.Analyzer`` for the text, on engines with custom
     analysis; ``None`` uses the language's (or the backend's) analysis."""
     variant_of: str | None = None
     """The field this one is a variant of: no value of its own, the other
     field's value stored another way (exact, as you type, another language),
     so one value can serve several kinds of search."""
-    grouping: Any = None
+    grouping: "Grouping | None" = None
     """For a variant holding its field's values grouped: the
-    ``sift.display.grouping.Grouping`` applied (configuration adds these)."""
+    ``sift.schema.grouping.Grouping`` applied (configuration adds these)."""
 
-    translate: Any = None
+    translate: "bool | Translate | None" = None
     """Whether the field is stored per language (``sift.schema.translations``):
     ``None`` asks the project's translation source, ``True`` or a
     ``sift.Translate(...)`` always, ``False`` never."""
-    translation: Any = None
+    translation: "Translation | None" = None
     """For a translated field as the index uses it: its languages, where
     values come from, its fallback (a ``sift.schema.translations.Translation``)."""
     translated_from: tuple[str, str] | None = None
     """For a field a translated one became: its name and language."""
-    per: Any = None
+    per: str | Literal[False] | None = None
     """Which dimension the field has a value per (``sift.schema.dimensions``):
     ``None`` asks the registered sources, a name picks one, ``False`` none."""
-    varying: Any = None
+    varying: "Varying | None" = None
     """For a varying field as the index uses it: a ``sift.schema.dimensions.Varying``."""
     varies_from: tuple[str, str, str] | None = None
     """For a field a varying one became: its name, dimension and key."""
@@ -154,8 +164,8 @@ class Field[V]:
         label: str = "",
         options: Mapping[str, Mapping[str, Any]] | None = None,
         variant_of: str | None = None,
-        translate: Any = None,
-        per: Any = None,
+        translate: "bool | Translate | None" = None,
+        per: str | Literal[False] | None = None,
     ) -> None:
         """
         ``source`` is a dotted attribute path on the source object (defaults
@@ -189,6 +199,11 @@ class Field[V]:
             self.variant_of = variant_of
 
     @property
+    def element(self) -> "Field[Any]":
+        """The field of one value: itself, or a list's ``inner`` field."""
+        return self
+
+    @property
     def grouped_from(self) -> str | None:
         """For a variant holding grouped values: the field whose values it groups."""
         return self.variant_of if self.grouping is not None else None
@@ -219,16 +234,7 @@ class Field[V]:
         return FieldBoost(self.name, boost)
 
     def extract(self, obj: Any) -> Any:
-        value = obj
-        for part in (self.source or self.name).split("."):
-            value = (
-                value.get(part)
-                if isinstance(value, Mapping)
-                else getattr(value, part, None)
-            )
-            if value is None:
-                return None
-        return value() if callable(value) else value
+        return read_path(obj, self.source or self.name)
 
     def normalize(self, value: Any) -> Any:
         """Shape a prepared value before it's stored; runs after ``prepare_*``."""
@@ -418,7 +424,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
-        analyzer: Any = None,
+        analyzer: "Analyzer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     @overload
@@ -429,7 +435,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
-        analyzer: Any = None,
+        analyzer: "Analyzer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     def __init__(
@@ -439,7 +445,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
-        analyzer: Any = None,
+        analyzer: "Analyzer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         kwargs.setdefault("searchable", True)
@@ -458,7 +464,7 @@ class KeywordField(Field[_Str], Filterable[str]):
         self: "KeywordField[str]",
         *,
         null: Literal[False] = False,
-        normalizer: Any = None,
+        normalizer: "Normalizer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     @overload
@@ -466,14 +472,14 @@ class KeywordField(Field[_Str], Filterable[str]):
         self: "KeywordField[str | None]",
         *,
         null: Literal[True],
-        normalizer: Any = None,
+        normalizer: "Normalizer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     def __init__(
         self,
         *,
         null: bool = False,
-        normalizer: Any = None,
+        normalizer: "Normalizer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         """``normalizer`` (a ``sift.Normalizer``) stores and compares values
@@ -752,7 +758,7 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
-        embedder: Any = None,
+        embedder: "Embedder | None" = None,
         embed_from: Sequence[str] = (),
         null: Literal[False] = False,
         **kwargs: Unpack[FieldOptions],
@@ -763,7 +769,7 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
-        embedder: Any = None,
+        embedder: "Embedder | None" = None,
         embed_from: Sequence[str] = (),
         null: Literal[True],
         **kwargs: Unpack[FieldOptions],
@@ -773,7 +779,7 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
-        embedder: Any = None,
+        embedder: "Embedder | None" = None,
         embed_from: Sequence[str] = (),
         null: bool = False,
         **kwargs: Unpack[FieldOptions],
@@ -866,10 +872,6 @@ class VectorField(Field[_Vector], Present):
         return Nearest(self.name, query, k)
 
 
-MAX_EMBED_TEXT = 2000
-"""Characters of query text ``nearest_text()`` keeps."""
-
-
 class ListField[T](Field[list[T]], Filterable[T], Summarised):
     """Multiple values of ``inner``'s type; filters match if any element matches.
 
@@ -880,6 +882,10 @@ class ListField[T](Field[list[T]], Filterable[T], Summarised):
         super().__init__(**kwargs)
         self.inner = inner
         self.type_name = inner.type_name
+
+    @property
+    def element(self) -> Field[T]:
+        return self.inner
 
     @property
     def boost(self) -> float:

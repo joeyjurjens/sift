@@ -654,7 +654,7 @@ def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
     fields = {}
     for name, declared in made._declared_fields.items():
         own = copy.deepcopy(declared)
-        inner = own.inner if isinstance(own, ListField) else own
+        inner = own.element
         if partitions.language and isinstance(inner, TextField) and not inner.language:
             inner.language = value
         if own.source and "{partition}" in own.source:

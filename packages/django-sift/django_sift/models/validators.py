@@ -10,8 +10,8 @@ if TYPE_CHECKING:
 
 
 def validate_groups(value: Any) -> None:
-    """The shape and rules of value groups, as ``sift.display.grouping`` checks them."""
-    from sift.display.grouping import Grouping
+    """The shape and rules of value groups, as ``sift.schema.grouping`` checks them."""
+    from sift.schema.grouping import Grouping
 
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
         raise ValidationError(_("Value groups are a list of groups."))
