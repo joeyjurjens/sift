@@ -5,19 +5,8 @@
 (() => {
   "use strict";
 
-  // Started for each set of entries with buckets, whenever one appears.
-  window.sift.start("[data-buckets-url]", (table) => {
-  const url = table.dataset.bucketsUrl;
-  const canEdit = table.dataset.canEdit === "true";
+  const { element } = window.sift;
   const numbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-
-  const element = (tag, props = {}, ...children) => {
-    const node = Object.assign(document.createElement(tag), props);
-    for (const child of children) {
-      if (child != null) node.append(child);
-    }
-    return node;
-  };
 
   const isDate = (type) => type === "date" || type === "datetime";
   const show = (type, value) =>
@@ -45,7 +34,9 @@
     (buckets.every((bucket) => bucket.to == null) || buckets.every((bucket) => bucket.from == null));
 
   class Editor {
-    constructor(toggle) {
+    constructor(toggle, { url, canEdit }) {
+      this.url = url;
+      this.canEdit = canEdit;
       this.toggle = toggle;
       this.field = toggle.dataset.field;
       this.type = toggle.dataset.type.replace("[]", "");
@@ -89,7 +80,7 @@
 
     summarize() {
       const labels = this.buckets.map((bucket) => bucket.label).filter(Boolean);
-      const text = labels.length ? labels.join(" · ") : canEdit ? "+ Add" : "—";
+      const text = labels.length ? labels.join(" · ") : this.canEdit ? "+ Add" : "—";
       this.toggle.textContent = text.length > 36 ? `${text.slice(0, 34)}…` : text;
       this.toggle.title = labels.length
         ? `${labels.length} bucket${labels.length > 1 ? "s" : ""}: ${labels.join(", ")}`
@@ -144,8 +135,8 @@
         { className: "sift-be-facet-note" },
         `Buckets count values, so ${this.field} has to be a facet. `,
       );
-      if (canEdit) {
-        const turnOn = element("button", { type: "button", className: "button", textContent: "Make it a facet" });
+      if (this.canEdit) {
+        const turnOn = element("button", { type: "button", className: "sift-btn", textContent: "Make it a facet" });
         turnOn.addEventListener("click", () => {
           const select = this.entry().querySelector("select[name$='-facetable']");
           select.value = "yes";
@@ -158,8 +149,8 @@
         ?.addEventListener("change", () => this.showFacetNote());
       cell.append(head, this.facetNote, grid, this.status);
       this.showFacetNote();
-      if (canEdit) {
-        const add = element("button", { type: "button", className: "button", textContent: "+ Add bucket" });
+      if (this.canEdit) {
+        const add = element("button", { type: "button", className: "sift-btn", textContent: "+ Add bucket" });
         add.addEventListener("click", () => {
           this.buckets.push({ label: "", from: null, to: null });
           this.render();
@@ -167,12 +158,12 @@
         });
         const suggest = element("button", {
           type: "button",
-          className: "button",
+          className: "sift-btn",
           textContent: "✨ Suggest from the data",
           title: "Ratings get “4★ & up”, dates get years, other numbers round bands without empty ones",
         });
         suggest.addEventListener("click", () => this.suggest());
-        const clear = element("button", { type: "button", className: "button", textContent: "Remove all" });
+        const clear = element("button", { type: "button", className: "sift-btn", textContent: "Remove all" });
         clear.addEventListener("click", () => {
           this.buckets = [];
           this.changed();
@@ -203,7 +194,7 @@
             element("td", {
               colSpan: 6,
               className: "help",
-              textContent: canEdit
+              textContent: this.canEdit
                 ? "No buckets: search pages show minimum and maximum inputs. Add one, or let the data suggest some."
                 : "No buckets.",
             }),
@@ -219,7 +210,7 @@
           type: inputType,
           value: bucket[key] ?? "",
           title,
-          disabled: !canEdit,
+          disabled: !this.canEdit,
           className: "sift-be-bound",
         });
         if (inputType === "number") input.step = this.type === "integer" ? "1" : "any";
@@ -235,7 +226,7 @@
         value: bucket.label ?? "",
         placeholder: autoLabel(this.type, bucket.from, bucket.to) || "Label",
         maxLength: 60,
-        disabled: !canEdit,
+        disabled: !this.canEdit,
         className: "sift-be-label",
       });
       label.addEventListener("input", () => {
@@ -247,9 +238,9 @@
       const bar = element("span", { className: "sift-be-bar" });
       const count = element("span", { className: "sift-be-count", textContent: "…" });
       const actions = element("td", { className: "sift-be-row-actions" });
-      if (canEdit) {
+      if (this.canEdit) {
         const button = (text, title, act) => {
-          const node = element("button", { type: "button", textContent: text, title, className: "sift-be-icon" });
+          const node = element("button", { type: "button", textContent: text, title, className: "sift-icon-btn" });
           node.addEventListener("click", act);
           return node;
         };
@@ -323,7 +314,7 @@
     }
 
     async fetchJson(params) {
-      const response = await fetch(`${url}?${new URLSearchParams({ field: this.field, ...params })}`, {
+      const response = await fetch(`${this.url}?${new URLSearchParams({ field: this.field, ...params })}`, {
         headers: { Accept: "application/json" },
         credentials: "same-origin",
       });
@@ -407,10 +398,13 @@
     }
   }
 
-  const editors = [...table.querySelectorAll(".sift-buckets-toggle")].map((toggle) => new Editor(toggle));
-  // A field with an error in its buckets opens with the editor showing.
-  for (const editor of editors) {
-    if (editor.entry().querySelector(".errornote, .errorlist")) editor.open(true);
-  }
+  // Started for each set of entries with buckets, whenever one appears.
+  window.sift.start("[data-buckets-url]", (table) => {
+    const options = { url: table.dataset.bucketsUrl, canEdit: table.dataset.canEdit === "true" };
+    for (const toggle of table.querySelectorAll(".sift-buckets-toggle")) {
+      const editor = new Editor(toggle, options);
+      // A field with an error in its buckets opens with the editor showing.
+      if (editor.entry().querySelector(".errornote, .errorlist")) editor.open(true);
+    }
   });
 })();

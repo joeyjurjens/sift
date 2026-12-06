@@ -177,17 +177,13 @@
   </details>
 
   {% if can_edit %}
-  <div class="sift-savebar" data-sift-savebar>
-    <span class="sift-savebar-status" data-clean="{% translate 'No unsaved changes' %}" data-dirty="{% translate 'Unsaved changes' %}" aria-live="polite">{% translate "No unsaved changes" %}</span>
-    <div class="sift-actions-row">
-      {% if added %}
-        <button type="submit" name="action" value="remove" class="sift-btn sift-btn-danger" formnovalidate data-confirm="{% blocktranslate %}Remove the field {{ field_name }}? Searches stop using it now; a rebuild drops it from the documents.{% endblocktranslate %}">{% translate "Remove field" %}</button>
-      {% elif customized %}
-        <button type="submit" name="action" value="reset" class="sift-btn" formnovalidate data-confirm="{% translate 'Forget every setting made here, so the field follows the code again?' %}">{% translate "Reset to code" %}</button>
-      {% endif %}
-      <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
-    </div>
-  </div>
+  {% if added %}
+    {% blocktranslate asvar confirm %}Remove the field {{ field_name }}? Searches stop using it now; a rebuild drops it from the documents.{% endblocktranslate %}{% translate "Remove field" as label %}
+    {% include "sift/console/savebar.html" with undo="remove" undo_label=label undo_confirm=confirm undo_danger=True %}
+  {% elif customized %}
+    {% translate "Forget every setting made here, so the field follows the code again?" as confirm %}{% translate "Reset to code" as label %}
+    {% include "sift/console/savebar.html" with undo="reset" undo_label=label undo_confirm=confirm %}
+  {% else %}{% include "sift/console/savebar.html" %}{% endif %}
   {% else %}
   <p class="sift-sub">{% translate "You can view this field; changing it needs permission to add, change and delete field configurations." %}</p>
   {% endif %}

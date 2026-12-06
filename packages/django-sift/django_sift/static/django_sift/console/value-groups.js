@@ -6,16 +6,9 @@
 (() => {
   "use strict";
 
+  const { element } = window.sift;
   const numbers = new Intl.NumberFormat();
   const NEW_GROUP = "\u0000new";
-
-  const element = (tag, props = {}, ...children) => {
-    const node = Object.assign(document.createElement(tag), props);
-    for (const child of children) {
-      if (child != null) node.append(child);
-    }
-    return node;
-  };
   const same = (a, b) => a.trim().toLowerCase().replace(/\s+/g, " ") === b.trim().toLowerCase().replace(/\s+/g, " ");
   const titled = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -181,7 +174,7 @@
       );
       if (this.canEdit) {
         const icon = (text, title, act) => {
-          const node = element("button", { type: "button", textContent: text, title, className: "sift-be-icon" });
+          const node = element("button", { type: "button", textContent: text, title, className: "sift-icon-btn" });
           node.addEventListener("click", act);
           return node;
         };

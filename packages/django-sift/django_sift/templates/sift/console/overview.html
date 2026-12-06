@@ -34,7 +34,7 @@
         {% if status.pending %}<p class="sift-sub">{% translate "Waiting:" %} {{ status.pending|join:", " }}</p>{% endif %}
       {% endif %}
       {% if can_run %}
-      <div class="sift-actions-row" style="margin-top: 0.75rem">
+      <div class="sift-actions-row sift-mt-1">
         {% for value, label, help in actions %}
         <form method="post" action="{{ run_url }}">{% csrf_token %}
           <input type="hidden" name="backend" value="{{ status.alias }}">
@@ -105,10 +105,10 @@
       <tbody>
       {% for job in jobs %}
         <tr>
-          <td>{{ job.get_action_display }}{% if job.partition %} {{ job.partition }}{% endif %} <span class="sift-sub" style="display: inline">· {{ job.backend }}</span></td>
+          <td>{{ job.get_action_display }}{% if job.partition %} {{ job.partition }}{% endif %} <span class="sift-sub sift-sub-inline">· {{ job.backend }}</span></td>
           <td><span class="sift-status sift-status-{% if job.status == 'succeeded' %}ok{% elif job.status == 'failed' %}bad{% else %}warn{% endif %}">{{ job.get_status_display }}</span>{% if job.error %}<span class="sift-sub">{{ job.error|truncatechars:160 }}</span>{% endif %}</td>
           <td>{{ job.documents }}</td>
-          <td>{% if job.requested_by %}{{ job.requested_by.get_username }}{% else %}<span class="sift-sub" style="display: inline">{% translate "system" %}</span>{% endif %}</td>
+          <td>{% if job.requested_by %}{{ job.requested_by.get_username }}{% else %}<span class="sift-sub sift-sub-inline">{% translate "system" %}</span>{% endif %}</td>
           <td>{% blocktranslate with since=job.created_at|timesince %}{{ since }} ago{% endblocktranslate %}{% if job.duration is not None %}<span class="sift-sub">{{ job.duration|floatformat:1 }} s</span>{% endif %}</td>
         </tr>
       {% empty %}

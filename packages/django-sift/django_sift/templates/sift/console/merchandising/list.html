@@ -20,7 +20,7 @@
         <tr>
           <td><a class="sift-row-link" href="{{ row.url }}">{{ c.described }}</a><span class="sift-sub">{% if c.query %}{{ c.get_match_type_display }}{% endif %}{% if c.note %} · {{ c.note }}{% endif %}</span></td>
           <td><div class="sift-chips">{% if c.pinned %}<span class="sift-chip">{% blocktranslate count count=c.pinned|length %}{{ count }} pinned{% plural %}{{ count }} pinned{% endblocktranslate %}</span>{% endif %}{% if c.hidden %}<span class="sift-chip">{% blocktranslate count count=c.hidden|length %}{{ count }} hidden{% plural %}{{ count }} hidden{% endblocktranslate %}</span>{% endif %}{% if c.redirect %}<span class="sift-chip">{% blocktranslate with url=c.redirect %}to {{ url }}{% endblocktranslate %}</span>{% endif %}</div></td>
-          <td><span class="sift-sub" style="display: inline">{% if c.active_from or c.active_until %}{% if c.active_from %}{% blocktranslate with day=c.active_from|date:"j M Y H:i" %}from {{ day }}{% endblocktranslate %}{% endif %}{% if c.active_until %} {% blocktranslate with day=c.active_until|date:"j M Y H:i" %}until {{ day }}{% endblocktranslate %}{% endif %}{% else %}{% translate "Always" %}{% endif %}</span></td>
+          <td><span class="sift-sub sift-sub-inline">{% if c.active_from or c.active_until %}{% if c.active_from %}{% blocktranslate with day=c.active_from|date:"j M Y H:i" %}from {{ day }}{% endblocktranslate %}{% endif %}{% if c.active_until %} {% blocktranslate with day=c.active_until|date:"j M Y H:i" %}until {{ day }}{% endblocktranslate %}{% endif %}{% else %}{% translate "Always" %}{% endif %}</span></td>
           <td>{% include "sift/console/merchandising/status.html" with status=row.status %}</td>
         </tr>
       {% endwith %}{% empty %}

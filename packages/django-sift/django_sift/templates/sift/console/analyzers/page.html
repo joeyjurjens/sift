@@ -48,13 +48,12 @@
     </section>
 
     {% if can_edit %}
-    <div class="sift-savebar" data-sift-savebar>
-      <span class="sift-savebar-status" data-clean="{% translate 'No unsaved changes' %}" data-dirty="{% translate 'Unsaved changes: the try-out shows them' %}" aria-live="polite">{% translate "No unsaved changes" %}</span>
-      <div class="sift-actions-row">
-        {% if analyzer.pk %}<button type="submit" name="action" value="delete" class="sift-btn sift-btn-danger" formnovalidate data-confirm="{% if used_admin %}{% blocktranslate count count=used_admin %}Delete this analyzer? {{ count }} field set to use it goes back to its built-in analysis.{% plural %}Delete this analyzer? {{ count }} fields set to use it go back to their built-in analysis.{% endblocktranslate %}{% else %}{% translate 'Delete this analyzer?' %}{% endif %}">{% translate "Delete" %}</button>{% endif %}
-        <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
-      </div>
-    </div>
+    {% translate "Unsaved changes: the try-out shows them" as dirty %}
+    {% if analyzer.pk %}
+      {% if used_admin %}{% blocktranslate count count=used_admin asvar confirm %}Delete this analyzer? {{ count }} field set to use it goes back to its built-in analysis.{% plural %}Delete this analyzer? {{ count }} fields set to use it go back to their built-in analysis.{% endblocktranslate %}{% else %}{% translate "Delete this analyzer?" as confirm %}{% endif %}
+      {% translate "Delete" as label %}
+      {% include "sift/console/savebar.html" with undo="delete" undo_label=label undo_confirm=confirm undo_danger=True %}
+    {% else %}{% include "sift/console/savebar.html" %}{% endif %}
     {% else %}
     <p class="sift-sub">{% translate "You can look at this analyzer; changing it needs permission to add, change and delete analyzers." %}</p>
     {% endif %}

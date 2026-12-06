@@ -9,8 +9,6 @@
   const siftModule = new URL("../sift.js", document.currentScript.src);
 
   window.sift.start("form[data-sift-preview]", (form) => {
-    let timer = null;
-    let ticket = 0;
     let values = null;
 
     const url = (submitter = null) => {
@@ -23,27 +21,17 @@
       return target;
     };
 
-    async function refresh(submitter = null) {
-      const mine = ++ticket;
-      let target = url(submitter);
-      const results = form.querySelector("[data-sift-region=results]");
-      results?.setAttribute("aria-busy", "true");
-      try {
-        const response = await fetch(target, { credentials: "same-origin" });
-        if (response.redirected) target = new URL(response.url); // a filter removed
-        const page = new DOMParser().parseFromString(await response.text(), "text/html");
-        if (mine !== ticket) return;
-        for (const name of ["results", "facets", "curate"]) {
-          const current = document.querySelector(`[data-sift-region=${name}]`);
-          const incoming = page.querySelector(`[data-sift-region=${name}]`);
-          if (current && incoming) current.replaceWith(incoming);
-        }
-        values?.reveal();
-        history.replaceState(history.state, "", target);
-      } catch {
-        location.href = target; // something odd: the plain page is right too
+    // The page for the new search comes in whole; its regions replace ours.
+    const swap = (html, response) => {
+      const page = new DOMParser().parseFromString(html, "text/html");
+      for (const name of ["results", "facets", "curate"]) {
+        const current = document.querySelector(`[data-sift-region=${name}]`);
+        const incoming = page.querySelector(`[data-sift-region=${name}]`);
+        if (current && incoming) current.replaceWith(incoming);
       }
-    }
+      values?.reveal();
+      history.replaceState(history.state, "", response.url); // where a removed filter redirected
+    };
 
     import(siftModule).then(({ facetSearch }) => {
       values = facetSearch(form, {
@@ -59,8 +47,14 @@
     });
 
     const soon = (delay, submitter = null) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => refresh(submitter), delay);
+      const target = url(submitter);
+      window.sift.fragment(form, target, null, {
+        delay,
+        swap,
+        failed: () => {
+          location.href = target; // something odd: the plain page is right too
+        },
+      });
     };
 
     form.addEventListener("input", (event) => {

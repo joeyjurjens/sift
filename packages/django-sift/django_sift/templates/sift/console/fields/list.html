@@ -20,7 +20,7 @@
       </thead>
       <tbody>
       {% for field in fields %}
-        {% ifchanged field.group %}{% if field.group %}<tr class="sift-group-row"><th colspan="5" scope="rowgroup">{{ field.group }} <span class="sift-sub" style="display: inline">{{ field.group_kind }}</span></th></tr>{% endif %}{% endifchanged %}
+        {% ifchanged field.group %}{% if field.group %}<tr class="sift-group-row"><th colspan="5" scope="rowgroup">{{ field.group }} <span class="sift-sub sift-sub-inline">{{ field.group_kind }}</span></th></tr>{% endif %}{% endifchanged %}
         <tr{% if field.group %} class="sift-grouped"{% endif %}>
           <td>
             <a class="sift-row-link" href="{{ field.url }}"{% if field.group %} title="{{ field.name }}"{% endif %}>{% if field.group %}{{ field.short }}{% else %}{{ field.name }}{% endif %}</a>
@@ -30,7 +30,7 @@
           <td>{{ field.type }}</td>
           <td>
             {% if field.problem %}
-              <span class="sift-badge" style="color: var(--sift-danger-fg)">{{ field.problem }}</span>
+              <span class="sift-badge sift-badge-danger">{{ field.problem }}</span>
             {% else %}
             <div class="sift-chips">
               {% for use in field.uses %}{% if use.on %}<span class="sift-chip{% if use.changed %} sift-chip-strong{% endif %}"{% if use.changed %} title="{% translate 'Set here, not in the code' %}"{% endif %}>{{ use.label }}</span>{% endif %}{% endfor %}
@@ -40,7 +40,7 @@
           </td>
           <td>
             {% if field.origin == "added" %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% elif field.origin == "customized" %}<span class="sift-badge">{% translate "customized" %}</span>{% endif %}
-            <span class="sift-sub" style="display: inline">{{ field.detail }}</span>
+            <span class="sift-sub sift-sub-inline">{{ field.detail }}</span>
           </td>
           <td>{% if field.pending %}<span class="sift-dot-pending" title="{% translate 'Waiting for a rebuild' %}"></span><span class="sift-visually-hidden">{% translate "Waiting for a rebuild" %}</span>{% endif %}</td>
         </tr>

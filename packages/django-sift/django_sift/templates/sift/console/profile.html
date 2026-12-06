@@ -48,13 +48,14 @@
     </section>
 
     {% if can_edit %}
-    <div class="sift-savebar" data-sift-savebar>
-      <span class="sift-savebar-status" data-clean="{% translate 'No unsaved changes' %}" data-dirty="{% translate 'Unsaved changes' %}" aria-live="polite">{% translate "No unsaved changes" %}</span>
-      <div class="sift-actions-row">
-        {% if saved %}<button type="submit" name="action" value="reset" class="sift-btn{% if not in_code %} sift-btn-danger{% endif %}" formnovalidate data-confirm="{% if in_code %}{% translate 'Forget the settings made here, so the code’s profile applies again?' %}{% else %}{% translate 'Delete this kind of search? Pages using it go back to text search.' %}{% endif %}">{% if in_code %}{% translate "Back to the code's" %}{% else %}{% translate "Delete" %}{% endif %}</button>{% endif %}
-        <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
-      </div>
-    </div>
+    {% if not saved %}{% include "sift/console/savebar.html" %}
+    {% elif in_code %}
+      {% translate "Forget the settings made here, so the code’s profile applies again?" as confirm %}{% translate "Back to the code's" as label %}
+      {% include "sift/console/savebar.html" with undo="reset" undo_label=label undo_confirm=confirm %}
+    {% else %}
+      {% translate "Delete this kind of search? Pages using it go back to text search." as confirm %}{% translate "Delete" as label %}
+      {% include "sift/console/savebar.html" with undo="reset" undo_label=label undo_confirm=confirm undo_danger=True %}
+    {% endif %}
     {% endif %}
   </form>
 

@@ -36,6 +36,11 @@
   line-height: 1.45;
 }
 
+/* `hidden` hides, whatever display a component's own rule gives it. */
+.sift-console [hidden] {
+  display: none !important;
+}
+
 /* Dark mode: brighter status colours, readable on dark surfaces. Follows the
    Django admin's theme switch, the system setting, and Wagtail's theme. */
 html[data-theme="dark"] .sift-console,
@@ -305,6 +310,9 @@ html[data-theme="dark"] .sift-console,
   display: grid;
   gap: 0.5rem;
   margin: 0 0 1rem;
+}
+.sift-toasts:empty {
+  margin: 0;
 }
 .sift-toast {
   display: flex;
@@ -639,6 +647,9 @@ html[data-theme="dark"] .sift-console,
   color: var(--sift-quiet);
   font-size: 0.85rem;
 }
+.sift-console .sift-sub.sift-sub-inline {
+  display: inline;
+}
 
 /* Small labels. */
 .sift-chips {
@@ -682,6 +693,9 @@ html[data-theme="dark"] .sift-console,
   color: var(--sift-link);
   border-color: currentColor;
   background: none;
+}
+.sift-badge-danger {
+  color: var(--sift-danger-fg);
 }
 .sift-dot-pending {
   display: inline-block;
@@ -777,14 +791,11 @@ html[data-theme="dark"] .sift-console,
   .sift-be-bar { display: block; height: 100%; width: 0; background: var(--sift-link); transition: width 0.25s ease; }
   .sift-be-count { font-variant-numeric: tabular-nums; }
   tr.sift-be-empty .sift-be-count { color: var(--sift-quiet); }
-  .sift-be-icon { font: inherit; border: none; background: none; color: var(--sift-quiet); cursor: pointer; padding: 2px 5px; border-radius: 3px; }
-  .sift-be-icon:hover, .sift-be-icon:focus-visible { color: var(--sift-text); background: var(--sift-hairline); }
   .sift-be-actions { margin-top: 0.6rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
   .sift-be-actions .help { margin: 0 0 0 0.5rem; padding: 0; }
   .sift-be-status { margin: 0.5rem 0 0; min-height: 1.2em; }
   .sift-be-facet-note { margin: 0 0 0.6rem; padding: 0.5rem 0.75rem; border-radius: 4px; background: var(--sift-warn-bg); color: var(--sift-text); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
   .sift-be-facet-note .help { margin: 0; padding: 0; }
-  .sift-be-facet-note[hidden] { display: none; }
   .sift-vg-columns { display: grid; grid-template-columns: minmax(22rem, 1.3fr) minmax(16rem, 1fr) minmax(12rem, 0.7fr); gap: 1rem; max-width: min(80rem, calc(100vw - 22rem)); align-items: start; }
   .sift-vg-panel { background: var(--sift-bg); border: 1px solid var(--sift-hairline); border-radius: 6px; padding: 0.6rem 0.75rem; min-width: 0; }
   .sift-vg-panel h3 { margin: 0 0 0.5rem; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.03em; color: var(--sift-quiet); background: none; padding: 0; }
@@ -923,6 +934,9 @@ html[data-theme="dark"] .sift-console,
 .sift-error-text {
   color: var(--sift-danger-fg);
   margin: 0;
+}
+.sift-console .sift-warn-text {
+  color: var(--sift-warn-fg);
 }
 .sift-more-menu {
   position: relative;
@@ -1372,7 +1386,6 @@ html[data-theme="dark"] .sift-console,
 .sift-entry.sift-dragging { opacity: 0.4; }
 .sift-entry-locked > details > summary { color: var(--sift-quiet); }
 .sift-entry-move { display: flex; flex-direction: column; padding: 0.35rem 0 0 0.5rem; }
-.sift-entry-move[hidden] { display: none; }
 .sift-icon-btn {
   font: inherit;
   font-size: 0.75rem;
@@ -1503,7 +1516,6 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 .sift-step-row { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; padding: .5rem .75rem; border: 1px solid var(--sift-hairline); border-radius: var(--sift-radius); }
 .sift-step-row::before { counter-increment: step; content: counter(step) "."; color: var(--sift-quiet); min-width: 1.5em; }
 .sift-step-field { display: inline-flex; gap: .35rem; align-items: center; }
-.sift-step-field[hidden] { display: none; }
 .sift-step-field input[type=number] { width: 4.5rem; }
 .sift-step-remove { margin-inline-start: auto; }
 .sift-step-help dl { margin: .5rem 0 0; }
@@ -1537,3 +1549,7 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 }
 .sift-wagtail-crumbs ol { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; margin: 1rem 0; font-size: .875rem; }
 .sift-wagtail-crumbs li + li::before { content: "›"; margin-inline-end: .5rem; color: var(--sift-quiet); }
+
+/* Layout utilities, for the odd element a component doesn't place. */
+.sift-console .sift-inline { display: inline; }
+.sift-console .sift-mt-1 { margin-top: 0.75rem; }

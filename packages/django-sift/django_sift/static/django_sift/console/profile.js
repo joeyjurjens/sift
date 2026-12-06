@@ -25,24 +25,12 @@
       });
     }
 
-    let timer = null;
-    let controller = null;
-    const refresh = () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        controller?.abort();
-        controller = new AbortController();
+    const refresh = () =>
+      window.sift.fragment(preview, page.dataset.previewUrl, () => {
         const body = new FormData(form);
         body.set("try", input.value);
-        try {
-          const response = await fetch(page.dataset.previewUrl, { method: "POST", body, signal: controller.signal });
-          if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-          preview.innerHTML = await response.text();
-        } catch (error) {
-          if (error.name !== "AbortError") preview.textContent = `The comparison failed: ${error.message}`;
-        }
-      }, 300);
-    };
+        return body;
+      });
     input.addEventListener("input", refresh);
     form.addEventListener("change", refresh);
     form.addEventListener("input", refresh);

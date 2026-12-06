@@ -1,72 +1,58 @@
-{% extends console_frame %}
+{% extends "sift/console/app.html" %}
 {% load i18n %}
-{% comment %}The app around every page of an index: index switcher, sections, a heading
-with the page's actions, what's waiting for a rebuild, and messages. Pages fill
-"heading", "actions" and "page"; in-place navigation swaps the main area.{% endcomment %}
+{% comment %}The layout of every page of an index: index switcher, sections, what's
+waiting for a rebuild, and where settings drifted from the code. Pages fill
+"heading", "actions" and "page".{% endcomment %}
 
-{% block console %}
-<div class="sift-app" data-sift-app data-sift-base="{{ indexes_url }}">
-  <aside class="sift-app-side">
-    <details class="sift-switcher" data-sift-menu>
-      <summary>
-        <span class="sift-switcher-label">{% translate "Search index" %}</span>
-        <strong>{{ index_name }}</strong>
-        {% include "sift/console/icon.html" with name="chevron" %}
-      </summary>
-      <ul class="sift-menu">
-        {% for item in indexes %}<li><a href="{{ item.url }}"{% if item.name == index_name %} aria-current="true"{% endif %}>{{ item.name }}</a></li>{% endfor %}
-        <li class="sift-menu-sep"><a href="{{ indexes_url }}">{% translate "All indexes" %}</a></li>
-      </ul>
-    </details>
-    <nav aria-label="{% translate 'Index sections' %}">
-      <ul class="sift-sections">
-        {% for section in sections %}
-        <li><a href="{{ section.url }}"{% if section.key == tab %} aria-current="page"{% endif %}>{% include "sift/console/icon.html" with name=section.key %}<span>{{ section.label }}</span></a></li>
-        {% endfor %}
-      </ul>
-    </nav>
-  </aside>
-
-  <div class="sift-app-main" data-sift-main data-title="{{ title }}">
-    <header class="sift-topbar">
-      <div class="sift-topbar-heading">{% block heading %}<h1>{% for section in sections %}{% if section.key == tab %}{{ section.label }}{% endif %}{% endfor %}</h1>{% if tab == "overview" and description %}<p>{{ description }}</p>{% endif %}{% endblock %}</div>
-      <div class="sift-actions-row">
-        {% block actions %}{% endblock %}
-        {% if pending %}
-        <button type="button" class="sift-btn sift-btn-attention" popovertarget="sift-pending">{% include "sift/console/icon.html" with name="pending" %}{% blocktranslate count count=pending_count %}{{ count }} change waiting{% plural %}{{ count }} changes waiting{% endblocktranslate %}</button>
-        <div id="sift-pending" popover class="sift-popover">
-          <h2>{% translate "Waiting for a rebuild" %}</h2>
-          <p class="sift-sub">{% translate "These change what the documents store, so they apply once the index is rebuilt: its documents replaced, swapped in at once where the engine can." %}</p>
-          {% for item in pending %}
-          <div class="sift-pending-backend">
-            <strong>{{ item.backend }}</strong>
-            <ul>{% for change in item.changes %}<li>{{ change }}</li>{% endfor %}</ul>
-            {% if can_run %}
-            <form method="post" action="{{ run_url }}">{% csrf_token %}
-              <input type="hidden" name="backend" value="{{ item.backend }}">
-              <input type="hidden" name="action" value="rebuild">
-              <input type="hidden" name="next" value="{{ request.get_full_path }}">
-              <button type="submit" class="sift-btn sift-btn-primary">{% blocktranslate with alias=item.backend %}Rebuild {{ alias }}{% endblocktranslate %}</button>
-            </form>
-            {% endif %}
-          </div>
-          {% endfor %}
-        </div>
-        {% endif %}
-      </div>
-    </header>
-
-    {% if messages %}
-    <div class="sift-toasts" role="status" aria-live="polite">
-      {% for message in messages %}<div class="sift-toast{% if message.tags %} sift-toast-{{ message.tags }}{% endif %}"><span>{{ message }}</span><button type="button" class="sift-toast-close" aria-label="{% translate 'Dismiss' %}">×</button></div>{% endfor %}
-    </div>
-    {% endif %}
-
-    {% for notice in notices %}
-    <section class="sift-banner sift-banner-warn"><p><strong>{{ notice.subject }}</strong>: {{ notice.message }}</p></section>
+{% block side %}
+<details class="sift-switcher" data-sift-menu>
+  <summary>
+    <span class="sift-switcher-label">{% translate "Search index" %}</span>
+    <strong>{{ index_name }}</strong>
+    {% include "sift/console/icon.html" with name="chevron" %}
+  </summary>
+  <ul class="sift-menu">
+    {% for item in indexes %}<li><a href="{{ item.url }}"{% if item.name == index_name %} aria-current="true"{% endif %}>{{ item.name }}</a></li>{% endfor %}
+    <li class="sift-menu-sep"><a href="{{ indexes_url }}">{% translate "All indexes" %}</a></li>
+  </ul>
+</details>
+<nav aria-label="{% translate 'Index sections' %}">
+  <ul class="sift-sections">
+    {% for section in nav %}
+    <li><a href="{{ section.url }}"{% if section.key == tab %} aria-current="page"{% endif %}>{% include "sift/console/icon.html" with name=section.key %}<span>{{ section.label }}</span></a></li>
     {% endfor %}
+  </ul>
+</nav>
+{% endblock %}
 
-    {% block page %}{% endblock %}
+{% block heading %}<h1>{% for section in nav %}{% if section.key == tab %}{{ section.label }}{% endif %}{% endfor %}</h1>{% endblock %}
+
+{% block status %}
+{% if pending %}
+<button type="button" class="sift-btn sift-btn-attention" popovertarget="sift-pending">{% include "sift/console/icon.html" with name="pending" %}{% blocktranslate count count=pending_count %}{{ count }} change waiting{% plural %}{{ count }} changes waiting{% endblocktranslate %}</button>
+<div id="sift-pending" popover class="sift-popover">
+  <h2>{% translate "Waiting for a rebuild" %}</h2>
+  <p class="sift-sub">{% translate "These change what the documents store, so they apply once the index is rebuilt: its documents replaced, swapped in at once where the engine can." %}</p>
+  {% for item in pending %}
+  <div class="sift-pending-backend">
+    <strong>{{ item.backend }}</strong>
+    <ul>{% for change in item.changes %}<li>{{ change }}</li>{% endfor %}</ul>
+    {% if can_run %}
+    <form method="post" action="{{ run_url }}">{% csrf_token %}
+      <input type="hidden" name="backend" value="{{ item.backend }}">
+      <input type="hidden" name="action" value="rebuild">
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button type="submit" class="sift-btn sift-btn-primary">{% blocktranslate with alias=item.backend %}Rebuild {{ alias }}{% endblocktranslate %}</button>
+    </form>
+    {% endif %}
   </div>
+  {% endfor %}
 </div>
+{% endif %}
+{% endblock %}
+
+{% block notices %}
+{% for notice in notices %}
+<section class="sift-banner sift-banner-warn"><p><strong>{{ notice.subject }}</strong>: {{ notice.message }}</p></section>
+{% endfor %}
 {% endblock %}

@@ -179,10 +179,7 @@
       </div>
     </section>
 
-    <div class="sift-savebar" data-sift-savebar>
-      <span class="sift-savebar-status" data-clean="{% translate 'No unsaved changes' %}" data-dirty="{% translate 'Unsaved changes: the preview shows them' %}" aria-live="polite">{% translate "No unsaved changes" %}</span>
-      <div class="sift-actions-row"><button type="submit" class="sift-btn sift-btn-primary">{% translate "Save" %}</button></div>
-    </div>
+    {% translate "Unsaved changes: the preview shows them" as dirty %}{% include "sift/console/savebar.html" %}
     {% else %}
     <p class="sift-sub">{% translate "You can look at this page; changing it needs permission to add, change and delete search form settings." %}</p>
     {% endif %}
