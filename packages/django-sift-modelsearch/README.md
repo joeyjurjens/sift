@@ -1,0 +1,65 @@
+# django-sift-modelsearch
+
+[django-modelsearch](https://github.com/kaedroho/django-modelsearch) on [sift](../../README.md): `Model.objects.search(q)` and `autocomplete(q)` run on sift's engines (Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, Postgres, SQLite), with what sift's console sets up: synonyms, curations, stopwords, search profiles, analytics. Wagtail's search is modelsearch (since 7.2), so this is also what Wagtail runs on; [django-sift-wagtail](../django-sift-wagtail/README.md) adds what's Wagtail's own.
+
+## Set up
+
+```python
+INSTALLED_APPS = [
+    # ...
+    "modelsearch",
+    "django_sift",
+    "django_sift_modelsearch",  # after django_sift
+]
+
+SEARCH_BACKENDS = {
+    "default": {
+        "BACKEND": "sift.backends.meilisearch.MeilisearchBackend",
+        "OPTIONS": {...},
+    }
+}
+MODELSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
+```
+
+Then `manage.py rebuild_modelsearch_index` (or sift's `manage.py sift rebuild`).
+
+## Nothing to rewrite
+
+Each model modelsearch searches gets a sift index made from its `search_fields`:
+
+| `search_fields` | sift |
+|---|---|
+| `SearchField(name, boost=)` | searchable `TextField` with that boost |
+| `AutocompleteField(name)` | the same field, found as you type |
+| `FilterField(name)` | a field filtered and sorted on, typed after the model field (`<name>_filter` when it's also searched) |
+| `RelatedFields(name, [...])` | `<name>_<sub>`, over the related objects |
+
+A model and the indexed models inheriting from it share one index, as in modelsearch (a Wagtail site's page types are one index): a search of a subclass finds only its own. Values are read as modelsearch reads them (`get_searchable_content()`, tags), from each object's most specific instance. The console shows these indexes like any other, so fields can be added, variants made and relevance tuned there.
+
+To own an index instead, print it as code and register it in a `sift.py` module: a sift index registered for a model always wins.
+
+```bash
+python manage.py sift_modelsearch_export shop.Product
+```
+
+## How searches run
+
+- The query (text, or modelsearch's `PlainText`, `Phrase`, `Fuzzy`, `And`, `Or`, `Not`, `MatchAll`) becomes sift's; `fields=` names fields as `search_fields` does; `autocomplete()` matches the last word as a prefix.
+- The queryset's filters (in Wagtail: a section's pages, a locale, live, a user's own) become filters the engine applies, where they mean exactly the same: `exact`, `in`, comparisons, `range`, `startswith` (the page tree), `isnull`, with and, or and not. Pages and counts are then the engine's, exact.
+- Anything else (a join, a subquery, `icontains`, ordering by the queryset's own fields): the engine finds the candidates, the first `CANDIDATES` (1000) by relevance, and the database applies the queryset to them. Every filter is honoured and the queryset's ordering kept; matches past the candidates are left out.
+
+Options in the backend's entry: `CANDIDATES`, and `USING` (one of `SEARCH_BACKENDS`; default each index's first).
+
+## Indexing
+
+With sift's change tracking on (`SEARCH_INDEXING`, the default), sift indexes saves itself; the backend leaves them to it. With it off, the backend indexes on modelsearch's signals. `rebuild_modelsearch_index` (Wagtail: `update_index`) rebuilds through sift, swapping the new documents in at once where the engine can.
+
+## For integrations
+
+A package building on modelsearch (Wagtail) can keep its bookkeeping fields out of the search pages made for these indexes, while searches still filter on them:
+
+```python
+from django_sift_modelsearch.indexes import hide_from_forms
+
+hide_from_forms("path", "depth", "translation_key")
+```

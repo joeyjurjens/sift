@@ -1,0 +1,45 @@
+[project]
+name = "django-sift-modelsearch"
+version = "0.1.0"
+description = "sift as a django-modelsearch backend: Model.objects.search() and Wagtail's search served by sift's engines and console, with indexes made from search_fields"
+readme = "README.md"
+authors = [
+    { name = "Joey Jurjens", email = "joeyjurjens@gmail.com" }
+]
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    # Released together; always the same version.
+    "django-sift==0.1.0",
+    # The backend API this implements (Wagtail 7.4 LTS and later use it).
+    "modelsearch>=1.3",
+]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Web Environment",
+    "Framework :: Django",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/joeyjurjens/django-sift"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["django_sift_modelsearch"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--strict-markers"

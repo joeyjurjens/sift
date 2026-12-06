@@ -136,7 +136,11 @@ def view_searches(index: type[Index]) -> list[tuple[str, Search[Any]]]:
 
 def console_searches(index: type[Index]) -> list[tuple[str, Search[Any]]]:
     """The console's search preview, with text: the index's default form,
-    matches highlighted."""
+    matches highlighted. None without the console (no Django admin)."""
+    from django.apps import apps
+
+    if not apps.is_installed("django.contrib.admin"):
+        return []
     from django_sift import managed_forms
     from django_sift.console.preview import with_highlights
     from django_sift.forms import QueryField

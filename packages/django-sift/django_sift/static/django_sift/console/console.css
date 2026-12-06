@@ -1596,3 +1596,11 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 .sift-variant-previews input[type=search] { width: min(100%, 24rem); margin: .5rem 0; }
 .sift-variant-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
 .sift-variant-rows li { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+
+.sift-console-wagtail {
+  padding: 0 1.5rem 2rem;
+  /* Wagtail's "active menu item" is its dark sidebar's: a light tint instead. */
+  --sift-selected: color-mix(in srgb, var(--sift-accent) 14%, transparent);
+}
+.sift-wagtail-crumbs ol { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; margin: 1rem 0; font-size: .875rem; }
+.sift-wagtail-crumbs li + li::before { content: "›"; margin-inline-end: .5rem; color: var(--sift-quiet); }

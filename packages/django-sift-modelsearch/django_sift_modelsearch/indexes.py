@@ -1,0 +1,398 @@
+"""The sift index that serves a model's modelsearch searches.
+
+A sift index registered for the model wins: the project's own definition,
+with whatever sift offers. Otherwise one is made from what the model
+already tells modelsearch, its ``search_fields``, so a project switching
+to sift rewrites nothing:
+
+- ``SearchField(name, boost=)`` becomes searchable text with that boost,
+  ``AutocompleteField(name)`` text found as you type (the same field when
+  both name it);
+- ``FilterField(name)`` a field filtered and sorted on, typed after the
+  model field (numbers, dates, yes/no, else keywords); one also searched
+  as text gets a keyword variant, ``<name>_filter``;
+- ``RelatedFields(name, [...])`` its sub-fields over the related objects,
+  ``<name>_<sub>``.
+
+Like modelsearch, a model and every indexed model inheriting from it share
+one index (a Wagtail site's pages are one index), each document holding
+its own type's fields and the types it is (``sift_types``), so a search of
+a subclass finds only its own. Values are read the way modelsearch reads
+them (``get_value()``: ``get_searchable_content()``, tags), from the
+object's most specific instance (``get_indexed_instance()``).
+
+Integrations add what's theirs: ``hide_from_forms()`` keeps their
+bookkeeping fields (Wagtail's page tree) out of generated search pages.
+
+``manage.py sift_modelsearch_export`` prints the made index as code, for a
+project that wants to own it.
+"""
+
+import functools
+from collections.abc import Callable, Iterable
+from typing import Any, cast
+
+from django.apps import apps
+from django.db import models
+
+from modelsearch import index as ms
+
+from django_sift.indexes import ModelIndex
+from sift import fields as sift_fields
+from sift.registry import registry
+
+TYPES = "sift_types"
+"""The field holding the model types a document is, as ``app_label.model``."""
+
+NUMBERS = {
+    "AutoField",
+    "BigAutoField",
+    "SmallAutoField",
+    "IntegerField",
+    "BigIntegerField",
+    "SmallIntegerField",
+    "PositiveIntegerField",
+    "PositiveBigIntegerField",
+    "PositiveSmallIntegerField",
+}
+ORDERED = {"null": True, "filterable": True, "sortable": True}
+TYPED: dict[str, tuple[str, dict[str, Any]]] = {
+    **dict.fromkeys(NUMBERS, ("IntegerField", ORDERED)),
+    "FloatField": ("FloatField", ORDERED),
+    "DecimalField": ("DecimalField", ORDERED),
+    "BooleanField": (
+        "BooleanField",
+        {"null": True, "filterable": True, "facetable": True},
+    ),
+    "DateField": ("DateField", ORDERED),
+    "DateTimeField": ("DateTimeField", ORDERED),
+}
+"""Filter fields by the model field's type: sift's field and its options;
+the rest are keywords."""
+KEYWORD = ("KeywordField", {**ORDERED, "facetable": True})
+_hidden: set[str] = set()
+
+
+def hide_from_forms(*names: str) -> None:
+    """Keep fields of these names out of the search pages made for these
+    indexes (searches still filter on them): an integration's bookkeeping,
+    such as Wagtail's page tree and translation keys."""
+    _hidden.update(names)
+
+
+def root_of(model: type[models.Model]) -> type[models.Model]:
+    """The topmost indexed concrete model ``model`` inherits from: the one
+    whose index holds them all (Wagtail's ``Page`` for every page type)."""
+    found = model._meta.concrete_model or model
+    while True:
+        indexed: Any = found
+        parent = indexed.indexed_get_parent() if issubclass(found, ms.Indexed) else None
+        if parent is None or parent._meta.abstract:
+            return found
+        found = parent
+
+
+def is_indexed(model: type[models.Model]) -> bool:
+    return bool(ms.class_is_indexed(model))
+
+
+def family(root: type[models.Model]) -> list[type[models.Model]]:
+    """``root`` and the concrete indexed models inheriting from it."""
+    return [
+        model
+        for model in apps.get_models()
+        if issubclass(model, root) and not model._meta.abstract and is_indexed(model)
+    ]
+
+
+def registered_for(model: type[models.Model]) -> type[ModelIndex] | None:
+    """A sift index the project registered for ``model`` itself."""
+    for index in registry:
+        if (
+            isinstance(index, type)
+            and issubclass(index, ModelIndex)
+            and not getattr(index, "generated_from_search_fields", False)
+            and index.options().model is model
+        ):
+            return index
+    return None
+
+
+_made: dict[type[models.Model], "type[MadeIndex]"] = {}
+
+
+def index_for(model: type[models.Model]) -> type[ModelIndex] | None:
+    """The sift index serving searches of ``model``: the project's for the
+    model, else the project's for its root, else one made from the
+    ``search_fields`` of the root and its family (registered, so sift's
+    console and commands see it). None when the model isn't indexed at all."""
+    own = registered_for(model)
+    if own is not None:
+        return own
+    if not is_indexed(model):
+        return None
+    root = root_of(model)
+    own = registered_for(root)
+    if own is not None:
+        return own
+    if root not in _made:
+        made = generate(root)
+        registry.register(made)
+        _made[root] = made
+    return _made[root]
+
+
+def _join(value: Any) -> Any:
+    """Text as modelsearch gives it (StreamField: a list of strings) as one text."""
+    if isinstance(value, list | tuple):
+        return " ".join(str(item) for item in value if item not in (None, ""))
+    return value
+
+
+def _plain(value: Any) -> Any:
+    """A filter value as sift stores it: ids, text, numbers, dates."""
+    if isinstance(value, models.Model):
+        return value.pk
+    if (
+        value is not None
+        and not isinstance(value, str | int | float | bool | list | tuple)
+        and not hasattr(value, "isoformat")
+        and not hasattr(value, "as_tuple")
+    ):
+        return str(value)
+    return value
+
+
+class Spec:
+    """What the index is made of, worked out from ``search_fields``: the
+    fields to declare, how each reads its value, and how modelsearch's
+    names (``fields=`` and queryset filters) map to them."""
+
+    def __init__(self, root: type[models.Model]) -> None:
+        self.root = root
+        self.fields: dict[str, sift_fields.Field[Any]] = {}
+        self.declared: dict[str, str] = {}
+        """Each field as code, for ``sift_modelsearch_export``."""
+        self.readers: dict[str, Callable[[Any], Any]] = {}
+        self.text: dict[str, str] = {}
+        """``SearchField``/``AutocompleteField`` name → sift text field."""
+        self.filters: dict[str, str] = {}
+        """``FilterField`` name and attname → sift field."""
+        self.internal: set[str] = {TYPES}
+        """Fields kept out of generated forms: ids, relations, bookkeeping."""
+        searched: dict[str, dict[str, Any]] = {}
+        filtered: dict[str, tuple[type[models.Model], ms.FilterField]] = {}
+        related: dict[str, tuple[type[models.Model], ms.RelatedFields]] = {}
+        for model in family(root):
+            for entry in cast(Any, model).get_search_fields():
+                name = entry.field_name
+                if isinstance(entry, ms.RelatedFields):
+                    related.setdefault(name, (model, entry))
+                elif isinstance(entry, ms.FilterField):
+                    filtered.setdefault(name, (model, entry))
+                elif isinstance(entry, ms.SearchField | ms.AutocompleteField):
+                    found = searched.setdefault(
+                        name, {"boost": None, "autocomplete": False, "entry": entry}
+                    )
+                    if isinstance(entry, ms.SearchField):
+                        found["searchable"] = True
+                        if entry.boost:
+                            found["boost"] = max(found["boost"] or 0, entry.boost)
+                        found["entry"] = entry
+                    else:
+                        found["autocomplete"] = True
+        for name, found in searched.items():
+            options = {"null": True, "searchable": True}
+            if found["boost"]:
+                options["boost"] = found["boost"]
+            if found["autocomplete"]:
+                options["autocomplete"] = True
+            self._declare(name, "TextField", options)
+            entry = found["entry"]
+            self.readers[name] = lambda obj, entry=entry: _join(entry.get_value(obj))
+            self.text[name] = name
+        for name, (model, entry) in filtered.items():
+            internal = entry.get_type(model)
+            target = f"{name}_filter" if name in searched else name
+            self._declare(target, *TYPED.get(internal, KEYWORD))
+            if target != name or _is_reference(model, name):
+                self.internal.add(target)
+            self.readers[target] = lambda obj, entry=entry: _plain(entry.get_value(obj))
+            self.filters[name] = target
+            self.filters[entry.get_attname(model)] = target
+        for name, (model, entry) in related.items():
+            for sub in entry.fields:
+                target = f"{name}_{sub.field_name}"
+                searchable = isinstance(sub, ms.SearchField | ms.AutocompleteField)
+                if searchable:
+                    options = {"null": True, "searchable": True}
+                    if isinstance(sub, ms.AutocompleteField):
+                        options["autocomplete"] = True
+                    self._declare(target, "TextField", options)
+                else:
+                    self._declare(
+                        target, "ListField", {"filterable": True, "facetable": True}
+                    )
+                self.readers[target] = (
+                    lambda obj, entry=entry, sub=sub, text=searchable: _related(
+                        entry, sub, obj, text
+                    )
+                )
+                if searchable:
+                    self.text[f"{name}__{sub.field_name}"] = target
+        self._declare(TYPES, "ListField", {"filterable": True})
+        self.readers[TYPES] = lambda obj: types_of(obj, root)
+
+    def _declare(self, name: str, kind: str, options: dict[str, Any]) -> None:
+        """Declare a field, keeping it as code too."""
+        cls = getattr(sift_fields, kind)
+        if kind == "ListField":
+            self.fields[name] = cls(sift_fields.KeywordField(), **options)
+            inner = "sift.KeywordField(), "
+        else:
+            self.fields[name] = cls(**options)
+            inner = ""
+        args = ", ".join(f"{key}={value!r}" for key, value in options.items())
+        self.declared[name] = f"sift.{kind}({inner}{args})"
+
+
+def _is_reference(model: type[models.Model], name: str) -> bool:
+    """A primary key or a relation: an id, not a value to filter by in a form."""
+    try:
+        field = model._meta.get_field(name)
+    except Exception:  # noqa: BLE001 - a method or property: a value
+        return False
+    return bool(field.is_relation or getattr(field, "primary_key", False))
+
+
+def _related(entry: ms.RelatedFields, sub: Any, obj: Any, text: bool) -> Any:
+    value = entry.get_value(obj)
+    if value is None:
+        return None if text else []
+    items: Iterable[Any] = value.all() if hasattr(value, "all") else [value]
+    values = [sub.get_value(item) for item in items]
+    if text:
+        return _join([_join(v) for v in values])
+    return [str(_plain(v)) for v in values if v not in (None, "")]
+
+
+def types_of(obj: Any, root: type[models.Model]) -> list[str]:
+    """The model types ``obj`` is, from its own up to ``root``."""
+    return [
+        cls._meta.label_lower
+        for cls in type(obj).__mro__
+        if isinstance(cls, type)
+        and issubclass(cls, root)
+        and issubclass(cls, models.Model)
+        and not cls._meta.abstract
+    ]
+
+
+class MadeIndex(ModelIndex, abstract=True):
+    """What every index made from ``search_fields`` does; ``generate()``
+    makes one per root model."""
+
+    generated_from_search_fields = True
+    root: type[models.Model]
+    spec: Spec
+
+    @classmethod
+    def get_documents(cls) -> Iterable[Any]:
+        # Each model's own objects: get_indexed_objects() may be only the
+        # rows of exactly that type (Wagtail's pages), so each lists its own.
+        for model in family(cls.root):
+            objects = cast(Any, model).get_indexed_objects()
+            for obj in objects.iterator(chunk_size=500):
+                specific = specific_of(obj)
+                if specific is not None:
+                    yield specific
+
+    @classmethod
+    def prepare_many(cls, objs: Iterable[Any], *, embed: bool = True) -> Any:
+        found = [specific for obj in objs if (specific := specific_of(obj)) is not None]
+        return super().prepare_many(most_specific(found, cls.root), embed=embed)
+
+    @classmethod
+    def public_fields(cls) -> dict[str, Any]:
+        """What generated search pages offer: not ids, relations or an
+        integration's bookkeeping (``hide_from_forms``), which searches
+        still filter on."""
+        return {
+            name: declared
+            for name, declared in super().public_fields().items()
+            # Read now, so an integration may hide names after start-up.
+            if name not in cls.spec.internal and name not in _hidden
+        }
+
+    @classmethod
+    def translated_class(cls) -> type | None:
+        # modelsearch's callers filter by language through the queryset
+        # (Wagtail's admin searches every locale); none of sift's on top.
+        return None
+
+
+def generate(root: type[models.Model]) -> type[MadeIndex]:
+    """A sift index for ``root`` and its family, from their ``search_fields``."""
+    spec = spec_for(root)
+    attrs: dict[str, Any] = {
+        "__module__": __name__,
+        "__doc__": f"Made from {root._meta.label}'s search_fields (django_sift_modelsearch).",
+        "Meta": type("Meta", (), {"model": root}),
+        "root": root,
+        "spec": spec,
+        **spec.fields,
+    }
+    for name, reader in spec.readers.items():
+        attrs[f"prepare_{name}"] = lambda self, obj, reader=reader: reader(obj)
+    return type(f"{root.__name__}SearchIndex", (MadeIndex,), attrs)
+
+
+def most_specific(objs: list[Any], root: type[models.Model]) -> list[Any]:
+    """``objs`` as their most specific types: an object loaded as ``root``
+    (sift's change tracking reloads through the root's queryset) whose row
+    is a subclass's becomes that subclass's instance, as indexing it should.
+    One query per subclass for the whole batch."""
+    deeper = sorted(
+        (model for model in family(root) if model is not root),
+        key=lambda model: len(model.__mro__),
+        reverse=True,
+    )
+    pending = {
+        obj.pk: position
+        for position, obj in enumerate(objs)
+        if any(
+            issubclass(model, type(obj)) and model is not type(obj) for model in deeper
+        )
+    }
+    result = list(objs)
+    for model in deeper:
+        if not pending:
+            break
+        wanted = [
+            pk
+            for pk, position in pending.items()
+            if issubclass(model, type(objs[position]))
+        ]
+        for pk, specific in model._base_manager.in_bulk(wanted).items():
+            result[pending.pop(pk)] = specific
+    return result
+
+
+def specific_of(obj: Any) -> Any:
+    """The instance to index: modelsearch's most specific one (a Wagtail
+    page as its page type), or None when it shouldn't be (anymore)."""
+    if isinstance(obj, ms.Indexed):
+        return ms.get_indexed_instance(obj, check_exists=False)
+    return obj
+
+
+def read_search_field(root: type[models.Model], name: str, obj: Any) -> Any:
+    """The value a made index stores in ``name`` for ``obj``, as modelsearch
+    reads it: for exported indexes (``sift_modelsearch_export``)."""
+    return spec_for(root).readers[name](obj)
+
+
+@functools.cache
+def spec_for(root: type[models.Model]) -> Spec:
+    """``root``'s spec, worked out once: models don't change while running."""
+    return Spec(root)

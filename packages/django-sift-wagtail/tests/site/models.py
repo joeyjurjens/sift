@@ -1,0 +1,44 @@
+from django.db import models
+
+from wagtail.fields import RichTextField
+from wagtail.models import Page
+from wagtail.search import index
+
+
+class BlogPage(Page):
+    """A page type with its own search_fields on top of Page's."""
+
+    body = RichTextField(blank=True)
+    featured = models.BooleanField(default=False)
+
+    search_fields = [
+        *Page.search_fields,
+        index.SearchField("body"),
+        index.FilterField("featured"),
+    ]
+
+
+class Notice(index.Indexed, models.Model):
+    """A snippet searched the Wagtail way: search_fields."""
+
+    title = models.CharField(max_length=200)
+    urgent = models.BooleanField(default=False)
+
+    search_fields = [
+        index.SearchField("title", boost=2),
+        index.AutocompleteField("title"),
+        index.FilterField("urgent"),
+    ]
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class Product(models.Model):
+    """A snippet with no search_fields: its sift index (tests/site/sift.py)
+    is all it has."""
+
+    name = models.CharField(max_length=200)
+
+    def __str__(self) -> str:
+        return self.name

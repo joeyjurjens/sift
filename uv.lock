@@ -17,6 +17,8 @@ resolution-markers = [
 members = [
     "django-mcp-tools",
     "django-sift",
+    "django-sift-modelsearch",
+    "django-sift-wagtail",
     "py-sift",
 ]
 
@@ -28,6 +30,8 @@ dev = [
     { name = "django-modeltranslation", specifier = ">=0.20.6" },
     { name = "django-parler", specifier = ">=2.4" },
     { name = "django-sift", editable = "packages/django-sift" },
+    { name = "django-sift-modelsearch", editable = "packages/django-sift-modelsearch" },
+    { name = "django-sift-wagtail", editable = "packages/django-sift-wagtail" },
     { name = "django-stubs", specifier = ">=6.1.2" },
     { name = "djangorestframework", specifier = ">=3.16" },
     { name = "djangorestframework-stubs", specifier = ">=3.16" },
@@ -929,6 +933,36 @@ requires-dist = [
     { name = "py-sift", extras = ["solr"], marker = "extra == 'solr'", editable = "packages/py-sift" },
     { name = "py-sift", extras = ["sql"], editable = "packages/py-sift" },
     { name = "py-sift", extras = ["typesense"], marker = "extra == 'typesense'", editable = "packages/py-sift" },
+]
+
+[[package]]
+name = "django-sift-modelsearch"
+version = "0.1.0"
+source = { editable = "packages/django-sift-modelsearch" }
+dependencies = [
+    { name = "django-sift" },
+    { name = "modelsearch" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "django-sift", editable = "packages/django-sift" },
+    { name = "modelsearch", specifier = ">=1.3" },
+]
+
+[[package]]
+name = "django-sift-wagtail"
+version = "0.1.0"
+source = { editable = "packages/django-sift-wagtail" }
+dependencies = [
+    { name = "django-sift-modelsearch" },
+    { name = "wagtail" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "django-sift-modelsearch", editable = "packages/django-sift-modelsearch" },
+    { name = "wagtail", specifier = ">=7.4" },
 ]
 
 [[package]]

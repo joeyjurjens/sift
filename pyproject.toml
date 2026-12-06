@@ -8,6 +8,8 @@ members = ["packages/*"]
 py-sift = { workspace = true }
 django-sift = { workspace = true }
 django-mcp-tools = { workspace = true }
+django-sift-modelsearch = { workspace = true }
+django-sift-wagtail = { workspace = true }
 
 [dependency-groups]
 # Everything the test suites need; tox installs this next to the packages.
@@ -35,6 +37,8 @@ test = [
 dev = [
     { include-group = "test" },
     "django-sift",
+    "django-sift-modelsearch",
+    "django-sift-wagtail",
     "django-mcp-tools",
     "django-stubs>=6.1.2",
     "djangorestframework-stubs>=3.16",
@@ -46,7 +50,7 @@ dev = [
 ]
 
 [tool.tox]
-env_list = ["core", "django52", "django60", "django61", "wagtail74", "mcptools"]
+env_list = ["core", "django52", "django60", "django61", "wagtail74", "siftmodelsearch", "siftwagtail", "siftwagtail74", "mcptools"]
 
 [tool.tox.env_run_base]
 runner = "uv-venv-runner"
@@ -83,6 +87,24 @@ description = "The Wagtail adapter on the LTS releases: Wagtail 7.4 on Django 5.
 deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
 commands = [["pytest", "tests/test_wagtail.py", "tests/test_translated_fields.py", { replace = "posargs", extend = true }]]
 
+[tool.tox.env.siftmodelsearch]
+description = "django-sift-modelsearch, without Wagtail"
+change_dir = "packages/django-sift-modelsearch"
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch"]
+commands = [["pytest", { replace = "posargs", extend = true }]]
+
+[tool.tox.env.siftwagtail]
+description = "django-sift-wagtail on the current Wagtail"
+change_dir = "packages/django-sift-wagtail"
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch", "-e packages/django-sift-wagtail"]
+commands = [["pytest", { replace = "posargs", extend = true }]]
+
+[tool.tox.env.siftwagtail74]
+description = "django-sift-wagtail on the LTS releases: Wagtail 7.4 on Django 5.2"
+change_dir = "packages/django-sift-wagtail"
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch", "-e packages/django-sift-wagtail", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
+commands = [["pytest", { replace = "posargs", extend = true }]]
+
 [tool.tox.env.mcptools]
 description = "django-mcp-tools"
 change_dir = "packages/django-mcp-tools"
@@ -102,7 +124,7 @@ select = ["E", "F", "I", "T20", "BLE", "C4", "B006", "B904"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["sift", "django_sift", "django_mcp_tools"]
+known-first-party = ["sift", "django_sift", "django_sift_modelsearch", "django_sift_wagtail", "django_mcp_tools"]
 section-order = [
     "future",
     "standard-library",

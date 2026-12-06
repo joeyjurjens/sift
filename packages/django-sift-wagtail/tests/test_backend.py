@@ -1,0 +1,184 @@
+"""Wagtail searching with sift: indexes made from search_fields, the
+queryset's filters on the engine (or the database, when the engine can't
+apply them exactly), and Wagtail's own admin searching through it."""
+
+from io import StringIO
+from typing import Any
+
+from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.test import Client
+
+import pytest
+from wagtail.models import Page
+from wagtail.search.backends import get_search_backend
+
+from django_sift_modelsearch import indexes
+from django_sift_modelsearch.backend import SiftSearchBackend
+from sift import indexing
+from sift.registry import registry
+from tests.site.models import BlogPage, Notice, Product
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def empty_indexes():
+    for index in registry:
+        indexing.clear(index)
+    yield
+    for index in registry:
+        indexing.clear(index)
+
+
+@pytest.fixture
+def pages():
+    home = Page.objects.get(depth=2)
+    kettle = home.add_child(
+        instance=BlogPage(
+            title="Copper kettle", body="<p>Boils water fast</p>", featured=True
+        )
+    )
+    lamp = home.add_child(instance=BlogPage(title="Copper lamp", body="<p>Bright</p>"))
+    mine = home.add_child(instance=Page(title="Copper mine"))
+    return {"home": home, "kettle": kettle, "lamp": lamp, "mine": mine}
+
+
+def q(queryset: Any) -> Any:
+    """A queryset with Wagtail's search methods (added at runtime)."""
+    return queryset
+
+
+def made(model: Any) -> Any:
+    found = indexes.index_for(model)
+    assert found is not None
+    return found
+
+
+def titles(results) -> list[str]:
+    return sorted(str(page.title) for page in results)
+
+
+def test_the_backend_is_wagtails():
+    assert isinstance(get_search_backend(), SiftSearchBackend)
+
+
+def test_an_index_is_made_from_search_fields():
+    index = made(BlogPage)
+    assert index is made(Page), "page types share Page's index"
+    fields = index.get_fields()
+    assert fields["title"].searchable and getattr(fields["title"], "autocomplete")
+    assert fields["body"].searchable, "BlogPage's own search field"
+    assert fields["featured"].filterable and fields["live"].filterable
+    assert fields["title_filter"].filterable, "a searched field filtered too"
+    assert index._meta.name in registry
+
+
+def test_pages_are_found_with_their_types(pages):
+    assert titles(q(Page.objects).search("copper")) == [
+        "Copper kettle",
+        "Copper lamp",
+        "Copper mine",
+    ]
+    assert titles(q(BlogPage.objects).search("copper")) == [
+        "Copper kettle",
+        "Copper lamp",
+    ]
+    assert titles(q(BlogPage.objects).search("water")) == ["Copper kettle"], "the body"
+
+
+def test_the_querysets_filters_run_on_the_engine(pages):
+    found = q(BlogPage.objects.filter(featured=True)).search("copper")
+    assert found.query_compiler.exact, "a FilterField: the engine filters"
+    assert titles(found) == ["Copper kettle"]
+    children = q(pages["home"].get_children().live()).search("copper")
+    assert children.query_compiler.exact, "the page tree: path and depth"
+    assert len(children) == 3 and children.count() == 3
+    assert titles(q(Page.objects.exclude(pk=pages["mine"].pk)).search("copper")) == [
+        "Copper kettle",
+        "Copper lamp",
+    ]
+
+
+def test_what_the_engine_cant_apply_the_database_does(pages):
+    found = q(Page.objects.filter(title__icontains="MINE")).search("copper")
+    assert not found.query_compiler.exact
+    assert titles(found) == ["Copper mine"]
+    ordered = Page.objects.filter(depth=3).order_by("-title")
+    by_title = q(ordered).search("copper", order_by_relevance=False)
+    assert [page.title for page in by_title] == [
+        "Copper mine",
+        "Copper lamp",
+        "Copper kettle",
+    ], "the queryset's own ordering"
+
+
+def test_results_page_count_facet_and_score(pages):
+    found = q(BlogPage.objects).search("copper")
+    assert found.count() == 2 and len(found[0:1]) == 1
+    assert found.facet("featured") == {True: 1, False: 1}
+    scored = list(found.annotate_score("relevance"))
+    assert all(hasattr(page, "relevance") for page in scored)
+
+
+def test_autocomplete_and_fields(pages):
+    assert titles(q(Page.objects).autocomplete("cop")) == [
+        "Copper kettle",
+        "Copper lamp",
+        "Copper mine",
+    ]
+    assert titles(q(BlogPage.objects).search("bright", fields=["body"])) == [
+        "Copper lamp"
+    ]
+    with pytest.raises(ValueError, match="doesn't search"):
+        q(BlogPage.objects).search("bright", fields=["slug_unknown"])
+
+
+def test_wagtails_admin_searches_with_sift(pages):
+    client = Client()
+    client.force_login(User.objects.create_superuser("admin", "a@example.com", "x"))
+    found = client.get("/admin/pages/search/", {"q": "kettle"}).content.decode()
+    assert "Copper kettle" in found and "Copper mine" not in found
+    Notice.objects.create(title="Water outage", urgent=True)
+    Notice.objects.create(title="Road works")
+    listing = client.get("/admin/snippets/site/notice/", {"q": "wat"}).content.decode()
+    assert "Water outage" in listing and "Road works" not in listing
+    Product.objects.create(name="Desk lamp")
+    Product.objects.create(name="Kettle")
+    products = client.get(
+        "/admin/snippets/site/product/", {"q": "lam"}
+    ).content.decode()
+    assert "Desk lamp" in products and "Kettle</a>" not in products
+
+
+def test_update_index_rebuilds_through_sift(pages):
+    index = made(Page)
+    indexing.clear(index)
+    assert q(Page.objects).search("copper").count() == 0
+    call_command("update_index", stdout=StringIO())
+    assert q(Page.objects).search("copper").count() == 3
+
+
+def test_an_index_can_be_printed_as_code():
+    out = StringIO()
+    call_command("sift_modelsearch_export", "site.BlogPage", stdout=out)
+    code = out.getvalue()
+    assert "class PageIndex(sift.ModelIndex):" in code
+    assert "body = sift.TextField(null=True, searchable=True)" in code
+    assert "featured = sift.BooleanField(" in code
+    compile(code, "exported", "exec")
+
+
+def test_primary_keys_filter_by_document_id(pages):
+    kettle = pages["kettle"]
+    found = q(BlogPage.objects.filter(pk=kettle.pk)).search("copper")
+    assert found.query_compiler.exact and titles(found) == ["Copper kettle"]
+    some = q(Page.objects.filter(pk__in=[kettle.pk, pages["mine"].pk])).search("copper")
+    assert titles(some) == ["Copper kettle", "Copper mine"]
+
+
+def test_wagtails_page_bookkeeping_stays_out_of_search_pages():
+    offered = made(Page).public_fields()
+    assert "path" not in offered and "translation_key" not in offered
+    assert "live" in offered, "a page's own state stays"
+    assert made(Page).get_field("path").filterable, "Wagtail still filters on it"
