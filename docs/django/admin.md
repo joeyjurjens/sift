@@ -144,7 +144,7 @@ An analyzer's page edits it: what it's called, how text is cut into words, and i
   | Exact value | tags, colours, e-mail addresses | "dark grey" finds "Dark Grey", but "grey" doesn't |
   | Product codes | SKUs and model numbers | "wd40" finds "WD-40 Spray" |
 
-  Presets are built in: a field's Analyzer menu offers them as they are, under **Built in**, with nothing to create. Start from one only to change its steps; the copy is called `my_<preset>` (built-in names are reserved, so the two never clash on an engine), and its Try it panel offers the example in one click.
+  Presets are built in: a field's Analyzer menu offers them as they are, under **Built in**, with nothing to create. Start from one only to change its steps; the copy is called `my_<preset>` (built-in names are reserved, so the two never clash on an engine). An analyzer's admin change form links to its console page to try it.
 
 **Try it.** Type text as it would be stored (a product name) and a search: the tokens after every step, for both, with the stored tokens the search meets marked. It runs on a backend with custom analysis (Elasticsearch, OpenSearch or Solr), without needing an index. The admin's Analyzers list stays, for bulk changes.
 
