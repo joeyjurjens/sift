@@ -12,12 +12,14 @@ from typing import Any
 
 from django import forms
 from django.forms import formset_factory
-from django.http import HttpRequest
+from django.http import HttpRequest, QueryDict
 from django.utils.translation import gettext_lazy as _
 
-from django_sift import configuration
+from django_sift import configuration, managed_forms
 from django_sift.configuration.looks import KINDS, SOURCES
+from django_sift.console.base import console_search
 from django_sift.console.previews.value_groups import raw_values
+from django_sift.forms import FacetField
 from sift.display.grouping import Grouping
 from sift.display.looks import first
 from sift.schema.index import Index
@@ -252,12 +254,6 @@ def facet_preview(
 ) -> dict[str, Any]:
     """The index's default form's facet for ``name`` (its widget, real
     values and counts) with ``looks``."""
-    from django.http import QueryDict
-
-    from django_sift import managed_forms
-    from django_sift.console.base import console_search
-    from django_sift.forms import FacetField
-
     form_class = managed_forms.default_form(index)
     base = form_class.base_fields.get(name)
     if not isinstance(base, FacetField):

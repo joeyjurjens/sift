@@ -7,6 +7,7 @@ a change looks the same wherever it was made.
 
 import dataclasses
 import json
+import re
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -23,7 +24,6 @@ from django_sift.configuration import changes, variants
 from django_sift.configuration.looks import can_have_looks
 from django_sift.console import access, display, variant_preview
 from django_sift.console.base import IndexPage, pending_fields
-from django_sift.console.status import suggested_name
 from django_sift.models import Analyzer, FieldConfig
 from sift import configuration as sift_configuration
 from sift.backends.base.features import Feature
@@ -44,6 +44,12 @@ FLAGS = {
     "sortable": (_("Sort"), _("Results can be put in its order.")),
 }
 DEFAULT, YES, NO = "", "yes", "no"
+
+
+def suggested_name(key: str) -> str:
+    """A field name for an attribute key: lowercase, underscores."""
+    name = re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_")
+    return name if name and name[0].isalpha() else f"attr_{name}"
 
 
 def _inner(declared: Field[Any]) -> Field[Any]:

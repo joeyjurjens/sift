@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from django_sift.configuration import drift
 from sift.schema.index import Index
 
 
@@ -27,8 +28,6 @@ def backend_statuses(
     costs a request per backend and partition, so only pages showing
     counts ask; ``applied`` is ``drift.applied_signatures()`` for
     pages about many indexes."""
-    from django_sift.configuration import drift
-
     pending = drift.pending_by_backend(index, applied)
     statuses = [
         BackendStatus(alias, pending=pending[alias]) for alias in index._meta.backends
@@ -48,11 +47,3 @@ def _count(index: type[Index], status: BackendStatus) -> None:
         )
     except Exception as exc:  # noqa: BLE001 - shown to the admin as the backend's state
         status.error = f"{type(exc).__name__}: {exc}"
-
-
-def suggested_name(key: str) -> str:
-    """A field name for an attribute key: lowercase, underscores."""
-    import re
-
-    name = re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_")
-    return name if name and name[0].isalpha() else f"attr_{name}"
