@@ -41,56 +41,33 @@ stays a fast delete. Indexes registered after startup are followed too.
 import logging
 from collections import defaultdict
 from collections.abc import Iterable
-from enum import StrEnum
-from itertools import batched
 from typing import Any
 
 from django.apps import apps
-from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
-from django.db import DEFAULT_DB_ALIAS, models, transaction
+from django.db import models, transaction
 from django.db.models.fields.reverse_related import ManyToManyRel
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
 
 from asgiref.local import Local
 
 from django_sift.indexes import ModelIndex
+from django_sift.indexing import outbox
 from django_sift.indexing.batching import Throttle
-from sift.backends.base.handler import backends
+from django_sift.indexing.settings import (
+    Changes,
+    IndexingMode,
+    batch_window,
+    indexing_mode,
+)
+from django_sift.indexing.sync import sync
 from sift.registry import registry
 from sift.schema.index import Index
 
 logger = logging.getLogger(__name__)
 
-BATCH_SIZE = 500
-DEFAULT_BATCH_WINDOW = 0.5
-
-type Changes = dict[str, str]
-"""Primary key (as text, so it can travel through a task queue) -> document id."""
 type Pending = dict[str, Changes]
 """Changes per index name."""
-
-
-class IndexingMode(StrEnum):
-    ON_COMMIT = "on_commit"
-    TASK = "task"
-    INLINE = "inline"
-    OFF = "off"
-
-
-def _config() -> dict[str, Any]:
-    return getattr(settings, "SEARCH_INDEXING", {})
-
-
-def indexing_mode() -> IndexingMode:
-    value = _config().get("mode", IndexingMode.ON_COMMIT)
-    try:
-        return IndexingMode(value)
-    except ValueError:
-        choices = ", ".join(mode.value for mode in IndexingMode)
-        raise ImproperlyConfigured(
-            f"SEARCH_INDEXING['mode'] is {value!r}; choose one of {choices}."
-        ) from None
 
 
 def _model_indexes() -> list[type[ModelIndex]]:
@@ -177,7 +154,7 @@ def _sync_batch(key: ThrottleKey, changes: Changes) -> None:
 
 def _throttle() -> Throttle[ThrottleKey] | None:
     """The process's throttle for SEARCH_INDEXING["batch_window"] (None when 0)."""
-    window = float(_config().get("batch_window", DEFAULT_BATCH_WINDOW))
+    window = batch_window()
     if window <= 0:
         return None
     if window not in _throttles:
@@ -193,7 +170,6 @@ def drain() -> None:
 
 def _record_in_outbox(affected: list[tuple[type[ModelIndex], Any]], using: str) -> None:
     try:
-        from django_sift.indexing import outbox
         from django_sift.indexing.tasks import flush_index_outbox  # noqa: F401 - checks the framework
     except ImportError as exc:
         raise ImproperlyConfigured(
@@ -204,26 +180,6 @@ def _record_in_outbox(affected: list[tuple[type[ModelIndex], Any]], using: str) 
         by_index[index._meta.name][str(obj.pk)] = index.get_document_id(obj)
     for name, changes in by_index.items():
         outbox.record(name, changes, using)
-
-
-def sync(name: str, changes: Changes, *, using: str = DEFAULT_DB_ALIAS) -> None:
-    """Upsert objects still in the index's queryset, read from database
-    ``using``; remove the others."""
-    index = registry.get(name)
-    assert issubclass(index, ModelIndex)
-    for keys in batched(changes, BATCH_SIZE):
-        present = list(index.get_queryset().using(using).filter(pk__in=keys))
-        present_keys = {str(obj.pk) for obj in present}
-        gone = [changes[key] for key in keys if key not in present_keys]
-        # Each partition prepares its own documents (sift.schema.partitions).
-        for stored in index.partitions():
-            documents = stored.prepare_many(present, embed=False)
-            for alias in index._meta.backends:
-                backend = backends[alias]
-                if documents:
-                    backend.upsert(stored, documents)
-                if gone:
-                    backend.delete(stored, gone)
 
 
 def _on_save(

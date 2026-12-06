@@ -19,9 +19,9 @@ from collections.abc import Callable, Hashable
 
 from django.db import connections
 
-logger = logging.getLogger(__name__)
+from django_sift.indexing.settings import Changes
 
-type Changes = dict[str, str]
+logger = logging.getLogger(__name__)
 
 
 class Throttle[Key: Hashable]:

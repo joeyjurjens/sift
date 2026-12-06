@@ -47,7 +47,7 @@ from modelsearch.backends.base import (
 )
 
 from django_sift.indexes import ModelIndex
-from django_sift.indexing import tracking
+from django_sift.indexing.settings import IndexingMode, indexing_mode
 from django_sift_modelsearch import filters, indexes
 from sift import indexing
 from sift.query.facets import TermsFacet
@@ -359,15 +359,15 @@ class SiftSearchBackend(BaseSearchBackend):
 
     def add(self, obj: Any) -> None:
         # With sift's change tracking on, sift already indexes the save.
-        if tracking.indexing_mode() is tracking.IndexingMode.OFF:
+        if indexing_mode() is IndexingMode.OFF:
             super().add(obj)
 
     def add_bulk(self, model: type[models.Model], obj_list: Any) -> None:
-        if tracking.indexing_mode() is tracking.IndexingMode.OFF:
+        if indexing_mode() is IndexingMode.OFF:
             super().add_bulk(model, obj_list)
 
     def delete(self, obj: Any) -> None:
-        if tracking.indexing_mode() is tracking.IndexingMode.OFF:
+        if indexing_mode() is IndexingMode.OFF:
             super().delete(obj)
 
     def _search(

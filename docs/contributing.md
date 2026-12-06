@@ -128,8 +128,9 @@ packages/
 └── django-sift/django_sift/
     ├── indexes.py         ModelIndex
     ├── forms.py, views.py, widgets.py, managed_forms.py   search pages
-    ├── indexing/          keeping indexes in step with the database: tracking.py, outbox.py,
-    │                      batching.py, tasks.py, jobs.py
+    ├── indexing/          keeping indexes in step with the database: settings.py
+    │                      (SEARCH_INDEXING), tracking.py, sync.py, outbox.py, batching.py,
+    │                      tasks.py, jobs.py
     ├── configuration/     what the admin configures: the loader (__init__), changes.py
     │                      (writing it), rewrites.py, looks.py, variants.py
     ├── analytics/         recording searches (__init__) and conversions.py
