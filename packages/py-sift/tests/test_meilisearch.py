@@ -8,6 +8,7 @@ import sift
 from sift.backends.base.handler import backends
 from sift.backends.meilisearch import MeilisearchBackend
 from sift.exceptions import UnsupportedFeature
+from sift.query import cursor
 from sift.testing import (
     PLACES,
     BackendConformance,
@@ -51,6 +52,36 @@ class TestMeilisearchBackend(BackendConformance):
         second = pinned.page(2, size=3).execute()
         assert first[:2] == ["3", "2"]
         assert len(first) + len(second.hits) == 4 and second.total == 4
+
+    def test_pinned_documents_lead_sorted_hits(self, search) -> None:
+        index = ConformancePlaceIndex
+        pinned = search.query(sift.Pinned(("2",), sift.Everything()))
+        ordered = pinned.order_by(index.price.asc()).execute()
+        assert [hit.id for hit in ordered] == ["2", "3", "1", "4"]
+
+    def test_combinations_meilisearch_cant_run_are_refused(self, search) -> None:
+        index = ConformancePlaceIndex
+        pinned = search.query(sift.Pinned(("2",), sift.Everything()))
+        ordered = pinned.order_by(index.price.asc()).page(1, size=2)
+        assert ordered.execute().next_cursor is None, "no cursor that can't be used"
+        fingerprint = cursor.sort_fingerprint(ordered.spec.sort, True)
+        with pytest.raises(UnsupportedFeature, match="pinned"):
+            ordered.after(cursor.encode([90, "3"], fingerprint)).execute()
+        nearest = search.query(index.embedding.nearest((0, 1, 0), k=2))
+        with pytest.raises(UnsupportedFeature, match="nearest"):
+            nearest.order_by(index.price.asc()).execute()
+
+    def test_list_fields_tokenize_in_their_language(self, backend) -> None:
+        from sift.backends.meilisearch import settings_for
+
+        class NotesIndex(sift.Index):
+            tags = sift.ListField(sift.TextField(language="nl"))
+
+            class Meta:
+                name = "notes"
+
+        localized = settings_for(NotesIndex, [])["localizedAttributes"]
+        assert localized == [{"attributePatterns": ["tags"], "locales": ["nld"]}]
 
     def test_invalid_ids_are_refused(self, backend) -> None:
         index = ConformancePlaceIndex
