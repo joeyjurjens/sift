@@ -323,6 +323,7 @@ class ProfilePage(IndexPage):
 
     tab = "relevance"
     template_name = "sift/console/profile.html"
+    edit_permissions = access.EDIT_PROFILES
 
     def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
         super().setup(request, *args, **kwargs)
@@ -376,8 +377,6 @@ class ProfilePage(IndexPage):
     def post(
         self, request: HttpRequest, name: str, key: str | None = None
     ) -> HttpResponse:
-        if not access.has_perm(request, *access.EDIT_PROFILES):
-            raise PermissionDenied
         here = self.host.url("relevance", name)
         if request.POST.get("action") == "reset" and key:
             try:

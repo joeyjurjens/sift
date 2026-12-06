@@ -8,7 +8,6 @@ import json
 from collections.abc import Callable
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.http import (
     HttpRequest,
     HttpResponse,
@@ -128,10 +127,10 @@ class GroupsPreview(IndexPage):
 class RunJob(IndexPage):
     """Start an index job (set up, update, rebuild), then back to the page."""
 
+    edit_permissions = (access.RUN,)
+
     def post(self, request: HttpRequest, name: str) -> HttpResponse:
         index = self.index
-        if not access.has_perm(request, access.RUN):
-            raise PermissionDenied
         action = request.POST.get("action", "")
         backend = request.POST.get("backend", "")
         partition = request.POST.get("partition", "")

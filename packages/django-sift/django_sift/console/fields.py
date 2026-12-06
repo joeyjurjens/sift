@@ -12,7 +12,6 @@ from typing import Any
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
@@ -375,6 +374,7 @@ def _tri(value: bool | None, *, added: bool) -> str:
 class FieldPage(IndexPage):
     tab = "fields"
     template_name = "sift/console/fields/field.html"
+    edit_permissions = access.EDIT_FIELDS
 
     def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
         super().setup(request, *args, **kwargs)
@@ -450,8 +450,6 @@ class FieldPage(IndexPage):
         return self._page(request, self._form(), self._display())
 
     def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
-        if not access.has_perm(request, *access.EDIT_FIELDS):
-            raise PermissionDenied
         action = request.POST.get("action", "save")
         here = self.host.url("field", name, field)
         if action == "add_variant":
@@ -846,6 +844,7 @@ class FieldLooksPreview(FieldPage):
     they stand, saved or not: an HTML fragment."""
 
     template_name = "sift/console/fields/looks_preview.html"
+    edit_permissions = ()
 
     def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
         shown = self._display(request.POST)
@@ -866,6 +865,7 @@ class FieldVariantsPreview(FieldPage):
     search finds them: an HTML fragment."""
 
     template_name = "sift/console/fields/variants_preview.html"
+    edit_permissions = ()
 
     def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
         declared, _code, _added = self._load()

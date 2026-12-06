@@ -14,7 +14,6 @@ Saving goes through ``django_sift.configuration.changes``, as the assistant's to
 from typing import Any
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import (
     Http404,
@@ -74,6 +73,7 @@ class SearchPages(IndexPage):
 class SearchPageBuilder(IndexPage):
     tab = "forms"
     template_name = "sift/console/forms/page.html"
+    edit_permissions = access.EDIT_FORMS
 
     def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
         super().setup(request, *args, **kwargs)
@@ -96,8 +96,6 @@ class SearchPageBuilder(IndexPage):
         )
 
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
-        if not access.has_perm(request, *access.EDIT_FORMS):
-            raise PermissionDenied
         managed = self.managed()
         editor = FormEditor(managed, request.POST)
         rules = RuleEditor(managed, request.POST)
@@ -158,6 +156,7 @@ class SearchPagePreview(SearchPageBuilder):
     fields as they stand (POST) or as saved (GET): an HTML fragment."""
 
     template_name = "sift/console/forms/preview.html"
+    edit_permissions = ()
 
     def get(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         return TemplateResponse(

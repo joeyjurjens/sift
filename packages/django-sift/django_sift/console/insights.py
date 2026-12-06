@@ -15,7 +15,6 @@ from typing import Any
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.db.models import F, Max, Sum
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.utils import timezone
@@ -160,6 +159,7 @@ def _change(now: int, before: int) -> int | None:
 class Insights(IndexPage):
     tab = "insights"
     template_name = "sift/console/insights.html"
+    edit_permissions = access.SUGGEST
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         context = self.context(request)
@@ -239,8 +239,6 @@ class Insights(IndexPage):
 
     def post(self, request: HttpRequest, name: str) -> HttpResponse:
         """Hide, show again or add a suggested search."""
-        if not access.has_perm(request, *access.SUGGEST):
-            raise PermissionDenied
         query = analytics.normalise(request.POST.get("query", ""))
         action = request.POST.get("action", "")
         if query and action in ("hide", "add"):

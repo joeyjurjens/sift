@@ -13,7 +13,6 @@ from typing import Any
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.utils import timezone
@@ -234,6 +233,7 @@ class CurationPage(IndexPage):
     tab = "merchandising"
     template_name = "sift/console/merchandising/page.html"
     permissions = access.VIEW_CURATIONS
+    edit_permissions = access.CURATE
 
     def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
         super().setup(request, *args, **kwargs)
@@ -260,8 +260,6 @@ class CurationPage(IndexPage):
     def post(
         self, request: HttpRequest, name: str, pk: int | None = None
     ) -> HttpResponse:
-        if not access.has_perm(request, *access.CURATE):
-            raise PermissionDenied
         found = self.curation()
         if request.POST.get("action") == "delete" and found.pk:
             found.delete()
