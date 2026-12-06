@@ -25,8 +25,9 @@ class ArticleSearch(sift.SearchParams):
 # Flask's request.args, Starlette's query_params, Django's request.GET, or a dict
 parsed = ArticleSearch.parse(request.args)
 
-# request= applies the index's restrict(), as every request-driven search should
-results = parsed.search(request=request).execute()
+# scoped_for(request) is yours: the search scoped for the user (published only,
+# their own); the parameters narrow it further
+results = parsed.search(scoped_for(request)).execute()
 
 # hits, total, labelled facets, errors, and a "did you mean" when nothing was found
 data = parsed.to_json(results, fields=["title", "category"])

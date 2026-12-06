@@ -62,7 +62,7 @@ class PricingConfig(AppConfig):
         sift.dimensions.register("customer_group", GroupPrices())
 ```
 
-The index doesn't mention groups; it picks the customer's group for every search it serves, in `restrict()`:
+The index doesn't mention groups; the views pick the customer's group:
 
 ```python
 # catalogue/sift.py
@@ -80,10 +80,22 @@ class ProductIndex(sift.ModelIndex):
     def get_queryset(cls):
         return Product.objects.prefetch_related("group_prices__group")
 
-    @classmethod
-    def restrict(cls, search, request):
-        group = getattr(request.user, "customer_group", None)
-        return search.within(customer_group=group.code if group else "retail")
+
+# catalogue/views.py
+class CustomerPrices:
+    """For every view a customer searches with: the page, its JSON, autocomplete."""
+
+    def get_base_search(self, form):
+        group = getattr(self.request.user, "customer_group", None)
+        return (
+            super()
+            .get_base_search(form)
+            .within(customer_group=group.code if group else "retail")
+        )
+
+
+class ProductSearch(CustomerPrices, SearchView):
+    form_class = ProductSearchForm
 ```
 
 What's stored, for a product priced 40 retail and 30 wholesale, and none for dealers:
@@ -100,8 +112,8 @@ What's stored, for a product priced 40 retail and 30 wholesale, and none for dea
 Searches keep saying `price`:
 
 ```python
-# In a view, for a wholesale customer: restrict() picked "wholesale".
-search = ProductIndex.search_for(request)
+# For a wholesale customer:
+search = ProductIndex.search().within(customer_group="wholesale")
 search.filter(ProductIndex.price < 35)  # reads price_wholesale
 search.order_by(ProductIndex.price.asc())  # cheapest for them first
 search.execute().hits[0].doc.price  # their price
@@ -109,7 +121,7 @@ search.execute().hits[0].doc.price  # their price
 ProductIndex.search().within(customer_group="dealer")  # another group, explicitly
 ```
 
-Search forms (a price range, price buckets, sorting by price) and the JSON and DRF views go through `restrict()`, so every visitor sees and filters on their own prices.
+Search forms (a price range, price buckets, sorting by price) build on the view's base search, so with the mixin on each view a customer searches with (the page, its JSON, the DRF view), every visitor sees and filters on their own prices.
 
 ## Stock per warehouse: a dimension without a default
 
@@ -131,11 +143,11 @@ class WarehouseStock:
 sift.dimensions.register("warehouse", WarehouseStock())
 ```
 
-A search that uses `stock` must pick a warehouse (`search.within(warehouse="rtm")`, e.g. the visitor's nearest in `restrict()`); one that doesn't is refused with a message saying so, rather than reading some warehouse's stock. Searches that don't touch `stock` need no warehouse.
+A search that uses `stock` must pick a warehouse (`search.within(warehouse="rtm")`, e.g. the visitor's nearest, in the view); one that doesn't is refused with a message saying so, rather than reading some warehouse's stock. Searches that don't touch `stock` need no warehouse.
 
 ## Choosing the key
 
-- **Picked:** `search.within(customer_group="wholesale")`, usually in `Index.restrict()` for the request's customer.
+- **Picked:** `search.within(customer_group="wholesale")`, usually in the view's `get_base_search()` for the request's customer.
 - **Else `sift.dimensions.using(customer_group="wholesale")`** around code that searches (a management command, a task).
 - **Else the source's `active_key()`**, if it has one (optional fifth method, e.g. reading a request-local value your middleware sets).
 - **Else the default key**; a dimension without one must be picked when used.

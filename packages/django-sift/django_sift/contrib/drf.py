@@ -293,8 +293,9 @@ class SearchAPIView(GenericAPIView):
         return get_model()._default_manager.none() if callable(get_model) else []
 
     def get_base_search(self, form: SearchForm) -> Search[Any]:
-        """The search before form fields apply: ``index.restrict()``ed to the request."""
-        return form.index.search_for(self.request)
+        """The search before form fields apply: override to scope it for the
+        request, as ``get_queryset()`` would."""
+        return form.index.search()
 
     def build_search(self, form: SearchForm) -> Search[Any]:
         """The base search with the form's fields and the filterset applied,
@@ -373,7 +374,9 @@ class SearchFilter(BaseFilterBackend):
                 f"{type(view).__name__} uses SearchFilter but sets no search_index."
             )
         limit = getattr(view, "search_max_results", 1000)
-        search = index.search_for(request).query(text).page(1, size=limit)
+        # The view's queryset scopes the results (DRF's get_queryset()): hits
+        # outside it are dropped below.
+        search = index.search().query(text).page(1, size=limit)
         ids = [hit.id for hit in search.execute()]
         if not ids:
             return queryset.none()

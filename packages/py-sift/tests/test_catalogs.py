@@ -12,10 +12,6 @@ class Products(sift.Index):
     class Meta:
         name = "catalogs_products"
 
-    @classmethod
-    def restrict(cls, search, request):
-        return search.filter(sift.visible_to(cls.selections, request["selections"]))
-
 
 ROWS = [
     {"id": "1", "name": "Widget", "selections": ["*"]},
@@ -30,7 +26,11 @@ def test_each_customer_finds_its_selections_and_everyones():
     backend.upsert(Products, Products.prepare_many(ROWS)).wait()
 
     def found(selections):
-        search = Products.search_for({"selections": selections}).query("widget")
+        search = (
+            Products.search()
+            .filter(sift.visible_to(Products.selections, selections))
+            .query("widget")
+        )
         return sorted(hit.id for hit in search.execute())
 
     assert found(["contract-a"]) == ["1", "2"]

@@ -7,8 +7,7 @@
 finds only articles in the queryset: any queryset Django can express
 (joins, subqueries, permissions kept in other tables, a manager's
 ``published()``, Wagtail's ``live().descendant_of(blog)``). It's an
-ordinary filter, so it combines with ``search_for(request)``, other
-filters and facets.
+ordinary filter, so it combines with other filters and facets.
 
 How it runs depends on the backend. django-sift's PostgreSQL and SQLite
 backends run the queryset as a subquery in the same SQL, with no limit.

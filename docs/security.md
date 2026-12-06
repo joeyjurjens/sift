@@ -14,15 +14,17 @@ sift is designed so request input can only do what your index and your search pa
 **Output**
 - **Highlights are safe HTML.** Backends mark matches with private markers, which text fields strip from indexed text. The core HTML-escapes the fragment and only then adds `<mark>` tags. Render them with `|safe`: markup in indexed text comes out escaped, whatever the engine does.
 - **JSON output publishes only the fields you name:** `results.to_json(fields)` and `SearchParams.to_json(results, fields=...)` need the list, and django-sift's JSON and DRF views need `document_fields` or a serializer.
-- **Scope searches per user in one place:** override `Index.restrict(search, request)`. It limits what one request may find, and every request-driven search should go through it: `SearchParams.parse(...).search(request=request)` applies it, and so does every django-sift view ([Security in Django](django/security.md)). Facets are counted within the restriction, and cached results are kept apart, because the restriction is part of the cache key:
+- **Scope searches per user where they're served:** the code that serves a search (a view, an API endpoint) starts it, so it narrows it for the user before running it, as it would a database query. Facets are counted within the filter, and cached results are kept apart, because the filter is part of the cache key. `SearchParams.parse(...).search(scoped)` narrows a search you scoped further ([Security in Django](django/security.md) for django-sift's views):
 
   ```python
-  class ArticleIndex(sift.Index):
-      @classmethod
-      def restrict(cls, search, request):
-          if is_staff(request):
-              return search
-          return search.filter(ArticleIndex.published == True)
+  def scoped_for(request):
+      search = ArticleIndex.search()
+      if is_staff(request):
+          return search
+      return search.filter(ArticleIndex.published == True)
+
+
+  results = Params.parse(request.query_params).search(scoped_for(request)).execute()
   ```
 
 **Limits**

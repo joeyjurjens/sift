@@ -2,24 +2,46 @@
 
 [Security and limits](../security.md) covers what applies everywhere: what request input can reach, safe output and limits. This page covers what django-sift adds.
 
-## Per-user restrictions: `Index.restrict()`
+## Per-user scoping: in your views
 
-Every request-driven search in django-sift goes through `Index.restrict(search, request)`. That covers the search and JSON views, both autocomplete views, `SearchAPIView`, `SearchFilter` and `SearchFilterSet`. One override keeps documents from users who mustn't see them, on every endpoint, including the autocomplete you forgot about:
+What a user may find is decided where the search is served, as with Django's `get_queryset()`: nothing of an index is reachable until you mount a view for it. Every django-sift view builds its search in `get_base_search()`, before the form applies; scope it there:
 
 ```python
-class ArticleIndex(sift.ModelIndex):
-    @classmethod
-    def restrict(cls, search, request):
-        if request.user.is_staff:
+import django_sift as sift
+from django_sift.views import AutocompleteView, SearchJsonView, SearchView
+
+
+class ArticleScope:
+    """Visitors see published articles; staff see everything."""
+
+    def get_base_search(self, form):
+        search = super().get_base_search(form)
+        if self.request.user.is_staff:
             return search
         return search.filter(ArticleIndex.published == True)
+
+
+class ArticleSearch(ArticleScope, SearchView):
+    form_class = ArticleSearchForm
+
+
+class ArticleSearchJson(ArticleScope, SearchJsonView):
+    form_class = ArticleSearchForm
+    document_fields = ["title", "category"]
+
+
+class ArticleSuggest(AutocompleteView):
+    index = ArticleIndex
+
+    def get_base_search(self):
+        return super().get_base_search().filter(ArticleIndex.published == True)
 ```
 
-- **Facets** are counted within the restriction.
-- **Permissions kept in other tables** (teams, shares, object permissions): filter with a queryset, `search.filter(sift.in_queryset(readable_articles))`. On the PostgreSQL and SQLite backends it runs as a subquery in the same SQL; on search engines as the readable objects' ids, up to `SEARCH_QUERYSET_LIMIT`. See [querysets in a search](database-backends.md#using-querysets-in-a-search). When a user can read more than that, index what the restriction needs, e.g. a list of team ids.
-- **Cached results** are kept apart, because the restriction is part of the cache key.
-- **Per-view scoping** (a site, a section) goes in a view's `get_base_search()`, which calls `restrict()` first.
-- **The admin sandbox** doesn't apply restrictions.
+- **Every endpoint that searches is a view you mount**, so give each the scope: the search page, its JSON twin, autocomplete, the DRF view. A mixin shares it; a page's facet value search runs through the page itself, so it's covered.
+- **Facets** are counted within the scope, and **cached results** are kept apart, since the filter is part of the cache key.
+- **Permissions kept in other tables** (teams, shares, object permissions): filter with a queryset, `search.filter(sift.in_queryset(readable_articles))`. On the PostgreSQL and SQLite backends it runs as a subquery in the same SQL; on search engines as the readable objects' ids, up to `SEARCH_QUERYSET_LIMIT`. See [querysets in a search](database-backends.md#using-querysets-in-a-search). When a user can read more than that, index what the scope needs, e.g. a list of team ids.
+- **DRF's `SearchFilter`** on a model viewset keeps only hits in the view's queryset, so the viewset's `get_queryset()` scopes it, as for any DRF filter.
+- **The console** (and the assistant's tools) search unscoped: they're for admins, behind their own permissions.
 
 ## Rate limiting: `SEARCH_THROTTLE`
 

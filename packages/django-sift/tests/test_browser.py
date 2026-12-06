@@ -103,3 +103,36 @@ def test_json_mode_starts_from_the_url_and_back_restores(page: Page, site: str) 
     page.go_back()
     expect(page.locator("[name=q]")).to_have_value("gardening")
     expect(page.locator("#hits li")).to_have_text("Gardening")
+
+
+def test_searches_settle_suggest_and_count_what_came_before(
+    page: Page, site: str, settings
+) -> None:
+    from django_sift.models import SearchQuery, SearchReformulation
+
+    settings.SEARCH_ANALYTICS = {"enabled": True, "suggest_min_searches": 2}
+    SearchQuery.objects.create(
+        index_name="testapp.article", query="search tips", searches=4
+    )
+    page.goto(f"{site}/live/")
+    # Popular searches come first in the suggestions, as searches.
+    page.locator("[name=q]").press_sequentially("sea", delay=20)
+    first = page.get_by_role("listbox").get_by_role("option").first
+    expect(first).to_have_class(
+        "sift-autocomplete__option sift-autocomplete__option--search"
+    )
+    expect(first).to_contain_text("search tips")
+    page.locator("[name=q]").fill("")
+    # Typing live: counted once it stays put, not per keystroke.
+    page.locator("[name=q]").press_sequentially("gardening", delay=20)
+    expect(page.locator("#total")).to_have_text("1 results")
+    page.wait_for_timeout(2000)
+    assert list(
+        SearchQuery.objects.exclude(query="search tips").values_list("query", flat=True)
+    ) == ["gardening"]
+    # The next search, settled too, sends the one before.
+    page.locator("[name=q]").fill("food")
+    expect(page.locator("#total")).to_have_text("1 results")
+    page.wait_for_timeout(2000)
+    pair = SearchReformulation.objects.get()
+    assert (pair.from_query, pair.to_query) == ("gardening", "food")

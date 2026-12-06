@@ -408,7 +408,7 @@ results.to_json({"blog.article": ["title"], "shop.product": ["name", "price"]})
 - **Each search runs as usual:** its own backend, filters, facets, highlighting and sorting. Searches can be on different backends.
 - **Paging.** To fill page `n`, each search fetches its first `n × size` hits, so deep pages cost more. Pages stop at the first 1,000 hits, and cursors aren't supported.
 - **Async.** `await multi.aexecute()` runs the searches concurrently.
-- **Per-user restrictions** apply per search: build each one with `Index.search_for(request)`, or apply `restrict()` yourself.
+- **Per-user scoping** applies per search: build each from the search your view scoped for the user.
 
 ## Choosing a backend per search
 

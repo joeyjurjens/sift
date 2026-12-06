@@ -78,12 +78,15 @@
           <td>
             {% if row.finds_now %}<span class="sift-status sift-status-ok">{% blocktranslate count count=row.finds_now %}Finds {{ count }} now{% plural %}Finds {{ count }} now{% endblocktranslate %}</span>
             {% elif row.finds_now == 0 %}<span class="sift-status sift-status-warn">{% translate "Still nothing" %}</span>
+            {% if row.did_you_mean and row.did_you_mean_finds %}<span class="sift-sub">{% blocktranslate with q=row.did_you_mean count count=row.did_you_mean_finds %}Did you mean “{{ q }}”? Finds {{ count }}.{% plural %}Did you mean “{{ q }}”? Finds {{ count }}.{% endblocktranslate %}</span>{% endif %}
+            {% if row.then_searched %}<span class="sift-sub">{% blocktranslate with q=row.then_searched %}People then searched “{{ q }}”.{% endblocktranslate %}</span>{% endif %}
             {% else %}<span class="sift-sub">—</span>{% endif %}
             {% for rule in row.rules %}<span class="sift-chip">{{ rule }}</span>{% endfor %}
           </td>
           <td class="sift-row-actions">
             <a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a>
-            {% if row.synonym_url %}<a class="sift-btn" href="{{ row.synonym_url }}">{% translate "Add synonyms" %}</a>{% endif %}
+            {% if row.fix_url %}<a class="sift-btn sift-btn-primary" href="{{ row.fix_url }}">{% if row.did_you_mean_finds %}{% blocktranslate with q=row.did_you_mean %}Find “{{ q }}”{% endblocktranslate %}{% else %}{% blocktranslate with q=row.then_searched %}Find “{{ q }}”{% endblocktranslate %}{% endif %}</a>
+            {% elif row.synonym_url %}<a class="sift-btn" href="{{ row.synonym_url }}">{% translate "Add synonyms" %}</a>{% endif %}
             {% if row.curate_url %}<a class="sift-btn" href="{{ row.curate_url }}">{% translate "Curate" %}</a>{% endif %}
           </td>
         </tr>
@@ -92,6 +95,57 @@
       {% endfor %}
       </tbody>
     </table>
+  </div>
+</section>
+
+<section class="sift-card" aria-labelledby="sift-next-title">
+  <header>
+    <h2 id="sift-next-title">{% translate "What people search next" %}</h2>
+    <p>{% translate "A search followed by another from the same visitor, soon after: what they tried when the first didn't give them what they wanted. Where the first found nothing, a synonym from it to the second fixes it for everyone." %}</p>
+  </header>
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead><tr><th scope="col">{% translate "First" %}</th><th scope="col">{% translate "Then" %}</th><th scope="col">{% translate "Times" %}</th><th scope="col">{% translate "First found nothing" %}</th><th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th></tr></thead>
+      <tbody>
+      {% for item in reformulations %}
+        <tr>
+          <td><strong>{{ item.pair.from_query }}</strong></td>
+          <td>{{ item.pair.to_query }}</td>
+          <td>{{ item.pair.count }}</td>
+          <td>{% if item.zero_share is None %}<span class="sift-sub">—</span>{% else %}{{ item.zero_share }}%{% endif %}</td>
+          <td class="sift-row-actions">{% if item.synonym_url %}<a class="sift-btn" href="{{ item.synonym_url }}">{% translate "Make a synonym" %}</a>{% endif %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="sift-empty">{% translate "Nothing yet. sift.js on the search page sends the search before; pairs show here once they happen twice." %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sift-card" aria-labelledby="sift-suggested-title" id="suggested">
+  <header>
+    <h2 id="sift-suggested-title">{% translate "Suggested as people type" %}</h2>
+    <p>{% blocktranslate with n=suggested.min_searches %}The autocomplete suggests searches people made, at least {{ n }} times and mostly finding something (search text can be personal: a search made once never reaches others). Hide one that shouldn't be suggested, or add your own.{% endblocktranslate %}</p>
+  </header>
+  <div class="sift-card-body">
+    <ul class="sift-doc-list">
+      {% for item in suggested.added %}<li><span class="sift-doc-title">{{ item.query }}<span class="sift-sub">{% translate "added here" %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ item.query }}"><button class="sift-btn" name="action" value="reset">{% translate "Remove" %}</button></form>{% endif %}</li>{% endfor %}
+      {% for row in suggested.popular %}<li><span class="sift-doc-title">{{ row.query }}<span class="sift-sub">{% blocktranslate count count=row.searches %}{{ count }} search{% plural %}{{ count }} searches{% endblocktranslate %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ row.query }}"><button class="sift-btn" name="action" value="hide">{% translate "Hide" %}</button></form>{% endif %}</li>{% endfor %}
+      {% if not suggested.added and not suggested.popular %}<li class="sift-sub">{% translate "Nothing is searched often enough to suggest yet." %}</li>{% endif %}
+    </ul>
+    {% if suggested.hidden %}
+    <details><summary>{% blocktranslate count count=suggested.hidden|length %}{{ count }} hidden{% plural %}{{ count }} hidden{% endblocktranslate %}</summary>
+      <ul class="sift-doc-list">{% for item in suggested.hidden %}<li><span class="sift-doc-title">{{ item.query }}</span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ item.query }}"><button class="sift-btn" name="action" value="reset">{% translate "Suggest again" %}</button></form>{% endif %}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+    {% if can_suggest %}
+    <form method="post" class="sift-inline-pair">{% csrf_token %}
+      <label class="sift-visually-hidden" for="sift-suggest-add">{% translate "A search to suggest" %}</label>
+      <input type="text" id="sift-suggest-add" name="query" maxlength="200" placeholder="{% translate 'A search to suggest, e.g. summer sale' %}" required>
+      <button class="sift-btn" name="action" value="add">{% translate "Suggest it" %}</button>
+    </form>
+    {% endif %}
   </div>
 </section>
 

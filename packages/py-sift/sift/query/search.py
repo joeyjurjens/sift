@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
-from sift import translations
+from sift import matching, translations
 from sift.backends.features import Feature
 from sift.backends.highlight import Snippets
 from sift.exceptions import FieldError
@@ -555,6 +555,7 @@ class Search[I: "Index"]:
             query = query.query
         typed = query.text if isinstance(query, TextNode) else None
         results = replace(results, alias=alias, query_text=typed)
+        results = matching.annotate(self.spec, results)
         return trimmed(results, self.spec.fields)
 
     def _profile(self, profile: "Profile | str | None") -> "Profile | None":

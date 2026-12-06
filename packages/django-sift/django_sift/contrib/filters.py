@@ -141,10 +141,8 @@ class SearchFilterSet(FilterSet):
         prefix: str | None = None,
     ) -> None:
         if search is None:
-            index = self.get_index()
-            search = (
-                index.search_for(request) if request is not None else index.search()
-            )
+            # The view passes the search it scoped for the request.
+            search = self.get_index().search()
         base = search
         super().__init__(data, FilterableSearch(base), request=request, prefix=prefix)
 

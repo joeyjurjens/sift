@@ -2,6 +2,9 @@
 Django's language active, a customer's own catalog picked per request, and
 the console counting every partition."""
 
+import json
+from typing import Any
+
 from django.test import RequestFactory
 from django.utils import translation
 
@@ -42,11 +45,6 @@ class Catalog(sift.Index):
     def get_documents(cls):
         return [{"id": 1, "name": "Widget"}]
 
-    @classmethod
-    def restrict(cls, search, request):
-        # Each customer searches its own catalog.
-        return search.partition(request.GET["customer"])
-
 
 @pytest.fixture(autouse=True)
 def indexed():
@@ -65,11 +63,23 @@ def test_each_language_is_prepared_with_it_active():
         assert Brochures.search().query("koperen").execute().total == 0
 
 
-def test_restrict_picks_the_customers_catalog():
-    request = RequestFactory().get("/", {"customer": "globex"})
-    search = Catalog.search_for(request)
-    assert search.stored_index()._meta.name == "partitioned_catalog__globex"
-    assert search.query("widget").execute().total == 1
+def test_a_view_picks_the_customers_catalog():
+    from django_sift.views import SearchJsonView
+
+    class CatalogSearch(SearchJsonView):
+        """Each customer searches its own catalog."""
+
+        index = Catalog
+        document_fields = ["name"]
+
+        def get_base_search(self, form):
+            return super().get_base_search(form).partition(self.request.GET["customer"])
+
+    request = RequestFactory().get("/", {"customer": "globex", "q": "widget"})
+    response: Any = CatalogSearch.as_view()(request)
+    assert json.loads(response.content)["total"] == 1
+    with pytest.raises(Exception, match="pick one"):
+        Catalog.search().query("widget").execute()
 
 
 def test_the_console_counts_and_searches_every_partition():

@@ -873,6 +873,28 @@ class BackendConformance:
         )
         assert found(products.filter(either)) == ["1"]
 
+    def test_nested_match_tells_which_elements_matched(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_NESTED)
+        variants = ConformanceProductIndex.variants
+        red = variants.match((variants.color == "red") & (variants.stock > 2))
+        results = products.filter(red).execute()
+        matched = {hit.id: hit.matched["variants"] for hit in results}
+        assert {
+            key: [(v.color, v.stock) for v in value] for key, value in matched.items()
+        } == {
+            "1": [("red", 3)],
+            "2": [("red", 5)],
+        }
+        first = next(hit for hit in results if hit.id == "2")
+        assert first.to_json()["matched"] == {"variants": [0]}
+        # Not under an or: a hit there may be for the other reason.
+        loose = products.filter(
+            red | (ConformanceProductIndex.author.country == "x")
+        ).execute()
+        assert all(not hit.matched for hit in loose)
+
     def test_nested_match_with_negation(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]
     ) -> None:

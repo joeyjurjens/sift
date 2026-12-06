@@ -29,12 +29,14 @@ So the ORM doesn't query this table. Search through sift's API instead, which co
 import django_sift as sift
 
 
-class ArticleIndex(sift.ModelIndex):
-    @classmethod
-    def restrict(cls, search, request):
-        if request is not None and request.user.is_staff:
+class ArticleSearch(SearchView):
+    form_class = ArticleSearchForm
+
+    def get_base_search(self, form):
+        search = super().get_base_search(form)
+        if self.request.user.is_staff:
             return search
-        readable = Article.objects.filter(team__members=request.user)
+        readable = Article.objects.filter(team__members=self.request.user)
         return search.filter(sift.in_queryset(readable))
 ```
 
@@ -42,7 +44,7 @@ class ArticleIndex(sift.ModelIndex):
 - **It narrows everything**: hits, totals, facet counts and cursors, like any other filter. It combines with `&`, `|`, `~`, `exclude()` and other filters.
 - **Document ids are primary keys**, as `ModelIndex` makes them. With a custom `get_document_id()`, this doesn't apply.
 - **The queryset must be on the search table's database** (`OPTIONS["database"]`); `queryset.using(...)` picks it.
-- **It's an ordinary filter**, so it combines with `search_for(request)` and `restrict()`: scope a view in `get_base_search()` with `super().get_base_search(form).filter(sift.in_queryset(...))`, which keeps the index's restrictions.
+- **It's an ordinary filter**, so it combines with the view's other scoping: `super().get_base_search(form).filter(sift.in_queryset(...))` keeps what a base class or mixin applied.
 
 ### On search engines
 

@@ -23,6 +23,13 @@ class Hit[I: "Index"]:
     highlights: Highlights = field(default_factory=dict)
     sort_key: tuple[Any, ...] | None = field(default=None, repr=False)
     """The hit's position in the sort, for cursors; backend-specific values."""
+    matched: dict[str, list[Any]] = field(default_factory=dict)
+    """A nested field's elements that met the search's ``match()`` filters,
+    by field: ``hit.matched["variants"]``; see ``sift.matching``."""
+    matched_positions: dict[str, tuple[int, ...]] = field(
+        default_factory=dict, repr=False
+    )
+    """The same, as positions in the field's list, for JSON."""
 
     def to_json(self, fields: Collection[str] | None = None) -> dict[str, Any]:
         """The hit as JSON-compatible data, document values encoded per field.
@@ -38,6 +45,15 @@ class Hit[I: "Index"]:
                 name: list(parts) for name, parts in self.highlights.items()
             },
             "document": document,
+            **(
+                {
+                    "matched": {
+                        path: list(at) for path, at in self.matched_positions.items()
+                    }
+                }
+                if self.matched_positions
+                else {}
+            ),
         }
 
 

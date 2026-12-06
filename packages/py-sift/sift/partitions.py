@@ -73,7 +73,7 @@ class Partitions:
             return self.default
         raise ConfigurationError(
             f"{owner} is partitioned; pick one: search.partition(...), e.g. in "
-            "Index.restrict() for the request's customer."
+            "the view, for the request's customer."
         )
 
     @contextmanager

@@ -4,8 +4,8 @@ B2B shops and marketplaces show each customer the products it may buy.
 Rather than an index per customer (indexes multiply with customers, and
 engines charge per index or shard), products list the **selections** they
 belong to (assortments: "contract A", "dealers EU", "public") and each
-customer maps to a few selections; every search a customer makes is
-filtered to them, in ``Index.restrict()``:
+customer maps to a few selections; the views a customer searches with
+filter to them::
 
     class ProductIndex(sift.ModelIndex):
         selections = sift.ListField(sift.KeywordField(), filterable=True)
@@ -13,14 +13,12 @@ filtered to them, in ``Index.restrict()``:
         def prepare_selections(self, product):
             return [s.code for s in product.selections.all()]
 
-        @classmethod
-        def restrict(cls, search, request):
-            codes = customer_selections(request)  # yours: from the user's company
-            return search.filter(sift.visible_to(cls.selections, codes))
+    # In the views (a mixin shared by the search page, its JSON and autocomplete):
+    codes = customer_selections(request)  # yours: from the user's company
+    ProductIndex.search().filter(sift.visible_to(ProductIndex.selections, codes))
 
-``restrict()`` runs for every request-driven search (views, autocomplete,
-the API, facet value search), so one override covers them. Results are
-cached per filter, so customers never see each other's cached results.
+Results are cached per filter, so customers never see each other's
+cached results.
 
 A customer large enough for its own index: ``sift.partitions``. When to
 use which: the docs (Customer catalogs).

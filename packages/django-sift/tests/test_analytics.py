@@ -178,3 +178,86 @@ def test_chart_columns_stack_to_the_days_searches():
     assert [segment.series for segment in full.segments] == [1, 2]
     assert empty.segments == ()
     assert [tick.label for tick in chart.ticks] == ["0", "5", "10"]
+
+
+def query(text: str, searches: int, zero: int = 0) -> None:
+    SearchQuery.objects.create(
+        index_name="testapp.article", query=text, searches=searches, zero_results=zero
+    )
+
+
+def test_the_autocomplete_suggests_searches_people_made(enabled):
+    from django_sift.models import SuggestedSearch
+
+    query("search tips", 9)
+    query("search engines", 6)
+    query("search for my email address", 1)  # made once: never suggested
+    query("searching nothing", 8, zero=8)  # found nothing: not suggested
+    query("deep search", 5)  # a word starts with it
+    data = Client().get("/autocomplete/", {"q": "sea"}).json()
+    assert [s["query"] for s in data["searches"]] == [
+        "search tips",
+        "search engines",
+        "deep search",
+    ]
+    assert data["searches"][0]["highlighted"] == "<mark>sea</mark>rch tips"
+    assert data["searches"][2]["highlighted"] == "deep <mark>sea</mark>rch"
+    SuggestedSearch.objects.create(
+        index_name="testapp.article", query="search engines", hidden=True
+    )
+    SuggestedSearch.objects.create(index_name="testapp.article", query="seasonal")
+    data = Client().get("/async/autocomplete/", {"q": "sea"}).json()
+    assert [s["query"] for s in data["searches"]] == [
+        "seasonal",
+        "search tips",
+        "deep search",
+    ], "the admin's own first; hidden ones never"
+
+
+def test_searches_made_while_typing_count_once_they_settle(enabled):
+    client = Client()
+    client.get("/search/", {"q": "searc", "sift_typing": "1"})
+    assert not SearchQuery.objects.exists(), "a keystroke's search"
+    client.post("/search/?q=search+tips", {"sift_settled": "1"})
+    assert SearchQuery.objects.get().query == "search tips"
+
+
+def test_what_people_search_next_is_counted(enabled):
+    from django_sift.models import SearchReformulation
+
+    client = Client()
+    client.get("/search/", {"q": "lamp", "sift_previous": "lantern"})
+    client.get("/search.json", {"q": "lamp", "sift_previous": "lantern"})
+    client.get("/search/", {"q": "lantern oil", "sift_previous": "lantern"})
+    pair = SearchReformulation.objects.get()
+    assert (pair.from_query, pair.to_query, pair.count) == ("lantern", "lamp", 2)
+
+
+def test_insights_offer_fixes_for_searches_that_found_nothing(enabled, admin_client):
+    from django_sift.models import SearchReformulation
+
+    day("serch", 1, 4, zero=4)
+    day("tipz", 1, 3, zero=3)
+    SearchReformulation.objects.create(
+        index_name="testapp.article", from_query="tipz", to_query="search tips", count=3
+    )
+    query("tipz", 3, zero=3)
+    page = admin_client.get(INSIGHTS).content.decode()
+    assert "Did you mean “search”? Finds 3." in page
+    assert "relevance/?rule=serch+%3D%3E+search" in page, "a one-way synonym"
+    assert "People then searched “search tips”." in page
+    assert "What people search next" in page and "Make a synonym" in page
+
+
+def test_admins_hide_and_add_suggestions(enabled, admin_client):
+    from django_sift.models import SuggestedSearch
+
+    query("search tips", 9)
+    page = admin_client.get(INSIGHTS).content.decode()
+    assert "Suggested as people type" in page and "search tips" in page
+    admin_client.post(INSIGHTS, {"query": "Search tips", "action": "hide"})
+    assert SuggestedSearch.objects.get().hidden, "normalised, then hidden"
+    admin_client.post(INSIGHTS, {"query": "summer sale", "action": "add"})
+    assert SuggestedSearch.objects.filter(query="summer sale", hidden=False).exists()
+    admin_client.post(INSIGHTS, {"query": "search tips", "action": "reset"})
+    assert not SuggestedSearch.objects.filter(query="search tips").exists()

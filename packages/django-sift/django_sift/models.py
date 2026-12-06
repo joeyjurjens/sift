@@ -596,6 +596,92 @@ class SearchQueryDay(models.Model):
         return f"{self.query} ({self.day})"
 
 
+class SuggestedSearch(models.Model):
+    """An admin's decision about a search suggested as visitors type: hide a
+    popular one (it's personal, embarrassing, or leads nowhere useful), or
+    add one nobody typed yet (a campaign's name). Searches without a row
+    follow the rule: popular enough, and finding something."""
+
+    index_name = models.CharField(
+        _("index"),
+        max_length=200,
+        help_text=_("The search index whose autocomplete suggests it."),
+    )
+    query = models.CharField(
+        _("search"),
+        max_length=200,
+        help_text=_(
+            "The search as suggested, e.g. “summer sale”; matched lowercased, "
+            "without punctuation."
+        ),
+    )
+    hidden = models.BooleanField(
+        _("hidden"),
+        default=False,
+        help_text=_(
+            "Never suggest it, however often it's searched. Unticked: always "
+            "suggest it to those who type its start, even if nobody searched it yet."
+        ),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["index_name", "query"]
+        verbose_name = _("suggested search")
+        verbose_name_plural = _("suggested searches")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "query"], name="django_sift_suggested_unique"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.query
+
+
+class SearchReformulation(models.Model):
+    """A search followed by another from the same visitor, soon after: what
+    people try when the first didn't give them what they wanted ("couch",
+    then "sofa"). Counted per pair, with nothing about who searched;
+    Insights offers frequent pairs as synonyms. Recorded with
+    ``SEARCH_ANALYTICS`` and pruned with it."""
+
+    index_name = models.CharField(_("index"), max_length=200)
+    from_query = models.CharField(
+        _("first search"),
+        max_length=200,
+        help_text=_("What was searched first, lowercased, without punctuation."),
+    )
+    to_query = models.CharField(
+        _("then"),
+        max_length=200,
+        help_text=_("What was searched next."),
+    )
+    count = models.PositiveIntegerField(
+        _("times"), default=0, help_text=_("How often the one followed the other.")
+    )
+    last_seen = models.DateTimeField(
+        _("last seen"),
+        auto_now=True,
+        db_index=True,
+        help_text=_("Pairs not seen within the retention period are pruned."),
+    )
+
+    class Meta:
+        ordering = ["-count"]
+        verbose_name = _("search reformulation")
+        verbose_name_plural = _("search reformulations")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "from_query", "to_query"],
+                name="django_sift_reformulation_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.from_query} → {self.to_query}"
+
+
 def _language_choices() -> list[tuple[str, str]]:
     from sift.languages import LANGUAGES
 

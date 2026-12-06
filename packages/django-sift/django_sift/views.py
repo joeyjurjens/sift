@@ -51,6 +51,11 @@ from sift.results import Results
 ALL_FIELDS = "__all__"
 
 
+SETTLED = "sift_settled"
+"""A beacon's field: the search in the query string settled while typing."""
+PREVIOUS = "sift_previous"
+"""Sent by sift.js with a search: the visitor's search before it, for
+counting reformulations (``analytics.record_reformulation``)."""
 CLICK = "sift_click"
 """A click beacon's field: the clicked result's position, 1 for the first."""
 CLICK_SCOPE = "click"
@@ -157,8 +162,11 @@ class SearchMixin(FormMixin):
         return response
 
     def get_base_search(self, form: SearchForm) -> Search[Any]:
-        """The search before form fields apply: ``index.restrict()``ed to the request."""
-        return form.index.search_for(self.request)
+        """The search before form fields apply: override to scope it for the
+        request (published only, the user's own, a customer's catalog or
+        price group). Share the override between a page and its JSON or
+        autocomplete views with a mixin."""
+        return form.index.search()
 
     def get_page_number(self) -> int:
         raw = self.request.GET.get(self.page_kwarg) or "1"
@@ -205,12 +213,25 @@ class SearchMixin(FormMixin):
     def after_search(self, results: Results[Any]) -> None:
         """Record the search (``SEARCH_ANALYTICS``) and, when it found nothing,
         look up a "did you mean" suggestion; both before rendering."""
-        analytics.record(results)
+        self.record(results)
         self.suggestion = results.suggest() if not results.total else None
 
     async def aafter_search(self, results: Results[Any]) -> None:
-        await sync_to_async(analytics.record)(results)
+        await sync_to_async(self.record)(results)
         self.suggestion = await results.asuggest() if not results.total else None
+
+    def record(self, results: Results[Any]) -> None:
+        """For analytics: the search, and what it rephrased (``sift_previous``,
+        sent by sift.js). Not searches made while typing: "cop", "copp" and
+        "coppe" aren't what anyone searched for."""
+        if TYPING in self.request.GET:
+            return
+        analytics.record(results)
+        previous = self.request.GET.get(PREVIOUS, "")
+        if previous and results.query_text and results.page == 1:
+            analytics.record_reformulation(
+                results.index._meta.name, previous, results.query_text
+            )
 
     def get_search_context(
         self, form: SearchForm, results: Results[Any], objects: list[Any] | None
@@ -354,6 +375,8 @@ class ClickMixin:
         return super().get_throttle_scope()  # ty: ignore[missing-attribute]
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        if SETTLED in request.POST:
+            return self.settled()
         if CLICK not in request.POST:
             return HttpResponseNotAllowed(["GET"])
         try:
@@ -363,6 +386,16 @@ class ClickMixin:
         form = self.get_form()  # ty: ignore[missing-attribute]
         text = self.typed(form)  # ty: ignore[missing-attribute]
         analytics.record_click(form.index._meta.name, text, position)
+        return HttpResponse(status=204)
+
+    def settled(self) -> HttpResponse:
+        """A search typed into a live search box that stayed put (sift.js
+        sends this after a pause): recorded once, as if submitted, where
+        each keystroke's search wasn't."""
+        form = self.get_form()  # ty: ignore[missing-attribute]
+        if analytics.enabled() and form.is_valid():
+            search = self.build_search(form).page(1, size=1)  # ty: ignore[missing-attribute]
+            self.record(search.execute())  # ty: ignore[missing-attribute]
         return HttpResponse(status=204)
 
 
@@ -596,11 +629,15 @@ class AutocompleteView(ThrottleMixin, View):
     min_length: int = 2
     max_length: int = 100
     limit: int = 10
+    searches: int = 5
+    """How many searches people made to suggest as well (``searches`` in the
+    JSON; see ``analytics.popular_searches``); 0 for none."""
     using: str | None = None
 
     def get_base_search(self) -> Search[Any]:
-        """The search suggestions come from: ``index.restrict()``ed to the request."""
-        return self.index.search_for(self.request)
+        """The search suggestions come from: override to scope it for the
+        request, as the search page does."""
+        return self.index.search()
 
     def label_name(self) -> str:
         return (
@@ -646,7 +683,31 @@ class AutocompleteView(ThrottleMixin, View):
             if self.document_fields:
                 suggestion["document"] = document
             suggestions.append(suggestion)
-        return {"results": suggestions}
+        return {"results": suggestions, "searches": self.found_searches}
+
+    found_searches: list[dict[str, str]] = []  # noqa: RUF012 - set per request
+
+    def searches_for(self, text: str) -> list[dict[str, str]]:
+        """Searches people made that start like ``text``, each with
+        ``highlighted``: safe HTML, the typed start in ``<mark>``."""
+        if not text or not self.searches:
+            return []
+        typed = analytics.normalise(text)
+        found = []
+        for query in analytics.popular_searches(
+            self.index._meta.name, text, self.searches
+        ):
+            start = 0 if query.startswith(typed) else query.find(f" {typed}") + 1
+            end = start + len(typed)
+            found.append(
+                {
+                    "query": query,
+                    "highlighted": html.escape(query[:start])
+                    + f"<mark>{html.escape(query[start:end])}</mark>"
+                    + html.escape(query[end:]),
+                }
+            )
+        return found
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         text = self.get_text(request)
@@ -654,6 +715,7 @@ class AutocompleteView(ThrottleMixin, View):
             return text
         if len(text) < self.min_length:
             return JsonResponse(self.get_json(None))
+        self.found_searches = self.searches_for(text)
         return JsonResponse(self.get_json(self.get_search(text).execute()))
 
 
@@ -666,4 +728,5 @@ class AsyncAutocompleteView(AutocompleteView):
             return text
         if len(text) < self.min_length:
             return JsonResponse(self.get_json(None))
+        self.found_searches = await sync_to_async(self.searches_for)(text)
         return JsonResponse(self.get_json(await self.get_search(text).aexecute()))

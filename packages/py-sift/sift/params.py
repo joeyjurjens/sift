@@ -875,19 +875,15 @@ class ParsedParams:
     def is_valid(self) -> bool:
         return not self.errors
 
-    def search(
-        self, search: "Search[Any] | None" = None, *, request: Any = None
-    ) -> "Search[Any]":
-        """Apply the valid values to ``search`` (default: ``Meta.index.search()``).
-
-        With ``request``, the index's ``restrict()`` limits what it may find,
-        as for every request-driven search. Raises ``ParamError`` only for
-        values that can't be checked before applying, like a forged cursor.
+    def search(self, search: "Search[Any] | None" = None) -> "Search[Any]":
+        """Apply the valid values to ``search`` (default: ``Meta.index.search()``):
+        pass the search your code scoped for the request (published only, the
+        user's own), and the parameters narrow it further. Raises
+        ``ParamError`` only for values that can't be checked before applying,
+        like a forged cursor.
         """
         index = self.definition.index()
         search = search if search is not None else index.search()
-        if request is not None:
-            search = index.restrict(search, request)
         # Paging last: a cursor is checked against the sort it continues.
         ordered = sorted(
             self.definition.params.items(),

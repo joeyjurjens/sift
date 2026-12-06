@@ -229,11 +229,15 @@ class TestAutocomplete:
                     "highlighted": "<mark>Search</mark> <mark>engines</mark>",
                     "document": {"category": "dev"},
                 }
-            ]
+            ],
+            "searches": [],  # nothing recorded: analytics are off
         }
 
     def test_short_queries_return_nothing_and_long_ones_are_rejected(self):
-        assert Client().get("/autocomplete/", {"q": "s"}).json() == {"results": []}
+        assert Client().get("/autocomplete/", {"q": "s"}).json() == {
+            "results": [],
+            "searches": [],
+        }
         assert Client().get("/autocomplete/", {"q": "x" * 101}).status_code == 400
 
     @pytest.mark.django_db(transaction=True)

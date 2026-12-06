@@ -1,4 +1,7 @@
-"""Protections that apply without each view having to remember them."""
+"""Scoping searches per user in the views, and the protections that apply
+without each view having to remember them (throttling)."""
+
+from typing import Any
 
 from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
@@ -21,41 +24,92 @@ def articles(settings):
     indexing.update(ArticleIndex)
 
 
-class TestRestrict:
-    """One Index.restrict() override covers every request-driven search."""
+class HideInternal:
+    """Scoping as a project writes it: in the views, shared with a mixin."""
 
-    @pytest.fixture(autouse=True)
-    def hide_internal(self, monkeypatch):
-        def restrict(cls, search, request):
-            if getattr(request, "user", None) and request.user.is_staff:
-                return search
-            return search.exclude(ArticleIndex.category == "internal")
+    request: Any
 
-        monkeypatch.setattr(ArticleIndex, "restrict", classmethod(restrict))
+    def get_base_search(self, form):
+        search = super().get_base_search(form)  # ty: ignore[missing-attribute]
+        if self.request.user.is_staff:
+            return search
+        return search.exclude(ArticleIndex.category == "internal")
 
-    @pytest.mark.parametrize(
-        "url",
-        [
-            "/search/?q=search",
-            "/search.json?q=search",
-            "/autocomplete/?q=sea",
-            "/async/autocomplete/?q=sea",
-            "/api/search/?q=search",
-            "/api/search/filtered/?q=search",
-            "/api/articles/?q=search",
-        ],
-    )
-    def test_every_entry_point_applies_it(self, url):
-        body = Client().get(url).content.decode()
-        assert "Public" in body
-        assert "Secret" not in body
+
+class TestScopingInViews:
+    """Views scope searches in get_base_search(); a mixin shares it between a
+    page and its JSON, autocomplete and API views."""
+
+    def views(self):
+        from django_sift.contrib.drf import SearchAPIView
+        from tests.testapp import api, views
+
+        class Page(HideInternal, views.ArticleSearchView):
+            pass
+
+        class Json(HideInternal, views.ArticleSearchJsonView):
+            pass
+
+        class Suggest(views.ArticleAutocomplete):
+            def get_base_search(self):
+                return (
+                    super()
+                    .get_base_search()
+                    .exclude(ArticleIndex.category == "internal")
+                )
+
+        class Api(HideInternal, api.ArticleSearchAPI):
+            pass
+
+        assert issubclass(Api, SearchAPIView)
+        return [Page, Json, Suggest, Api]
+
+    def get(self, view, params, user=None):
+        from django.contrib.auth.models import AnonymousUser
+        from django.test import RequestFactory
+
+        request = RequestFactory().get("/", params)
+        request.user = user or AnonymousUser()
+        response = view.as_view()(request)
+        if hasattr(response, "render"):
+            response.render()
+        return response.content.decode()
+
+    def test_each_view_applies_its_scope(self):
+        page, json, suggest, api = self.views()
+        for view, params in [
+            (page, {"q": "search"}),
+            (json, {"q": "search"}),
+            (suggest, {"q": "sea"}),
+            (api, {"q": "search"}),
+        ]:
+            body = self.get(view, params)
+            assert "Public" in body and "Secret" not in body, view
 
     def test_staff_see_everything(self):
-        client = Client()
-        client.force_login(User.objects.create_user("staff", is_staff=True))
-        assert "Secret" in client.get("/search.json?q=search").content.decode()
+        _page, json, _suggest, _api = self.views()
+        staff = User.objects.create_user("staff", is_staff=True)
+        assert "Secret" in self.get(json, {"q": "search"}, staff)
 
-    def test_search_params_apply_it_with_a_request(self):
+    def test_unscoped_views_find_everything(self):
+        assert "Secret" in Client().get("/search.json?q=search").content.decode()
+
+    def test_a_drf_viewsets_queryset_scopes_its_search_filter(self):
+        from tests.testapp import api
+
+        class Scoped(api.ArticleViewSet):
+            def get_queryset(self):
+                return super().get_queryset().exclude(category="internal")
+
+        from rest_framework.test import APIRequestFactory
+
+        request = APIRequestFactory().get("/", {"q": "search"})
+        response = Scoped.as_view({"get": "list"})(request)
+        response.render()
+        body = response.content.decode()
+        assert "Public" in body and "Secret" not in body
+
+    def test_search_params_narrow_a_scoped_search(self):
         import sift
 
         class Params(sift.SearchParams):
@@ -64,10 +118,8 @@ class TestRestrict:
             class Meta:
                 index = ArticleIndex
 
-        class Anonymous:
-            user = None
-
-        found = Params.parse({"q": "search"}).search(request=Anonymous()).execute()
+        scoped = ArticleIndex.search().exclude(ArticleIndex.category == "internal")
+        found = Params.parse({"q": "search"}).search(scoped).execute()
         assert [hit.doc.title for hit in found] == ["Public search notes"]
 
 

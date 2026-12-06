@@ -203,6 +203,24 @@ export function searchForm(form, options = {}) {
   // The search the shown results came from, for counting clicks on them.
   let shown = new URLSearchParams(location.search);
 
+  // What the visitor searched just before, sent along so the site can see
+  // what people try after a search that didn't help ("couch", then "sofa").
+  // Kept in this tab for a few minutes; never in the address.
+  const textName = form.querySelector("input[type=search]")?.name || "q";
+  const memory = `sift:previous:${endpoint.pathname}`;
+  const rephrased = (url, params) => {
+    const text = (params.get(textName) || "").trim();
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(memory) || "null");
+      if (saved && saved.text !== text && Date.now() - saved.at < 10 * 60 * 1000) {
+        url.searchParams.set("sift_previous", saved.text);
+      }
+      if (text) sessionStorage.setItem(memory, JSON.stringify({ text, at: Date.now() }));
+    } catch {
+      // Storage off (private modes): nothing to remember.
+    }
+  };
+
   const emit = (name, detail) => form.dispatchEvent(new CustomEvent(`sift:${name}`, { detail }));
 
   // How a load changes history: "push" a new entry, "replace" the current
@@ -215,6 +233,7 @@ export function searchForm(form, options = {}) {
     // While typing, a search the admin redirects ("returns" to the returns
     // page) shows results; submitting it goes there.
     if (typing) url.searchParams.set("sift_typing", "1");
+    else rephrased(url, params);
     form.classList.add("sift-loading");
     emit("loading", { url });
     try {
@@ -234,6 +253,7 @@ export function searchForm(form, options = {}) {
         syncForm(form, params);
       }
       shown = params;
+      settle(typing);
       if (mode === "json") {
         const data = await response.json();
         if (data.redirect) {
@@ -319,6 +339,22 @@ export function searchForm(form, options = {}) {
     const body = new FormData();
     body.set("sift_click", String(position));
     navigator.sendBeacon(url, body);
+  };
+  // A search typed live counts once it stays put: searches made while
+  // typing aren't recorded ("cop", "copp"), so after a pause the page says
+  // which one the visitor meant.
+  let settling = null;
+  const settle = (typing) => {
+    clearTimeout(settling);
+    if (!typing || !navigator.sendBeacon) return;
+    settling = setTimeout(() => {
+      const url = new URL(endpoint);
+      url.search = shown.toString();
+      rephrased(url, shown);
+      const body = new FormData();
+      body.set("sift_settled", "1");
+      navigator.sendBeacon(url, body);
+    }, 1500);
   };
   const onAuxClick = (event) => {
     if (event.button === 1) clicked(event);
@@ -442,6 +478,7 @@ export function autocomplete(input, options = {}) {
         const option = document.createElement("li");
         option.id = `${listbox.id}-${position}`;
         option.className = "sift-autocomplete__option";
+        if (item.kind === "search") option.classList.add("sift-autocomplete__option--search");
         option.setAttribute("role", "option");
         option.setAttribute("aria-selected", "false");
         const content = render(item, query);
@@ -468,7 +505,16 @@ export function autocomplete(input, options = {}) {
     target.searchParams.set(param, query);
     try {
       const response = await fetch(target, { signal: controller.signal, headers: { Accept: "application/json" } });
-      if (response.ok) show((await response.json()).results, query);
+      if (response.ok) {
+        const data = await response.json();
+        // Searches people made come first, as searches; then documents.
+        const searches = (data.searches || []).map((item) => ({
+          kind: "search",
+          label: item.query,
+          highlighted: item.highlighted,
+        }));
+        show([...searches, ...data.results], query);
+      }
     } catch (error) {
       if (error.name !== "AbortError") close();
     }

@@ -13,18 +13,33 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
 
-from django.db.models import Max, Sum
-from django.http import HttpRequest, HttpResponse
+from django.contrib import messages
+from django.core.exceptions import PermissionDenied
+from django.db.models import F, Max, Sum
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from django_sift import analytics, rewrites
 from django_sift.console import access, charts
 from django_sift.console.base import IndexPage, console_search
-from django_sift.models import Curation, SearchQueryDay
+from django_sift.models import (
+    Curation,
+    SearchQuery,
+    SearchQueryDay,
+    SearchReformulation,
+    SuggestedSearch,
+)
 from sift.exceptions import SiftError
 from sift.query.synonyms import words
 
+SUGGEST = (
+    "django_sift.add_suggestedsearch",
+    "django_sift.change_suggestedsearch",
+    "django_sift.delete_suggestedsearch",
+)
+REFORMULATIONS_MIN = 2
+"""How often a pair happened before Insights shows it."""
 PERIODS = (7, 30, 90)
 """The periods to choose from, in days."""
 FIXES_CHECKED = 15
@@ -46,6 +61,13 @@ class QueryRow:
     """For searches that found nothing: how many results they find today."""
     rules: list[str] = field(default_factory=list)
     """What the admin's rules already do to it: “synonyms”, “curated”."""
+    did_you_mean: str = ""
+    """For searches still finding nothing: a spelling the index has."""
+    did_you_mean_finds: int = 0
+    then_searched: str = ""
+    """What people most often searched next."""
+    fix_url: str = ""
+    """A synonym rule from it to ``did_you_mean`` or ``then_searched``."""
     try_url: str = ""
     synonym_url: str = ""
     curate_url: str = ""
@@ -177,8 +199,93 @@ class Insights(IndexPage):
             top=top,
             empty=empty,
             recorded=rows.exists(),
+            reformulations=self._reformulations(),
+            suggested=self._suggested(),
+            can_suggest=access.has_perm(request, *SUGGEST),
         )
         return self.respond(request, context)
+
+    def post(self, request: HttpRequest, name: str) -> HttpResponse:
+        """Hide, show again or add a suggested search."""
+        if not access.has_perm(request, *SUGGEST):
+            raise PermissionDenied
+        query = analytics.normalise(request.POST.get("query", ""))
+        action = request.POST.get("action", "")
+        if query and action in ("hide", "add"):
+            SuggestedSearch.objects.update_or_create(
+                index_name=name, query=query, defaults={"hidden": action == "hide"}
+            )
+            said = (
+                _("Hid “%(q)s” from suggestions.")
+                if action == "hide"
+                else _("“%(q)s” is suggested to those who type its start.")
+            )
+            messages.success(request, said % {"q": query})
+        elif query and action == "reset":
+            SuggestedSearch.objects.filter(index_name=name, query=query).delete()
+            messages.success(
+                request, _("“%(q)s” follows the rule again.") % {"q": query}
+            )
+        return HttpResponseRedirect(f"{self.host.url('insights', name)}#suggested")
+
+    def _reformulations(self) -> list[dict[str, Any]]:
+        """What people searched next, most often first, with what the first
+        search found: where it found nothing, a synonym is the likely fix."""
+        name = self.index._meta.name
+        pairs = list(
+            SearchReformulation.objects.filter(
+                index_name=name, count__gte=REFORMULATIONS_MIN
+            ).order_by("-count", "from_query")[:SHOWN]
+        )
+        stats = {
+            row.query: row
+            for row in SearchQuery.objects.filter(
+                index_name=name, query__in=[pair.from_query for pair in pairs]
+            )
+        }
+        relevance = (
+            self.host.url("relevance", name)
+            if access.has_perm(self.request, "django_sift.add_synonymrule")
+            else ""
+        )
+        found = []
+        for pair in pairs:
+            first = stats.get(pair.from_query)
+            found.append(
+                {
+                    "pair": pair,
+                    "zero_share": round(first.zero_results * 100 / first.searches)
+                    if first and first.searches
+                    else None,
+                    "synonym_url": f"{relevance}?"
+                    + urlencode({"rule": f"{pair.from_query} => {pair.to_query}"})
+                    if relevance
+                    else "",
+                }
+            )
+        return found
+
+    def _suggested(self) -> dict[str, Any]:
+        """What the autocomplete offers from searches people made, and the
+        admin's own decisions."""
+        name = self.index._meta.name
+        decided = SuggestedSearch.objects.filter(index_name=name)
+        hidden = set(decided.filter(hidden=True).values_list("query", flat=True))
+        popular = (
+            SearchQuery.objects.filter(
+                index_name=name,
+                searches__gte=analytics.suggest_min_searches(),
+                zero_results__lte=F("searches") / 2,
+            )
+            .exclude(query__in=hidden)
+            .order_by("-searches", "query")[:SHOWN]
+        )
+        return {
+            "popular": list(popular),
+            "added": list(decided.filter(hidden=False)),
+            "hidden": list(decided.filter(hidden=True)),
+            "min_searches": analytics.suggest_min_searches(),
+        }
 
     def _rows(
         self, current: Any, previous: Any, order: str, limit: int
@@ -227,16 +334,34 @@ class Insights(IndexPage):
             if explained["curations"]:
                 row.rules.append(_("curated"))
             try:
-                row.finds_now = (
+                results = (
                     console_search(self.index, self.request)
                     .query(row.query)
                     .page(1, size=1)
                     .cache(False)
                     .execute()
-                    .total
                 )
+                row.finds_now = results.total
+                if not results.total:
+                    suggestion = results.suggest()
+                    if suggestion is not None:
+                        row.did_you_mean = suggestion.text
+                        row.did_you_mean_finds = (
+                            console_search(self.index, self.request)
+                            .query(suggestion.text)
+                            .page(1, size=1)
+                            .cache(False)
+                            .execute()
+                            .total
+                        )
             except (SiftError, ValueError, TypeError):
                 row.finds_now = None
+            nexts = SearchReformulation.objects.filter(
+                index_name=self.index._meta.name, from_query=row.query
+            ).order_by("-count")
+            first = nexts.first()
+            if first is not None:
+                row.then_searched = first.to_query
 
     def _links(self, row: QueryRow) -> None:
         name = self.index._meta.name
@@ -251,3 +376,8 @@ class Insights(IndexPage):
         if access.has_perm(self.request, "django_sift.add_synonymrule"):
             relevance = self.host.url("relevance", name)
             row.synonym_url = f"{relevance}?{urlencode({'rule': f'{row.query}, '})}"
+            fix = row.did_you_mean if row.did_you_mean_finds else row.then_searched
+            if fix:
+                # One way: the misspelling or other word finds the right one.
+                rule = f"{row.query} => {fix}"
+                row.fix_url = f"{relevance}?{urlencode({'rule': rule})}"

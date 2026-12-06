@@ -27,9 +27,8 @@ on ``price`` in the request's key::
     class ProductIndex(sift.ModelIndex):
         price = sift.DecimalField(filterable=True, sortable=True)  # per group
 
-        @classmethod
-        def restrict(cls, search, request):
-            return search.within(customer_group=request.user.customer_group)
+    # The view picks the customer's group:
+    ProductIndex.search().within(customer_group=request.user.customer_group)
 
 A key without a value of its own stores the default key's (the fallback
 is filled in when indexing, so filters and sorting are exact on every
@@ -220,5 +219,5 @@ def chosen_key(varying: Varying, picked: Mapping[str, str], owner: str) -> str:
             return candidate
     raise ConfigurationError(
         f"{owner}: pick a {varying.dimension}, e.g. "
-        f"search.within({varying.dimension}=...) in Index.restrict()."
+        f"search.within({varying.dimension}=...), in the view for the request."
     )

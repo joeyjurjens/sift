@@ -5,7 +5,7 @@ fails ``manage.py check`` instead of a visitor's request.
 The searches are each index's (profiles, autocomplete); each search page's
 (managed forms, with the admin's adjustments when the database can be
 read); each search view's in the URLconf, built as the view builds it for
-a request (its form, filterset, ``restrict()``, highlights, the fields a
+a request (its form, filterset, ``get_base_search()``, highlights, the fields a
 JSON view returns), including DRF's; and the console's search preview.
 Each with nothing typed, and with text. Run ``manage.py check`` (or
 ``manage.py sift check``) with production's settings in CI; a development

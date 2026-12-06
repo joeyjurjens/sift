@@ -3,6 +3,7 @@
     SEARCH_ANALYTICS = {
         "enabled": True,
         "retention_days": 90,  # rows not searched for this long are pruned
+        "suggest_min_searches": 5,  # how often a search is made before it's suggested
     }
 
 Off until enabled: it writes to the database on each search, and search text
@@ -10,6 +11,15 @@ can be personal, so it's the site's choice. Only first pages of text searches
 are counted (paging through results is one search), autocomplete isn't, and
 nothing about the visitor is stored. ``manage.py sift prune`` (or the
 ``prune_search_queries`` task) removes rows older than the retention period.
+
+Suggestions: the autocomplete offers searches people made, as they type
+(``popular_searches``): only ones made at least ``suggest_min_searches``
+times that mostly found something, since search text can be personal and
+a search made once shouldn't reach other visitors. Admins hide or add
+suggestions (``models.SuggestedSearch``). Reformulations: a search followed
+soon by another from the same visitor (sift.js sends the previous one
+along) is counted per pair (``record_reformulation``), for Insights to
+offer as synonyms; nothing about the visitor is kept.
 
 Clicks: results marked ``data-sift-hit="<id>" data-sift-position="<n>"``
 in a page that sift.js runs (``searchForm``) send a beacon to the search
@@ -94,6 +104,67 @@ def record_click(index_name: str, text: str, position: int) -> bool:
     return True
 
 
+MIN_SEARCHES = 5
+
+
+def suggest_min_searches() -> int:
+    return int(_config().get("suggest_min_searches", MIN_SEARCHES))
+
+
+def popular_searches(index_name: str, text: str, limit: int) -> list[str]:
+    """Searches to suggest to someone typing ``text``: the admin's own first,
+    then searches made at least ``suggest_min_searches`` times that found
+    something at least half of the time, most made first. A search matches
+    when it, or one of its words, starts with what's typed."""
+    typed = normalise(text)
+    if not typed or limit <= 0:
+        return []
+    from django.db.models import Q
+
+    from django_sift.models import SearchQuery, SuggestedSearch
+
+    matches = Q(query__startswith=typed) | Q(query__contains=f" {typed}")
+    decided = SuggestedSearch.objects.filter(matches, index_name=index_name)
+    hidden = set(decided.filter(hidden=True).values_list("query", flat=True))
+    found = list(decided.filter(hidden=False).values_list("query", flat=True))
+    if enabled():
+        popular = (
+            SearchQuery.objects.filter(
+                matches,
+                index_name=index_name,
+                searches__gte=suggest_min_searches(),
+                zero_results__lte=F("searches") / 2,
+            )
+            .exclude(query__in=hidden)
+            .order_by("-searches", "query")
+            .values_list("query", flat=True)[: limit * 2]
+        )
+        found += list(popular)
+    return [query for query in dict.fromkeys(found) if query != typed][:limit]
+
+
+def record_reformulation(index_name: str, previous: str, current: str) -> None:
+    """Count ``current`` searched after ``previous``. Refinements (one the
+    start of the other: "couch", "couch cover") aren't reformulations."""
+    if not enabled():
+        return
+    before, after = normalise(previous), normalise(current)
+    if not before or not after or after.startswith(before) or before.startswith(after):
+        return
+    from django_sift.models import SearchReformulation
+
+    key = {"index_name": index_name, "from_query": before, "to_query": after}
+    try:
+        if SearchReformulation.objects.filter(**key).update(count=F("count") + 1):
+            return
+        with transaction.atomic():
+            SearchReformulation.objects.create(**key, count=1)
+    except IntegrityError:  # made meanwhile by another request
+        SearchReformulation.objects.filter(**key).update(count=F("count") + 1)
+    except Exception:  # noqa: BLE001 - analytics must never break a search
+        logger.warning("Couldn't record a reformulation.", exc_info=True)
+
+
 def _count(model: Any, key: dict[str, Any], empty: int, **also: Any) -> None:
     """Add one search to ``model``'s row for ``key``, made if it's new."""
     counted = {"searches": F("searches") + 1, "zero_results": F("zero_results") + empty}
@@ -108,10 +179,11 @@ def _count(model: Any, key: dict[str, Any], empty: int, **also: Any) -> None:
 
 def prune() -> int:
     """Remove queries not searched within the retention period; returns how many."""
-    from django_sift.models import SearchQuery, SearchQueryDay
+    from django_sift.models import SearchQuery, SearchQueryDay, SearchReformulation
 
     days = int(_config().get("retention_days", 90))
     cutoff = timezone.now() - dt.timedelta(days=days)
     deleted, _ = SearchQuery.objects.filter(last_seen__lt=cutoff).delete()
     SearchQueryDay.objects.filter(day__lt=cutoff.date()).delete()
+    SearchReformulation.objects.filter(last_seen__lt=cutoff).delete()
     return deleted

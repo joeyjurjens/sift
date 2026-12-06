@@ -136,4 +136,4 @@ def hide_embargoed(index, spec, backend):
     return spec
 ```
 
-For visibility rules that depend on the request (users, tenants), use `Index.restrict()` instead; see [Security](security.md).
+For visibility rules that depend on the request (users, tenants), filter in the view that serves the search; see [Security](security.md).

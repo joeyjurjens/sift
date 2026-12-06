@@ -15,6 +15,6 @@ class SiteSearchView(SearchView):
     load_objects = True
 
     def get_base_search(self, form):
-        # restrict() first, as search_for(request) does; then Wagtail's scope.
+        # Scoped by Wagtail: live pages in the visitor's language.
         live = Page.objects.live().filter(locale=Locale.get_active())
         return super().get_base_search(form).filter(sift.in_queryset(live))

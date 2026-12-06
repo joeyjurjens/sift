@@ -65,10 +65,6 @@ class Shop(sift.Index):
             ),  # no wholesale price
         ]
 
-    @classmethod
-    def restrict(cls, search, request):
-        return search.within(customer_group=request["group"])
-
 
 @pytest.fixture(autouse=True)
 def sources():
@@ -89,7 +85,7 @@ def test_a_field_per_key_with_the_default_filled_in():
 
 def test_searches_read_their_customer_groups_price():
     indexing.rebuild(Shop)
-    wholesale = Shop.search_for({"group": "wholesale"})
+    wholesale = Shop.search().within(customer_group="wholesale")
     cheap = wholesale.filter(Shop.price < Decimal("28")).execute()
     assert [hit.doc.name for hit in cheap] == ["Lamp"]
     ordered = wholesale.order_by(Shop.price.desc()).execute()

@@ -24,16 +24,29 @@ class ProductIndex(sift.ModelIndex):
         codes = [s.code for s in product.selections.all()]
         return codes or [sift.catalogs.EVERYONE]  # in no selection: everyone's
 
-    @classmethod
-    def restrict(cls, search, request):
-        return search.filter(
-            sift.visible_to(cls.selections, customer_selections(request))
+
+class CustomerCatalog:
+    """For every view a customer searches with: the page, its JSON, autocomplete."""
+
+    def get_base_search(self, form):
+        return (
+            super()
+            .get_base_search(form)
+            .filter(
+                sift.visible_to(
+                    ProductIndex.selections, customer_selections(self.request)
+                )
+            )
         )
+
+
+class ProductSearch(CustomerCatalog, SearchView):
+    form_class = ProductSearchForm
 ```
 
 - **Selections, not customers.** List assortments ("contract-a", "dealers-eu") on products, not customer ids: a product sold to 10,000 customers then has a few values, and a customer's searches filter by a few. `customer_selections(request)` is yours: from the user's company, contract or group.
 - **`sift.visible_to(field, selections)`** matches the customer's selections and the products everyone may see (`"*"`, `sift.catalogs.EVERYONE`). A visitor without selections sees only those.
-- **One place:** `Index.restrict()` runs for every request-driven search (views, forms, autocomplete, facet value search, the DRF view and filters), so customers can't reach other catalogs by any of them. Results are cached per filter, so cached results never cross customers.
+- **In the views:** a mixin gives every view a customer searches with the filter (the page, its JSON, autocomplete, the DRF view); see [scoping in views](django/security.md#per-user-scoping-in-your-views). Results are cached per filter, so cached results never cross customers.
 - **Prices per customer group:** a [dimension](dimensions.md): a price per group in the same document, read in the customer's group.
 
 **Costs.** A filter on every search; engines answer these from their indexes, cheaply.
@@ -50,14 +63,17 @@ class ProductIndex(sift.ModelIndex):
     @classmethod
     def get_documents(
         cls,
-    ): ...  # every product; restrict per partition in prepare or get_documents
+    ): ...  # every product; limit per partition in prepare or get_documents
 
-    @classmethod
-    def restrict(cls, search, request):
-        return search.partition(request.user.company.code)
+
+class OwnCatalog:
+    """For every view a customer searches with."""
+
+    def get_base_search(self, form):
+        return super().get_base_search(form).partition(self.request.user.company.code)
 ```
 
-- Searches on a partitioned index that isn't by language **must pick a partition**; one that doesn't is refused, so a search can't silently read another customer's index. `restrict()` is the place to pick it.
+- Searches on a partitioned index that isn't by language **must pick a partition**; one that doesn't is refused, so a search can't silently read another customer's index. The views pick it, as above.
 - A new customer is a new partition: set it up (`manage.py sift setup`) and fill it (`update`).
 - The console's search preview picks a partition to search.
 
