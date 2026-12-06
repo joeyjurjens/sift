@@ -36,7 +36,7 @@ from django.views.generic.edit import FormMixin
 
 from asgiref.sync import sync_to_async
 
-from django_sift import analytics, managed_forms, rewrites
+from django_sift import analytics, conversions, managed_forms, rewrites
 from django_sift.forms import CLEAR, FacetField, QueryField, SearchForm
 from django_sift.throttling import ThrottleMixin
 from sift.fields import Field
@@ -58,6 +58,10 @@ PREVIOUS = "sift_previous"
 counting reformulations (``analytics.record_reformulation``)."""
 CLICK = "sift_click"
 """A click beacon's field: the clicked result's position, 1 for the first."""
+HIT = "sift_hit"
+"""A click beacon's field: the clicked result's id, remembered for conversions."""
+CONVERT = "sift_convert"
+"""A beacon's field: a conversion kind counted at once, from a button on a result."""
 CLICK_SCOPE = "click"
 TYPING = "sift_typing"
 """Set by sift.js on searches made while typing: those show results even
@@ -355,8 +359,12 @@ class FacetValuesMixin:
 
 class ClickMixin:
     """Counts clicks on results (``analytics.record_click``): sift.js posts
-    ``sift_click`` (the result's position) to the search view itself, with
-    the page's search as the query string, so there's no URL to add.
+    ``sift_click`` (the result's position) and ``sift_hit`` (its id) to the
+    search view itself, with the page's search as the query string, so
+    there's no URL to add. The click is remembered in the visitor's session,
+    for a later conversion (``django_sift.conversions``); ``sift_convert``
+    instead counts one at once, from a button on the result (an "add to
+    cart" in the result card).
 
     Exempt from CSRF: a beacon carries no token, and all it can do is add a
     click to a query already searched for. ``SEARCH_THROTTLE["click"]``
@@ -385,7 +393,14 @@ class ClickMixin:
             return HttpResponse(status=400)
         form = self.get_form()  # ty: ignore[missing-attribute]
         text = self.typed(form)  # ty: ignore[missing-attribute]
-        analytics.record_click(form.index._meta.name, text, position)
+        index_name = form.index._meta.name
+        kind = request.POST.get(CONVERT, "")
+        if kind:
+            if kind in conversions.beacon_kinds():
+                conversions.count(index_name, analytics.normalise(text), kind)
+            return HttpResponse(status=204)
+        if analytics.record_click(index_name, text, position):
+            conversions.remember(request, index_name, text, request.POST.get(HIT, ""))
         return HttpResponse(status=204)
 
     def settled(self) -> HttpResponse:

@@ -72,6 +72,11 @@ class FieldSummary:
     the row stands for all of them."""
     stored_as: str = ""
     """What the members are, e.g. "per language"."""
+    group: str = ""
+    """For an object or nested field's sub-field: that field, under which
+    the list shows it by its own name (``short``)."""
+    group_kind: str = ""
+    short: str = ""
 
     @property
     def used(self) -> bool:
@@ -123,6 +128,7 @@ class FieldList(IndexPage):
                 summary.name in pending or f"{summary.name}_grouped" in pending
             )
         summaries = self._grouped(summaries)
+        self._under_objects(summaries)
         context.update(
             fields=summaries,
             can_edit=access.has_perm(request, *access.EDIT_FIELDS),
@@ -169,6 +175,26 @@ class FieldList(IndexPage):
                 row.origin = "customized"
         return found
 
+    def _under_objects(self, summaries: list[FieldSummary]) -> None:
+        """Sub-fields of an object or nested field, marked to show together
+        under it (they are declared together, so already adjacent)."""
+        for summary in summaries:
+            declared = self.index._fields.get(summary.name)
+            parent = getattr(declared, "parent", None)
+            if parent is None:
+                continue
+            summary.group = parent.name
+            summary.group_kind = (
+                str(
+                    _(
+                        "nested: each element kept whole, for match() and picking within one"
+                    )
+                )
+                if parent.nested
+                else str(_("object"))
+            )
+            summary.short = summary.name.removeprefix(f"{parent.name}.")
+
     def _summary(
         self,
         field_name: str,
@@ -210,6 +236,8 @@ class FieldList(IndexPage):
         if grouped is not None and grouped.grouped_from == field_name:
             count = len(grouped.grouping.groups)
             detail.append(str(_("%(count)d value groups")) % {"count": count})
+        if getattr(current, "summaries", None):
+            detail.append(str(_("sorts by min() and max()")))
         if row is not None and row.variant_of:
             detail.append(str(_("variant of %(field)s")) % {"field": row.variant_of})
         elif row is not None:

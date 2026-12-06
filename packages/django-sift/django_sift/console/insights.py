@@ -10,6 +10,7 @@ search preview (to pin results there) or add synonyms.
 
 import datetime as dt
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
 
@@ -25,6 +26,7 @@ from django_sift.console import access, charts
 from django_sift.console.base import IndexPage, console_search
 from django_sift.models import (
     Curation,
+    SearchConversion,
     SearchQuery,
     SearchQueryDay,
     SearchReformulation,
@@ -45,6 +47,8 @@ PERIODS = (7, 30, 90)
 FIXES_CHECKED = 15
 """How many searches that found nothing are searched again on each visit."""
 SHOWN = 20
+WELL_SEARCHED = 20
+"""Searches in the period before a low conversion rate is pointed out."""
 
 
 @dataclass
@@ -72,6 +76,23 @@ class QueryRow:
     synonym_url: str = ""
     curate_url: str = ""
     """Its curation's page, or a new curation for it."""
+    conversions: dict[str, int] = field(default_factory=dict)
+    """What it led to in the period, per kind (``django_sift.conversions``)."""
+    value: Decimal = Decimal(0)
+    """What those were worth, as the project reported them."""
+    below_average: bool = False
+    """Searched often, but converting at under half the index's rate."""
+
+    @property
+    def converted(self) -> int:
+        return sum(self.conversions.values())
+
+    @property
+    def conversion_rate(self) -> float | None:
+        """Conversions per hundred searches; None before any."""
+        if not self.converted or not self.searches:
+            return None
+        return round(self.converted * 100 / self.searches, 1)
 
     @property
     def trend(self) -> int | None:
@@ -173,6 +194,18 @@ class Insights(IndexPage):
         }
         for row in [*top, *empty]:
             self._links(row)
+        conversions = SearchConversion.objects.filter(
+            index_name=name, day__gte=start, day__lte=today
+        )
+        kinds = list(
+            conversions.values("kind")
+            .annotate(count=Sum("count"), value=Sum("value"))
+            .order_by("-count", "kind")
+        )
+        converted = sum(kind["count"] for kind in kinds)
+        overall = converted / totals["searches"] if totals["searches"] else 0
+        self._conversions(conversions, top, overall)
+        leading = self._leading(conversions, current)
         context.update(
             enabled=analytics.enabled(),
             days=days,
@@ -197,6 +230,10 @@ class Insights(IndexPage):
             ),
             daily=daily,
             top=top,
+            kinds=kinds,
+            converted=converted,
+            conversion_rate=round(overall * 100, 1) if converted else None,
+            leading=leading,
             empty=empty,
             recorded=rows.exists(),
             reformulations=self._reformulations(),
@@ -227,6 +264,57 @@ class Insights(IndexPage):
                 request, _("“%(q)s” follows the rule again.") % {"q": query}
             )
         return HttpResponseRedirect(f"{self.host.url('insights', name)}#suggested")
+
+    def _conversions(
+        self, conversions: Any, rows: list[QueryRow], overall: float
+    ) -> None:
+        """Each row's conversions per kind, and whether it converts well
+        below the index's rate for how often it's searched."""
+        for item in (
+            conversions.filter(query__in=[row.query for row in rows])
+            .values("query", "kind")
+            .annotate(count=Sum("count"), value=Sum("value"))
+        ):
+            for row in rows:
+                if row.query == item["query"]:
+                    row.conversions[item["kind"]] = item["count"]
+                    row.value += item["value"] or 0
+        for row in rows:
+            row.below_average = bool(
+                overall
+                and row.searches >= WELL_SEARCHED
+                and row.converted / row.searches < overall / 2
+            )
+
+    def _leading(self, conversions: Any, current: Any) -> list[QueryRow]:
+        """The searches that led to the most, with their searches."""
+        best = list(
+            conversions.values("query")
+            .annotate(count=Sum("count"))
+            .order_by("-count", "query")
+            .values_list("query", flat=True)[:SHOWN]
+        )
+        if not best:
+            return []
+        searched = {
+            item["query"]: item
+            for item in current.filter(query__in=best)
+            .values("query")
+            .annotate(total=Sum("searches"), zero=Sum("zero_results"), last=Max("day"))
+        }
+        rows = [
+            QueryRow(
+                query,
+                searched.get(query, {}).get("total") or 0,
+                searched.get(query, {}).get("zero") or 0,
+                searched.get(query, {}).get("last") or timezone.localdate(),
+            )
+            for query in best
+        ]
+        self._conversions(conversions, rows, 0)
+        for row in rows:
+            self._links(row)
+        return rows
 
     def _reformulations(self) -> list[dict[str, Any]]:
         """What people searched next, most often first, with what the first

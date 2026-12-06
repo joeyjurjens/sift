@@ -28,6 +28,7 @@ from django.utils.translation import gettext as _
 
 from django_sift import changes, managed_forms
 from django_sift.admin.form_editor import FormEditor
+from django_sift.admin.form_picking import PickingEditor
 from django_sift.admin.form_rules import RuleEditor
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
@@ -94,7 +95,13 @@ class SearchPageBuilder(IndexPage):
 
     def get(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         managed = self.managed()
-        return self._page(request, managed, FormEditor(managed), RuleEditor(managed))
+        return self._page(
+            request,
+            managed,
+            FormEditor(managed),
+            RuleEditor(managed),
+            PickingEditor(managed),
+        )
 
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         if not access.has_perm(request, *EDIT_FORMS):
@@ -102,14 +109,17 @@ class SearchPageBuilder(IndexPage):
         managed = self.managed()
         editor = FormEditor(managed, request.POST)
         rules = RuleEditor(managed, request.POST)
-        # Both validate, so each marks its own mistakes.
+        picking = PickingEditor(managed, request.POST)
+        # Each validates, so each marks its own mistakes.
         valid = editor.is_valid()
         valid = rules.is_valid() and valid
+        valid = picking.is_valid() and valid
         if valid:
             try:
                 with transaction.atomic():
                     added = editor.save()
                     rules.save()
+                    picking.save()
             except changes.ChangeError as exc:
                 messages.error(request, str(exc))
             else:
@@ -122,7 +132,7 @@ class SearchPageBuilder(IndexPage):
                 return HttpResponseRedirect(self.host.url("form", name, key))
         else:
             messages.error(request, _("Some entries need a look; nothing was saved."))
-        return self._page(request, managed, editor, rules)
+        return self._page(request, managed, editor, rules, picking)
 
     def _page(
         self,
@@ -130,6 +140,7 @@ class SearchPageBuilder(IndexPage):
         managed: managed_forms.ManagedForm,
         editor: FormEditor,
         rules: RuleEditor,
+        picking: PickingEditor,
     ) -> HttpResponse:
         context = self.context(request)
         name = self.index._meta.name
@@ -138,6 +149,7 @@ class SearchPageBuilder(IndexPage):
             chosen=managed,
             editor=editor,
             rules=rules,
+            picking=picking,
             can_edit=access.has_perm(request, *EDIT_FORMS),
             code_path=_code_path(managed),
             pages_url=self.host.url("forms", name),
@@ -164,12 +176,15 @@ class SearchPagePreview(SearchPageBuilder):
         managed = self.managed()
         editor = FormEditor(managed, request.POST)
         rules = RuleEditor(managed, request.POST)
+        picking = PickingEditor(managed, request.POST)
         tried = QueryDict(request.POST.get("sift_preview", ""))
         about = QueryDict(request.POST.get("sift_about", ""))
-        if not editor.is_valid() or not rules.is_valid():
+        if not editor.is_valid() or not rules.is_valid() or not picking.is_valid():
             preview = {"error": _("Fix the marked entries to preview them.")}
         else:
-            with managed_forms.trying(managed.key, editor.tried(), rules.tried()):
+            with managed_forms.trying(
+                managed.key, editor.tried(), rules.tried(), picking.tried()
+            ):
                 preview = page_preview(managed, tried, about.dict())
         return TemplateResponse(request, self.template_name, {"preview": preview})
 

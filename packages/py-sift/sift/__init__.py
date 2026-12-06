@@ -54,6 +54,7 @@ from sift.normalizers import Normalizer
 from sift.objects import NestedField, Object, ObjectField
 from sift.params import InvalidParams, ParamError, SearchParams
 from sift.partitions import Partitions
+from sift.periods import Period
 from sift.profiles import Matching, Profile, Searched
 from sift.query.facets import (
     Bucket,
@@ -157,6 +158,7 @@ __all__ = [
     "NestedField",
     "Object",
     "ObjectField",
+    "Period",
     "Match",
     "MultiHit",
     "MultiResults",

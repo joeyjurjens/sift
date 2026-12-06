@@ -57,7 +57,7 @@ class TestSolrBackend(BackendConformance):
         everything = backend.client.post(
             f"/{backend.alias_name(index)}/query", json={"query": "*:*", "limit": 0}
         ).json()
-        assert everything["response"]["numFound"] == 4, "2 and 3, plus 2's elements"
+        assert everything["response"]["numFound"] == 5, "2 and 3, plus 2's elements"
         backend.clear(index).wait()
 
 

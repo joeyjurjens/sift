@@ -4,8 +4,13 @@ import pytest
 
 import sift
 from sift import indexing
-from sift.params import Cursor, Facet, Page, Range, Sort, Text
-from sift.testing import PLACES, ConformancePlaceIndex
+from sift.params import Cursor, Facet, Page, Period, Range, Sort, Text
+from sift.testing import (
+    PLACES,
+    PRODUCTS,
+    ConformancePlaceIndex,
+    ConformanceProductIndex,
+)
 
 PlaceIndex = ConformancePlaceIndex
 
@@ -290,3 +295,35 @@ def test_cursor_param_can_start_a_snapshot():
         sift.params.Cursor().apply(ConformancePlaceIndex.search(), None).spec.snapshot
         is None
     )
+
+
+class VariantSearch(sift.SearchParams):
+    color = Facet(ConformanceProductIndex.variants.color)
+    size = Facet(ConformanceProductIndex.variants.size)
+    on_sale = Period(ConformanceProductIndex.on_sale)
+
+    class Meta:
+        index = ConformanceProductIndex
+
+
+class LooseVariantSearch(VariantSearch):
+    class Meta(VariantSearch.Meta):
+        pick_within = []
+
+
+def test_two_facets_on_a_nested_field_pick_within_one_element():
+    indexing.update(ConformanceProductIndex, PRODUCTS)
+    data = {"color": ["red"], "size": ["M"]}
+    assert ids(VariantSearch.parse(data)) == ["1"]
+    assert sorted(ids(LooseVariantSearch.parse(data))) == ["1", "2"]
+
+
+def test_periods_take_a_first_and_last_day():
+    indexing.update(ConformanceProductIndex, PRODUCTS)
+    assert ids(VariantSearch.parse({"on_sale_from": "2027-07-12"})) == ["2"]
+    parsed = VariantSearch.parse(
+        {"on_sale_from": "2027-07-09", "on_sale_to": "2027-07-01"}
+    )
+    assert [error.code for error in parsed.errors["on_sale"]] == ["inverted"]
+    keys = [parameter["name"] for parameter in VariantSearch.openapi()]
+    assert {"on_sale_from", "on_sale_to"} <= set(keys)

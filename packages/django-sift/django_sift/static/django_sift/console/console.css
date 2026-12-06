@@ -677,6 +677,16 @@ html[data-theme="dark"] .sift-console,
   position: relative;
   z-index: 1;
 }
+/* An object or nested field's sub-fields, under a heading row. */
+.sift-list .sift-group-row th {
+  padding-top: 0.9rem;
+  font-weight: 600;
+  color: var(--sift-loud);
+  background: var(--sift-surface);
+}
+.sift-list tr.sift-grouped td:first-child {
+  padding-left: 2.2rem;
+}
 .sift-list .sift-sub {
   display: block;
   font-weight: 400;

@@ -88,3 +88,64 @@ def test_counts_follow_the_variant():
     html = str(form["color"].as_field_group())
     # With "M" ticked: one shirt has a red M, one a blue M.
     assert "red (1)" in html and "blue (1)" in html
+
+
+class PlainShirtForm(SearchForm):
+    color = FacetField(Shirts.variants.color)
+    size = FacetField(Shirts.variants.size)
+
+    class Meta:
+        index = Shirts
+        manageable = True
+        key = "tests.shirts"
+
+
+def test_two_facets_on_one_nested_field_pick_within_it_by_default():
+    _form, results = run(PlainShirtForm, {"color": ["red"], "size": ["M"]})
+    assert [hit.doc.name for hit in results] == ["Linen shirt"]
+
+
+def test_one_facet_alone_has_nothing_to_pick_with():
+    class ColorOnly(SearchForm):
+        color = FacetField(Shirts.variants.color)
+
+        class Meta:
+            index = Shirts
+
+    form = ColorOnly({"color": ["red"]})
+    assert form.is_valid()
+    assert form.get_search(Shirts.search()).spec.picks == ()
+
+
+@pytest.mark.django_db
+def test_the_admin_can_let_each_facet_stand_on_its_own(
+    django_capture_on_commit_callbacks,
+):
+    from django_sift import changes, managed_forms
+
+    managed = managed_forms.get(Shirts, "tests.shirts")
+    assert managed is not None
+    [picking] = changes.pickings(managed)
+    assert (picking.field, picking.facets, picking.default) == ("variants", 2, True)
+    with django_capture_on_commit_callbacks(execute=True):
+        changes.save_picking(managed, {"variants": False})
+    _form, results = run(PlainShirtForm, {"color": ["red"], "size": ["M"]})
+    assert sorted(hit.doc.name for hit in results) == ["Cotton shirt", "Linen shirt"]
+    with django_capture_on_commit_callbacks(execute=True):
+        changes.save_picking(managed, {"variants": None})
+    _form, results = run(PlainShirtForm, {"color": ["red"], "size": ["M"]})
+    assert [hit.doc.name for hit in results] == ["Linen shirt"]
+
+
+@pytest.mark.django_db
+def test_the_builder_previews_the_choice_before_it_is_saved():
+    from django_sift import managed_forms
+    from django_sift.admin.form_picking import PickingEditor
+
+    managed = managed_forms.get(Shirts, "tests.shirts")
+    assert managed is not None
+    editor = PickingEditor(managed, {"picking-variants": "apart"})
+    assert editor.is_valid()
+    with managed_forms.trying(managed.key, {}, (), editor.tried()):
+        _form, results = run(PlainShirtForm, {"color": ["red"], "size": ["M"]})
+    assert sorted(hit.doc.name for hit in results) == ["Cotton shirt", "Linen shirt"]

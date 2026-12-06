@@ -47,6 +47,7 @@ from sift.grouping import Grouping, ValueGroup
 from sift.index import Index
 from sift.objects import NestedField, Object, ObjectField
 from sift.partitions import Partitions
+from sift.periods import Period
 from sift.profiles import Matching, Profile, Searched
 from sift.query.cursor import InvalidCursor
 from sift.query.facets import CalendarInterval, Stats
@@ -56,6 +57,7 @@ from sift.query.nodes import (
     Everything,
     Fuzzy,
     Match,
+    Node,
     Operator,
     Phrase,
     Pinned,
@@ -152,6 +154,7 @@ class ConformanceProductIndex(Index):
     title = TextField()
     author = ObjectField(ConformanceAuthor, null=True)
     variants = NestedField(ConformanceVariant)
+    on_sale = NestedField(Period)
 
     class Meta:
         name = "sift_conformance_products"
@@ -170,6 +173,10 @@ PRODUCTS: list[dict[str, object]] = [
             {"color": "red", "size": "M", "stock": 3},
             {"color": "blue", "size": "S", "stock": 0},
         ],
+        "on_sale": [
+            {"start": dt.date(2027, 7, 1), "end": dt.date(2027, 7, 10)},
+            {"start": dt.date(2027, 8, 1), "end": dt.date(2027, 8, 31)},
+        ],
     },
     {
         "id": 2,
@@ -179,6 +186,7 @@ PRODUCTS: list[dict[str, object]] = [
             {"color": "red", "size": "S", "stock": 5},
             {"color": "blue", "size": "M", "stock": 2},
         ],
+        "on_sale": [{"start": dt.date(2027, 7, 5), "end": dt.date(2027, 7, 20)}],
     },
     {"id": 3, "title": "Hiking boot", "author": None, "variants": []},
 ]
@@ -948,6 +956,40 @@ class BackendConformance:
         )
         assert [hit.id for hit in highest_first.execute()] == ["2", "1"]
         assert [hit.id for hit in products.filter(stock.max() >= 5).execute()] == ["2"]
+
+    def test_periods_cover_overlap_and_lie_within(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_NESTED)
+        on_sale = ConformanceProductIndex.on_sale
+
+        def found(node: Node) -> list[str]:
+            return sorted(hit.id for hit in products.filter(node).execute())
+
+        july = dt.date(2027, 7, 1)
+        assert found(on_sale.covers(july.replace(day=6), july.replace(day=9))) == [
+            "1",
+            "2",
+        ]
+        assert found(on_sale.covers(july.replace(day=8), july.replace(day=12))) == ["2"]
+        # Two periods with a gap between them don't cover it together.
+        assert found(on_sale.covers(july.replace(day=8), dt.date(2027, 8, 5))) == []
+        assert found(on_sale.overlaps(july.replace(day=15), july.replace(day=25))) == [
+            "2"
+        ]
+        assert found(on_sale.overlaps(july.replace(day=25), dt.date(2027, 8, 2))) == [
+            "1"
+        ]
+        assert found(on_sale.within(july, july.replace(day=31))) == ["1", "2"]
+        assert found(on_sale.within(july.replace(day=2), july.replace(day=31))) == ["2"]
+        august = products.filter(on_sale.covers(dt.date(2027, 8, 10))).execute()
+        assert [(p.start, p.end) for p in august.hits[0].matched["on_sale"]] == [
+            (dt.date(2027, 8, 1), dt.date(2027, 8, 31))
+        ]
+        soonest = products.filter(on_sale.start.min().exists()).order_by(
+            on_sale.start.min().asc()
+        )
+        assert [hit.id for hit in soonest.execute()] == ["1", "2"]
 
     def test_nested_match_with_negation(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]

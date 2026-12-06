@@ -609,9 +609,40 @@ def list_forms(index: str) -> list[dict[str, Any]]:
             "code": f"{managed.form_class.__module__}.{managed.form_class.__qualname__}",
             "entries": _entries(managed),
             "rules": _rules(managed),
+            "picking": _picking(managed),
         }
         for managed in managed_forms.forms_for(found)
     ]
+
+
+def _picking(managed: managed_forms.ManagedForm) -> list[dict[str, Any]]:
+    return [
+        {
+            "field": picking.field,
+            "facets": picking.facets,
+            "together": picking.together,
+            "default": picking.default,
+            "chosen": picking.chosen,
+        }
+        for picking in changes.pickings(managed)
+    ]
+
+
+def set_form_picking(
+    index: str, field: str, together: bool | None, form: str | None = None
+) -> dict[str, Any]:
+    """Whether a search form's facets on the nested ``field`` (e.g.
+    "variants") pick within one element. true: ticking "red" and "M" finds
+    a red M variant, and each facet counts what the others leave (forms do
+    this by default where they have two or more facets on one nested
+    field). false: each facet filters on its own, for elements that aren't
+    one thing to pick (rooms of a house). null: back to the form's default.
+    list_forms shows where it applies. Applies at once, without a rebuild."""
+    found = _index(index)
+    managed = _form(found, form)
+    changes.save_picking(managed, {field: together})
+    configuration.loader.invalidate()
+    return {"form": managed.key, "picking": _picking(managed)}
 
 
 def _rules(managed: managed_forms.ManagedForm) -> list[dict[str, Any]]:
@@ -946,6 +977,7 @@ for fn, permissions, read_only, destructive in [
     (add_to_form, (VIEW, *EDIT_FORMS), False, False),
     (remove_from_form, (VIEW, *EDIT_FORMS), False, True),
     (set_form_rules, (VIEW, *EDIT_RULES), False, True),
+    (set_form_picking, (VIEW, *EDIT_FORMS), False, False),
     (configure_profile, (VIEW, *EDIT_PROFILES), False, False),
     (run_index_job, (VIEW, RUN), False, True),
 ]:

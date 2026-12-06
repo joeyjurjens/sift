@@ -23,7 +23,9 @@ offer as synonyms; nothing about the visitor is kept.
 
 Clicks: results marked ``data-sift-hit="<id>" data-sift-position="<n>"``
 in a page that sift.js runs (``searchForm``) send a beacon to the search
-view when clicked, counted on the query's rows (``record_click``).
+view when clicked, counted on the query's rows (``record_click``), and
+remembered in the visitor's session for what they do next: purchases,
+bookings, sign-ups (``django_sift.conversions``).
 """
 
 import datetime as dt
@@ -179,11 +181,17 @@ def _count(model: Any, key: dict[str, Any], empty: int, **also: Any) -> None:
 
 def prune() -> int:
     """Remove queries not searched within the retention period; returns how many."""
-    from django_sift.models import SearchQuery, SearchQueryDay, SearchReformulation
+    from django_sift.models import (
+        SearchConversion,
+        SearchQuery,
+        SearchQueryDay,
+        SearchReformulation,
+    )
 
     days = int(_config().get("retention_days", 90))
     cutoff = timezone.now() - dt.timedelta(days=days)
     deleted, _ = SearchQuery.objects.filter(last_seen__lt=cutoff).delete()
     SearchQueryDay.objects.filter(day__lt=cutoff.date()).delete()
+    SearchConversion.objects.filter(day__lt=cutoff.date()).delete()
     SearchReformulation.objects.filter(last_seen__lt=cutoff).delete()
     return deleted

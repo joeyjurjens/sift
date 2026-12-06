@@ -20,9 +20,10 @@
       </thead>
       <tbody>
       {% for field in fields %}
-        <tr>
+        {% ifchanged field.group %}{% if field.group %}<tr class="sift-group-row"><th colspan="5" scope="rowgroup">{{ field.group }} <span class="sift-sub" style="display: inline">{{ field.group_kind }}</span></th></tr>{% endif %}{% endifchanged %}
+        <tr{% if field.group %} class="sift-grouped"{% endif %}>
           <td>
-            <a class="sift-row-link" href="{{ field.url }}">{{ field.name }}</a>
+            <a class="sift-row-link" href="{{ field.url }}"{% if field.group %} title="{{ field.name }}"{% endif %}>{% if field.group %}{{ field.short }}{% else %}{{ field.name }}{% endif %}</a>
             {% if field.label and field.label|lower != field.name|lower %}<span class="sift-sub">{{ field.label }}</span>{% endif %}
             {% if field.members %}<span class="sift-sub sift-members">{{ field.stored_as }}: {% for member in field.members %}<a href="{{ member.url }}" title="{{ member.name }}">{{ member.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</span>{% endif %}
           </td>

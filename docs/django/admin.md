@@ -187,6 +187,16 @@ Seeing it needs the permission to view search queries, since what people type ca
 - **What's stored:** queries are lowercased, punctuation is removed, and nothing about the visitor is kept.
 - **What's stored, per query:** its totals, and a row per day it was searched, for comparing periods.
 - **Clicks:** mark each result with its id and position, `<a href="…" data-sift-hit="{{ hit.id }}" data-sift-position="{{ forloop.counter }}">`, on a page sift.js runs (`searchForm`). A click sends a beacon to the search view itself (no URL to add), counted on the search it came from. Only searches already counted get clicks, so made-up requests add no rows; `SEARCH_THROTTLE["click"]` limits them.
+- **What searches lead to (conversions):** a click on a marked result is also remembered in the visitor's session (the search, the result, the time; Django's sessions are needed). When the visitor later buys, books or signs up, say so, and it counts for the search that led there:
+
+  ```python
+  from django_sift import conversions
+
+  for line in order.lines.all():
+      conversions.record(request, line.product, "purchase", value=line.total)
+  ```
+
+  The kind is yours to name (`"purchase"`, `"booking"`, `"signup"`); each counts once per click, for the latest search that led to that object, within `attribution_hours` (24) of the click. A model instance is matched to every index fed by its model; for other indexes pass a document id with `index=`. A button on the result itself, like an "add to cart" in the result card, counts at once with `data-sift-convert="add_to_cart"`; beacons may only send the kinds in `beacon_kinds` (`["add_to_cart"]`), so a forged one can't report purchases. Insights shows the conversion rate and what each search led to, flags searches made often that convert at under half the usual rate, and lists the searches that lead to the most. Counts are per search, kind and day, with nothing about the visitor.
 - **Retention:** `manage.py sift prune` (or the `prune_search_queries` task, e.g. daily) removes queries not searched for `retention_days`, and days older than that.
 
 It's off until enabled, because it writes to the database on each search and search text can be personal.

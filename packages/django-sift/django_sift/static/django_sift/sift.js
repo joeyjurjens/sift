@@ -326,7 +326,10 @@ export function searchForm(form, options = {}) {
     load(href.searchParams);
   };
   // A result marked data-sift-hit="<id>" data-sift-position="<n>" tells
-  // the search view it was clicked (Insights counts clicks per search).
+  // the search view it was clicked (Insights counts clicks per search, and
+  // the visitor's session remembers it, for a purchase later to count for
+  // this search). A button in the result marked data-sift-convert="<kind>"
+  // ("add_to_cart") counts that conversion instead, at once.
   // In html mode only results in the targets count; in json mode, any.
   const clicked = (event) => {
     const hit = event.target.closest?.("[data-sift-hit]");
@@ -338,6 +341,9 @@ export function searchForm(form, options = {}) {
     url.search = shown.toString();
     const body = new FormData();
     body.set("sift_click", String(position));
+    body.set("sift_hit", hit.dataset.siftHit || "");
+    const convert = event.target.closest("[data-sift-convert]");
+    if (convert && hit.contains(convert)) body.set("sift_convert", convert.dataset.siftConvert);
     navigator.sendBeacon(url, body);
   };
   // A search typed live counts once it stays put: searches made while

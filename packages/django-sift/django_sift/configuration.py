@@ -107,6 +107,9 @@ class Loaded:
     """Admin adjustments per managed form key, by entry name."""
     rules: dict[str, tuple[FormRuleEntry, ...]] = field(default_factory=dict)
     """Admin rules per managed form key."""
+    picking: dict[str, dict[str, bool]] = field(default_factory=dict)
+    """Per managed form key: nested field → whether its facets pick within
+    one element, where the admin decided."""
     looks: dict[tuple[str, str], dict[str, dict[str, str]]] = field(
         default_factory=dict
     )
@@ -202,6 +205,7 @@ def load() -> Loaded:
     from django_sift.models import (
         Analyzer,
         FieldConfig,
+        FormPicking,
         FormRule,
         FormSetting,
         SearchProfile,
@@ -275,6 +279,8 @@ def load() -> Loaded:
             )
         )
     loaded.rules = {key: tuple(found) for key, found in rules.items()}
+    for picking in FormPicking.objects.all():
+        loaded.picking.setdefault(picking.form, {})[picking.field] = picking.together
     profiles: dict[str, dict[str, ProfileSettings]] = {}
     for profile in SearchProfile.objects.prefetch_related("fields"):
         profiles.setdefault(profile.index_name, {})[profile.key] = ProfileSettings(
@@ -377,6 +383,12 @@ def form_settings(key: str) -> dict[str, FormEntry]:
     return loader.get().forms.get(key, {})
 
 
+def form_picking(key: str) -> dict[str, bool]:
+    """The admin's say on picking within one element, for the managed form
+    ``key``: nested field → together."""
+    return loader.get().picking.get(key, {})
+
+
 def form_rules(key: str) -> tuple[FormRuleEntry, ...]:
     """The admin's rules for the managed form ``key``."""
     return loader.get().rules.get(key, ())
@@ -426,8 +438,13 @@ def bands(
 
 
 def editable(declared: Field[Any]) -> bool:
-    """Whether a field has settings: not vectors, nor nested fields' stored elements."""
-    return not isinstance(declared, ElementsField | VectorField)
+    """Whether a field has settings: not vectors, nor nested fields' stored
+    elements or the smallest and largest values kept beside them (those
+    follow their sub-field)."""
+    return (
+        not isinstance(declared, ElementsField | VectorField)
+        and declared.summary_of is None
+    )
 
 
 def added_problem(
@@ -582,6 +599,7 @@ def connect() -> None:
         Analyzer,
         AnalyzerStep,
         FieldConfig,
+        FormPicking,
         FormRule,
         FormSetting,
         ProfileField,
@@ -598,6 +616,7 @@ def connect() -> None:
         AnalyzerStep,
         FormSetting,
         FormRule,
+        FormPicking,
         ValueLook,
         ValueLookSource,
     ):

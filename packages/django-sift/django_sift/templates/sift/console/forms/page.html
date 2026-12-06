@@ -132,6 +132,23 @@
       </div>
     </section>
 
+    {% if picking %}
+    <section class="sift-card" aria-labelledby="sift-picking-title">
+      <header>
+        <h2 id="sift-picking-title">{% translate "Facets on one element" %}</h2>
+        <p>{% translate "The page has several facets on a nested field, like a variant's colour and size. Within one element, ticking “red” and “M” finds a red M variant, and each facet counts what the others leave: what shoppers usually mean. Each on its own, a red S variant next to a blue M one matches too: right when the elements don't stand for one thing to pick, like the rooms of a house. Try both in the preview." %}</p>
+      </header>
+      <div class="sift-card-body">
+        {% for field in picking.form %}
+        <fieldset class="sift-setting">
+          <legend class="sift-setting-label">{{ field.label }}</legend>
+          <div>{{ field }}{{ field.errors }}</div>
+        </fieldset>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
     <section class="sift-card" aria-labelledby="sift-rules-title">
       <header>
         <h2 id="sift-rules-title">{% translate "Where the page changes" %}</h2>

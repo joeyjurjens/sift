@@ -30,12 +30,13 @@ and left out of the search, so a bad filter never breaks the page.
 import copy
 import datetime as dt
 import math
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, Self, cast
 
 from sift import looks as looks_
+from sift import periods, picking
 from sift.exceptions import SiftError
 from sift.fields import Field, ListField
 from sift.query.cursor import InvalidCursor
@@ -473,6 +474,79 @@ class Range(Param[tuple[Any, Any]]):
         ]
 
 
+class Period(Param[tuple[dt.date, dt.date]]):
+    """A span of days (``<name>_from``, ``<name>_to``) asked of a period
+    field (``sift.Period``): one period ``covers`` it (the default: free for
+    the whole stay), ``overlaps`` it or lies ``within`` it. One day alone is
+    a span of that day."""
+
+    RELATIONS = ("covers", "overlaps", "within")
+
+    def __init__(
+        self,
+        field: Any,
+        *,
+        relation: Literal["covers", "overlaps", "within"] = "covers",
+        name: str = "",
+        help: str = "",
+    ) -> None:
+        if not (isinstance(field, type) and issubclass(field, periods.Period)):
+            raise TypeError(f"Period needs a sift.Period field, not {field!r}.")
+        if relation not in self.RELATIONS:
+            raise ValueError(
+                f"relation is one of {', '.join(self.RELATIONS)}, not {relation!r}."
+            )
+        self.field = field
+        self.relation = relation
+        self.name = name
+        self.help = help
+
+    def keys(self) -> list[str]:
+        return [f"{self.name}_from", f"{self.name}_to"]
+
+    def raw(self, data: QueryData) -> tuple[str, str]:
+        start, end = self.keys()
+        return _first(data.getlist(start)), _first(data.getlist(end))
+
+    def is_empty(self, raw: Any) -> bool:
+        return not any(raw)
+
+    def convert(self, raw: Any) -> tuple[dt.date, dt.date]:
+        given = [str(day).strip() for day in (list(raw) + ["", ""])[:2]]
+        try:
+            days = [
+                _convert_bound(self.field.start, day) if day else None for day in given
+            ]
+        except (TypeError, ValueError) as exc:
+            raise ParamError(
+                "invalid",
+                "Enter a valid %(type)s.",
+                {"type": self.field.start.type_name},
+            ) from exc
+        start, end = days[0] or days[1], days[1] or days[0]
+        if start is None or end is None:
+            raise ParamError("invalid", "Enter a date.")
+        if start > end:
+            raise ParamError("inverted", "The start is after the end.")
+        return start, end
+
+    def apply(
+        self, search: "Search[Any]", value: tuple[dt.date, dt.date] | None
+    ) -> "Search[Any]":
+        if not value:
+            return search
+        return search.filter(getattr(self.field, self.relation)(*value))
+
+    def openapi(self) -> list[dict[str, Any]]:
+        schema = _json_type(self.field.start)
+        return [
+            self._parameter(
+                key, schema, description=f"{self.help or self.name} ({end})"
+            )
+            for key, end in zip(self.keys(), ("first day", "last day"), strict=True)
+        ]
+
+
 @dataclass(frozen=True)
 class Band:
     """A named range for ``Buckets``: ``lower`` inclusive, ``upper``
@@ -863,10 +937,34 @@ class SearchParams:
         return cast(type[Self], type(f"{index.__name__}Params", (cls,), attrs))
 
 
-def pick_within(search: "Search[Any]", owner: Any) -> "Search[Any]":
-    """``owner.Meta.pick_within``: nested fields, by name, whose facets pick
-    within one element (``Search.pick_within``; see ``sift.picking``)."""
-    names = getattr(getattr(owner, "Meta", None), "pick_within", ()) or ()
+def pick_within(
+    search: "Search[Any]",
+    owner: Any,
+    faceted: Iterable[str],
+    chosen: Mapping[str, bool] | None = None,
+) -> "Search[Any]":
+    """``search`` with the nested fields whose facets pick within one
+    element (``Search.pick_within``; see ``sift.picking``).
+
+    It matters where a form has facets on two or more sub-fields of one
+    nested field (``faceted`` names the form's facet fields). There, a
+    visitor ticking "red" and "M" wants a red M variant, so that's the
+    default; ``owner.Meta.pick_within`` (names of nested fields) decides
+    instead when declared, and ``chosen`` (the admin's say, by name) over
+    both.
+    """
+    declared = getattr(getattr(owner, "Meta", None), "pick_within", None)
+    counts = picking.facets_per_nested(search.index, faceted)
+    names = [
+        name
+        for name, count in counts.items()
+        if count >= 2
+        and (
+            chosen[name]
+            if chosen and name in chosen
+            else (name in declared if declared is not None else True)
+        )
+    ]
     if not names:
         return search
     return search.pick_within(*(getattr(search.index, name) for name in names))
@@ -893,7 +991,15 @@ class ParsedParams:
         """
         index = self.definition.index()
         search = search if search is not None else index.search()
-        search = pick_within(search, self.definition)
+        search = pick_within(
+            search,
+            self.definition,
+            [
+                param.field.name
+                for param in self.definition.params.values()
+                if isinstance(param, Facet)
+            ],
+        )
         # Paging last: a cursor is checked against the sort it continues.
         ordered = sorted(
             self.definition.params.items(),

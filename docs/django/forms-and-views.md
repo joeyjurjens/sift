@@ -31,6 +31,7 @@ class ArticleSearchForm(SearchForm):
 | `QueryField(fields=...)` | a search input | text search, optionally on given fields |
 | `FacetField(index_field, multi=True, size=10, labels=..., show_counts=True)` | checkboxes, choices from the results | a terms facet with the ticked values selected |
 | `RangeField(index_field)` | `<name>_min` / `<name>_max` inputs, typed from the field | `index_field.range(min, max)` |
+| `PeriodField(index_field, relation="covers")` | `<name>_from` / `<name>_to` date inputs | one [period](../indexes.md#periods-availability-and-date-spans) covering (or overlapping, or within) those days |
 | `FacetField(param=params.Buckets(index_field, bands))` | checkboxes of named ranges, with counts | the ticked ranges; see [buckets](#buckets-named-ranges) |
 | `SortField({key: (label, sort)})` | a select; the first option is the default | `order_by(...)` |
 

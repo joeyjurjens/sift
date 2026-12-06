@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
@@ -637,6 +638,67 @@ class SuggestedSearch(models.Model):
 
     def __str__(self) -> str:
         return self.query
+
+
+class SearchConversion(models.Model):
+    """What searches led to on one day: a purchase, an add to cart, a
+    booking, a sign-up, counted per search and kind.
+
+    A visitor clicks a result after searching; when the project later
+    records a conversion for that result (``django_sift.conversions``), it
+    counts for the search, within ``attribution_hours`` of the click. A
+    button on the result itself (``data-sift-convert``) counts at once.
+    Nothing about the visitor is stored here.
+    """
+
+    index_name = models.CharField(
+        _("index"), max_length=200, help_text=_("The search index that was searched.")
+    )
+    query = models.CharField(
+        _("query"),
+        max_length=200,
+        help_text=_("The search text, lowercased with punctuation removed."),
+    )
+    day = models.DateField(_("day"), help_text=_("The day of the conversion."))
+    kind = models.CharField(
+        _("kind"),
+        max_length=40,
+        help_text=_(
+            "What happened, as the project names it: “purchase”, “add_to_cart”, "
+            "“booking”, “signup”."
+        ),
+    )
+    count = models.PositiveIntegerField(
+        _("conversions"),
+        default=0,
+        help_text=_("How often a result of this search led to it that day."),
+    )
+    value = models.DecimalField(
+        _("value"),
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal(0),
+        help_text=_(
+            "What the conversions were worth added up, as the project reported "
+            "them (an order line's total, say), in its own unit; 0 when none "
+            "was given."
+        ),
+    )
+
+    class Meta:
+        ordering = ["-day", "-count"]
+        verbose_name = _("search conversion")
+        verbose_name_plural = _("search conversions")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "query", "day", "kind"],
+                name="django_sift_search_conversion_unique",
+            )
+        ]
+        indexes = [models.Index(fields=["index_name", "day"])]
+
+    def __str__(self) -> str:
+        return f"{self.query}: {self.count} {self.kind} on {self.day}"
 
 
 class SearchReformulation(models.Model):
@@ -1492,6 +1554,51 @@ class FormRule(models.Model):
 
     def __str__(self) -> str:
         return f"{self.form}: {self.name} when {self.when} is {self.equals}"
+
+
+class FormPicking(models.Model):
+    """Whether a managed search form's facets on one nested field pick
+    within one element of it.
+
+    With facets for a variant's colour and size, a visitor ticking "red"
+    and "M" usually wants a red M variant; that's what the form does by
+    default (or what its code says). A row here decides instead, for forms
+    where each facet should stand on its own: a cottage with a sea view
+    from one room and a balcony on another still has both.
+    """
+
+    form = models.CharField(
+        _("form"),
+        max_length=200,
+        help_text=_(
+            "The form's key, e.g. “shop.products”; an index's name for the "
+            "index's default form."
+        ),
+    )
+    field = models.CharField(
+        _("nested field"),
+        max_length=100,
+        help_text=_("The nested field whose facets this is about, e.g. “variants”."),
+    )
+    together = models.BooleanField(
+        _("pick within one element"),
+        help_text=_(
+            "On: values ticked in this field's facets must hold for one "
+            "element together (a red M variant), and each facet counts what "
+            "the others leave. Off: each facet filters on its own (a red S "
+            "variant next to a blue M one also matches)."
+        ),
+    )
+    updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    class Meta:
+        ordering = ["form", "field"]
+        unique_together = [("form", "field")]
+        verbose_name = _("search form picking")
+        verbose_name_plural = _("search form pickings")
+
+    def __str__(self) -> str:
+        return f"{self.form}: {self.field} {'together' if self.together else 'apart'}"
 
 
 class ValueLook(models.Model):

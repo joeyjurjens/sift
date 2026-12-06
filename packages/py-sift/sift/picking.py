@@ -28,7 +28,7 @@ it, the selections on the field's facets hold for one element together:
   with a selection.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -38,12 +38,25 @@ from sift.query.nodes import And, AnyOf, Node, Within
 from sift.results import FacetResults
 
 if TYPE_CHECKING:
+    from sift.index import Index
     from sift.query.search import Search
     from sift.results import Results
 
 
 SCAN = FACET_SCAN
 """Products a grouped facet's counts are taken from, at most."""
+
+
+def facets_per_nested(index: type["Index"], faceted: Iterable[str]) -> dict[str, int]:
+    """How many of the ``faceted`` fields are sub-fields of each nested
+    field of ``index``: two or more is where picking within one matters."""
+    nested = {name for name, composite in index._objects.items() if composite.nested}
+    counts: dict[str, int] = {}
+    for field in faceted:
+        path, dot, _sub = field.partition(".")
+        if dot and path in nested:
+            counts[path] = counts.get(path, 0) + 1
+    return counts
 
 
 def _grouped(search: "Search[Any]") -> dict[str, list[TermsFacet]]:

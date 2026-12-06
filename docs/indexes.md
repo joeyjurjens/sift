@@ -103,11 +103,31 @@ class ProductIndex(sift.Index):
   )
   ```
 
-  A search form does the same with `Meta.pick_within = ["variants"]`. Each grouped facet with a selection costs one extra request; its counts are exact over the first 1,000 products it finds (fewer where a backend pages less).
+  Search forms and `sift.params` do this by default where they have facets on two or more of a nested field's sub-fields: that's what a shopper ticking "red" and "M" means. Where the elements aren't one thing to pick (the rooms of a house, with a sea view from one and a balcony on another), `Meta.pick_within = []` lets each facet stand on its own, or list the nested fields that pick. In the console, a search page with such facets has a "Facets on one element" choice per nested field, previewed before saving. Each grouped facet with a selection costs one extra request; its counts are exact over the first 1,000 products it finds (fewer where a backend pages less).
 - **On documents**, `hit.doc.author` is an `Author` (or `None`) and `hit.doc.variants` a list of `Variant`, with typed attributes: `hit.doc.author.name`. In JSON (`hit.to_json()`), objects are nested: `{"author": {"name": ...}, "variants": [{...}]}`. `to_json(["author.name"])` picks one sub-field.
 - **Values** come from the attribute with the field's name (`obj.author`) or from `source=`; each sub-field reads from the object by its own name or `source`. A callable at the end of a path is called, so `NestedField(Variant, source="variants.all")` reads a Django related manager. `prepare_author(self, obj)` can return the value instead (a dict or any object).
 - **Missing values:** a missing object needs `ObjectField(..., null=True)`, which leaves its sub-fields empty. A missing nested value becomes `[]`. Inside, sub-fields follow their own `null`.
 - **Limits:** objects contain plain fields (no objects within objects), and sub-field names can't be used as `prepare_<field>` hooks; prepare the whole object instead.
+
+### Periods: availability and date spans
+
+`sift.Period` is a ready `Object` with a `start` and an `end` date, both inclusive, for when a cottage is free, an event runs or an offer holds. Its questions are filters:
+
+```python
+class ListingIndex(sift.Index):
+    title = sift.TextField()
+    available = sift.NestedField(sift.Period)
+
+
+stay = ListingIndex.available.covers(dt.date(2027, 7, 1), dt.date(2027, 7, 14))
+ListingIndex.search("sea view").filter(stay)
+```
+
+- `covers(start, end)`: one period holds every day of it, a stay. Two periods with a gap don't add up, and `hit.matched["available"]` names the one that does. For nights, pass the last night (the day before departure).
+- `overlaps(start, end)`: a period with a day in it, an exhibition open some day of a visit.
+- `within(start, end)`: a period inside it, a course that starts and ends this summer.
+
+As a `NestedField`, a document has any number of periods, and each question is one `match()` (so it needs a backend that filters within one element; [below](#how-backends-store-them)). As an `ObjectField` it is one span and works everywhere. Subclass it for more per period (a price per night) or for times (`start = sift.DateTimeField(filterable=True, sortable=True)`). `available.start.min()` sorts by the earliest. Forms take it with `PeriodField` (Django) or `sift.params.Period`.
 
 ### How backends store them
 

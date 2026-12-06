@@ -168,7 +168,12 @@ def index_field_of(field: Any) -> Field[Any] | None:
 
 
 _trying: ContextVar[
-    tuple[str, Mapping[str, Any], "tuple[configuration.FormRuleEntry, ...] | None"]
+    tuple[
+        str,
+        Mapping[str, Any],
+        "tuple[configuration.FormRuleEntry, ...] | None",
+        Mapping[str, bool] | None,
+    ]
     | None
 ] = ContextVar("sift_trying_form", default=None)
 
@@ -178,16 +183,30 @@ def trying(
     key: str,
     entries: Mapping[str, Any],
     rules: "tuple[configuration.FormRuleEntry, ...] | None" = None,
+    picking: Mapping[str, bool] | None = None,
 ) -> Generator[None]:
     """Forms under ``key`` made inside the block use ``entries`` (by entry
-    name, ``configuration.FormEntry``) and ``rules`` (the saved ones when
-    None) instead of the saved settings: the builder's preview of changes
-    not saved yet. Nothing else sees them."""
-    token = _trying.set((key, entries, rules))
+    name, ``configuration.FormEntry``), ``rules`` and ``picking`` (the saved
+    ones when None) instead of the saved settings: the builder's preview of
+    changes not saved yet. Nothing else sees them."""
+    token = _trying.set((key, entries, rules, picking))
     try:
         yield
     finally:
         _trying.reset(token)
+
+
+def picking(form: "SearchForm") -> dict[str, bool]:
+    """The admin's say on which nested fields' facets pick within one
+    element in ``form`` (``models.FormPicking``), or the builder's unsaved
+    one while previewing."""
+    key = getattr(meta_of(form), "key", "")
+    if not key:
+        return {}
+    tried = _trying.get()
+    if tried is not None and tried[0] == key and tried[3] is not None:
+        return dict(tried[3])
+    return configuration.form_picking(key)
 
 
 def adjust(form: "SearchForm") -> None:

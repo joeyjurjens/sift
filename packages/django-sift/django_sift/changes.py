@@ -7,6 +7,7 @@ that needs a rebuild shows up as pending until one runs.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from decimal import Decimal
 from typing import Any
@@ -20,6 +21,7 @@ from django_sift.models import (
     Analyzer,
     AnalyzerStep,
     FieldConfig,
+    FormPicking,
     FormRule,
     FormSetting,
     ProfileField,
@@ -36,6 +38,7 @@ from sift.fields import Field, ListField, TextField
 from sift.grouping import Grouping
 from sift.index import Index
 from sift.params import Buckets
+from sift.picking import facets_per_nested
 
 FLAGS = ("searchable", "filterable", "facetable", "sortable")
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -691,6 +694,66 @@ def check_rule(
 
 
 @transaction.atomic
+@dataclass(frozen=True)
+class Picking:
+    """A nested field with facets on two or more of its sub-fields in a
+    form: where picking within one element is a choice."""
+
+    field: str
+    facets: int
+    default: bool
+    """What the form does when the admin leaves it: its code's
+    ``Meta.pick_within`` when declared, else picking within one."""
+    chosen: bool | None
+    """The admin's say, or None to follow the default."""
+
+    @property
+    def together(self) -> bool:
+        return self.default if self.chosen is None else self.chosen
+
+
+def pickings(form: ManagedForm) -> list[Picking]:
+    """The form's nested fields where picking within one element matters,
+    with the code's default and the admin's say."""
+    from django_sift.forms import FacetField
+
+    built = form.form_class()
+    faceted = [
+        field.param.field.name
+        for field in built.fields.values()
+        if isinstance(field, FacetField)
+    ]
+    declared = getattr(form.meta, "pick_within", None)
+    chosen = configuration.form_picking(form.key)
+    return [
+        Picking(
+            name,
+            count,
+            name in declared if declared is not None else True,
+            chosen.get(name),
+        )
+        for name, count in facets_per_nested(form.index, faceted).items()
+        if count >= 2
+    ]
+
+
+def save_picking(form: ManagedForm, chosen: Mapping[str, bool | None]) -> None:
+    """Set the admin's say per nested field: True or False, or None to
+    follow the form's default."""
+    nested = {
+        name for name, composite in form.index._objects.items() if composite.nested
+    }
+    for name, together in chosen.items():
+        if name not in nested:
+            raise ChangeError(f"{form.index._meta.name} has no nested field {name!r}.")
+        if together is None:
+            FormPicking.objects.filter(form=form.key, field=name).delete()
+        else:
+            FormPicking.objects.update_or_create(
+                form=form.key, field=name, defaults={"together": together}
+            )
+
+
 def save_rules(form: ManagedForm, rules: list[configuration.FormRuleEntry]) -> None:
     """Replace the form's rules with ``rules``."""
     names = entry_names(form)

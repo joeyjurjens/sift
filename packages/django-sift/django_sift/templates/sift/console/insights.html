@@ -25,6 +25,7 @@
   <div class="sift-tile"><span class="sift-tile-value">{{ totals.queries }}</span><span class="sift-tile-label">{% translate "different searches" %}</span></div>
   <div class="sift-tile{% if zero_share >= 10 %} sift-tile-attention{% endif %}"><span class="sift-tile-value">{{ zero_share }}%</span><span class="sift-tile-label">{% translate "found nothing" %}</span></div>
   <div class="sift-tile"><span class="sift-tile-value">{% if click_rate is None %}—{% else %}{{ click_rate }}%{% endif %}</span><span class="sift-tile-label">{% if click_rate is None %}{% translate "clicks: none recorded" %}{% else %}{% blocktranslate with position=average_position %}click-through · results clicked at position {{ position }} on average{% endblocktranslate %}{% endif %}</span></div>
+  <div class="sift-tile"><span class="sift-tile-value">{% if conversion_rate is None %}—{% else %}{{ conversion_rate }}%{% endif %}</span><span class="sift-tile-label">{% if conversion_rate is None %}{% translate "conversions: none recorded" %}{% else %}{% blocktranslate count count=converted %}{{ count }} conversion{% plural %}{{ count }} conversions{% endblocktranslate %}{% for kind in kinds %} · {{ kind.count }} {{ kind.kind }}{% endfor %}{% endif %}</span></div>
 </div>
 
 <section class="sift-card" aria-labelledby="sift-daily-title">
@@ -163,6 +164,7 @@
         <th scope="col">{% translate "Found nothing" %}</th>
         <th scope="col"><abbr title="{% translate 'Clicks per hundred searches' %}">{% translate "Click-through" %}</abbr></th>
         <th scope="col">{% translate "Clicked at" %}</th>
+        <th scope="col"><abbr title="{% translate 'Conversions per hundred searches' %}">{% translate "Converted" %}</abbr></th>
         <th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>
       </tr></thead>
       <tbody>
@@ -174,10 +176,44 @@
           <td>{% if row.zero_results %}{{ row.zero_share }}%{% else %}<span class="sift-sub">—</span>{% endif %}</td>
           <td>{% if row.click_rate is None %}<span class="sift-sub">—</span>{% else %}{{ row.click_rate }}%{% endif %}</td>
           <td>{% if row.average_position is None %}<span class="sift-sub">—</span>{% else %}{% blocktranslate with position=row.average_position %}#{{ position }}{% endblocktranslate %}{% endif %}</td>
+          <td>{% if row.conversion_rate is None %}<span class="sift-sub">—</span>{% else %}<span title="{% for kind, count in row.conversions.items %}{{ count }} {{ kind }}{% if not forloop.last %}, {% endif %}{% endfor %}">{{ row.conversion_rate }}%</span>{% endif %}{% if row.below_average %}<span class="sift-sub" style="color: var(--sift-warn-fg)">{% translate "under half the usual rate" %}</span>{% endif %}</td>
           <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a>{% if row.curate_url %}<a class="sift-btn" href="{{ row.curate_url }}">{% translate "Curate" %}</a>{% endif %}</td>
         </tr>
       {% empty %}
-        <tr><td colspan="7" class="sift-empty">{% translate "No searches recorded in this period." %}</td></tr>
+        <tr><td colspan="8" class="sift-empty">{% translate "No searches recorded in this period." %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sift-card" aria-labelledby="sift-leading-title">
+  <header>
+    <h2 id="sift-leading-title">{% translate "What searches lead to" %}</h2>
+    <p>{% translate "The searches whose results visitors went on to buy, book or sign up for (whatever your site counts as a conversion), most first. Searched often with few conversions, in the table above, is worth a look at its first results." %}</p>
+  </header>
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead><tr>
+        <th scope="col">{% translate "Search" %}</th>
+        <th scope="col">{% translate "Searches" %}</th>
+        <th scope="col">{% translate "Led to" %}</th>
+        <th scope="col">{% translate "Rate" %}</th>
+        <th scope="col">{% translate "Worth" %}</th>
+        <th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>
+      </tr></thead>
+      <tbody>
+      {% for row in leading %}
+        <tr>
+          <td><strong>{{ row.query }}</strong></td>
+          <td>{{ row.searches }}</td>
+          <td><div class="sift-chips">{% for kind, count in row.conversions.items %}<span class="sift-chip">{{ count }} {{ kind }}</span>{% endfor %}</div></td>
+          <td>{% if row.conversion_rate is None or not row.searches %}<span class="sift-sub">—</span>{% else %}{{ row.conversion_rate }}%{% endif %}</td>
+          <td>{% if row.value %}{{ row.value|floatformat:2 }}{% else %}<span class="sift-sub">—</span>{% endif %}</td>
+          <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="sift-empty">{% blocktranslate %}No conversions recorded in this period. Mark results with <code>data-sift-hit</code> so clicks are remembered, then call <code>django_sift.conversions.record(request, obj, "purchase")</code> when a visitor buys, books or signs up; a button on a result marked <code>data-sift-convert="add_to_cart"</code> counts at once.{% endblocktranslate %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

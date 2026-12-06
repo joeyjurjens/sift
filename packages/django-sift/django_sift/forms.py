@@ -31,7 +31,7 @@ the results (``update_from``). Custom fields plug in by mixing in
 import copy
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
@@ -307,11 +307,19 @@ class RangeWidget(forms.MultiWidget):
     """Two inputs, each named for screen readers: one ``<label>`` can't name
     both, so each says which end it is, with the field's label."""
 
-    def __init__(self, input_type: str = "text") -> None:
+    def __init__(
+        self,
+        input_type: str = "text",
+        ends: Sequence[tuple[str, str, str]] | None = None,
+    ) -> None:
+        # (suffix, what the end is, placeholder) per input.
+        self.ends = list(
+            ends or (("min", _("minimum"), _("min")), ("max", _("maximum"), _("max")))
+        )
         super().__init__(
             {
-                "min": forms.TextInput(attrs={"type": input_type}),
-                "max": forms.TextInput(attrs={"type": input_type}),
+                suffix: forms.TextInput(attrs={"type": input_type})
+                for suffix, _end, _short in self.ends
             }
         )
 
@@ -320,9 +328,8 @@ class RangeWidget(forms.MultiWidget):
     ) -> dict[str, Any]:
         context = super().get_context(name, value, attrs)
         label = getattr(self, "field_label", "") or name.replace("_", " ")
-        ends = ((_("minimum"), _("min")), (_("maximum"), _("max")))
-        for widget, (end, short) in zip(
-            context["widget"]["subwidgets"], ends, strict=True
+        for widget, (_suffix, end, short) in zip(
+            context["widget"]["subwidgets"], self.ends, strict=True
         ):
             widget["attrs"].setdefault("aria-label", f"{label}, {end}")
             widget["attrs"].setdefault("placeholder", short)
@@ -379,6 +386,68 @@ class RangeField(SearchInput, forms.MultiValueField):
             return None
         try:
             return self.param.convert(bounds)
+        except ParamError as error:
+            raise _invalid(error) from error
+
+    def apply(self, search: Search[Any], value: Any) -> Search[Any]:
+        return self.param.apply(search, value)
+
+
+class PeriodField(SearchInput, forms.MultiValueField):
+    """First and last day inputs (``<name>_from``, ``<name>_to``) for a
+    period field (``sift.Period``): one period must cover the days, or
+    overlap them or lie within them (``relation``)."""
+
+    def __init__(
+        self,
+        field: Any = None,
+        *,
+        relation: Literal["covers", "overlaps", "within"] = "covers",
+        param: params.Period | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if param is None:
+            try:
+                param = params.Period(field, relation=relation)
+            except TypeError as exc:
+                raise ImproperlyConfigured(
+                    f"PeriodField needs a sift.Period field, not {field!r}."
+                ) from exc
+        self.param = param
+        input_type = (
+            "datetime-local" if param.field.start.type_name == "datetime" else "date"
+        )
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("require_all_fields", False)
+        kwargs.setdefault(
+            "widget",
+            RangeWidget(
+                input_type,
+                (("from", _("first day"), _("from")), ("to", _("last day"), _("to"))),
+            ),
+        )
+        super().__init__(
+            fields=(forms.CharField(required=False), forms.CharField(required=False)),
+            **kwargs,
+        )
+
+    @property
+    def index_field(self) -> Any:
+        return self.param.field
+
+    def get_bound_field(
+        self, form: forms.BaseForm, field_name: str
+    ) -> forms.BoundField:
+        if isinstance(self.widget, RangeWidget):
+            self.widget.field_label = str(self.label or field_name.replace("_", " "))
+        return super().get_bound_field(form, field_name)
+
+    def compress(self, data_list: list[Any]) -> tuple[Any, Any] | None:
+        days = (list(data_list or []) + ["", ""])[:2]
+        if not any(days):
+            return None
+        try:
+            return self.param.convert(days)
         except ParamError as error:
             raise _invalid(error) from error
 
@@ -445,9 +514,10 @@ class SearchForm(forms.Form):
     With ``Meta.manageable = True`` and a stable ``Meta.key``, the admin can
     adjust the form on top of its code; see ``django_sift.managed_forms``.
 
-    ``Meta.pick_within = ["variants"]``: facets on a nested field's
-    sub-fields pick within one element, so "red" and "M" find a red M
-    variant, and their counts follow (``sift.picking``).
+    Facets on two or more sub-fields of a nested field pick within one
+    element: "red" and "M" find a red M variant, and the counts follow
+    (``sift.picking``). ``Meta.pick_within`` lists the nested fields that do
+    (``[]``: none), and the admin can switch it per form.
     """
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -558,7 +628,16 @@ class SearchForm(forms.Form):
         """Apply every search field to ``search`` (default: ``Meta.index.search()``)."""
         search = search if search is not None else self.index.search()
         # Facets on a nested field's sub-fields may pick within one element.
-        search = params.pick_within(search, self)
+        search = params.pick_within(
+            search,
+            self,
+            [
+                field.param.field.name
+                for field in self.fields.values()
+                if isinstance(field, FacetField)
+            ],
+            managed_forms.picking(self),
+        )
         values = self.search_values()
         for name, field in self.fields.items():
             if isinstance(field, SearchInput):

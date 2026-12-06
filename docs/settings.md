@@ -82,6 +82,8 @@ Recording what visitors search for; see [Admin](django/admin.md#search-analytics
 | `enabled` | `False` | Record searches |
 | `retention_days` | `90` | `sift prune` removes queries not searched this long |
 | `suggest_min_searches` | `5` | How often a search must be made before the autocomplete suggests it to others |
+| `attribution_hours` | `24` | How long after a click on a result a conversion still counts for the search ([conversions](django/admin.md#search-analytics)) |
+| `beacon_kinds` | `["add_to_cart"]` | The conversion kinds a button on a result (`data-sift-convert`) may report; others only through `conversions.record()` |
 
 ### Other Django settings sift reads
 

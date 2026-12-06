@@ -485,3 +485,10 @@ def test_the_assistant_sets_rules():
     assert listed["testapp.articles"]["rules"][0]["equals"] == "food"
     mcp_tools.set_form_rules("testapp.article", [], form="testapp.articles")
     assert "views" in ManagedArticleForm({"category": ["food"]}).fields
+
+
+def test_the_builder_asks_about_nested_facets_only_where_a_page_has_them(
+    admin_client: Client,
+):
+    # Articles have no nested field: nothing to pick within.
+    assert "Facets on one element" not in admin_client.get(MANAGED).content.decode()
