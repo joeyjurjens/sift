@@ -30,7 +30,7 @@ test = [
     "testcontainers[postgres]>=4.15.0",
     "typesense>=2.2,<3",
     "uritemplate>=4.2.0",
-    "wagtail>=7",
+    "wagtail>=7.4",
 ]
 dev = [
     { include-group = "test" },
@@ -46,7 +46,7 @@ dev = [
 ]
 
 [tool.tox]
-env_list = ["core", "django52", "django60", "django61", "mcptools"]
+env_list = ["core", "django52", "django60", "django61", "wagtail74", "mcptools"]
 
 [tool.tox.env_run_base]
 runner = "uv-venv-runner"
@@ -77,6 +77,11 @@ deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packa
 [tool.tox.env.django61]
 description = "django-sift on Django 6.1 (current)"
 deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=6.1,<6.2"]
+
+[tool.tox.env.wagtail74]
+description = "The Wagtail adapter on the LTS releases: Wagtail 7.4 on Django 5.2"
+deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-mcp-tools", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
+commands = [["pytest", "tests/test_wagtail.py", "tests/test_translated_fields.py", { replace = "posargs", extend = true }]]
 
 [tool.tox.env.mcptools]
 description = "django-mcp-tools"
