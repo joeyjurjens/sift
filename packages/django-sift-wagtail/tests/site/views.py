@@ -14,7 +14,7 @@ class SiteSearchView(SearchView):
     template_name = "site/search.html"
     load_objects = True
 
-    def get_base_search(self, form):
+    def get_base_search(self):
         # Scoped by Wagtail: live pages in the visitor's language.
         live = Page.objects.live().filter(locale=Locale.get_active())
-        return super().get_base_search(form).filter(sift.in_queryset(live))
+        return super().get_base_search().filter(sift.in_queryset(live))

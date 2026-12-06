@@ -141,11 +141,14 @@ def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
     )
 
 
-def test_rebuilding_from_the_admin_applies_the_configuration(admin_client: Client):
+def test_rebuilding_from_the_admin_applies_the_configuration(
+    admin_client: Client, django_capture_on_commit_callbacks
+):
     configuration.record_applied(ArticleIndex, "default")
     added_field(index_name="testapp.article", name="size", source="meta", key="size")
     reload()
-    admin_client.post(f"{DETAIL}run/", {"action": "rebuild", "backend": "default"})
+    with django_capture_on_commit_callbacks(execute=True):
+        admin_client.post(f"{DETAIL}run/", {"action": "rebuild", "backend": "default"})
     assert configuration.pending_changes(ArticleIndex, "default") == []
     assert (
         AppliedSchema.objects.get(backend="default").signature["size"]["type"]

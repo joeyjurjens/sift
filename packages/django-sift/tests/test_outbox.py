@@ -80,8 +80,8 @@ def test_changes_during_a_flush_are_not_lost(settings, monkeypatch):
     article = Article.objects.create(title="Alpha", category="dev")
     original = tracking.sync
 
-    def sync_while_it_changes(name, changes):
-        original(name, changes)
+    def sync_while_it_changes(name, changes, *, using):
+        original(name, changes, using=using)
         PendingChange.objects.update(
             changed_at=timezone.now() + dt.timedelta(seconds=1)
         )
@@ -136,3 +136,47 @@ def test_admin_shows_the_backlog_and_retries(
     )
     assert "Synced 1 pending changes, 0 failed." in response.content.decode()
     assert titles() == ["Alpha"]
+
+
+def test_a_running_flush_lets_the_next_commit_schedule_another(settings):
+    from django.tasks import task_backends
+
+    from django_sift.indexing.tasks import flush_index_outbox
+
+    settings.TASKS = DEFERRING
+    settings.SEARCH_INDEXING = {"mode": "task", "batch_window": 0.5}
+    from django.tasks.backends.dummy import DummyBackend
+
+    outbox.schedule(using="default")
+    outbox.schedule(using="default")
+    backend = task_backends["default"]
+    assert isinstance(backend, DummyBackend)
+    assert len(backend.results) == 1
+    flush_index_outbox.call()
+    outbox.schedule(using="default")
+    assert len(backend.results) == 2
+
+
+@pytest.mark.django_db(databases=["default", "other"])
+def test_the_outbox_is_flushed_from_the_database_it_was_written_to(
+    django_capture_on_commit_callbacks,
+):
+    with django_capture_on_commit_callbacks(execute=True, using="other"):
+        Article.objects.using("other").create(title="Alpha", category="dev")
+    assert titles() == ["Alpha"]
+    assert not PendingChange.objects.using("other").exists()
+
+
+def test_jobs_are_enqueued_once_their_row_is_committed(
+    django_capture_on_commit_callbacks,
+):
+    from django_sift.indexing.jobs import start_job
+    from django_sift.models import IndexJob
+
+    with django_capture_on_commit_callbacks() as callbacks:
+        job = start_job(ArticleIndex, "default", IndexJob.Action.UPDATE)
+        assert job.status == IndexJob.Status.PENDING
+    assert len(callbacks) == 1
+    callbacks[0]()
+    job.refresh_from_db()
+    assert job.status == IndexJob.Status.SUCCEEDED

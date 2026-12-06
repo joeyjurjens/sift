@@ -49,6 +49,7 @@ from sift.params import MAX_TEXT_LENGTH
 from sift.query.cursor import InvalidCursor
 from sift.query.search import Search
 from sift.results import Results
+from sift.schema.index import Index
 
 ALL_FIELDS = "__all__"
 
@@ -292,15 +293,25 @@ class SearchAPIView(GenericAPIView):
         get_model = getattr(self.form_class().index, "get_model", None)
         return get_model()._default_manager.none() if callable(get_model) else []
 
-    def get_base_search(self, form: SearchForm) -> Search[Any]:
+    def get_index(self) -> type[Index]:
+        """The form class's ``Meta.index``."""
+        index = getattr(getattr(self.form_class, "Meta", None), "index", None)
+        if index is None:
+            raise ImproperlyConfigured(
+                f"{type(self).__name__}.form_class needs Meta.index."
+            )
+        return index
+
+    def get_base_search(self) -> Search[Any]:
         """The search before form fields apply: override to scope it for the
-        request, as ``get_queryset()`` would."""
-        return form.index.search()
+        request, as ``get_queryset()`` would. The same signature as the
+        Django views', so one mixin scopes both."""
+        return self.get_index().search()
 
     def build_search(self, form: SearchForm) -> Search[Any]:
         """The base search with the form's fields and the filterset applied,
         unpaged (``sift check`` builds this one too)."""
-        search = form.get_search(self.get_base_search(form))
+        search = form.get_search(self.get_base_search())
         if self.filterset_class is not None:
             filterset = self.filterset_class(
                 self.request.query_params, search=search, request=self.request

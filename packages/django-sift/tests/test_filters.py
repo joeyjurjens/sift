@@ -110,3 +110,13 @@ def test_views_and_drf_accept_a_filterset():
         APIClient().get("/api/search/filtered/", {"min_views": "lots"}).status_code
         == 400
     )
+
+
+def test_a_filterset_without_an_index_says_what_it_needs():
+    from django.core.exceptions import ImproperlyConfigured
+
+    class Indexless(SearchFilterSet):
+        pass
+
+    with pytest.raises(ImproperlyConfigured, match="Meta.index"):
+        Indexless({})

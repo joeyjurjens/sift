@@ -28,6 +28,7 @@ from django.http import (
     HttpResponseRedirect,
     JsonResponse,
 )
+from django.middleware.csrf import CsrfViewMiddleware
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import View
@@ -129,8 +130,20 @@ class SearchMixin(FormMixin):
             )
         return form
 
-    def get_paginate_by(self) -> int:
+    def get_paginate_by(self, queryset: Any = None) -> int:
+        """As ``ListView``'s; search views have no queryset, so it's None."""
         return self.paginate_by
+
+    def get_index(self) -> type[Index]:
+        """The index searched: ``index``, or the form class's ``Meta.index``."""
+        if self.index is not None:
+            return self.index
+        index = getattr(getattr(self.get_form_class(), "Meta", None), "index", None)
+        if index is None:
+            raise ImproperlyConfigured(
+                f"{type(self).__name__} needs an index, or a form_class with Meta.index."
+            )
+        return index
 
     def typed(self, form: SearchForm) -> str:
         """The text the visitor searched for, from the form's search boxes."""
@@ -162,17 +175,64 @@ class SearchMixin(FormMixin):
         query = form.query().urlencode()
         return HttpResponseRedirect(self.request.path + (f"?{query}" if query else ""))
 
+    def redirect_to(self, url: str) -> HttpResponse:
+        """The answer for a search the admin redirects; JSON views say where."""
+        return HttpResponseRedirect(url)
+
+    def redirect_response(self, form: SearchForm) -> HttpResponse | None:
+        if redirect := self.removal_redirect(form):
+            return redirect
+        if url := self.search_redirect(form):
+            return self.redirect_to(url)
+        return None
+
+    def early_response(self, form: SearchForm) -> HttpResponse | None:
+        """An answer that isn't a page of results (a redirect), else None."""
+        return self.redirect_response(form)
+
+    async def aearly_response(self, form: SearchForm) -> HttpResponse | None:
+        # The admin's redirects are read from the database.
+        return await sync_to_async(self.redirect_response)(form)
+
     def finish(self, form: SearchForm, response: HttpResponse) -> HttpResponse:
         if self.noindex_filtered and form.selected():
             response["X-Robots-Tag"] = "noindex"
         return response
 
-    def get_base_search(self, form: SearchForm) -> Search[Any]:
+    def render_results(
+        self,
+        form: SearchForm,
+        results: Results[Any],
+        objects: list[Any] | None,
+        suggestion: Suggestion | None,
+    ) -> HttpResponse:
+        raise NotImplementedError(
+            f"{type(self).__name__} must define render_results(), as SearchView "
+            "(a template) and SearchJsonView (JSON) do."
+        )
+
+    def respond(
+        self,
+        form: SearchForm,
+        results: Results[Any],
+        objects: list[Any] | None,
+        suggestion: Suggestion | None,
+    ) -> HttpResponse:
+        """The page for a search that ran: what sync and async views share
+        once the waiting is done."""
+        self.check_page(results)
+        form.update_from(results)
+        return self.finish(
+            form, self.render_results(form, results, objects, suggestion)
+        )
+
+    def get_base_search(self) -> Search[Any]:
         """The search before form fields apply: override to scope it for the
         request (published only, the user's own, a customer's catalog or
-        price group). Share the override between a page and its JSON or
-        autocomplete views with a mixin."""
-        return form.index.search()
+        price group). The same signature on every view (autocomplete and
+        DRF too), so one mixin can scope a page and its JSON, autocomplete
+        and API views."""
+        return self.get_index().search()
 
     def get_page_number(self) -> int:
         raw = self.request.GET.get(self.page_kwarg) or "1"
@@ -195,7 +255,7 @@ class SearchMixin(FormMixin):
 
     def build_search(self, form: SearchForm) -> Search[Any]:
         """The base search with the form's fields and the filterset applied, unpaged."""
-        search = form.get_search(self.get_base_search(form))
+        search = form.get_search(self.get_base_search())
         self.filterset = self.get_filterset(search)
         if self.filterset is not None:
             search = self.filterset.search
@@ -214,17 +274,15 @@ class SearchMixin(FormMixin):
         """A paginator over the total; the backend already returned the page itself."""
         return self.paginator_class(cast(Sequence[Any], range(count)), per_page)
 
-    suggestion: Suggestion | None = None
-
-    def after_search(self, results: Results[Any]) -> None:
+    def after_search(self, results: Results[Any]) -> Suggestion | None:
         """Record the search (``SEARCH_ANALYTICS``) and, when it found nothing,
-        look up a "did you mean" suggestion; both before rendering."""
+        look up a "did you mean" suggestion (it's an extra query)."""
         self.record(results)
-        self.suggestion = results.suggest() if not results.total else None
+        return results.suggest() if not results.total else None
 
-    async def aafter_search(self, results: Results[Any]) -> None:
+    async def aafter_search(self, results: Results[Any]) -> Suggestion | None:
         await sync_to_async(self.record)(results)
-        self.suggestion = await results.asuggest() if not results.total else None
+        return await results.asuggest() if not results.total else None
 
     def record(self, results: Results[Any]) -> None:
         """For analytics: the search, and what it rephrased (``sift_previous``,
@@ -240,7 +298,11 @@ class SearchMixin(FormMixin):
             )
 
     def get_search_context(
-        self, form: SearchForm, results: Results[Any], objects: list[Any] | None
+        self,
+        form: SearchForm,
+        results: Results[Any],
+        objects: list[Any] | None,
+        suggestion: Suggestion | None = None,
     ) -> dict[str, Any]:
         paginator = self.get_paginator(
             min(results.total, self.max_results), results.page_size
@@ -256,8 +318,8 @@ class SearchMixin(FormMixin):
             "page_obj": page,
             "paginator": paginator,
             "is_paginated": paginator.num_pages > 1,
-            # "Did you mean": only when nothing was found (it's an extra query).
-            "suggestion": self.suggestion,
+            # "Did you mean": only when nothing was found.
+            "suggestion": suggestion,
         }
         if objects is not None:
             context["object_list"] = objects
@@ -279,7 +341,7 @@ def describe_facet_values(
     return {"facet": name, "values": values}
 
 
-class FacetValuesMixin:
+class FacetValuesMixin(ThrottleMixin, SearchMixin):
     """A search box over one facet's values, for facets too long to list:
     the search views answer ``?sift_facet=brand&sift_facet_q=ad`` (plus the
     page's own parameters) with ``{"facet": "brand", "values": [{"value",
@@ -300,12 +362,17 @@ class FacetValuesMixin:
     facet_values_max_length: int = 100
     facet_values_limit: int = 10
     facet_values_throttle_scope: str | None = "autocomplete"
-    request: HttpRequest
 
     def get_throttle_scope(self) -> str | None:
         if self.facet_param in self.request.GET:
             return self.facet_values_throttle_scope
-        return super().get_throttle_scope()  # ty: ignore[missing-attribute]
+        return super().get_throttle_scope()
+
+    def early_response(self, form: SearchForm) -> HttpResponse | None:
+        return self.facet_values(form) or super().early_response(form)
+
+    async def aearly_response(self, form: SearchForm) -> HttpResponse | None:
+        return await self.afacet_values(form) or await super().aearly_response(form)
 
     def facet_values_error(self, message: str) -> HttpResponse:
         return JsonResponse({"error": message}, status=400)
@@ -340,8 +407,7 @@ class FacetValuesMixin:
         if not isinstance(asked, tuple):
             return asked
         name, field, text = asked
-        # build_search: from SearchMixin, which the views combine this with.
-        search = self.build_search(form)  # ty: ignore[missing-attribute]
+        search = self.build_search(form)
         buckets = search.facet_values(
             field.index_field, text, size=self.facet_values_limit
         )
@@ -352,14 +418,14 @@ class FacetValuesMixin:
         if not isinstance(asked, tuple):
             return asked
         name, field, text = asked
-        search = self.build_search(form)  # ty: ignore[missing-attribute]
+        search = self.build_search(form)
         buckets = await search.afacet_values(
             field.index_field, text, size=self.facet_values_limit
         )
         return JsonResponse(self.get_facet_values_json(form, name, field, buckets))
 
 
-class ClickMixin:
+class ClickMixin(ThrottleMixin, SearchMixin):
     """Counts clicks on results (``analytics.record_click``): sift.js posts
     ``sift_click`` (the result's position) and ``sift_hit`` (its id) to the
     search view itself, with the page's search as the query string, so
@@ -368,33 +434,55 @@ class ClickMixin:
     instead counts one at once, from a button on the result (an "add to
     cart" in the result card).
 
-    Exempt from CSRF: a beacon carries no token, and all it can do is add a
-    click to a query already searched for. ``SEARCH_THROTTLE["click"]``
-    limits them apart from searches.
+    Only these beacons are exempt from CSRF: a beacon carries no token, and
+    all it can do is add a click to a query already searched for. Any other
+    POST, to a ``post()`` a subclass adds, is checked as usual.
+    ``SEARCH_THROTTLE["click"]`` limits beacons apart from searches.
     """
 
-    request: HttpRequest
+    beacon_fields: tuple[str, ...] = (CLICK, SETTLED)
 
+    def is_beacon(self, request: HttpRequest) -> bool:
+        return request.method == "POST" and any(
+            name in request.POST for name in self.beacon_fields
+        )
+
+    # Exempt at the middleware, so a beacon gets through; dispatch checks the rest.
     @method_decorator(csrf_exempt)
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
-        return super().dispatch(request, *args, **kwargs)  # ty: ignore[missing-attribute]
+        if request.method != "POST" or self.is_beacon(request):
+            return super().dispatch(request, *args, **kwargs)
+        if self.view_is_async:
+            return self._acsrf_dispatch(request, *args, **kwargs)
+        if refused := _csrf_refusal(request):
+            return refused
+        return super().dispatch(request, *args, **kwargs)
+
+    async def _acsrf_dispatch(
+        self, request: HttpRequest, *args: Any, **kwargs: Any
+    ) -> Any:
+        # The token may live in the session, read from the database.
+        if refused := await sync_to_async(_csrf_refusal)(request):
+            return refused
+        return await super().dispatch(request, *args, **kwargs)
 
     def get_throttle_scope(self) -> str | None:
         if self.request.method == "POST":
             return CLICK_SCOPE
-        return super().get_throttle_scope()  # ty: ignore[missing-attribute]
+        return super().get_throttle_scope()
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        """Beacons only: anything else isn't allowed, as on any GET view."""
+        if not self.is_beacon(request):
+            return HttpResponseNotAllowed(["GET"])
         if SETTLED in request.POST:
             return self.settled()
-        if CLICK not in request.POST:
-            return HttpResponseNotAllowed(["GET"])
         try:
             position = int(request.POST[CLICK])
         except ValueError:
             return HttpResponse(status=400)
-        form = self.get_form()  # ty: ignore[missing-attribute]
-        text = self.typed(form)  # ty: ignore[missing-attribute]
+        form = self.get_form()
+        text = self.typed(form)
         index_name = form.index._meta.name
         kind = request.POST.get(CONVERT, "")
         if kind:
@@ -409,70 +497,65 @@ class ClickMixin:
         """A search typed into a live search box that stayed put (sift.js
         sends this after a pause): recorded once, as if submitted, where
         each keystroke's search wasn't."""
-        form = self.get_form()  # ty: ignore[missing-attribute]
+        form = self.get_form()
         if analytics.enabled() and form.is_valid():
-            search = self.build_search(form).page(1, size=1)  # ty: ignore[missing-attribute]
-            self.record(search.execute())  # ty: ignore[missing-attribute]
+            search = self.build_search(form).page(1, size=1)
+            self.record(search.execute())
         return HttpResponse(status=204)
 
 
-class SearchView(
-    ClickMixin,
-    FacetValuesMixin,
-    ThrottleMixin,
-    SearchMixin,
-    TemplateResponseMixin,
-    View,
-):
+def _csrf_refusal(request: HttpRequest) -> HttpResponse | None:
+    """The CSRF middleware's answer for ``request``: a 403 if it fails, else None."""
+
+    def unused(request: HttpRequest) -> HttpResponse:
+        raise AssertionError("process_view() doesn't call the view")
+
+    return CsrfViewMiddleware(unused).process_view(request, unused, (), {})
+
+
+class SearchView(ClickMixin, FacetValuesMixin, TemplateResponseMixin, View):
     """Render search results with a template."""
+
+    def render_results(
+        self,
+        form: SearchForm,
+        results: Results[Any],
+        objects: list[Any] | None,
+        suggestion: Suggestion | None,
+    ) -> HttpResponse:
+        return self.render_to_response(
+            self.get_search_context(form, results, objects, suggestion)
+        )
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         form = self.get_form()
-        if answer := self.facet_values(form):
+        if answer := self.early_response(form):
             return answer
-        if redirect := self.removal_redirect(form):
-            return redirect
-        if url := self.search_redirect(form):
-            return HttpResponseRedirect(url)
         results = self.get_search(form).execute()
-        self.check_page(results)
-        self.after_search(results)
-        form.update_from(results)
+        suggestion = self.after_search(results)
         objects = results.objects() if self.load_objects else None
-        return self.finish(
-            form,
-            self.render_to_response(self.get_search_context(form, results, objects)),
-        )
+        return self.respond(form, results, objects, suggestion)
 
 
 class AsyncSearchView(SearchView):
     async def post(
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
-        return await sync_to_async(ClickMixin.post)(self, request, *args, **kwargs)
+        return await sync_to_async(super().post)(request, *args, **kwargs)
 
     async def get(
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
         form = self.get_form()
-        if answer := await self.afacet_values(form):
+        if answer := await self.aearly_response(form):
             return answer
-        if redirect := self.removal_redirect(form):
-            return redirect
-        if url := await sync_to_async(self.search_redirect)(form):
-            return HttpResponseRedirect(url)
         results = await self.get_search(form).aexecute()
-        self.check_page(results)
-        await self.aafter_search(results)
-        form.update_from(results)
+        suggestion = await self.aafter_search(results)
         objects = await results.aobjects() if self.load_objects else None
-        return self.finish(
-            form,
-            self.render_to_response(self.get_search_context(form, results, objects)),
-        )
+        return self.respond(form, results, objects, suggestion)
 
 
-class SearchJsonView(ClickMixin, FacetValuesMixin, ThrottleMixin, SearchMixin, View):
+class SearchJsonView(ClickMixin, FacetValuesMixin, View):
     """Results as JSON: hits, totals, paging, facets (with labels) and form errors.
 
     ``document_fields`` must name the document fields to return, or be
@@ -510,10 +593,15 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, ThrottleMixin, SearchMixin, V
             raise Http404(str(exc)) from exc
         return search
 
-    def get_json(self, form: SearchForm, results: Results[Any]) -> dict[str, Any]:
+    def get_json(
+        self,
+        form: SearchForm,
+        results: Results[Any],
+        suggestion: Suggestion | None = None,
+    ) -> dict[str, Any]:
         data = results.to_json(self.get_document_fields())
         data["next_cursor"] = results.next_cursor
-        data["suggestion"] = self.suggestion.text if self.suggestion else None
+        data["suggestion"] = suggestion.text if suggestion else None
         for name, field in form.fields.items():
             source = getattr(getattr(field, "param", None), "field", None)
             if (
@@ -559,45 +647,43 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, ThrottleMixin, SearchMixin, V
             data["errors"] |= self.filterset.errors.get_json_data()
         return data
 
+    def redirect_to(self, url: str) -> HttpResponse:
+        return JsonResponse({"redirect": url})
+
+    def render_results(
+        self,
+        form: SearchForm,
+        results: Results[Any],
+        objects: list[Any] | None,
+        suggestion: Suggestion | None,
+    ) -> HttpResponse:
+        return JsonResponse(self.get_json(form, results, suggestion))
+
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         form = self.get_form()
-        if answer := self.facet_values(form):
+        if answer := self.early_response(form):
             return answer
-        if redirect := self.removal_redirect(form):
-            return redirect
-        if url := self.search_redirect(form):
-            return JsonResponse({"redirect": url})
         results = self.get_search(form).execute()
-        self.check_page(results)
-        self.after_search(results)
-        form.update_from(results)
-        return self.finish(form, JsonResponse(self.get_json(form, results)))
+        return self.respond(form, results, None, self.after_search(results))
 
 
 class AsyncSearchJsonView(SearchJsonView):
     async def post(
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
-        return await sync_to_async(ClickMixin.post)(self, request, *args, **kwargs)
+        return await sync_to_async(super().post)(request, *args, **kwargs)
 
     async def get(
         self, request: HttpRequest, *args: Any, **kwargs: Any
     ) -> HttpResponse:  # ty: ignore[incompatible-method-override]
         form = self.get_form()
-        if answer := await self.afacet_values(form):
+        if answer := await self.aearly_response(form):
             return answer
-        if redirect := self.removal_redirect(form):
-            return redirect
-        if url := await sync_to_async(self.search_redirect)(form):
-            return JsonResponse({"redirect": url})
         results = await self.get_search(form).aexecute()
-        self.check_page(results)
-        await self.aafter_search(results)
-        form.update_from(results)
-        return self.finish(form, JsonResponse(self.get_json(form, results)))
+        return self.respond(form, results, None, await self.aafter_search(results))
 
 
-class FacetValuesView(FacetValuesMixin, ThrottleMixin, SearchMixin, View):
+class FacetValuesView(FacetValuesMixin, View):
     """Only the search over one facet's values (``FacetValuesMixin``), at a
     URL of its own: ``GET ?sift_facet=brand&sift_facet_q=ad`` plus the
     page's search parameters. Search views answer these themselves."""
@@ -651,10 +737,14 @@ class AutocompleteView(ThrottleMixin, View):
     JSON; see ``analytics.popular_searches``); 0 for none."""
     using: str | None = None
 
+    def get_index(self) -> type[Index]:
+        return self.index
+
     def get_base_search(self) -> Search[Any]:
         """The search suggestions come from: override to scope it for the
-        request, as the search page does."""
-        return self.index.search()
+        request, as the search page does (the same signature, so one mixin
+        serves both)."""
+        return self.get_index().search()
 
     def label_name(self) -> str:
         return (
@@ -684,7 +774,9 @@ class AutocompleteView(ThrottleMixin, View):
             )
         return text
 
-    def get_json(self, results: Results[Any] | None) -> dict[str, Any]:
+    def get_json(
+        self, results: Results[Any] | None, searches: list[dict[str, str]]
+    ) -> dict[str, Any]:
         label = self.label_name()
         suggestions = []
         for hit in results or ():
@@ -700,9 +792,7 @@ class AutocompleteView(ThrottleMixin, View):
             if self.document_fields:
                 suggestion["document"] = document
             suggestions.append(suggestion)
-        return {"results": suggestions, "searches": self.found_searches}
-
-    found_searches: list[dict[str, str]] = []  # noqa: RUF012 - set per request
+        return {"results": suggestions, "searches": searches}
 
     def searches_for(self, text: str) -> list[dict[str, str]]:
         """Searches people made that start like ``text``, each with
@@ -731,9 +821,9 @@ class AutocompleteView(ThrottleMixin, View):
         if isinstance(text, HttpResponse):
             return text
         if len(text) < self.min_length:
-            return JsonResponse(self.get_json(None))
-        self.found_searches = self.searches_for(text)
-        return JsonResponse(self.get_json(self.get_search(text).execute()))
+            return JsonResponse(self.get_json(None, []))
+        searches = self.searches_for(text)
+        return JsonResponse(self.get_json(self.get_search(text).execute(), searches))
 
 
 class AsyncAutocompleteView(AutocompleteView):
@@ -744,6 +834,8 @@ class AsyncAutocompleteView(AutocompleteView):
         if isinstance(text, HttpResponse):
             return text
         if len(text) < self.min_length:
-            return JsonResponse(self.get_json(None))
-        self.found_searches = await sync_to_async(self.searches_for)(text)
-        return JsonResponse(self.get_json(await self.get_search(text).aexecute()))
+            return JsonResponse(self.get_json(None, []))
+        searches = await sync_to_async(self.searches_for)(text)
+        return JsonResponse(
+            self.get_json(await self.get_search(text).aexecute(), searches)
+        )

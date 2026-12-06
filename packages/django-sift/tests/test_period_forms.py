@@ -7,7 +7,7 @@ from django.core.exceptions import ImproperlyConfigured
 import pytest
 
 import sift
-from django_sift.forms import PeriodField, SearchForm
+from django_sift.forms import PeriodField, SearchForm, form_for
 from sift import indexing
 
 
@@ -95,3 +95,42 @@ def test_inputs_are_dates_named_for_each_end():
 def test_needs_a_period_field():
     with pytest.raises(ImproperlyConfigured):
         PeriodField(Cottages.name)
+
+
+def test_a_period_shows_as_a_selected_filter():
+    form = StayForm({"stay_from": "2027-07-06", "stay_to": "2027-07-09", "q": "x"})
+    [chip] = form.selected()
+    assert chip.name == "stay" and "2027-07-06" in chip.label
+    assert "stay_from" not in chip.params and "q=x" in chip.params
+
+
+def test_a_period_can_be_removed():
+    form = StayForm(
+        {"stay_from": "2027-07-06", "stay_to": "2027-07-09", "sift_remove": "stay"}
+    )
+    assert form.removed and not form.query()
+    assert "stay_from" not in form.clear_filters()
+
+
+def test_a_period_counts_toward_the_filter_limit():
+    class OneFilter(SearchForm):
+        stay = PeriodField(Cottages.available)
+
+        class Meta:
+            index = Cottages
+            max_filters = 0
+
+    form = OneFilter({"stay_from": "2027-07-06"})
+    assert not form.is_valid()
+
+
+def test_a_period_is_described_with_its_inputs():
+    described = StayForm({"stay_from": "2027-07-06"}).describe()["stay"]
+    assert described["kind"] == "period"
+    assert described["names"] == ["stay_from", "stay_to"]
+    assert described["values"] == ["2027-07-06", ""]
+
+
+def test_a_form_made_from_its_params_keeps_the_period():
+    remade = form_for(StayForm.params())
+    assert isinstance(remade.base_fields["stay"], PeriodField)

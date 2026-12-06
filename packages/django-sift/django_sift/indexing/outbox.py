@@ -15,10 +15,14 @@ makes task mode lossless and retryable:
 With a task backend that can defer (a real worker), flushes are deduplicated
 per ``batch_window``, so a burst of saves becomes one flush. ``manage.py sift
 flush`` drains the outbox too, e.g. from cron as a safety net.
+
+Rows live in the database the change was written to, and are synced from it:
+the task carries the alias.
 """
 
 import datetime as dt
 import logging
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import reduce
@@ -26,8 +30,8 @@ from operator import or_
 from typing import Any
 
 from django.core.cache import cache
-from django.db import transaction
-from django.db.models import F, Q
+from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
 from django_sift.models import PendingChange
@@ -37,7 +41,7 @@ logger = logging.getLogger(__name__)
 BATCH_SIZE = 500
 BACKOFF_SECONDS = 5
 MAX_BACKOFF_SECONDS = 3600
-SCHEDULED_KEY = "sift:outbox:scheduled"
+SCHEDULED_KEY = "sift:outbox:scheduled:{using}"
 
 type Changes = dict[str, str]
 
@@ -62,7 +66,7 @@ def record(name: str, changes: Changes, using: str) -> None:
         unique_fields=["index_name", "object_pk"],
         update_fields=["document_id", "changed_at"],
     )
-    transaction.on_commit(schedule, using=using, robust=True)
+    transaction.on_commit(lambda: schedule(using=using), using=using, robust=True)
 
 
 def _task(config: dict[str, Any]) -> Any:
@@ -76,8 +80,9 @@ def _task(config: dict[str, Any]) -> Any:
     return flush_index_outbox.using(**options) if options else flush_index_outbox
 
 
-def schedule(*, at: dt.datetime | None = None) -> None:
-    """Enqueue a flush: deduplicated per window where the task backend can defer."""
+def schedule(*, using: str = DEFAULT_DB_ALIAS, at: dt.datetime | None = None) -> None:
+    """Enqueue a flush of database ``using``'s outbox: deduplicated per
+    window where the task backend can defer."""
     from django_sift.indexing.tracking import DEFAULT_BATCH_WINDOW, _config
 
     config = _config()
@@ -87,17 +92,27 @@ def schedule(*, at: dt.datetime | None = None) -> None:
         # Without deferral a retry can't wait; the next flush or `sift flush`
         # picks it up instead.
         if at is None:
-            task.enqueue()
+            task.enqueue(using)
         return
     if at is None and window > 0:
-        # One flush per window, however many commits happen in it.
-        if not cache.add(SCHEDULED_KEY, True, timeout=max(window, 1)):
+        # One flush per window, however many commits happen in it. The
+        # flush clears the key before reading rows, so commits after that
+        # schedule the next one; the timeout only matters if it never runs
+        # (whole seconds: Redis and memcached drop shorter ones).
+        timeout = math.ceil(window)
+        if not cache.add(SCHEDULED_KEY.format(using=using), True, timeout=timeout):
             return
         at = timezone.now() + dt.timedelta(seconds=window)
     if at is None:
-        task.enqueue()
+        task.enqueue(using)
     else:
-        task.using(run_after=at).enqueue()
+        task.using(run_after=at).enqueue(using)
+
+
+def unschedule(using: str = DEFAULT_DB_ALIAS) -> None:
+    """Let the next commit schedule a flush: the one running now reads only
+    the rows already there."""
+    cache.delete(SCHEDULED_KEY.format(using=using))
 
 
 @dataclass
@@ -107,18 +122,25 @@ class FlushReport:
     errors: dict[str, str] = field(default_factory=dict)
 
 
-def flush(*, include_waiting: bool = False, limit: int | None = None) -> FlushReport:
-    """Sync due outbox rows, batch by batch, and schedule retries for failures.
+def flush(
+    *,
+    using: str = DEFAULT_DB_ALIAS,
+    include_waiting: bool = False,
+    limit: int | None = None,
+) -> FlushReport:
+    """Sync database ``using``'s due outbox rows, batch by batch, and
+    schedule retries for failures.
 
     ``include_waiting`` also takes rows still backing off from a failure.
     """
     from django_sift.indexing.tracking import sync
 
+    pending = PendingChange.objects.using(using)
     report = FlushReport()
     seen: set[int] = set()
     while limit is None or report.synced + report.failed < limit:
         now = timezone.now()
-        due = PendingChange.objects.exclude(id__in=seen)
+        due = pending.exclude(id__in=seen)
         if not include_waiting:
             due = due.filter(Q(retry_at__isnull=True) | Q(retry_at__lte=now))
         rows = list(due.order_by("changed_at")[:BATCH_SIZE])
@@ -130,12 +152,16 @@ def flush(*, include_waiting: bool = False, limit: int | None = None) -> FlushRe
             by_index[row.index_name].append(row)
         for name, group in by_index.items():
             try:
-                sync(name, {row.object_pk: row.document_id for row in group})
+                sync(
+                    name,
+                    {row.object_pk: row.document_id for row in group},
+                    using=using,
+                )
             except Exception as exc:
                 logger.exception(
                     "Couldn't update search index %s from the outbox", name
                 )
-                _failed(group, f"{type(exc).__name__}: {exc}", now)
+                _failed(pending, group, f"{type(exc).__name__}: {exc}", now)
                 report.failed += len(group)
                 report.errors[name] = f"{type(exc).__name__}: {exc}"
             else:
@@ -143,24 +169,25 @@ def flush(*, include_waiting: bool = False, limit: int | None = None) -> FlushRe
                 unchanged = reduce(
                     or_, (Q(id=row.id, changed_at=row.changed_at) for row in group)
                 )
-                PendingChange.objects.filter(unchanged).delete()
+                pending.filter(unchanged).delete()
                 report.synced += len(group)
     if report.failed:
-        retry_at = (
-            PendingChange.objects.filter(retry_at__isnull=False)
-            .order_by("retry_at")
-            .first()
-        )
+        retry_at = pending.filter(retry_at__isnull=False).order_by("retry_at").first()
         if retry_at is not None and retry_at.retry_at is not None:
             try:
-                schedule(at=retry_at.retry_at)
+                schedule(using=using, at=retry_at.retry_at)
             except Exception:
                 logger.exception("Couldn't schedule an outbox retry")
     return report
 
 
-def _failed(rows: list[PendingChange], error: str, now: dt.datetime) -> None:
+def _failed(
+    pending: QuerySet[PendingChange],
+    rows: list[PendingChange],
+    error: str,
+    now: dt.datetime,
+) -> None:
     attempts = max(row.attempts for row in rows) + 1
-    PendingChange.objects.filter(id__in=[row.id for row in rows]).update(
+    pending.filter(id__in=[row.id for row in rows]).update(
         attempts=F("attempts") + 1, last_error=error, retry_at=now + backoff(attempts)
     )

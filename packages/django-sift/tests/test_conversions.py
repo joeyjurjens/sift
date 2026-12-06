@@ -141,3 +141,16 @@ def test_insights_show_what_searches_lead_to(articles, admin_client):
     ).content.decode()
     assert "What searches lead to" in page
     assert "1 purchase" in page and "40.00" in page
+
+
+def test_an_index_named_by_its_name_credits_a_model_instance(articles):
+    request = clicked(articles[1])
+    assert conversions.record(request, articles[1], "purchase", index="testapp.article")
+    assert counted() == {("search tips", "purchase"): (1, Decimal(0))}
+
+
+def test_a_document_id_with_an_index_name_is_credited(articles):
+    request = clicked(articles[1])
+    assert conversions.record(
+        request, str(articles[1].pk), "purchase", index="testapp.article"
+    )

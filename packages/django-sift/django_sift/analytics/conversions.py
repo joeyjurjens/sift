@@ -35,13 +35,13 @@ import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from django.db import IntegrityError, transaction
-from django.db.models import F
 from django.http import HttpRequest
 from django.utils import timezone
 
 from django_sift import analytics
+from django_sift.indexes import ModelIndex
 from django_sift.indexing import tracking
+from sift.registry import registry
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +83,11 @@ def record(
     kind: str = "purchase",
     *,
     value: Any = None,
-    index: Any = None,
+    index: type[ModelIndex] | str | None = None,
 ) -> bool:
     """Count ``kind`` for the search that led the visitor to ``target``: a
-    model instance (any index fed by its model), or a document id with
-    ``index``. ``value`` (a number) adds up per search: an order line's
+    model instance (any index fed by its model, or ``index``: the class or
+    its registered name), or a document id with ``index``. ``value`` (a number) adds up per search: an order line's
     total. Returns whether a search was credited; a visitor who didn't come
     from search, or came too long ago, credits none."""
     if not analytics.enabled():
@@ -128,14 +128,7 @@ def count(index_name: str, query: str, kind: str, value: Any = None) -> bool:
     try:
         if not SearchQuery.objects.filter(index_name=index_name, query=query).exists():
             return False
-        counted = {"count": F("count") + 1, "value": F("value") + worth}
-        if SearchConversion.objects.filter(**key).update(**counted):
-            return True
-        try:
-            with transaction.atomic():
-                SearchConversion.objects.create(**key, count=1, value=worth)
-        except IntegrityError:  # made meanwhile by another request
-            SearchConversion.objects.filter(**key).update(**counted)
+        analytics.increment(SearchConversion, key, {"count": 1, "value": worth})
     except Exception:  # noqa: BLE001 - analytics must never break a page
         logger.warning("Couldn't record a conversion.", exc_info=True)
         return False
@@ -155,17 +148,18 @@ def _clicks(session: Any, now: int) -> list[dict[str, Any]]:
     ]
 
 
-def _documents(target: Any, index: Any) -> set[tuple[str, str]]:
+def _documents(
+    target: Any, index: type[ModelIndex] | str | None
+) -> set[tuple[str, str]]:
     """(index name, document id) pairs ``target`` may be clicked as."""
     if index is not None:
-        found = index if isinstance(index, type) else None
-        name = found._meta.name if found is not None else str(index)
+        found = registry.get(index) if isinstance(index, str) else index
         doc_id = (
-            found.get_document_id(target)
-            if found is not None and not isinstance(target, str | int)
-            else str(target)
+            str(target)
+            if isinstance(target, str | int)
+            else found.get_document_id(target)
         )
-        return {(name, doc_id)}
+        return {(found._meta.name, doc_id)}
     if isinstance(target, str | int):
         raise TypeError("A document id needs index=: the index it was found in.")
     return {

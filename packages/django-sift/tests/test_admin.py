@@ -62,10 +62,13 @@ def test_overview_shows_backends_their_health_and_actions(admin_client):
     assert admin_client.get("/admin/django_sift/searchindex/nope/").status_code == 404
 
 
-def test_rebuild_job_runs_and_is_recorded(admin_client):
-    response = admin_client.post(
-        DETAIL + "run/", {"action": "rebuild", "backend": "default"}
-    )
+def test_rebuild_job_runs_and_is_recorded(
+    admin_client, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        response = admin_client.post(
+            DETAIL + "run/", {"action": "rebuild", "backend": "default"}
+        )
     assert response.status_code == 302
     job = IndexJob.objects.get()
     assert (job.action, job.status, job.documents) == ("rebuild", "succeeded", 3)
@@ -75,9 +78,12 @@ def test_rebuild_job_runs_and_is_recorded(admin_client):
     assert "Succeeded" in follow
 
 
-def test_failed_job_records_the_error(admin_client, settings):
+def test_failed_job_records_the_error(
+    admin_client, settings, django_capture_on_commit_callbacks
+):
     settings.SEARCH_BACKENDS = {"default": {"BACKEND": "nowhere.Backend"}}
-    admin_client.post(DETAIL + "run/", {"action": "update", "backend": "default"})
+    with django_capture_on_commit_callbacks(execute=True):
+        admin_client.post(DETAIL + "run/", {"action": "update", "backend": "default"})
     job = IndexJob.objects.get()
     assert job.status == "failed" and "InvalidBackend" in job.error
 

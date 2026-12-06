@@ -27,3 +27,19 @@ class Article(models.Model):
 
     def __str__(self) -> str:
         return self.title
+
+
+class Amenity(models.Model):
+    name = models.CharField(max_length=100)
+
+
+class Listing(models.Model):
+    """A rental whose amenities go through a model of the project's own."""
+
+    title = models.CharField(max_length=200)
+    amenities = models.ManyToManyField(Amenity, through="ListingAmenity", blank=True)
+
+
+class ListingAmenity(models.Model):
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE)
+    amenity = models.ForeignKey(Amenity, on_delete=models.CASCADE)

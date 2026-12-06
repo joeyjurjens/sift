@@ -209,7 +209,7 @@ class TestSafeguards:
             paginator_class = CountingPaginator
             prefix = "s"
 
-            def get_paginate_by(self):
+            def get_paginate_by(self, queryset=None):
                 return 1
 
         response = Custom.as_view()(RequestFactory().get("/", {"s-q": "search"}))

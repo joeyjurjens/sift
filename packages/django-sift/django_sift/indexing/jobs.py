@@ -2,12 +2,14 @@
 
 ``start_job()`` records a job and runs it as a Django task when the tasks
 framework is available (Django 6+, or the ``django-tasks`` backport), so a
-configured worker runs it in the background; otherwise it runs right away.
+configured worker runs it in the background, once the job's row is
+committed; otherwise it runs right away.
 """
 
 import logging
 from typing import Any
 
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -46,7 +48,8 @@ def start_job(
     except ImportError:  # no tasks framework installed
         run_job(job.pk)
     else:
-        run_index_job.enqueue(job.pk)
+        # Once the row is committed, or a worker may look for it first.
+        transaction.on_commit(lambda: run_index_job.enqueue(job.pk))
     job.refresh_from_db()
     return job
 
