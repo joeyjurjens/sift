@@ -14,12 +14,14 @@ Values are non-null unless declared ``null=True``, which types them as
 """
 
 import datetime as dt
+import math
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import (
     TYPE_CHECKING,
     Any,
+    ClassVar,
     Literal,
     NamedTuple,
     Self,
@@ -84,6 +86,12 @@ MAX_POLYGON_POINTS = 100
 MAX_EMBED_TEXT = 2000
 """Characters of query text ``nearest_text()`` keeps."""
 
+# Values parsed from text stay within what every backend stores: 64-bit
+# integers and decimals of sane magnitude (huge exponents overflow
+# PostgreSQL's numeric and the engines' doubles).
+INTEGER_RANGE = (-(2**63), 2**63 - 1)
+MAX_DECIMAL_EXPONENT = 38
+
 
 class GeoPoint(NamedTuple):
     lat: float
@@ -122,6 +130,7 @@ class Record:
 
 class Field[V]:
     type_name: str
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "string"}
     name: str
     parent: "Composite[Any] | None" = None
     """The object or nested field this is a sub-field of."""
@@ -245,6 +254,24 @@ class Field[V]:
             return self
         return cast(V, instance._data.get(self.name))
 
+    @property
+    def display_label(self) -> str:
+        """What people call the field: its label, or its name made readable."""
+        return self.label or self.name.replace("_", " ").replace(".", " ").capitalize()
+
+    @property
+    def json_schema(self) -> dict[str, Any]:
+        """The JSON Schema of one value as text gives it, e.g. for OpenAPI."""
+        return dict(self._json_schema)
+
+    def parse(self, text: str) -> Any:
+        """A value from text people or URLs give (``"40"``, ``"2026-05-01"``).
+
+        Raises ``ValueError`` for text that isn't one, and for numbers
+        beyond what every backend stores.
+        """
+        return self.from_json(text)
+
     def boosted(self, boost: float) -> FieldBoost:
         """This field with a query-time boost, for ``search(fields=[...])``."""
         return FieldBoost(self.name, boost)
@@ -280,17 +307,35 @@ class Field[V]:
         return f"<{type(self).__name__} {getattr(self, 'name', '?')}>"
 
 
-class Present:
-    name: str
+class FieldMixin:
+    """A set of operations field types mix in (filtering, ordering, …).
 
+    Declares, for type checkers, what the ``Field`` it's mixed into
+    provides, so code taking e.g. any ``Filterable`` field can use them.
+    """
+
+    name: str
+    if TYPE_CHECKING:
+        type_name: str
+        label: str
+
+        @property
+        def element(self) -> Field[Any]: ...
+        @property
+        def display_label(self) -> str: ...
+        @property
+        def json_schema(self) -> dict[str, Any]: ...
+        def parse(self, text: str) -> Any: ...
+        def to_json(self, value: Any) -> Any: ...
+
+
+class Present(FieldMixin):
     def exists(self) -> Exists:
         """Matches documents with a value; negate with ``~`` for missing ones."""
         return Exists(self.name)
 
 
 class Filterable[Q](Present):
-    name: str
-
     def __eq__(self, other: Q) -> Compare:  # ty: ignore[incompatible-method-override]
         return Compare(self.name, Comparison.EQ, other)
 
@@ -322,7 +367,7 @@ def _ranges(ranges: Iterable[tuple[Any, Any]]) -> tuple[tuple[Any, Any], ...]:
     return result
 
 
-class Summarised:
+class Summarised(FieldMixin):
     """``min()`` and ``max()`` of a nested field's sortable sub-field: its
     smallest and largest value per document, stored beside the elements to
     sort and filter by. ``order_by(ProductIndex.variants.price.min().asc())``
@@ -331,7 +376,6 @@ class Summarised:
     Typed as the sub-field's declared type, which the stored summary has.
     """
 
-    name: str
     summaries: "dict[str, Any] | None" = None
 
     def min(self) -> Self:
@@ -350,8 +394,6 @@ class Summarised:
 
 
 class Ordered[Q](Summarised):
-    name: str
-
     def __gt__(self, other: Q) -> Compare:
         return Compare(self.name, Comparison.GT, other)
 
@@ -368,47 +410,30 @@ class Ordered[Q](Summarised):
         """Inclusive bounds; ``None`` leaves that side open."""
         return Range(self.name, gte=lower, lte=upper)
 
+    def ranges(
+        self,
+        ranges: Iterable[tuple[Any, Any]],
+        *,
+        stats: bool = False,
+        multi: bool = False,
+    ) -> RangeFacet:
+        """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
+        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats, multi=multi)
 
-class Numeric:
-    name: str
+    def stats(self) -> StatsFacet:
+        """The smallest and largest (earliest and latest) value over the
+        matching documents."""
+        return StatsFacet(self.name)
 
+
+class Numeric(FieldMixin):
     def histogram(self, *, interval: float) -> HistogramFacet:
         return HistogramFacet(self.name, interval=interval)
 
-    def ranges(
-        self,
-        ranges: Iterable[tuple[Any, Any]],
-        *,
-        stats: bool = False,
-        multi: bool = False,
-    ) -> RangeFacet:
-        """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
-        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats, multi=multi)
 
-    def stats(self) -> StatsFacet:
-        """Minimum and maximum over the matching documents."""
-        return StatsFacet(self.name)
-
-
-class Temporal:
-    name: str
-
+class Temporal(FieldMixin):
     def histogram(self, *, interval: CalendarInterval) -> HistogramFacet:
         return HistogramFacet(self.name, interval=interval)
-
-    def ranges(
-        self,
-        ranges: Iterable[tuple[Any, Any]],
-        *,
-        stats: bool = False,
-        multi: bool = False,
-    ) -> RangeFacet:
-        """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
-        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats, multi=multi)
-
-    def stats(self) -> StatsFacet:
-        """Earliest and latest value over the matching documents."""
-        return StatsFacet(self.name)
 
 
 _Str = TypeVar("_Str", default=str)
@@ -514,6 +539,13 @@ class KeywordField(Field[_Str], Filterable[str]):
 
 class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
     type_name = "integer"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "integer"}
+
+    def parse(self, text: str) -> Any:
+        value = int(text)
+        if not INTEGER_RANGE[0] <= value <= INTEGER_RANGE[1]:
+            raise ValueError(f"{text} is beyond 64-bit integers.")
+        return value
 
     def encode(self, value: Any) -> Any:
         return int(value)
@@ -541,6 +573,13 @@ class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
 
 class FloatField(Field[_Float], Filterable[float], Ordered[float], Numeric):
     type_name = "float"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "number"}
+
+    def parse(self, text: str) -> Any:
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(f"{text} isn't a finite number.")
+        return value
 
     def encode(self, value: Any) -> Any:
         return float(value)
@@ -568,6 +607,16 @@ class FloatField(Field[_Float], Filterable[float], Ordered[float], Numeric):
 
 class DecimalField(Field[_Decimal], Filterable[Decimal], Ordered[Decimal], Numeric):
     type_name = "decimal"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "string", "format": "decimal"}
+
+    def parse(self, text: str) -> Any:
+        try:
+            value = Decimal(text)
+        except InvalidOperation:
+            raise ValueError(f"{text!r} isn't a number.") from None
+        if not value.is_finite() or abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+            raise ValueError(f"{text} is beyond the decimals every backend stores.")
+        return value
 
     def encode(self, value: Any) -> Any:
         return str(value)
@@ -595,6 +644,7 @@ class DecimalField(Field[_Decimal], Filterable[Decimal], Ordered[Decimal], Numer
 
 class BooleanField(Field[_Bool], Filterable[bool]):
     type_name = "boolean"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "boolean"}
 
     def decode(self, value: Any) -> Any:
         return (
@@ -623,6 +673,10 @@ class BooleanField(Field[_Bool], Filterable[bool]):
 
 class DateField(Field[_Date], Filterable[dt.date], Ordered[dt.date], Temporal):
     type_name = "date"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "string", "format": "date"}
+
+    def parse(self, text: str) -> Any:
+        return dt.date.fromisoformat(text)
 
     def encode(self, value: Any) -> Any:
         return value.isoformat()
@@ -652,6 +706,13 @@ class DateTimeField(
     Field[_DateTime], Filterable[dt.datetime], Ordered[dt.datetime], Temporal
 ):
     type_name = "datetime"
+    _json_schema: ClassVar[Mapping[str, str]] = {
+        "type": "string",
+        "format": "date-time",
+    }
+
+    def parse(self, text: str) -> Any:
+        return dt.datetime.fromisoformat(text)
 
     def encode(self, value: Any) -> Any:
         return (value.astimezone(dt.UTC) if value.tzinfo else value).isoformat()
@@ -906,6 +967,14 @@ class ListField[T](Field[list[T]], Filterable[T], Summarised):
     @property
     def element(self) -> Field[T]:
         return self.inner
+
+    @property
+    def json_schema(self) -> dict[str, Any]:
+        return self.inner.json_schema
+
+    def parse(self, text: str) -> Any:
+        """One element's value: what a list's filters compare with."""
+        return self.inner.parse(text)
 
     @property
     def boost(self) -> float:

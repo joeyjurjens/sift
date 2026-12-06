@@ -40,7 +40,7 @@ from sift import params
 from sift.configuration import grouped_name
 from sift.exceptions import ConfigurationError, FieldError
 from sift.params import SearchParams
-from sift.schema.fields import Field, ListField
+from sift.schema.fields import Field, Filterable
 from sift.schema.index import Index
 
 if TYPE_CHECKING:
@@ -125,7 +125,7 @@ def default_form(index: type[Index]) -> type["SearchForm"]:
     # A translated field is one entry, read in the request's language.
     fields = index.public_fields()
     shown = [name for name, declared in fields.items() if not declared.grouped_from]
-    ranged = [name for name in shown if _ranged(fields[name])]
+    ranged = [name for name in shown if params.can_range(fields[name])]
     definition = SearchParams.for_index(
         index,
         facets=[name for name in shown if name not in ranged],
@@ -155,12 +155,6 @@ def default_form(index: type[Index]) -> type["SearchForm"]:
     generated.__name__ = f"{index.__name__}DefaultForm"
     _defaults[index] = (version, generated)
     return generated
-
-
-def _ranged(declared: Field[Any]) -> bool:
-    return declared.type_name in params.RANGED_TYPES and not isinstance(
-        declared, ListField
-    )
 
 
 def index_field_of(field: Any) -> Field[Any] | None:
@@ -395,7 +389,7 @@ def _adjusted(
         try:
             bands = configuration.bands(effective, entry.buckets)
             param = params.Buckets(
-                effective, bands, name=name, help=params.label_of(effective)
+                effective, bands, name=name, help=effective.display_label
             )
         except (TypeError, ValueError, ConfigurationError, FieldError):
             return field  # a setting that no longer fits; the admin reports it
@@ -406,12 +400,16 @@ def _adjusted(
     wanted = entry.values if entry is not None and entry.values else ""
     raw_name = effective.grouped_from or effective.name
     grouped = fields.get(grouped_name(raw_name))
-    if (
-        wanted == "grouped" or (not wanted and grouped_default)
-    ) and grouped is not None:
+    if (wanted == "grouped" or (not wanted and grouped_default)) and isinstance(
+        grouped, Filterable
+    ):
         param = _facet(param, grouped, name)
-    elif wanted == "raw" and effective.grouped_from and raw_name in fields:
-        param = _facet(param, fields[raw_name], name)
+    elif (
+        wanted == "raw"
+        and effective.grouped_from
+        and isinstance(raw := fields.get(raw_name), Filterable)
+    ):
+        param = _facet(param, raw, name)
     if entry is not None and entry.facet_size:
         param = copy.copy(param)
         param.size = entry.facet_size
@@ -421,7 +419,7 @@ def _adjusted(
     return field
 
 
-def _facet(original: params.Facet, source: Field[Any], name: str) -> params.Facet:
+def _facet(original: params.Facet, source: Filterable[Any], name: str) -> params.Facet:
     return params.Facet(
         source,
         multi=original.multi,
@@ -443,8 +441,8 @@ def _added(
     source = fields.get(entry.field)
     if source is None:
         return None
-    label = entry.label or params.label_of(source)
-    if entry.kind == "range" and _ranged(source) and not entry.buckets:
+    label = entry.label or source.display_label
+    if entry.kind == "range" and params.can_range(source) and not entry.buckets:
         return RangeField(
             param=params.Range(source, name=name, help=label), label=label
         )
@@ -456,10 +454,10 @@ def _added(
         return FacetField(
             param=params.Buckets(source, bands, name=name, help=label), label=label
         )
-    if not source.facetable or not hasattr(source, "terms"):
+    if not source.facetable or not isinstance(source, Filterable):
         return None
     grouped = fields.get(grouped_name(source.name))
-    if entry.values != "raw" and grouped is not None:
+    if entry.values != "raw" and isinstance(grouped, Filterable):
         param = params.Facet(grouped, name=name, help=label)
     else:
         param = params.Facet(source, name=name, help=label)

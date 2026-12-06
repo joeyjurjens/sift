@@ -228,13 +228,13 @@ class FormEditor:
                     kind="buckets" if row.buckets else kind,
                     origin="added",
                     source=source,
-                    code_label=params.label_of(source) if source is not None else name,
+                    code_label=source.display_label if source is not None else name,
                 )
             )
         self.rows.sort(key=lambda entry: int(entry.form["position"].value() or 0))
         used = {row.source.name for row in self.rows if row.source is not None}
         eligible = [
-            (name, f"{params.label_of(declared)} ({name})")
+            (name, f"{declared.display_label} ({name})")
             for name, declared in fields.items()
             if not declared.grouped_from
             and name not in used

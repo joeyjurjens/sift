@@ -10,7 +10,7 @@ class ArticleSearch(sift.SearchParams):
     q = sift.params.Text()  # ?q=
     category = sift.params.Facet(ArticleIndex.category, labels={"dev": "Development"})
     views = sift.params.Range(ArticleIndex.views)  # ?views_min=&views_max=
-    sort = sift.params.Sort(
+    sort = sift.params.SortChoice(
         {
             "relevance": ("Relevance", sift.score.desc()),
             "newest": ("Newest", ArticleIndex.published_at.desc()),
@@ -48,9 +48,9 @@ data = parsed.to_json(results, fields=["title", "category"])
 | `Text(fields=..., max_length=200)` | `name` | `search.query(...)` |
 | `Facet(field, multi=True, size=10, max_selected=20, labels=...)` | `name`, repeated | a terms facet with those values selected |
 | `Range(field)` | `name_min`, `name_max` | `field.range(min, max)` |
-| `Period(field, relation="covers")` | `name_from`, `name_to` (one alone is that day) | `field.covers(from, to)`, or `overlaps`/`within`, on a [`sift.Period`](indexes.md#periods-availability-and-date-spans) field |
+| `PeriodFilter(field, relation="covers")` | `name_from`, `name_to` (one alone is that day) | `field.covers(from, to)`, or `overlaps`/`within`, on a [`sift.Period`](indexes.md#periods-availability-and-date-spans) field |
 | `Buckets(field, [Band("Under 50", None, 50), ("4★ & up", 4, None)], multi=True)` | `name`, repeated: a bucket's bounds, `..50`, `50..100`, `4..`, `2026-01-01..` | a multi-select range facet with those ranges picked; checkboxes with counts for named ranges of a number or date field |
-| `Sort({key: (label, sort)})` | `name` | `order_by(...)`; the first option is the default |
+| `SortChoice({key: (label, sort)})` | `name` | `order_by(...)`; the first option is the default |
 | `Page(size=20, size_param=None, max_size=100, max_results=10_000)` | `name`, plus `size_param` | `page(number, size=...)` |
 | `Cursor(size=20, snapshot=None)` | `name` | keyset pagination with `next_cursor`; `snapshot=60` pages over a [snapshot](searching.md#paging-and-cursors) kept open 60 seconds |
 

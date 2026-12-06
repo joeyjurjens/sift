@@ -361,21 +361,18 @@ def coerce(declared: Field[Any], value: Any) -> Any:
         value = value[0] if value else None
     if value is None or value == "":
         return None
-    if inner.type_name in ("text", "keyword"):
+    if isinstance(inner, TextField | KeywordField):
         return str(value)
-    if isinstance(value, str):
-        try:
-            return inner.from_json(value.strip())
-        except (TypeError, ValueError, ArithmeticError):
-            return None
     try:
-        if inner.type_name == "integer":
+        if isinstance(value, str):
+            return inner.parse(value.strip())
+        if isinstance(inner, IntegerField):
             return int(value)
-        if inner.type_name == "float":
+        if isinstance(inner, FloatField):
             return float(value)
-        if inner.type_name == "decimal":
-            return inner.from_json(str(value))
-        if inner.type_name == "boolean":
+        if isinstance(inner, DecimalField):
+            return inner.parse(str(value))
+        if isinstance(inner, BooleanField):
             return bool(value)
     except (TypeError, ValueError, ArithmeticError):
         return None

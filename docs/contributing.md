@@ -123,7 +123,8 @@ packages/
 │   │                      highlight.py, variants.py, vectors.py, loops.py
 │   ├── results.py         Results, Hit, facet results
 │   ├── indexing.py        update, rebuild, delete, clear
-│   ├── params.py          request parameters to a search, for any framework
+│   ├── params/            request parameters to a search, for any framework: base.py,
+│   │                      filters.py, paging.py, declared.py (SearchParams)
 │   ├── configuration.py   settings an admin layers over the code's indexes
 │   ├── checks.py, registry.py, exceptions.py
 │   └── testing/           the shared backend test suite, container services, pytest fixtures

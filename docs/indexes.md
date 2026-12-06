@@ -127,7 +127,7 @@ ListingIndex.search("sea view").filter(stay)
 - `overlaps(start, end)`: a period with a day in it, an exhibition open some day of a visit.
 - `within(start, end)`: a period inside it, a course that starts and ends this summer.
 
-As a `NestedField`, a document has any number of periods, and each question is one `match()` (so it needs a backend that filters within one element; [below](#how-backends-store-them)). As an `ObjectField` it is one span and works everywhere. Subclass it for more per period (a price per night) or for times (`start = sift.DateTimeField(filterable=True, sortable=True)`). `available.start.min()` sorts by the earliest. Forms take it with `PeriodField` (Django) or `sift.params.Period`.
+As a `NestedField`, a document has any number of periods, and each question is one `match()` (so it needs a backend that filters within one element; [below](#how-backends-store-them)). As an `ObjectField` it is one span and works everywhere. Subclass it for more per period (a price per night) or for times (`start = sift.DateTimeField(filterable=True, sortable=True)`). `available.start.min()` sorts by the earliest. Forms take it with `PeriodField` (Django) or `sift.params.PeriodFilter`.
 
 ### How backends store them
 

@@ -4,7 +4,6 @@ Nothing here may import Django (enforced by a ruff rule and a test);
 framework integrations such as django-sift build on it.
 """
 
-from sift import params
 from sift.backends import (
     BaseBackend,
     Compiler,
@@ -105,6 +104,11 @@ from sift.schema.partitions import Partitions
 from sift.schema.periods import Period
 from sift.schema.translations import Translate, Translations
 from sift.text.normalizers import Normalizer
+
+# isort: split
+# The params module, as sift.params; after the rest, whose order matters to
+# query and backends importing each other.
+from sift import params
 
 __all__ = [
     "Attributes",
