@@ -90,9 +90,10 @@ class ModelIndex(Index, abstract=True):
         Uses ``Meta.related``; override for relations a lookup can't express.
         Reads through the base manager so objects outside ``get_queryset()``
         are found too, and then removed from the index if they no longer
-        belong in it.
+        belong in it; and from ``instance``'s database, which a replica the
+        router reads from may not have caught up with.
         """
-        manager = cls.get_model()._base_manager
+        manager = cls.get_model()._base_manager.db_manager(instance._state.db)
         for model, path in cls.options().related.items():
             if isinstance(instance, model):
                 yield from manager.filter(**{path: instance})

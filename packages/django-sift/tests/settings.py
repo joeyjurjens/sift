@@ -32,7 +32,14 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": ":memory:",
-    }
+    },
+    # A second database, for changes written somewhere other than "default".
+    "other": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": ":memory:",
+        # Tables made from the models: the migrations' data steps read "default".
+        "TEST": {"MIGRATE": False},
+    },
 }
 
 SEARCH_BACKENDS = {

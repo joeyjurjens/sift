@@ -15,61 +15,66 @@ batch before exiting.
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 
 from django.db import connections
 
 logger = logging.getLogger(__name__)
 
 type Changes = dict[str, str]
-type Flush = Callable[[str, Changes], None]
 
 
-class Throttle:
+class Throttle[Key: Hashable]:
+    """Windows are per key: an index, or an index and the database its
+    changes are read back from."""
+
     def __init__(
-        self, window: float, flush: Flush, clock: Callable[[], float] = time.monotonic
+        self,
+        window: float,
+        flush: Callable[[Key, Changes], None],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.window = window
         self.flush = flush
         self.clock = clock
         self._lock = threading.Lock()
-        self._pending: dict[str, Changes] = {}
-        self._open_until: dict[str, float] = {}
-        self._timers: dict[str, threading.Timer] = {}
+        self._pending: dict[Key, Changes] = {}
+        self._open_until: dict[Key, float] = {}
+        self._timers: dict[Key, threading.Timer] = {}
 
-    def submit(self, name: str, changes: Changes) -> None:
-        """Write ``changes`` to index ``name`` now, or with the window's batch."""
+    def submit(self, key: Key, changes: Changes) -> None:
+        """Write ``changes`` for ``key`` now, or with the window's batch."""
         with self._lock:
             now = self.clock()
-            if now >= self._open_until.get(name, 0.0):
-                self._open_until[name] = now + self.window
+            if now >= self._open_until.get(key, 0.0):
+                self._open_until[key] = now + self.window
                 leading = True
             else:
-                self._pending.setdefault(name, {}).update(changes)
-                if name not in self._timers:
-                    delay = self._open_until[name] - now
-                    timer = threading.Timer(delay, self._trailing, args=(name,))
-                    timer.name = f"sift-throttle-{name}"
-                    self._timers[name] = timer
+                self._pending.setdefault(key, {}).update(changes)
+                if key not in self._timers:
+                    delay = self._open_until[key] - now
+                    timer = threading.Timer(delay, self._trailing, args=(key,))
+                    timer.name = f"sift-throttle-{key}"
+                    self._timers[key] = timer
                     timer.start()
                 leading = False
         if leading:
-            self.flush(name, changes)
+            self.flush(key, changes)
 
-    def _trailing(self, name: str) -> None:
+    def _trailing(self, key: Key) -> None:
         with self._lock:
-            self._timers.pop(name, None)
-            changes = self._pending.pop(name, {})
+            self._timers.pop(key, None)
+            changes = self._pending.pop(key, {})
             if changes:
                 # Writing a batch opens the next window, so a long burst keeps
                 # being written once per window.
-                self._open_until[name] = self.clock() + self.window
+                self._open_until[key] = self.clock() + self.window
         if not changes:
             return
         try:
-            self.flush(name, changes)
+            self.flush(key, changes)
         except Exception:
-            logger.exception("Couldn't update search index %s", name)
+            logger.exception("Couldn't update search index %s", key)
         finally:
             connections.close_all()  # this thread's connections only
 
@@ -77,8 +82,8 @@ class Throttle:
         """Write every pending batch now (e.g. before shutting down, or in tests)."""
         with self._lock:
             timers = list(self._timers.values())
-            names = list(self._timers)
+            keys = list(self._timers)
         for timer in timers:
             timer.cancel()
-        for name in names:
-            self._trailing(name)
+        for key in keys:
+            self._trailing(key)

@@ -99,7 +99,9 @@ def registered():
 
 
 @pytest.mark.django_db
-def test_the_overview_lists_partitions_and_rebuilds_one(registered, admin_client):
+def test_the_overview_lists_partitions_and_rebuilds_one(
+    registered, admin_client, django_capture_on_commit_callbacks
+):
     from django_sift.models import IndexJob
 
     base = "/admin/django_sift/searchindex/partitioned_catalog/"
@@ -107,10 +109,11 @@ def test_the_overview_lists_partitions_and_rebuilds_one(registered, admin_client
     assert "Partitions" in page and "partitioned_catalog__acme" in page
     assert 'name="partition" value="globex"' in page
     indexing.clear(Catalog.in_partition("globex"))
-    answer = admin_client.post(
-        base + "run/",
-        {"backend": "default", "action": "rebuild", "partition": "globex"},
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        answer = admin_client.post(
+            base + "run/",
+            {"backend": "default", "action": "rebuild", "partition": "globex"},
+        )
     assert answer.status_code == 302
     job = IndexJob.objects.get()
     assert (job.partition, job.status) == ("globex", "succeeded")

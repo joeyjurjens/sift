@@ -27,8 +27,16 @@ an isolated change is written immediately, changes during the following
 window are written together when it ends (see ``django_sift.indexing.batching``).
 It applies to the ``on_commit`` and ``inline`` modes.
 
+Changed objects are read back from the database they were written to, not
+the router's read database: a replica may not have the change yet.
+
 ``QuerySet.update()``, ``bulk_create()`` and raw SQL send no signals, so
 re-index those objects explicitly, e.g. ``indexing.update(Index, queryset)``.
+
+Delete signals are connected only for the models indexes read (their own,
+``Meta.related``'s and explicit ``through`` models), so deleting other models
+stays a fast delete. ``connect()`` runs after the apps' ``sift`` modules are
+imported; an index registered later needs ``connect()`` called again.
 """
 
 import logging
@@ -38,9 +46,11 @@ from enum import StrEnum
 from itertools import batched
 from typing import Any
 
+from django.apps import apps
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
-from django.db import models, transaction
+from django.db import DEFAULT_DB_ALIAS, models, transaction
+from django.db.models.fields.reverse_related import ManyToManyRel
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
 
 from asgiref.local import Local
@@ -146,24 +156,32 @@ def flush(using: str) -> None:
     for name, changes in pending.items():
         try:
             if throttle is not None:
-                throttle.submit(name, changes)
+                throttle.submit((name, using), changes)
             else:
-                sync(name, changes)
+                sync(name, changes, using=using)
         except Exception:
             # A search outage must not break the write that triggered it.
             logger.exception("Couldn't update search index %s", name)
 
 
-_throttles: dict[float, Throttle] = {}
+type ThrottleKey = tuple[str, str]
+"""An index's name and the database its changes are read from."""
+
+_throttles: dict[float, Throttle[ThrottleKey]] = {}
 
 
-def _throttle() -> Throttle | None:
+def _sync_batch(key: ThrottleKey, changes: Changes) -> None:
+    name, using = key
+    sync(name, changes, using=using)
+
+
+def _throttle() -> Throttle[ThrottleKey] | None:
     """The process's throttle for SEARCH_INDEXING["batch_window"] (None when 0)."""
     window = float(_config().get("batch_window", DEFAULT_BATCH_WINDOW))
     if window <= 0:
         return None
     if window not in _throttles:
-        _throttles[window] = Throttle(window, sync)
+        _throttles[window] = Throttle(window, _sync_batch)
     return _throttles[window]
 
 
@@ -188,12 +206,13 @@ def _record_in_outbox(affected: list[tuple[type[ModelIndex], Any]], using: str) 
         outbox.record(name, changes, using)
 
 
-def sync(name: str, changes: Changes) -> None:
-    """Upsert objects still in the index's queryset; remove the others."""
+def sync(name: str, changes: Changes, *, using: str = DEFAULT_DB_ALIAS) -> None:
+    """Upsert objects still in the index's queryset, read from database
+    ``using``; remove the others."""
     index = registry.get(name)
     assert issubclass(index, ModelIndex)
     for keys in batched(changes, BATCH_SIZE):
-        present = list(index.get_queryset().filter(pk__in=keys))
+        present = list(index.get_queryset().using(using).filter(pk__in=keys))
         present_keys = {str(obj.pk) for obj in present}
         gone = [changes[key] for key in keys if key not in present_keys]
         # Each partition prepares its own documents (sift.schema.partitions).
@@ -231,25 +250,126 @@ def _on_m2m_changed(
     sender: type[models.Model],
     instance: models.Model,
     action: str,
+    reverse: bool,
     model: type[models.Model],
     pk_set: set[Any] | None,
     using: str,
     **kwargs: Any,
 ) -> None:
+    if action == "pre_clear":
+        # post_clear has no pk_set: note what's being cleared while it's there.
+        cleared = _cleared()
+        cleared[(sender, id(instance))] = list(
+            _linked(sender, instance, reverse, model, using)
+        )
+        return
     if action not in ("post_add", "post_remove", "post_clear"):
         return
     record(instance, using)
     # The other side of the relation changed too, e.g. topic.articles.add().
-    for other in model._base_manager.using(using).filter(pk__in=pk_set or ()):
+    if action == "post_clear":
+        others = _cleared().pop((sender, id(instance)), [])
+    else:
+        others = model._base_manager.using(using).filter(pk__in=pk_set or ())
+    for other in others:
         record(other, using)
+
+
+def _cleared() -> dict[tuple[type[models.Model], int], list[models.Model]]:
+    cleared = getattr(_state, "cleared", None)
+    if cleared is None:
+        cleared = _state.cleared = {}
+    return cleared
+
+
+def _linked(
+    through: type[models.Model],
+    instance: models.Model,
+    reverse: bool,
+    model: type[models.Model],
+    using: str,
+) -> models.QuerySet[Any]:
+    """``model``'s objects linked to ``instance`` through ``through``."""
+    owner = model if reverse else type(instance)
+    field = next(
+        field
+        for field in owner._meta.many_to_many
+        if getattr(field.remote_field, "through", None) is through
+    )
+    lookup = field.name if reverse else field.related_query_name()
+    return model._base_manager.using(using).filter(**{lookup: instance})
+
+
+def _on_through_delete(
+    sender: type[models.Model], instance: models.Model, using: str, **kwargs: Any
+) -> None:
+    # Deleting a row of an explicit through model sends no m2m_changed: the
+    # objects at both ends changed. Read afresh: an end may be gone too.
+    for field in sender._meta.concrete_fields:
+        target = field.related_model
+        if isinstance(target, type) and issubclass(target, tuple(_tracked_models())):
+            linked = target._base_manager.using(using).filter(
+                pk=getattr(instance, field.attname)
+            )
+            for other in linked:
+                record(other, using)
+
+
+def _tracked_models() -> set[type[models.Model]]:
+    """Models whose changes reach an index: indexed ones and ``Meta.related``'s."""
+    tracked: set[type[models.Model]] = set()
+    for index in _model_indexes():
+        tracked.add(index.get_model())
+        tracked.update(index.options().related)
+    return tracked
+
+
+def _subclasses(targets: set[type[models.Model]]) -> list[type[models.Model]]:
+    """Installed models that are, or inherit from, ``targets``: deletes send
+    signals with the deleted object's own class (a proxy, a child model)."""
+    return [model for model in apps.get_models() if issubclass(model, tuple(targets))]
 
 
 def connect() -> None:
     post_save.connect(_on_save, dispatch_uid="django_sift.indexing.tracking.save")
-    pre_delete.connect(
-        _on_pre_delete, dispatch_uid="django_sift.indexing.tracking.pre_delete"
-    )
-    post_delete.connect(_on_delete, dispatch_uid="django_sift.indexing.tracking.delete")
     m2m_changed.connect(
         _on_m2m_changed, dispatch_uid="django_sift.indexing.tracking.m2m"
     )
+    # Per model: a delete receiver for every model would turn every
+    # QuerySet.delete() in the project into a slow, row-by-row delete.
+    tracked = _tracked_models()
+    for model in _subclasses(tracked) if tracked else ():
+        label = model._meta.label_lower
+        pre_delete.connect(
+            _on_pre_delete,
+            sender=model,
+            dispatch_uid=f"django_sift.indexing.tracking.pre_delete.{label}",
+        )
+        post_delete.connect(
+            _on_delete,
+            sender=model,
+            dispatch_uid=f"django_sift.indexing.tracking.delete.{label}",
+        )
+    for through in _explicit_through_models(tracked):
+        post_delete.connect(
+            _on_through_delete,
+            sender=through,
+            dispatch_uid=f"django_sift.indexing.tracking.through.{through._meta.label_lower}",
+        )
+
+
+def _explicit_through_models(
+    tracked: set[type[models.Model]],
+) -> set[type[models.Model]]:
+    """Through models the project declared for many-to-many relations of
+    tracked models (auto-created ones are covered by m2m_changed)."""
+    found: set[type[models.Model]] = set()
+    for model in tracked:
+        for field in model._meta.get_fields():
+            if not field.many_to_many:
+                continue
+            relation = field if isinstance(field, ManyToManyRel) else field.remote_field
+            through = getattr(relation, "through", None)
+            if isinstance(through, type) and not through._meta.auto_created:
+                found.add(through)
+    return found

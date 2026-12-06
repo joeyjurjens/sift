@@ -5,7 +5,16 @@ from django.db import transaction
 
 import pytest
 
-from tests.testapp.models import Article, Author, Topic
+import django_sift as sift
+from django_sift.indexing import tracking
+from tests.testapp.models import (
+    Amenity,
+    Article,
+    Author,
+    Listing,
+    ListingAmenity,
+    Topic,
+)
 from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.django_db
@@ -152,3 +161,102 @@ def test_task_mode_respects_queue_settings(
     deferred = task_backends["deferred"]
     assert isinstance(deferred, DummyBackend)
     assert len(deferred.results) == 1
+
+
+def test_clearing_the_reverse_side_reindexes_the_cleared_objects(
+    django_capture_on_commit_callbacks,
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        article = Article.objects.create(title="Alpha", category="dev")
+        topic = Topic.objects.create(name="search")
+        article.topics.add(topic)
+    assert indexed(topics="search") == ["Alpha"]
+    with django_capture_on_commit_callbacks(execute=True):
+        topic.article_set.clear()  # ty: ignore[missing-attribute] - Django's reverse accessor
+    assert indexed(topics="search") == []
+
+
+def test_clearing_reindexes_after_the_clear_in_inline_mode(settings):
+    settings.SEARCH_INDEXING = {"mode": "inline", "batch_window": 0}
+    article = Article.objects.create(title="Alpha", category="dev")
+    topic = Topic.objects.create(name="search")
+    article.topics.add(topic)
+    assert indexed(topics="search") == ["Alpha"]
+    topic.article_set.clear()  # ty: ignore[missing-attribute] - Django's reverse accessor
+    assert indexed(topics="search") == []
+
+
+@pytest.mark.django_db(databases=["default", "other"])
+def test_changes_are_read_back_from_the_database_they_were_written_to(
+    django_capture_on_commit_callbacks,
+):
+    with django_capture_on_commit_callbacks(execute=True, using="other"):
+        Article.objects.using("other").create(title="Alpha", category="dev")
+    assert indexed_titles() == ["Alpha"]
+
+
+@pytest.mark.django_db(databases=["default", "other"])
+def test_related_changes_are_found_in_the_database_they_were_written_to(
+    django_capture_on_commit_callbacks,
+):
+    with django_capture_on_commit_callbacks(execute=True, using="other"):
+        author = Author.objects.using("other").create(name="Ada")
+        Article.objects.using("other").create(
+            title="Alpha", category="dev", author=author
+        )
+    with django_capture_on_commit_callbacks(execute=True, using="other"):
+        author.name = "Ada Lovelace"
+        author.save(using="other")
+    assert indexed(author_name="Ada Lovelace") == ["Alpha"]
+
+
+def test_unrelated_models_keep_fast_deletes():
+    from django.contrib.sessions.models import Session
+    from django.db.models.deletion import Collector
+
+    assert Collector(using="default").can_fast_delete(Session.objects.all())
+
+
+def test_indexed_and_related_models_send_delete_signals():
+    from django.db.models.deletion import Collector
+
+    collector = Collector(using="default")
+    assert not collector.can_fast_delete(Article.objects.all())
+    assert not collector.can_fast_delete(Author.objects.all())
+
+
+class ListingIndex(sift.ModelIndex):
+    title = sift.TextField()
+    amenities = sift.ListField(sift.KeywordField(), filterable=True)
+
+    class Meta:
+        model = Listing
+        name = "tracking_listings"
+
+    def prepare_amenities(self, obj: Listing) -> list[str]:
+        return [amenity.name for amenity in obj.amenities.all()]
+
+
+@pytest.fixture
+def listings():
+    from sift.registry import registry
+
+    registry.register(ListingIndex)
+    tracking.connect()
+    yield
+    registry.unregister(ListingIndex)
+
+
+def test_deleting_a_through_row_reindexes_its_ends(
+    listings, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        listing = Listing.objects.create(title="Cabin")
+        sauna = Amenity.objects.create(name="sauna")
+        ListingAmenity.objects.create(listing=listing, amenity=sauna)
+        listing.save()
+    found = ListingIndex.search().filter(amenities="sauna")
+    assert [hit.doc.title for hit in found.execute()] == ["Cabin"]
+    with django_capture_on_commit_callbacks(execute=True):
+        ListingAmenity.objects.filter(listing=listing).delete()
+    assert not list(found.execute())
