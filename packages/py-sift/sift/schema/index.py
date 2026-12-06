@@ -13,7 +13,6 @@ from sift.schema import dimensions, translations
 from sift.schema.attributes import Attributes
 from sift.schema.fields import (
     Field,
-    ListField,
     Record,
     TextField,
     VectorField,
@@ -21,6 +20,7 @@ from sift.schema.fields import (
 )
 from sift.schema.objects import Composite, NestedField, ObjectField, is_leaf
 from sift.schema.partitions import Partitions
+from sift.schema.variants import check_variants
 
 if TYPE_CHECKING:
     from sift.query.nodes import Node
@@ -243,29 +243,36 @@ class Index(Record):
         partitions = base._meta.partitions
         if partitions is None:
             raise ConfigurationError(f"{base._meta.name} isn't partitioned.")
-        if value not in partitions.all():
+        values = partitions.all()
+        if value not in values:
             raise ConfigurationError(
                 f"{base._meta.name} has no partition {value!r}; "
-                f"partitions: {', '.join(partitions.all())}."
+                f"partitions: {', '.join(values)}."
             )
-        made = base.__dict__.get("_partition_indexes")
+        return cast(type[Self], base._made_partition(value))
+
+    @classmethod
+    def _made_partition(cls, value: str) -> type[Self]:
+        """The partition ``value``'s index, made once; ``value`` is known."""
+        made = cls.__dict__.get("_partition_indexes")
         if made is None:
             made = {}
-            base._partition_indexes = made
+            cls._partition_indexes = made
         if value not in made:
-            made[value] = _partition_index(base, value)
-        return made[value]
+            made[value] = _partition_index(cls, value)
+        return cast(type[Self], made[value])
 
     @classmethod
     def partitions(cls) -> list[type[Self]]:
         """Where the index's documents are stored: an index per partition,
         or the index itself."""
         base = cls._partition_of or cls
-        if base._meta.partitions is None:
+        partitions = base._meta.partitions
+        if partitions is None:
             return [cls]
+        # The values once: a function giving them would run per partition.
         return [
-            cast(type[Self], base.in_partition(value))
-            for value in base._meta.partitions.all()
+            cast(type[Self], base._made_partition(value)) for value in partitions.all()
         ]
 
     @classmethod
@@ -600,36 +607,6 @@ def _variant_value(field: Field[Any], data: Mapping[str, Any]) -> Any:
     return field.normalize(configuration.coerce(field, value))
 
 
-def check_variants(owner: str, fields: Mapping[str, Field[Any]]) -> None:
-    """Each variant names a field holding a value of its own, of a shape
-    the variant can store: one value can't fill a list's many, and a list
-    can't be squeezed into one value."""
-    for name, field in fields.items():
-        target = field.variant_of
-        if target is None:
-            continue
-        source = fields.get(target)
-        if source is None:
-            raise ConfigurationError(
-                f"{owner}.{name} is a variant of {target!r}, which isn't a field."
-            )
-        if source.variant_of is not None:
-            raise ConfigurationError(
-                f"{owner}.{name} is a variant of {target}, itself a variant of "
-                f"{source.variant_of}; make it a variant of {source.variant_of}."
-            )
-        if source.parent is not None:
-            raise ConfigurationError(
-                f"{owner}.{name}: variants of an object's fields aren't supported; "
-                f"{target} is part of one."
-            )
-        if isinstance(source, ListField) and not isinstance(field, ListField):
-            raise ConfigurationError(
-                f"{owner}.{name} holds one value but {target} holds several: "
-                f"declare it as a ListField."
-            )
-
-
 def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
     """``base``'s index for the partition ``value``: its own name, and its
     own copies of the fields, in the partition's language for language
@@ -674,7 +651,7 @@ def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
                 own.source = translation.source.format(name=name, language=value)
             else:
                 own.source = None
-                own.extract = translations.reader(  # ty: ignore[invalid-assignment]
+                own.reader = translations.reader(
                     translation.source, declared.source or name, value
                 )
         fields[name] = own

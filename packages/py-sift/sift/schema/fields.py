@@ -15,7 +15,7 @@ Values are non-null unless declared ``null=True``, which types them as
 
 import datetime as dt
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import (
     TYPE_CHECKING,
@@ -157,6 +157,12 @@ class Field[V]:
     """For a varying field as the index uses it: a ``sift.schema.dimensions.Varying``."""
     varies_from: tuple[str, str, str] | None = None
     """For a field a varying one became: its name, dimension and key."""
+    reader: "Callable[[Any], Any] | None" = None
+    """For fields whose value isn't at a path of the source object (a
+    language's or a dimension key's value, from its source): reads it."""
+    object_language: bool = False
+    """For the field holding each object's language, when the translation
+    source keeps an object per language: searches find their language's."""
     summary_of: "Field[Any] | None" = None
     """For a nested sub-field's smallest or largest value per document
     (``ListField.min()``): that sub-field; filled from the elements."""
@@ -244,6 +250,8 @@ class Field[V]:
         return FieldBoost(self.name, boost)
 
     def extract(self, obj: Any) -> Any:
+        if self.reader is not None:
+            return self.reader(obj)
         return read_path(obj, self.source or self.name)
 
     def normalize(self, value: Any) -> Any:

@@ -20,14 +20,10 @@ for matching and sorting, not the field people see.
 
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, fields, is_dataclass, replace
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import Any
 
 from sift.exceptions import ConfigurationError
-
-if TYPE_CHECKING:
-    from sift.query.search import SearchSpec
-    from sift.schema.index import Index
 
 
 def _asciifold(text: str) -> str:
@@ -68,40 +64,3 @@ class Normalizer:
 
 INSENSITIVE = Normalizer("lowercase", "asciifolding", "trim", "collapse_spaces")
 """Case, accents and spacing don't matter: what people mean by "exactly"."""
-
-
-def normalize_spec(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
-    """``spec`` comparing normalized fields with normalized values."""
-    from sift.query.nodes import transform
-
-    normalizers = {
-        name: found
-        for name, declared in index.get_fields().items()
-        if (found := getattr(declared.element, "normalizer", None)) is not None
-    }
-    if not normalizers:
-        return spec
-
-    def normalized(node: Any) -> Any:
-        found = normalizers.get(getattr(node, "field", None))
-        if found is None or not is_dataclass(node):
-            return node
-        changes = {
-            item.name: _values(found, getattr(node, item.name))
-            for item in fields(node)
-            if item.name in ("value", "values", "selected")
-        }
-        return replace(node, **changes) if changes else node
-
-    return replace(
-        spec,
-        query=transform(spec.query, normalized) if spec.query is not None else None,
-        filters=tuple(transform(node, normalized) for node in spec.filters),
-        facets=tuple(normalized(facet) for facet in spec.facets),
-    )
-
-
-def _values(normalizer: Normalizer, value: Any) -> Any:
-    if isinstance(value, tuple):
-        return tuple(normalizer(item) for item in value)
-    return normalizer(value)

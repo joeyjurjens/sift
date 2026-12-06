@@ -28,7 +28,6 @@ a rebuild; ``schema_signature()`` tells when one is due.
 import copy
 import hashlib
 import json
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from functools import cached_property
@@ -48,6 +47,8 @@ from sift.schema.fields import (
     TextField,
 )
 from sift.schema.grouping import Grouping
+from sift.schema.names import FIELD_NAME
+from sift.schema.variants import check_variant
 from sift.text.analysis import Analyzer
 
 if TYPE_CHECKING:
@@ -65,8 +66,6 @@ FIELD_TYPES: dict[str, type[Field[Any]]] = {
     "datetime": DateTimeField,
 }
 """The types an added field can have."""
-
-_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 
 
 @dataclass(frozen=True)
@@ -263,29 +262,16 @@ def build(
 ) -> Field[Any]:
     """The field an ``AddedField`` describes. A variant's field must be in
     ``fields`` (default: the index's own)."""
-    if not _NAME.match(added.name):
-        raise ConfigurationError(
-            f"{index._meta.name}: {added.name!r} isn't a valid field name "
-            "(lowercase letters, digits and underscores, starting with a letter)."
-        )
+    FIELD_NAME.check(added.name, "field name", owner=index._meta.name)
     many = added.many
     if added.variant_of:
-        target = (fields if fields is not None else index._fields).get(added.variant_of)
-        if target is None:
-            raise ConfigurationError(
-                f"{index._meta.name}: {added.name} is a variant of "
-                f"{added.variant_of!r}, which isn't a field."
-            )
-        if target.variant_of is not None:
-            raise ConfigurationError(
-                f"{index._meta.name}: {added.name} would be a variant of "
-                f"{target.name}, itself a variant of {target.variant_of}."
-            )
-        if target.parent is not None:
-            raise ConfigurationError(
-                f"{index._meta.name}: variants of an object's fields aren't "
-                f"supported; {target.name} is part of one."
-            )
+        target = check_variant(
+            index._meta.name,
+            added.name,
+            added.variant_of,
+            fields if fields is not None else index._fields,
+        )
+        # A variant holds one value or several, as its field does.
         many = isinstance(target, ListField)
     elif added.source not in index._attributes:
         raise ConfigurationError(

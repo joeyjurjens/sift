@@ -44,12 +44,13 @@ def register_resolver(resolver: Rewriter) -> Rewriter:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
-    from sift.schema.translations import localize
-    from sift.text.normalizers import normalize_spec
+    from sift.query import localize
 
     # Always: translated fields are read in the search's language, and
     # normalized fields compared with normalized values.
-    spec = normalize_spec(index, localize(index, _user_syntax(spec, backend)))
+    spec = localize.normalize(
+        index, localize.localize(index, _user_syntax(spec, backend))
+    )
     for resolver in resolvers:
         spec = resolver(index, spec, backend)
     if not spec.rewrite:

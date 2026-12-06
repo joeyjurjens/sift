@@ -30,22 +30,18 @@ for an index. When to use which: the docs (Languages).
 """
 
 import copy
-import dataclasses
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from sift.exceptions import ConfigurationError
-from sift.query.nodes import FieldBoost, Node, TextNode, transform
 from sift.schema import dimensions
 from sift.schema.fields import Field, TextField
 from sift.schema.paths import read_path
 
 if TYPE_CHECKING:
-    from sift.query.search import SearchSpec
-    from sift.results import Results
     from sift.schema.index import Index
 
 type Source = str | Callable[[Any, str], Any]
@@ -87,6 +83,11 @@ class ObjectLanguages(Protocol):
     the search's language's objects."""
 
     def language_of(self, obj: Any) -> str | None: ...
+
+    def has_object_languages(self, cls: type) -> bool:
+        """Whether ``cls``'s objects each have a language; sources serving
+        several kinds of object may keep a language for some only."""
+        ...
 
 
 @runtime_checkable
@@ -206,9 +207,6 @@ class Translation:
     """``None``: the translation source reads the values."""
     fallback: float = 0.5
 
-    def field_name(self, name: str, language: str) -> str:
-        return f"{name}_{language}"
-
     def resolve(self, requested: str | None) -> str:
         return resolve_language(requested, self.languages, self.default)
 
@@ -226,18 +224,13 @@ def resolve_language(
     return default
 
 
-def settings_of(index: type["Index"]) -> Translations | None:
-    """The index's ``Meta.translations``: ``None`` when it turned them off."""
-    return index._meta.translations
-
-
 def translation_for(
     index: type["Index"], name: str, declared: Field[Any]
 ) -> Translation | None:
     """Whether, and how, ``declared`` is stored per language in ``index``."""
     if declared.translate is False or declared.variant_of is not None:
         return None
-    settings = settings_of(index)
+    settings = index._meta.translations
     if settings is None and declared.translate is None:
         return None
     current = source()
@@ -283,13 +276,9 @@ def language_fields(
     name: str, logical: Field[Any], translation: Translation
 ) -> dict[str, Field[Any]]:
     """The stored fields a translated field becomes, by name."""
-    made: dict[str, Field[Any]] = {}
     attribute = logical.source or name
-    for language in translation.languages:
-        stored = copy.deepcopy(logical)
-        stored.translate = False
-        stored.translation = None
-        stored.name = translation.field_name(name, language)
+
+    def adjust(stored: Field[Any], language: str) -> None:
         stored.translated_from = (name, language)
         if language != translation.default:
             stored.null = True  # a value not translated yet is normal
@@ -301,9 +290,9 @@ def language_fields(
             stored.source = given.format(name=name, language=language)
         else:
             stored.source = None
-            stored.extract = reader(given, attribute, language)  # ty: ignore[invalid-assignment]
-        made[stored.name] = stored
-    return made
+            stored.reader = reader(given, attribute, language)
+
+    return dimensions.per_key_fields(name, logical, translation.languages, adjust)
 
 
 def reader(
@@ -326,7 +315,7 @@ def expand(
     """``index``'s stored fields, and its translated fields by their own
     name: each translated field becomes a field per language (unless the
     index stores an index per language, which reads one language each)."""
-    settings = settings_of(index)
+    settings = index._meta.translations
     if settings is not None and settings.strategy == "partitions":
         return dict(declared), {}
     stored: dict[str, Field[Any]] = {}
@@ -369,22 +358,17 @@ def _language_field(
         not isinstance(current, ObjectLanguages)
         or cls is None
         or LANGUAGE_FIELD in stored
-        or settings_of(index) is None
-        or not _per_object(current, cls)
+        or index._meta.translations is None
+        or not current.has_object_languages(cls)
     ):
         return None
     from sift.schema.fields import KeywordField
 
     field = KeywordField(null=True, filterable=True)
     field.name = LANGUAGE_FIELD
-    field.extract = lambda obj: current.language_of(obj)
-    setattr(field, "object_language", True)  # noqa: B010 - marks the field for localize()
+    field.reader = current.language_of
+    field.object_language = True
     return field
-
-
-def _per_object(current: Any, cls: type) -> bool:
-    check = getattr(current, "has_object_languages", None)
-    return bool(check(cls)) if callable(check) else True
 
 
 _language: ContextVar[str | None] = ContextVar("sift_language", default=None)
@@ -407,232 +391,6 @@ def active() -> str | None:
     return _language.get() or (
         current.active_language() if current is not None else None
     )
-
-
-@dataclass(frozen=True)
-class Localized:
-    """How one search reads an index's translated fields."""
-
-    names: Mapping[str, str]
-    """Logical name → the stored field in the search's language."""
-    fallbacks: Mapping[str, tuple[str, float]]
-    """Logical name → the default language's field and its weight, when it
-    differs from the search's."""
-    languages: Mapping[str, str]
-    """Stored field → logical name, for every language."""
-    searchable: tuple[FieldBoost, ...] = ()
-    """What text nodes without fields of their own read: the index's
-    searchable fields, which the search's language narrows."""
-    unpicked: Mapping[str, str] = dataclasses.field(default_factory=dict)
-    """Varying fields whose dimension the search didn't pick a key for, and
-    why that's needed; using one fails, leaving them alone doesn't."""
-
-    def _name(self, name: str) -> str:
-        if name in self.unpicked:
-            raise ConfigurationError(self.unpicked[name])
-        return self.names.get(name, name)
-
-    def text_fields(self, boosts: tuple[FieldBoost, ...]) -> tuple[FieldBoost, ...]:
-        """Text fields in the search's language, with the default's as a
-        fallback; a list naming several languages of a field keeps those two."""
-        logical_in = {
-            self.languages[b.field] for b in boosts if b.field in self.languages
-        }
-        found: list[FieldBoost] = []
-        for boost in boosts:
-            if boost.field in self.names:
-                found.append(FieldBoost(self.names[boost.field], boost.boost))
-                if boost.field in self.fallbacks:
-                    other, weight = self.fallbacks[boost.field]
-                    found.append(FieldBoost(other, boost.boost * weight))
-            elif (
-                boost.field in self.languages
-                and self.languages[boost.field] in logical_in
-            ):
-                logical = self.languages[boost.field]
-                if boost.field == self.names[logical]:
-                    found.append(boost)
-                elif (
-                    logical in self.fallbacks
-                    and boost.field == self.fallbacks[logical][0]
-                ):
-                    found.append(
-                        FieldBoost(
-                            boost.field, boost.boost * self.fallbacks[logical][1]
-                        )
-                    )
-            else:
-                found.append(boost)
-        return tuple(dict.fromkeys(found))
-
-    def node(self, node: Any) -> Any:
-        """``node`` (a query node, a facet, a sort or a boost) with its
-        translated field names in the search's language."""
-        if isinstance(node, Node):
-            return transform(node, self._own_names)
-        return self._own_names(node)
-
-    def _own_names(self, node: Any) -> Any:
-        """``node``'s own field names in the search's language; its child
-        nodes are left to ``transform``."""
-        if not is_dataclass(node):
-            return node
-        changes: dict[str, Any] = {}
-        for item in fields(node):
-            value = getattr(node, item.name)
-            if (
-                item.name == "field"
-                and isinstance(value, str)
-                and (value in self.names or value in self.unpicked)
-            ):
-                changes["field"] = self._name(value)
-            elif item.name == "fields" and isinstance(node, TextNode) and not value:
-                # Every searchable field: narrowed to the search's language.
-                changes["fields"] = self.text_fields(self.searchable)
-            elif (
-                item.name == "fields"
-                and isinstance(node, Node)
-                and isinstance(value, tuple)
-                and all(isinstance(v, FieldBoost) for v in value)
-                and value
-            ):
-                mapped = (
-                    self.text_fields(value)
-                    if isinstance(node, TextNode)
-                    else tuple(
-                        FieldBoost(self.names.get(v.field, v.field), v.boost)
-                        for v in value
-                    )
-                )
-                if mapped != value:
-                    changes["fields"] = mapped
-        return replace(node, **changes) if changes else node
-
-
-def localized(
-    index: type["Index"],
-    language: str | None,
-    within: Mapping[str, str] | None = None,
-) -> Localized | None:
-    """How ``index``'s searches in ``language`` (else the active one), and
-    with ``within``'s keys for dimensions, read its translated and varying
-    fields; ``None`` when it has none."""
-    translated_fields = getattr(index, "_translated", {})
-    if not translated_fields:
-        return None
-    requested = language or active()
-    names: dict[str, str] = {}
-    fallbacks: dict[str, tuple[str, float]] = {}
-    languages: dict[str, str] = {}
-    unpicked: dict[str, str] = {}
-    for name, logical in translated_fields.items():
-        if logical.varying is not None:
-            varying = logical.varying
-            for other in varying.keys:
-                languages[varying.field_name(name, other)] = name
-            try:
-                key = dimensions.chosen_key(varying, within or {}, index._meta.name)
-            except ConfigurationError as exc:
-                unpicked[name] = str(exc)
-                continue
-            names[name] = varying.field_name(name, key)
-            continue
-        translation = logical.translation
-        chosen = translation.resolve(requested)
-        names[name] = translation.field_name(name, chosen)
-        for code in translation.languages:
-            languages[translation.field_name(name, code)] = name
-        if chosen != translation.default and translation.fallback > 0:
-            fallbacks[name] = (
-                translation.field_name(name, translation.default),
-                translation.fallback,
-            )
-    return Localized(names, fallbacks, languages, index.searchable_fields(), unpicked)
-
-
-def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
-    """``spec`` reading translated fields in its language: names of
-    translated fields become the stored field of that language, everywhere;
-    an index of objects that each have one language finds only that
-    language's."""
-    spec = _one_language(index, spec)
-    found = localized(index, spec.language, dict(spec.within))
-    if found is None:
-        return spec
-    return replace(
-        spec,
-        query=found.node(spec.query) if spec.query is not None else None,
-        filters=tuple(found.node(f) for f in spec.filters),
-        facets=tuple(found.node(f) for f in spec.facets),
-        sort=tuple(found.node(s) for s in spec.sort),
-        boosts=tuple(found.node(b) for b in spec.boosts),
-        highlight=tuple(found._name(name) for name in spec.highlight),
-        collapse=found._name(spec.collapse) if spec.collapse else None,
-        fields=_stored_fields(spec.fields, found),
-    )
-
-
-def _one_language(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
-    field = index._fields.get(LANGUAGE_FIELD)
-    current = source()
-    if field is None or not getattr(field, "object_language", False) or current is None:
-        return spec
-    from sift.query.nodes import AnyOf
-
-    known = Translation(tuple(current.languages()), current.default_language())
-    chosen = known.resolve(spec.language or active())
-    return replace(spec, filters=(*spec.filters, AnyOf(LANGUAGE_FIELD, (chosen,))))
-
-
-def _stored_fields(
-    names: tuple[str, ...] | None, found: Localized
-) -> tuple[str, ...] | None:
-    if names is None:
-        return None
-    stored: list[str] = []
-    for name in names:
-        if name in found.names:
-            stored.append(found.names[name])
-            if name in found.fallbacks:
-                stored.append(found.fallbacks[name][0])
-        else:
-            stored.append(name)
-    return tuple(dict.fromkeys(stored))
-
-
-def delocalize(
-    index: type["Index"], spec: "SearchSpec", results: "Results[Any]"
-) -> "Results[Any]":
-    """Results under the translated fields' own names: facets keyed by
-    ``category``, documents and highlights carrying ``title`` in the
-    search's language (else the default's)."""
-    found = localized(index, spec.language, dict(spec.within))
-    if found is None:
-        return results
-    from sift.results import FacetResults
-
-    back = {stored: name for name, stored in found.names.items()}
-    facets = FacetResults(
-        {back.get(key, key): value for key, value in results.facets.items()}
-    )
-    hits = []
-    for hit in results.hits:
-        data = hit.doc._data
-        for name, stored in found.names.items():
-            value = data.get(stored)
-            if value in (None, "", []) and name in found.fallbacks:
-                value = data.get(found.fallbacks[name][0])
-            if value is not None:
-                data[name] = value
-        named = {
-            back[key]: parts
-            for key, parts in hit.highlights.items()
-            if key in back and back[key] not in hit.highlights
-        }
-        hits.append(
-            replace(hit, highlights={**hit.highlights, **named}) if named else hit
-        )
-    return replace(results, facets=facets, hits=type(results.hits)(hits))
 
 
 class Combined:
@@ -669,12 +427,14 @@ class Combined:
 
     def language_of(self, obj: Any) -> str | None:
         for found in self.sources:
-            if isinstance(found, ObjectLanguages) and _per_object(found, type(obj)):
+            if isinstance(found, ObjectLanguages) and found.has_object_languages(
+                type(obj)
+            ):
                 return found.language_of(obj)
         return None
 
     def has_object_languages(self, cls: type) -> bool:
         return any(
-            isinstance(found, ObjectLanguages) and _per_object(found, cls)
+            isinstance(found, ObjectLanguages) and found.has_object_languages(cls)
             for found in self.sources
         )
