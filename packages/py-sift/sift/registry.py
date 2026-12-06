@@ -1,12 +1,25 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from sift.exceptions import RegistryError
 from sift.schema.index import Index
+
+type Listener = Callable[[type[Index]], None]
 
 
 class Registry:
     def __init__(self) -> None:
         self._indexes: dict[str, type[Index]] = {}
+        self._listeners: list[Listener] = []
+
+    def subscribe(self, listener: Listener) -> None:
+        """Call ``listener`` with every index registered from now on, and
+        with those registered already: an integration (a framework's change
+        tracking) then follows indexes registered after it started."""
+        if listener in self._listeners:
+            return
+        self._listeners.append(listener)
+        for index in list(self._indexes.values()):
+            listener(index)
 
     def register[I: Index](self, index: type[I]) -> type[I]:
         if index._meta.abstract:
@@ -20,6 +33,9 @@ class Registry:
                 "Use registry.replace() to override it deliberately."
             )
         self._indexes[index._meta.name] = index
+        if existing is None:
+            for listener in self._listeners:
+                listener(index)
         return index
 
     def replace[I: Index](self, index: type[I]) -> type[I]:

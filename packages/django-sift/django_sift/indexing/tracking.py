@@ -35,8 +35,7 @@ re-index those objects explicitly, e.g. ``indexing.update(Index, queryset)``.
 
 Delete signals are connected only for the models indexes read (their own,
 ``Meta.related``'s and explicit ``through`` models), so deleting other models
-stays a fast delete. ``connect()`` runs after the apps' ``sift`` modules are
-imported; an index registered later needs ``connect()`` called again.
+stays a fast delete. Indexes registered after startup are followed too.
 """
 
 import logging
@@ -59,6 +58,7 @@ from django_sift.indexes import ModelIndex
 from django_sift.indexing.batching import Throttle
 from sift.backends.base.handler import backends
 from sift.registry import registry
+from sift.schema.index import Index
 
 logger = logging.getLogger(__name__)
 
@@ -331,14 +331,23 @@ def _subclasses(targets: set[type[models.Model]]) -> list[type[models.Model]]:
 
 
 def connect() -> None:
+    """Follow saves and many-to-many changes, and the deletes of every
+    registered model index's models, including indexes registered later."""
     post_save.connect(_on_save, dispatch_uid="django_sift.indexing.tracking.save")
     m2m_changed.connect(
         _on_m2m_changed, dispatch_uid="django_sift.indexing.tracking.m2m"
     )
-    # Per model: a delete receiver for every model would turn every
-    # QuerySet.delete() in the project into a slow, row-by-row delete.
-    tracked = _tracked_models()
-    for model in _subclasses(tracked) if tracked else ():
+    registry.subscribe(_track_deletes)
+
+
+def _track_deletes(index: type[Index]) -> None:
+    """Connect delete signals for the models ``index`` reads. Per model: a
+    delete receiver for every model would turn every QuerySet.delete() in
+    the project into a slow, row-by-row delete."""
+    if not issubclass(index, ModelIndex):
+        return
+    tracked = {index.get_model(), *index.options().related}
+    for model in _subclasses(tracked):
         label = model._meta.label_lower
         pre_delete.connect(
             _on_pre_delete,
