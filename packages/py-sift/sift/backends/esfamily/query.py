@@ -20,7 +20,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sift.backends.esfamily.base import FilterCompiler, Json, TextCompiler
+from sift.backends.esfamily.compiler import FilterCompiler, TextCompiler
+from sift.backends.esfamily.mapping import Json
 from sift.query.nodes import Node
 from sift.schema.fields import Field
 

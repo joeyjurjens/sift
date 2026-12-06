@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 import sift
-from sift.backends.esfamily.base import mapping_for, source_for
+from sift.backends.elasticsearch import ElasticsearchBackend
 from sift.exceptions import ConfigurationError, FieldError
 from sift.query.nodes import Within
 
@@ -115,12 +115,13 @@ def test_objects_cant_contain_objects():
 
 
 def test_elasticsearch_maps_elements_as_nested():
-    properties = mapping_for(BookIndex, "elasticsearch")["properties"]
+    backend = ElasticsearchBackend("test", {})
+    properties = backend.mapping_for(BookIndex)["properties"]
     assert properties["variants"]["type"] == "nested"
     assert properties["variants"]["include_in_root"] is True
     assert set(properties["variants"]["properties"]) == {"color", "stock"}
     assert "variants.color" not in properties
     assert properties["author.name"] == {"type": "keyword"}
-    source = source_for(BookIndex, BookIndex.prepare(book()))
+    [source] = backend.sources_for(BookIndex, [BookIndex.prepare(book())])
     assert "variants.color" not in source
     assert source["variants"][0] == {"color": "red", "stock": 1}

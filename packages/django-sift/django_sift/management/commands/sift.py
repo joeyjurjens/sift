@@ -8,7 +8,7 @@ from django_sift import configuration
 from sift import indexing
 from sift.backends.base.features import Feature
 from sift.backends.base.handler import backends
-from sift.exceptions import RegistryError
+from sift.exceptions import RebuildRunning, RegistryError
 from sift.registry import registry
 from sift.schema.index import Index
 
@@ -55,6 +55,15 @@ class Command(BaseCommand):
             )
             if name in ("update", "rebuild"):
                 action.add_argument("--batch-size", type=int, default=500)
+            if name == "rebuild":
+                action.add_argument(
+                    "--force",
+                    action="store_true",
+                    help=(
+                        "Discard a rebuild that is still marked as running (one "
+                        "that was interrupted) instead of refusing to start."
+                    ),
+                )
             if name == "check":
                 action.add_argument(
                     "--like",
@@ -104,8 +113,8 @@ class Command(BaseCommand):
 
     def check_searches(self, options: dict[str, Any]) -> None:
         from django_sift.checks import find_issues
-        from sift.backends.base.base import Level
         from sift.backends.base.handler import BackendHandler
+        from sift.backends.base.health import Level
 
         settings = dict(backends.settings)
         if options["aliases"]:
@@ -220,13 +229,19 @@ class Command(BaseCommand):
     def rebuild(
         self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
     ) -> None:
-        results = indexing.rebuild(
-            index, using=aliases, batch_size=options["batch_size"]
-        )
+        try:
+            results = indexing.rebuild(
+                index,
+                using=aliases,
+                batch_size=options["batch_size"],
+                force=options["force"],
+            )
+        except RebuildRunning as exc:
+            raise CommandError(str(exc)) from exc
         for alias in aliases:
             configuration.record_applied(index, alias)
             count = sum(result.count for result in results if result.backend == alias)
-            atomic = backends[alias].features.has(Feature.ATOMIC_REBUILD)
+            atomic = backends[alias].features.has(Feature.INDEXING_ATOMIC_REBUILD)
             how = (
                 "swapped in at once"
                 if atomic

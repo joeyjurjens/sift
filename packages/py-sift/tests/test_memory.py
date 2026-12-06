@@ -1,9 +1,14 @@
 import datetime as dt
+from dataclasses import replace
 
 import pytest
 
 import sift
-from sift.testing import BackendConformance, ConformancePlaceIndex
+from sift import indexing
+from sift.backends.base.features import Feature
+from sift.backends.base.handler import backends
+from sift.backends.memory import MemoryBackend
+from sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
 
 
 class TestMemoryBackend(BackendConformance):
@@ -34,4 +39,48 @@ class TestMemoryBackend(BackendConformance):
     def test_features_as_data(self, backend):
         features = backend.features.as_dict()
         assert features["text"]["fuzzy"] is None
-        assert features["facets"]["disjunctive"] is sift.Support.NATIVE
+        assert features["facet"]["disjunctive"] is sift.Support.NATIVE
+
+
+class NoAtomicRebuilds(MemoryBackend):
+    features = replace(
+        MemoryBackend.features,
+        supported=MemoryBackend.features.supported
+        - {Feature.INDEXING_ATOMIC_REBUILD},
+    )
+
+
+@pytest.fixture
+def direct(search_backends) -> MemoryBackend:
+    search_backends["direct"] = {"BACKEND": f"{__name__}.NoAtomicRebuilds"}
+    backend = backends["direct"]
+    assert isinstance(backend, MemoryBackend)
+    backend.upsert(ConformancePlaceIndex, [ConformancePlaceIndex.prepare(PLACES[0])])
+    return backend
+
+
+def test_a_direct_rebuild_clears_only_once_documents_arrive(direct):
+    index = ConformancePlaceIndex
+    aborted = direct.start_rebuild(index)
+    aborted.abort()
+    assert list(direct.documents(index)) == ["1"], "nothing written, nothing lost"
+    rebuild = direct.start_rebuild(index)
+    rebuild.upsert([index.prepare(PLACES[1])])
+    rebuild.promote()
+    assert list(direct.documents(index)) == ["2"]
+
+
+def test_a_failed_rebuild_discards_what_it_staged():
+    index = ConformancePlaceIndex
+    indexing.update(index, PLACES)
+
+    def failing():
+        yield PLACES[0]
+        raise RuntimeError("the database went away")
+
+    with pytest.raises(RuntimeError, match="went away"):
+        indexing.rebuild(index, failing(), batch_size=1)
+    memory = backends["default"]
+    assert isinstance(memory, MemoryBackend)
+    assert sorted(memory.documents(index)) == ["1", "2", "3", "4"]
+    assert memory.rebuilding(index) is None

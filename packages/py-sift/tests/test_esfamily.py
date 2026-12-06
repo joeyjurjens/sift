@@ -9,8 +9,11 @@ import pytest
 
 import sift
 from sift.backends.base.handler import backends
+from sift.backends.elasticsearch import ElasticsearchBackend
 from sift.backends.esfamily import query as es
-from sift.backends.esfamily.base import ESFamilyBackend, mapping_for
+from sift.backends.esfamily.backend import ESFamilyBackend
+from sift.backends.esfamily.mapping import analysis_for
+from sift.backends.opensearch import OpenSearchBackend
 from sift.query.cursor import InvalidCursor
 from sift.testing import BackendConformance, ConformancePlaceIndex
 
@@ -69,7 +72,7 @@ class ESFamilyConformance(BackendConformance):
         assert isinstance(backend, ESFamilyBackend)
         index = ConformancePlaceIndex
         for name in backend.alias_indices(backend.alias_name(index)):
-            backend.delete_index(name)
+            backend.client.indices.delete(index=name)
         rebuild = backend.start_rebuild(index)
         rebuild.upsert([index.prepare(MINIMAL)])
         rebuild.promote()
@@ -182,9 +185,16 @@ MINIMAL: dict[str, object] = {
 }
 
 
+ENGINES = {"elasticsearch": ElasticsearchBackend, "opensearch": OpenSearchBackend}
+
+
+def mapping(index: type[sift.Index], family: str) -> dict[str, Any]:
+    return ENGINES[family]("test", {}).mapping_for(index)
+
+
 @pytest.mark.parametrize("family", ["elasticsearch", "opensearch"])
 def test_mapping_follows_field_declarations(family: str) -> None:
-    properties = mapping_for(ConformancePlaceIndex, family)["properties"]
+    properties = mapping(ConformancePlaceIndex, family)["properties"]
     assert properties["title"] == {"type": "search_as_you_type"}  # autocomplete=True
     assert properties["body"] == {"type": "text"}
     assert properties["kind"] == {"type": "keyword"}
@@ -197,10 +207,7 @@ def test_mapping_follows_field_declarations(family: str) -> None:
 
 
 def test_pinning_is_native_on_elasticsearch_and_emulated_on_opensearch() -> None:
-    from sift.backends.elasticsearch import ElasticsearchBackend
-    from sift.backends.opensearch import OpenSearchBackend
-
-    pinned = sift.Feature.PINNED
+    pinned = sift.Feature.RANKING_PINNED
     assert ElasticsearchBackend.features.support(pinned) is sift.Support.NATIVE
     assert OpenSearchBackend.features.support(pinned) is sift.Support.EMULATED
 
@@ -229,11 +236,8 @@ class CafeIndex(sift.Index):
 
 @pytest.mark.parametrize("family", ["elasticsearch", "opensearch"])
 def test_dsl_analyzers_define_their_own_settings(family: str) -> None:
-    from sift.backends.esfamily.base import analysis_for
-
     assert (
-        mapping_for(CafeIndex, family)["properties"]["name"]["analyzer"]
-        == "sift_folding"
+        mapping(CafeIndex, family)["properties"]["name"]["analyzer"] == "sift_folding"
     )
     assert analysis_for(CafeIndex, family)["analyzer"]["sift_folding"]["filter"] == [
         "lowercase",
@@ -242,7 +246,6 @@ def test_dsl_analyzers_define_their_own_settings(family: str) -> None:
 
 
 def test_two_analyzers_sharing_a_name_are_refused() -> None:
-    from sift.backends.esfamily.base import analysis_for
     from sift.exceptions import ConfigurationError
     from sift.text.analysis import PRESETS, Analyzer, Step
 

@@ -43,7 +43,7 @@ The code reads like good modern Python:
 
 ### Sync and async
 
-Every entry point that waits on the network or the database works in both: search, indexing, views, backends. The logic is written once; sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both are tested.
+Every entry point that waits on the network or the database works in both: search, indexing, views, backends. The logic is written once; sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both are tested. Where the waiting is spread through the logic, a step generator holds it once and yields what it waits on; `run()` and `arun()` in `sift.backends.base.steps` drive it by calling or awaiting.
 
 ### Fast
 
@@ -112,15 +112,18 @@ packages/
 │   │                      rewrites (synonyms, curation, stopwords), matching.py and picking.py
 │   │                      (nested fields), profiles.py, hybrid.py, multi.py, cursor.py, …
 │   ├── text/              how text is analysed: analysis.py, normalizers.py, languages.py
-│   ├── display/           how facet values show: looks.py, grouping.py, colours.py
+│   ├── display/           how results and facet values show: highlight.py, looks.py,
+│   │                      grouping.py, colours.py
 │   ├── backends/          the engines: memory, elasticsearch, opensearch, solr, meilisearch,
-│   │   │                  typesense, postgres, sqlite; esfamily/, sql/ and hosted.py are
-│   │   │                  shared by engine families
-│   │   └── base/          what every backend shares: base.py (BaseBackend), features.py,
-│   │                      compiler.py, handler.py (configured backends), cache.py,
-│   │                      highlight.py, variants.py, vectors.py, loops.py
+│   │   │                  typesense, postgres, sqlite; esfamily/ (mapping, compiler,
+│   │   │                  results, backend), sql/ and hosted.py are shared by engine families
+│   │   └── base/          what every backend shares: base.py (BaseBackend), writes.py
+│   │                      (WriteResult, rebuilds), health.py, features.py, compiler.py,
+│   │                      handler.py (configured backends), steps.py (logic written once
+│   │                      for sync and async), clients.py and loops.py (engine clients),
+│   │                      cache.py, variants.py, vectors.py
 │   ├── results.py         Results, Hit, facet results
-│   ├── indexing.py        update, rebuild, delete, clear
+│   ├── indexing.py        update, rebuild, delete, clear (and async twins)
 │   ├── params.py          request parameters to a search, for any framework
 │   ├── configuration.py   settings an admin layers over the code's indexes
 │   ├── checks.py, registry.py, exceptions.py

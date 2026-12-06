@@ -29,3 +29,12 @@ class UnsupportedFeature(SiftError):
         if hint:
             message = f"{message} {hint}"
         super().__init__(message)
+
+
+class InvalidSearch(SiftError):
+    """A search combines options that can't go together; the message says
+    what to change."""
+
+
+class RebuildRunning(SiftError):
+    """Another rebuild of the index is running, or one was interrupted."""

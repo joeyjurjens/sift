@@ -1,1 +1,2 @@
-"""How facet values show: looks (labels, colours, images) and value groups."""
+"""How results and facet values show: highlights, looks (labels, colours,
+images) and value groups."""

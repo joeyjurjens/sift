@@ -189,6 +189,11 @@ class Field[V]:
             self.variant_of = variant_of
 
     @property
+    def element(self) -> "Field[Any]":
+        """The field of one value: itself, or a list's inner field."""
+        return self
+
+    @property
     def grouped_from(self) -> str | None:
         """For a variant holding grouped values: the field whose values it groups."""
         return self.variant_of if self.grouping is not None else None
@@ -880,6 +885,10 @@ class ListField[T](Field[list[T]], Filterable[T], Summarised):
         super().__init__(**kwargs)
         self.inner = inner
         self.type_name = inner.type_name
+
+    @property
+    def element(self) -> Field[Any]:
+        return self.inner
 
     @property
     def boost(self) -> float:

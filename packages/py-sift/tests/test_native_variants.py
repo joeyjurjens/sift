@@ -5,7 +5,8 @@ import json
 
 import sift
 from sift.backends.base import variants
-from sift.backends.esfamily.base import concrete_name, mapping_for, source_for
+from sift.backends.elasticsearch import ElasticsearchBackend
+from sift.backends.esfamily.mapping import concrete_name
 from sift.backends.solr import copy_fields_for, to_solr
 from sift.testing import TITLED, ConformanceTitledIndex
 
@@ -35,7 +36,8 @@ def test_text_variants_go_native_keyword_ones_stay_with_sift():
 
 
 def test_elasticsearch_maps_a_multi_field_and_an_alias():
-    mapping = mapping_for(ConformanceTitledIndex, "elasticsearch")["properties"]
+    backend = ElasticsearchBackend("test", {})
+    mapping = backend.mapping_for(ConformanceTitledIndex)["properties"]
     assert mapping["title_words"] == {"type": "alias", "path": "title.title_words"}
     assert mapping["title"]["fields"]["title_words"]["type"] == "text"
     assert mapping["tag_words"] == {"type": "alias", "path": "tags.tag_words"}
@@ -47,7 +49,8 @@ def test_elasticsearch_maps_a_multi_field_and_an_alias():
 
 def test_elasticsearch_documents_carry_the_value_once():
     doc = ConformanceTitledIndex.prepare(TITLED[0])
-    source = source_for(ConformanceTitledIndex, doc)
+    backend = ElasticsearchBackend("test", {})
+    [source] = backend.sources_for(ConformanceTitledIndex, [doc])
     assert "title_words" not in source and "tag_words" not in source
     assert source["title"] == "Copper kettle" and source["title_exact"]
 

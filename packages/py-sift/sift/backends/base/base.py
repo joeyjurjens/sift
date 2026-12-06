@@ -1,13 +1,20 @@
 import asyncio
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from enum import StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Self
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from sift.backends.base.cache import ResultCache
 from sift.backends.base.features import Feature, Features, WriteVisibility
-from sift.exceptions import UnsupportedFeature
+from sift.backends.base.health import Issue
+from sift.backends.base.steps import Call, Offload, Steps, arun, run
+from sift.backends.base.writes import (
+    DirectRebuild,
+    ManagedRebuild,
+    Rebuild,
+    WriteResult,
+)
+from sift.exceptions import InvalidSearch, RebuildRunning, UnsupportedFeature
 from sift.query import cursor, embedding, hybrid, range_selection, similar, spelling
 from sift.query.facets import (
     Bucket,
@@ -20,6 +27,7 @@ from sift.query.sorting import SCORE, by_score
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
     from sift.query.spelling import Suggestion
+    from sift.query.synonyms import Synonyms
     from sift.results import Results
     from sift.schema.index import Document, Index
     from sift.text.analysis import Analyzer, Stage
@@ -28,101 +36,10 @@ if TYPE_CHECKING:
 FACET_SCAN = 1000
 """How many values emulated facet_values() looks through."""
 MAX_PREFIX = 100
+MAX_FACET_VALUES = 100
+"""The most values one facet_values() call returns, whatever size it asks for."""
 REBUILD_CHECK_INTERVAL = 1.0
 """Seconds a process trusts its last look for a running rebuild."""
-
-
-class Level(StrEnum):
-    WARNING = "warning"
-    ERROR = "error"
-
-
-@dataclass(frozen=True)
-class Issue:
-    """A framework-neutral health finding; integrations map it to their own checks."""
-
-    level: Level
-    message: str
-    hint: str = ""
-    id: str = ""
-
-
-@dataclass(frozen=True)
-class WriteResult:
-    """Outcome of a write. ``wait()`` blocks until the write is searchable."""
-
-    backend: str
-    count: int
-    waiter: Callable[[float | None], None] | None = None
-
-    def wait(self, timeout: float | None = None) -> Self:
-        if self.waiter is not None:
-            self.waiter(timeout)
-        return self
-
-
-class Rebuild:
-    """Documents staged to replace all of an index's contents.
-
-    With ``Feature.ATOMIC_REBUILD`` searches keep seeing the old documents
-    until ``promote()`` swaps the new set in at once. Writes to the live
-    index while a rebuild runs also go to the staged documents (see
-    ``BaseBackend.rebuilding``), so they survive the swap.
-    """
-
-    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
-        raise NotImplementedError
-
-    def promote(self) -> None:
-        raise NotImplementedError
-
-    def abort(self) -> None:
-        raise NotImplementedError
-
-
-class DirectRebuild(Rebuild):
-    """Fallback for backends without atomic rebuilds: clear, then write live."""
-
-    def __init__(self, backend: "BaseBackend", index: type["Index"]) -> None:
-        self.backend = backend
-        self.index = index
-        backend.setup(index)
-        backend.clear(index).wait()
-
-    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
-        return self.backend.upsert(self.index, docs)
-
-    def promote(self) -> None:
-        pass
-
-    def abort(self) -> None:
-        pass
-
-
-class InvalidatingRebuild(Rebuild):
-    """Wraps a rebuild: documents are prepared for the backend (vector text
-    embedded where the engine doesn't), and cached results are dropped once
-    the new documents are live."""
-
-    def __init__(
-        self,
-        rebuild: Rebuild,
-        invalidate: Callable[[], None],
-        prepare: Callable[[Iterable["Document"]], list["Document"]],
-    ) -> None:
-        self.rebuild = rebuild
-        self.invalidate = invalidate
-        self.prepare = prepare
-
-    def upsert(self, docs: Iterable["Document"]) -> WriteResult:
-        return self.rebuild.upsert(self.prepare(docs))
-
-    def promote(self) -> None:
-        self.rebuild.promote()
-        self.invalidate()
-
-    def abort(self) -> None:
-        self.rebuild.abort()
 
 
 class BaseBackend:
@@ -184,13 +101,13 @@ class BaseBackend:
             if isinstance(facet, TermsFacet) and facet.multi:
                 self.require(Feature.FACET_DISJUNCTIVE)
         if spec.highlight:
-            self.require(Feature.HIGHLIGHT)
+            self.require(Feature.RESULTS_HIGHLIGHT)
         if any(sort.origin is not None for sort in spec.sort):
-            self.require(Feature.SORT_GEO)
+            self.require(Feature.SORT_GEO_DISTANCE)
         if spec.boosts:
             self.require(Feature.RANKING_BOOST)
         if spec.collapse is not None:
-            self.require(Feature.COLLAPSE)
+            self.require(Feature.RESULTS_COLLAPSE)
             if spec.after is not None:
                 raise UnsupportedFeature(
                     "cursors over collapsed results",
@@ -199,24 +116,25 @@ class BaseBackend:
                 )
         if spec.snapshot is not None:
             self.require(
-                Feature.SNAPSHOT,
+                Feature.PAGINATION_SNAPSHOT,
                 hint="Page with plain cursors; they may see writes made meanwhile.",
             )
         if spec.after is not None:
-            self.require(Feature.CURSOR_PAGINATION)
+            self.require(Feature.PAGINATION_CURSOR)
             scored = by_score(spec)
             if (scored and not spec.sort) or any(
                 item.field == SCORE for item in spec.sort
             ):
                 self.require(
-                    Feature.CURSOR_BY_RELEVANCE,
+                    Feature.PAGINATION_CURSOR_BY_RELEVANCE,
                     hint="Order by fields to page this backend with cursors.",
                 )
             if index is not None:
                 cursor.check_key(index, spec.sort, scored, spec.after)
             if spec.page != 1:
-                raise ValueError(
-                    "A cursor replaces the page number; use page(1, size=...)."
+                raise InvalidSearch(
+                    "A cursor replaces the page number: page with "
+                    "page(1, size=...).after(cursor)."
                 )
             expected = cursor.sort_fingerprint(spec.sort, scored)
             if spec.after_sort != expected:
@@ -259,54 +177,55 @@ class BaseBackend:
         return False
 
     def execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        spec = embedding.resolve(index, spec, self.engine_embedded(index))
-        if similar.find(spec) is not None and not self.features.has(
-            Feature.MORE_LIKE_THIS
-        ):
-            spec = similar.emulate(self, index, spec)
-        if hybrid.find_hybrid(spec) is not None and not self.native_hybrid(index, spec):
-            self.require(Feature.HYBRID_SEARCH)
-            return hybrid.execute(self, index, spec)
-        self.validate(spec, index)
-        cache = self._cache_for(spec)
-        if cache is None:
-            return self._run(index, spec)
-        key = cache.key(self.alias, index, spec, cache.generation(self.alias, index))
-        cached = cache.store.get(key)
-        if cached is not None:
-            return replace(cached, from_cache=True)
-        results = self._run(index, spec)
-        cache.store.set(key, cache.entry(results), cache.timeout_for(spec))
-        return results
+        return run(self._search_steps(index, spec))
 
     async def aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
-        engine_embedded = self.engine_embedded(index)
-        if embedding.needs_embedding(spec, engine_embedded):
-            # Embedders may call a model or an API; keep that off the loop.
-            spec = await asyncio.to_thread(
-                embedding.resolve, index, spec, engine_embedded
+        return await arun(self._search_steps(index, spec))
+
+    def _search_steps[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> Steps["Results[I]"]:
+        """One search, from the spec to results: the logic both ``execute``
+        and ``aexecute`` run, cheapest checks first."""
+        if hybrid.find_hybrid(spec) is not None and not self.native_hybrid(index, spec):
+            # Two searches fused here; each embeds and validates its own part.
+            self.require(Feature.VECTOR_HYBRID)
+            return (
+                yield Call(
+                    lambda: hybrid.execute(self, index, spec),
+                    lambda: hybrid.aexecute(self, index, spec),
+                )
             )
         if similar.find(spec) is not None and not self.features.has(
-            Feature.MORE_LIKE_THIS
+            Feature.TEXT_MORE_LIKE_THIS
         ):
-            spec = await self.run_blocking(lambda: similar.emulate(self, index, spec))
-        if hybrid.find_hybrid(spec) is not None and not self.native_hybrid(index, spec):
-            self.require(Feature.HYBRID_SEARCH)
-            return await hybrid.aexecute(self, index, spec)
+            spec = yield self.blocking(lambda: similar.emulate(self, index, spec))
+        # Embedding only turns nearest_text() into nearest(), which needs the
+        # same features: validate first, so a refused search costs no model call.
         self.validate(spec, index)
+        engine_embedded = self.engine_embedded(index)
+        if embedding.needs_embedding(spec, engine_embedded):
+            spec = yield Offload(
+                lambda: embedding.resolve(index, spec, engine_embedded)
+            )
+        searched = Call(lambda: self._run(index, spec), lambda: self._arun(index, spec))
         cache = self._cache_for(spec)
         if cache is None:
-            return await self._arun(index, spec)
-        generation = await cache.ageneration(self.alias, index)
+            return (yield searched)
+        generation = yield from cache.generation(self.alias, index)
         key = cache.key(self.alias, index, spec, generation)
-        cached = await cache.store.aget(key)
+        cached = yield cache.get(key)
         if cached is not None:
             return replace(cached, from_cache=True)
-        results = await self._arun(index, spec)
-        await cache.store.aset(key, cache.entry(results), cache.timeout_for(spec))
+        results = yield searched
+        yield cache.set(key, cache.entry(results), cache.timeout_for(spec))
         return results
+
+    def blocking[T](self, work: Callable[[], T]) -> Call[T]:
+        """``work`` as a step: called directly, or through ``run_blocking``."""
+        return Call(work, lambda: self.run_blocking(work))
 
     def _run[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         return range_selection.execute(lambda one: self._execute(index, one), spec)
@@ -320,35 +239,39 @@ class BaseBackend:
 
     def invalidate(self, index: type["Index"]) -> None:
         """Drop cached results of ``index``; writes do this themselves."""
-        if self.cache is not None:
-            self.cache.invalidate(self.alias, index)
+        run(self._invalidate(index))
 
-    def _written(self, index: type["Index"], result: WriteResult) -> WriteResult:
+    async def ainvalidate(self, index: type["Index"]) -> None:
+        await arun(self._invalidate(index))
+
+    def _invalidate(self, index: type["Index"]) -> Steps[None]:
+        if self.cache is not None:
+            yield from self.cache.invalidate(self.alias, index)
+
+    def _written(self, index: type["Index"], result: WriteResult) -> Steps[WriteResult]:
         """Invalidate after a write, and again once it's visible to searches.
 
         On refresh-based engines a search between the write and the refresh
         would otherwise cache the old documents under the new generation.
         """
-        self.invalidate(index)
+        yield from self._invalidate(index)
         if (
             self.cache is None
             or self.features.write_visibility is WriteVisibility.IMMEDIATE
         ):
             return result
-        waiter = result.waiter
-
-        def wait(timeout: float | None) -> None:
-            if waiter is not None:
-                waiter(timeout)
-            self.invalidate(index)
-
-        return replace(result, waiter=wait)
+        return result.then(
+            lambda timeout: self.invalidate(index), lambda: self.ainvalidate(index)
+        )
 
     def setup(self, index: type["Index"]) -> None:
         """Create whatever storage ``index`` needs (tables, mappings, settings).
 
         Must be idempotent: it runs before every indexing pass.
         """
+
+    async def asetup(self, index: type["Index"]) -> None:
+        await self.run_blocking(lambda: self.setup(index))
 
     def prepare_writes(
         self, index: type["Index"], docs: Iterable["Document"]
@@ -358,22 +281,62 @@ class BaseBackend:
         return index.embed_documents(list(docs), skip=self.engine_embedded(index))
 
     def upsert(self, index: type["Index"], docs: Iterable["Document"]) -> WriteResult:
-        docs = self.prepare_writes(index, docs)
-        result = self._written(index, self._upsert(index, docs))
-        target = self.rebuilding(index)
-        if target is not None:
+        return run(self._upsert_steps(index, docs))
+
+    async def aupsert(
+        self, index: type["Index"], docs: Iterable["Document"]
+    ) -> WriteResult:
+        return await arun(self._upsert_steps(index, docs))
+
+    def _upsert_steps(
+        self, index: type["Index"], docs: Iterable["Document"]
+    ) -> Steps[WriteResult]:
+        prepared = yield Offload(lambda: self.prepare_writes(index, docs))
+        result = yield Call(
+            lambda: self._upsert(index, prepared),
+            lambda: self._aupsert(index, prepared),
+        )
+        staging = yield from self._rebuilding(index)
+        if staging is not None:
             # A rebuild is filling another target; it must see this write too,
             # or the write is lost when the rebuild is swapped in.
-            self._upsert_into(target, index, docs).wait()
-        return result
+            target = staging
+            staged = yield Call(
+                lambda: self._upsert_into(target, index, prepared),
+                lambda: self._aupsert_into(target, index, prepared),
+            )
+            result = result.joined(staged)
+        return (yield from self._written(index, result))
 
     def delete(self, index: type["Index"], ids: Sequence[str]) -> WriteResult:
-        ids = list(ids)
-        result = self._written(index, self._delete(index, ids))
-        target = self.rebuilding(index)
-        if target is not None:
-            self._delete_from(target, index, ids).wait()
-        return result
+        return run(self._delete_steps(index, list(ids)))
+
+    async def adelete(self, index: type["Index"], ids: Sequence[str]) -> WriteResult:
+        return await arun(self._delete_steps(index, list(ids)))
+
+    def _delete_steps(self, index: type["Index"], ids: list[str]) -> Steps[WriteResult]:
+        result = yield Call(
+            lambda: self._delete(index, ids), lambda: self._adelete(index, ids)
+        )
+        staging = yield from self._rebuilding(index)
+        if staging is not None:
+            target = staging
+            staged = yield Call(
+                lambda: self._delete_from(target, index, ids),
+                lambda: self._adelete_from(target, index, ids),
+            )
+            result = result.joined(staged)
+        return (yield from self._written(index, result))
+
+    def clear(self, index: type["Index"]) -> WriteResult:
+        return run(self._clear_steps(index))
+
+    async def aclear(self, index: type["Index"]) -> WriteResult:
+        return await arun(self._clear_steps(index))
+
+    def _clear_steps(self, index: type["Index"]) -> Steps[WriteResult]:
+        result = yield Call(lambda: self._clear(index), lambda: self._aclear(index))
+        return (yield from self._written(index, result))
 
     def rebuilding(self, index: type["Index"]) -> str | None:
         """Where a running rebuild of ``index`` writes, if one is running.
@@ -381,34 +344,29 @@ class BaseBackend:
         Looked up in the backend's own storage, so rebuilds in other
         processes are seen too, at most ``REBUILD_CHECK_INTERVAL`` late.
         """
+        return run(self._rebuilding(index))
+
+    def _rebuilding(self, index: type["Index"]) -> Steps[str | None]:
         name = index._meta.name
         cached = self._rebuild_checks.get(name)
         now = time.monotonic()
         if cached is not None and now - cached[0] < REBUILD_CHECK_INTERVAL:
             return cached[1]
-        target = self._find_rebuild(index)
+        target = yield Call(
+            lambda: self._find_rebuild(index), lambda: self._afind_rebuild(index)
+        )
         self._rebuild_checks[name] = (now, target)
         return target
 
     def note_rebuild(self, index: type["Index"], target: str | None) -> None:
-        """Called by rebuilds when they start (``target``) and end (``None``)."""
+        """Remember that a rebuild of ``index`` started (``target``) or ended
+        (``None``), so this process's writes follow without looking it up."""
         self._rebuild_checks[index._meta.name] = (time.monotonic(), target)
 
-    def _find_rebuild(self, index: type["Index"]) -> str | None:
-        return None
-
-    def _upsert_into(
-        self, target: str, index: type["Index"], docs: list["Document"]
-    ) -> WriteResult:
-        raise NotImplementedError
-
-    def _delete_from(
-        self, target: str, index: type["Index"], ids: list[str]
-    ) -> WriteResult:
-        raise NotImplementedError
-
-    def clear(self, index: type["Index"]) -> WriteResult:
-        return self._written(index, self._clear(index))
+    def forget_rebuild_checks(self) -> None:
+        """Look for running rebuilds in the backend's storage on the next
+        write, as another process would."""
+        self._rebuild_checks.clear()
 
     def facet_values(
         self,
@@ -444,7 +402,9 @@ class BaseBackend:
             after_sort="",
         )
         self.validate(narrowed, index)
-        return self._facet_values(index, narrowed, field, prefix, min(size, 100))
+        return self._facet_values(
+            index, narrowed, field, prefix, min(size, MAX_FACET_VALUES)
+        )
 
     async def afacet_values(
         self,
@@ -478,7 +438,7 @@ class BaseBackend:
     ) -> list["Stage"]:
         """The tokens ``analyzer`` makes of ``text`` after each of its steps
         (``searching``: as a search is analysed), without an index."""
-        self.require(Feature.ANALYZERS)
+        self.require(Feature.TEXT_ANALYZERS)
         return self._explain(analyzer, text, searching)
 
     def _explain(
@@ -490,12 +450,12 @@ class BaseBackend:
         """Release a snapshot before it expires; ``scan()`` does this itself."""
 
     def analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
-        """The tokens ``field``'s text analysis makes of ``text`` (``Feature.ANALYZE``).
+        """The tokens ``field``'s text analysis makes of ``text`` (``Feature.TEXT_ANALYZE``).
 
         For checking why something matches or doesn't: stemming, stopwords,
         tokenizing. Not for production searches.
         """
-        self.require(Feature.ANALYZE)
+        self.require(Feature.TEXT_ANALYZE)
         index.get_field(field)  # unknown fields fail like everywhere else
         return self._analyze(index, field, text)
 
@@ -506,7 +466,7 @@ class BaseBackend:
         self, index: type["Index"], text: str, fields: Sequence[str]
     ) -> "Suggestion | None":
         """A corrected ``text``, or None; see ``sift.query.spelling``."""
-        self.require(Feature.SUGGEST)
+        self.require(Feature.TEXT_SUGGEST)
         typed = spelling.words(text)
         if not typed:
             return None
@@ -534,35 +494,59 @@ class BaseBackend:
         raise NotImplementedError
 
     def set_stopwords(self, index: type["Index"], words: frozenset[str]) -> None:
-        """Store ``index``'s stopwords in the engine (``Feature.STOPWORDS``)."""
+        """Store ``index``'s stopwords in the engine (``Feature.TEXT_STOPWORDS``)."""
         raise NotImplementedError(f"{type(self).__name__} keeps no stopwords itself.")
 
-    def set_synonyms(self, index: type["Index"], rules: Any) -> None:
-        """Store ``index``'s synonym rules in the engine (``Feature.SYNONYMS``)."""
+    def set_synonyms(self, index: type["Index"], rules: "Synonyms") -> None:
+        """Store ``index``'s synonym rules in the engine (``Feature.TEXT_SYNONYMS``)."""
         raise NotImplementedError(f"{type(self).__name__} applies no synonyms itself.")
 
-    def start_rebuild(self, index: type["Index"]) -> Rebuild:
+    def start_rebuild(
+        self, index: type["Index"], *, force: bool = False
+    ) -> Rebuild[Any]:
         """Begin replacing every document of ``index``; see ``Rebuild``.
 
         Creates whatever storage the rebuild needs, so callers don't run
-        ``setup()`` first.
+        ``setup()`` first. Refuses while another rebuild of ``index`` runs;
+        ``force`` discards that one instead, for one that was interrupted.
         """
-        rebuild = (
-            self._start_rebuild(index)
-            if self.features.has(Feature.ATOMIC_REBUILD)
-            else DirectRebuild(self, index)
-        )
-        return InvalidatingRebuild(
-            rebuild,
-            lambda: self.invalidate(index),
-            lambda docs: self.prepare_writes(index, docs),
-        )
+        return run(self._start_rebuild_steps(index, force))
+
+    async def astart_rebuild(
+        self, index: type["Index"], *, force: bool = False
+    ) -> Rebuild[Any]:
+        return await arun(self._start_rebuild_steps(index, force))
+
+    def _start_rebuild_steps(
+        self, index: type["Index"], force: bool
+    ) -> Steps[Rebuild[Any]]:
+        if not self.features.has(Feature.INDEXING_ATOMIC_REBUILD):
+            direct = yield self.blocking(lambda: DirectRebuild(self, index))
+            return ManagedRebuild(direct)
+        if not force:
+            running = yield Call(
+                lambda: self._find_rebuild(index), lambda: self._afind_rebuild(index)
+            )
+            if running is not None:
+                raise RebuildRunning(
+                    f"A rebuild of {index._meta.name} is already running on "
+                    f"search backend {self.alias!r} (filling {running!r}). Wait "
+                    "for it to finish; if it was interrupted, rebuild with "
+                    "force=True (`manage.py sift rebuild --force`) to discard it."
+                )
+        rebuild = yield self.blocking(lambda: self._start_rebuild(index))
+        self.note_rebuild(index, rebuild.target)
+        return ManagedRebuild(rebuild)
 
     def check(self) -> list[Issue]:
         return []
 
     def close(self) -> None:
         pass
+
+    async def aclose(self) -> None:
+        """Close connections, including the running event loop's async ones."""
+        self.close()
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         raise NotImplementedError
@@ -578,14 +562,59 @@ class BaseBackend:
         driver run it there instead."""
         return await asyncio.to_thread(work)
 
-    def _upsert(self, index: type["Index"], docs: list["Document"]) -> WriteResult:
+    def _live_target(self, index: type["Index"]) -> str:
+        """Where searches and writes of ``index`` go: the engine's name for
+        it (an index name, an alias, a collection)."""
         raise NotImplementedError
 
-    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+    def _upsert_into(
+        self, target: str, index: type["Index"], docs: list["Document"]
+    ) -> WriteResult:
+        """Write ``docs`` to ``target``: the live index or a rebuild's storage."""
+        raise NotImplementedError
+
+    def _delete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
         raise NotImplementedError
 
     def _clear(self, index: type["Index"]) -> WriteResult:
         raise NotImplementedError
 
-    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+    def _find_rebuild(self, index: type["Index"]) -> str | None:
+        """The storage a running rebuild of ``index`` fills, found in the
+        engine (its marker), so other processes' rebuilds are seen too."""
+        return None
+
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild[Any]:
         raise NotImplementedError
+
+    def _upsert(self, index: type["Index"], docs: list["Document"]) -> WriteResult:
+        return self._upsert_into(self._live_target(index), index, docs)
+
+    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        return self._delete_from(self._live_target(index), index, ids)
+
+    async def _aupsert(
+        self, index: type["Index"], docs: list["Document"]
+    ) -> WriteResult:
+        return await self._aupsert_into(self._live_target(index), index, docs)
+
+    async def _adelete(self, index: type["Index"], ids: list[str]) -> WriteResult:
+        return await self._adelete_from(self._live_target(index), index, ids)
+
+    async def _aupsert_into(
+        self, target: str, index: type["Index"], docs: list["Document"]
+    ) -> WriteResult:
+        return await self.run_blocking(lambda: self._upsert_into(target, index, docs))
+
+    async def _adelete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
+        return await self.run_blocking(lambda: self._delete_from(target, index, ids))
+
+    async def _aclear(self, index: type["Index"]) -> WriteResult:
+        return await self.run_blocking(lambda: self._clear(index))
+
+    async def _afind_rebuild(self, index: type["Index"]) -> str | None:
+        return await self.run_blocking(lambda: self._find_rebuild(index))
