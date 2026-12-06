@@ -29,16 +29,18 @@ project that wants to own it.
 """
 
 import functools
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, cast
 
 from django.apps import apps
 from django.db import models
 
+from asgiref.sync import sync_to_async
 from modelsearch import index as ms
 
 from django_sift.indexes import ModelIndex
 from sift import fields as sift_fields
+from sift.query.nodes import AnyOf
 from sift.registry import registry
 
 TYPES = "sift_types"
@@ -140,6 +142,20 @@ def index_for(model: type[models.Model]) -> type[ModelIndex] | None:
         registry.register(made)
         _made[root] = made
     return _made[root]
+
+
+def index_of(model: type[models.Model]) -> type[ModelIndex]:
+    """``index_for(model)``, for code that uses the index: raises
+    ``LookupError`` for a model with neither a sift index nor
+    ``search_fields``. Fields are read at runtime (``PageIndex.featured``);
+    for typed ones, own the index (``sift_modelsearch_export``)."""
+    found = index_for(model)
+    if found is None:
+        raise LookupError(
+            f"{model._meta.label} has no sift index: register one, or give it "
+            "search_fields"
+        )
+    return found
 
 
 def _join(value: Any) -> Any:
@@ -288,20 +304,39 @@ def types_of(obj: Any, root: type[models.Model]) -> list[str]:
     ]
 
 
-class MadeIndex(ModelIndex, abstract=True):
-    """What every index made from ``search_fields`` does; ``generate()``
-    makes one per root model."""
+class ModelSearchIndex(ModelIndex, abstract=True):
+    """A sift index fed by a modelsearch model and the models inheriting
+    from it, as modelsearch indexes them: each object as its most specific
+    type (a ``BlogPage``, not its ``Page``), both when indexing and when
+    loading hits, and no language filter of sift's (modelsearch's callers
+    filter by language through the queryset; Wagtail's admin searches every
+    locale). Base for the indexes made from ``search_fields``, and for the
+    ones a project owns (``sift_modelsearch_export`` prints them on it)::
 
-    generated_from_search_fields = True
-    root: type[models.Model]
-    spec: Spec
+        @sift.register
+        class PageIndex(ModelSearchIndex):
+            title = sift.TextField(searchable=True, autocomplete=True)
+            ...
+
+            class Meta:
+                model = Page
+    """
+
+    @classmethod
+    def root(cls) -> type[models.Model]:
+        return cls.get_model()
 
     @classmethod
     def get_documents(cls) -> Iterable[Any]:
         # Each model's own objects: get_indexed_objects() may be only the
         # rows of exactly that type (Wagtail's pages), so each lists its own.
-        for model in family(cls.root):
-            objects = cast(Any, model).get_indexed_objects()
+        for model in family(cls.root()) or [cls.root()]:
+            source = cast(Any, model)
+            objects = (
+                source.get_indexed_objects()
+                if hasattr(source, "get_indexed_objects")
+                else source._default_manager.all()
+            )
             for obj in objects.iterator(chunk_size=500):
                 specific = specific_of(obj)
                 if specific is not None:
@@ -310,25 +345,81 @@ class MadeIndex(ModelIndex, abstract=True):
     @classmethod
     def prepare_many(cls, objs: Iterable[Any], *, embed: bool = True) -> Any:
         found = [specific for obj in objs if (specific := specific_of(obj)) is not None]
-        return super().prepare_many(most_specific(found, cls.root), embed=embed)
+        return super().prepare_many(most_specific(found, cls.root()), embed=embed)
+
+    @classmethod
+    def load_objects(cls, ids: Sequence[str]) -> list[Any]:
+        """Hits as their most specific instances, in the hits' order: with
+        the queryset's ``specific()`` where it has one (Wagtail's pages),
+        else a query per subclass."""
+        queryset: Any = cls.get_queryset()
+        if callable(getattr(queryset, "specific", None)):
+            queryset = queryset.specific()
+        by_pk = {str(pk): obj for pk, obj in queryset.in_bulk(list(ids)).items()}
+        found = [by_pk[doc_id] for doc_id in ids if doc_id in by_pk]
+        return most_specific(found, cls.root())
+
+    @classmethod
+    async def aload_objects(cls, ids: Sequence[str]) -> list[Any]:
+        return await sync_to_async(cls.load_objects)(ids)
 
     @classmethod
     def public_fields(cls) -> dict[str, Any]:
-        """What generated search pages offer: not ids, relations or an
+        """What generated search pages offer: not the types field, nor an
         integration's bookkeeping (``hide_from_forms``), which searches
         still filter on."""
         return {
             name: declared
             for name, declared in super().public_fields().items()
             # Read now, so an integration may hide names after start-up.
-            if name not in cls.spec.internal and name not in _hidden
+            if name != TYPES and name not in _hidden
         }
 
     @classmethod
     def translated_class(cls) -> type | None:
-        # modelsearch's callers filter by language through the queryset
-        # (Wagtail's admin searches every locale); none of sift's on top.
         return None
+
+    @classmethod
+    def queryset_field(cls, target: Any) -> str:
+        """As any model index, and a field searched as text filters through
+        its keyword copy, ``<name>_filter`` (as made indexes name it)."""
+        declared = cls.get_fields()
+        copy = f"{target.name}_filter"
+        if copy in declared and declared[copy].filterable:
+            return copy
+        return super().queryset_field(target)
+
+    @classmethod
+    def queryset_types(cls, model: type[models.Model]) -> tuple[Any, ...]:
+        """A subclass's own documents, by the types each holds (``sift_types``)."""
+        if model is cls.get_model() or TYPES not in cls.get_fields():
+            return super().queryset_types(model)
+        return (AnyOf(TYPES, (model._meta.label_lower,)),)
+
+
+class MadeIndex(ModelSearchIndex, abstract=True):
+    """An index made from ``search_fields``; ``generate()`` makes one per
+    root model."""
+
+    generated_from_search_fields = True
+    spec: Spec
+
+    @classmethod
+    def queryset_field(cls, target: Any) -> str:
+        """By ``search_fields``' names, as the index was made from them."""
+        for name in (target.name, target.attname):
+            if name in cls.spec.filters:
+                return cls.spec.filters[name]
+        return super().queryset_field(target)
+
+    @classmethod
+    def public_fields(cls) -> dict[str, Any]:
+        """Also not ids or relations: made fields the project didn't choose."""
+        return {
+            name: declared
+            for name, declared in super().public_fields().items()
+            if name not in cls.spec.internal
+        }
 
 
 def generate(root: type[models.Model]) -> type[MadeIndex]:
@@ -338,7 +429,6 @@ def generate(root: type[models.Model]) -> type[MadeIndex]:
         "__module__": __name__,
         "__doc__": f"Made from {root._meta.label}'s search_fields (django_sift_modelsearch).",
         "Meta": type("Meta", (), {"model": root}),
-        "root": root,
         "spec": spec,
         **spec.fields,
     }

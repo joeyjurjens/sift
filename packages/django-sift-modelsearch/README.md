@@ -2,6 +2,8 @@
 
 [django-modelsearch](https://github.com/kaedroho/django-modelsearch) on [sift](../../README.md): `Model.objects.search(q)` and `autocomplete(q)` run on sift's engines (Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, Postgres, SQLite), with what sift's console sets up: synonyms, curations, stopwords, search profiles, analytics. Wagtail's search is modelsearch (since 7.2), so this is also what Wagtail runs on; [django-sift-wagtail](../django-sift-wagtail/README.md) adds what's Wagtail's own.
 
+**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (`Index.search_in(queryset)`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [From django-modelsearch and Wagtail to sift](../../docs/django/modelsearch-and-wagtail.md).
+
 ## Set up
 
 ```python
@@ -53,6 +55,25 @@ Options in the backend's entry: `CANDIDATES`, and `USING` (one of `SEARCH_BACKEN
 ## Indexing
 
 With sift's change tracking on (`SEARCH_INDEXING`, the default), sift indexes saves itself; the backend leaves them to it. With it off, the backend indexes on modelsearch's signals. `rebuild_modelsearch_index` (Wagtail: `update_index`) rebuilds through sift, swapping the new documents in at once where the engine can.
+
+## Going on with sift
+
+Any sift model index starts from a queryset with `search_in()`, these too:
+
+```python
+from django_sift_modelsearch.indexes import index_of
+
+ProductIndex = index_of(Product)
+results = (
+    ProductIndex.search_in(Product.objects.filter(available=True).order_by("-price"))
+    .query("kettle")
+    .facet(ProductIndex.brand.terms())
+    .execute()
+)
+results.objects()  # the products, each as its own type, in the engine's order
+```
+
+The queryset's model, filters and ordering become the search's, applied in the engine; one sift can't apply exactly raises `Untranslatable`, naming it. A made index's fields are read at runtime (typed `Any`); for typed ones, own the index: `sift_modelsearch_export` prints it as code on `ModelSearchIndex`, and the code above stays the same.
 
 ## For integrations
 

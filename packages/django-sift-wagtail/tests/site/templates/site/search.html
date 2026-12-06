@@ -1,0 +1,3 @@
+<form method="get">{% for field in form %}{{ field.as_field_group }}{% endfor %}</form>
+<ul>{% for page in object_list %}<li>{{ page.title }} ({{ page.get_verbose_name }})</li>{% endfor %}</ul>
+<p>{{ paginator.count }} results</p>

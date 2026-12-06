@@ -33,12 +33,16 @@ class Command(BaseCommand):
 def render(root: Any, spec: indexes.Spec) -> str:
     lines = [
         "import django_sift as sift",
-        "from django_sift_modelsearch.indexes import read_search_field, types_of",
+        "from django_sift_modelsearch.indexes import (",
+        "    ModelSearchIndex,",
+        "    read_search_field,",
+        "    types_of,",
+        ")",
         f"from {root.__module__} import {root.__name__}",
         "",
         "",
         "@sift.register",
-        f"class {root.__name__}Index(sift.ModelIndex):",
+        f"class {root.__name__}Index(ModelSearchIndex):",
         f'    """Made from {root._meta.label}\'s search_fields."""',
         "",
     ]

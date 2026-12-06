@@ -2,6 +2,8 @@
 
 Wagtail on [sift](../../README.md). Wagtail's search is django-modelsearch, so [django-sift-modelsearch](../django-sift-modelsearch/README.md) is what runs it: the admin's page search, choosers, snippet listings, the API and `Page.objects.live().search(q)` on sift's engines, with indexes made from `search_fields`. This package adds what's Wagtail's own: sift's console in Wagtail's admin, snippets searched without `search_fields`, and Wagtail's page bookkeeping kept out of search pages.
 
+**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (`Index.search_in(queryset)`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [From django-modelsearch and Wagtail to sift](../../docs/django/modelsearch-and-wagtail.md).
+
 For Wagtail 7.4 LTS and later.
 
 ## Set up

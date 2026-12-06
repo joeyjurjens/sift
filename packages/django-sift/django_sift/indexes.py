@@ -5,7 +5,11 @@ from sift.exceptions import ConfigurationError
 from sift.index import Index, IndexOptions
 
 if TYPE_CHECKING:
-    from django.db.models import Model, QuerySet
+    from typing import Self
+
+    from django.db.models import Field, Model, QuerySet
+
+    from sift.query.search import Search
 
 
 class ModelIndexOptions(IndexOptions):
@@ -96,6 +100,47 @@ class ModelIndex(Index, abstract=True):
         for model, path in cls.options().related.items():
             if isinstance(instance, model):
                 yield from manager.filter(**{path: instance})
+
+    @classmethod
+    def search_in(cls, queryset: "QuerySet[Any]") -> "Search[Self]":
+        """A search of what ``queryset`` holds: its filters and ordering
+        applied by the engine, for sift's API from there. A filter sift
+        can't apply exactly raises ``querysets.Untranslatable``; see
+        ``django_sift.querysets``."""
+        from django_sift import querysets
+
+        return querysets.scoped(cls, queryset)
+
+    @classmethod
+    def queryset_field(cls, target: "Field[Any, Any]") -> str:
+        """The index field a queryset's filter on the model field ``target``
+        becomes: a filterable field reading it (same name, or its
+        ``source``); the primary key filters by document id. Raises
+        ``querysets.Untranslatable`` when there's none."""
+        from django_sift import querysets
+
+        names = {target.name, target.attname}
+        for name, declared in cls.get_fields().items():
+            if (declared.source or name) in names and declared.filterable:
+                return name
+        if target.primary_key:
+            return querysets.PK
+        raise querysets.Untranslatable(
+            f"{target.name} isn't filterable in {cls._meta.name}"
+        )
+
+    @classmethod
+    def queryset_types(cls, model: "type[Model]") -> tuple[Any, ...]:
+        """Filters keeping ``model``'s own documents, for a queryset of a
+        model inheriting from the index's; an index that can't tell types
+        apart raises ``querysets.Untranslatable``."""
+        from django_sift import querysets
+
+        if model is cls.get_model():
+            return ()
+        raise querysets.Untranslatable(
+            f"{cls._meta.name} can't tell {model._meta.label} from other types"
+        )
 
     @classmethod
     def load_objects(cls, ids: Sequence[str]) -> list[Any]:

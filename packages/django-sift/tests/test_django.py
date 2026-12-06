@@ -78,3 +78,37 @@ def test_search_backends_handler_is_not_shadowed_by_the_backends_package():
     from sift.backends.handler import BackendHandler
 
     assert isinstance(sift.search_backends, BackendHandler)
+
+
+@pytest.mark.django_db
+def test_a_search_can_start_from_a_queryset(settings):
+    from django_sift.querysets import Untranslatable
+    from sift import indexing
+    from tests.testapp.models import Article
+    from tests.testapp.sift import ArticleIndex
+
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    for title, category, views in [
+        ("Django search", "dev", 500),
+        ("Search engines", "dev", 50),
+        ("Search for food", "food", 150),
+    ]:
+        Article.objects.create(title=title, category=category, views=views)
+    indexing.rebuild(ArticleIndex)
+    search = ArticleIndex.search_in(
+        Article.objects.filter(category="dev").order_by("-views")
+    )
+    assert [hit.doc.title for hit in search.execute()] == [
+        "Django search",
+        "Search engines",
+    ]
+    # The same typed API from there.
+    popular = search.query("search").filter(ArticleIndex.views > 100).execute()
+    assert [hit.doc.title for hit in popular] == ["Django search"]
+    some = Article.objects.filter(pk__in=[a.pk for a in Article.objects.all()[:1]])
+    assert ArticleIndex.search_in(some).execute().total == 1, "by document id"
+    with pytest.raises(Untranslatable, match="'icontains' lookup"):
+        ArticleIndex.search_in(Article.objects.filter(category__icontains="DEV"))
+    with pytest.raises(Untranslatable, match="across a join"):
+        ArticleIndex.search_in(Article.objects.filter(author__name="x"))
+    indexing.clear(ArticleIndex)

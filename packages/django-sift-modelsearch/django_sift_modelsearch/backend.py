@@ -46,14 +46,13 @@ from modelsearch.backends.base import (
     EmptySearchResults,
 )
 
-from django_sift import tracking
+from django_sift import querysets, tracking
 from django_sift.indexes import ModelIndex
-from django_sift_modelsearch import filters, indexes
+from django_sift_modelsearch import indexes
 from sift import indexing
 from sift.query.facets import TermsFacet
 from sift.query.nodes import (
     And,
-    AnyOf,
     Autocomplete,
     FieldBoost,
     Fuzzy,
@@ -98,8 +97,8 @@ class Plan:
             search = search.query(text)
         self.exact = order_by_relevance or queryset.query.order_by == ()
         try:
-            found = filters.translate(queryset, self._field_name)
-        except filters.Untranslatable:
+            found = querysets.translate(queryset, self._field_name)
+        except querysets.Untranslatable:
             found = ()
             self.exact = False
         types = self._types()
@@ -113,32 +112,15 @@ class Plan:
             self.exact = False
 
     def _field_name(self, target: models.Field[Any, Any]) -> str:
-        """The index field filtering on ``target``, or ``Untranslatable``."""
-        spec = getattr(self.index, "spec", None)
-        if spec is not None:
-            for name in (target.name, target.attname):
-                if name in spec.filters:
-                    return spec.filters[name]
-            if target.primary_key:
-                return filters.PK
-            raise filters.Untranslatable(f"{target.name} isn't a FilterField")
-        declared = self.index.get_fields()
-        for name in (target.name, target.attname):
-            if name in declared and declared[name].filterable:
-                return name
-        if target.primary_key:
-            return filters.PK
-        raise filters.Untranslatable(f"{target.name} isn't filterable in the index")
+        return self.index.queryset_field(target)
 
     def _types(self) -> tuple[Node, ...] | None:
-        """For a model sharing its root's index: only documents of its type.
-        None when the index can't tell types apart."""
-        model = self.queryset.model
-        if model is self.index.options().model:
-            return ()
-        if indexes.TYPES not in self.index.get_fields():
+        """Only the queryset model's documents; None when the index can't
+        tell types apart (the database narrows instead)."""
+        try:
+            return self.index.queryset_types(self.queryset.model)
+        except querysets.Untranslatable:
             return None
-        return (AnyOf(indexes.TYPES, (model._meta.label_lower,)),)
 
     def objects(self, start: int, stop: int | None, score: str | None) -> list[Any]:
         if self.exact:

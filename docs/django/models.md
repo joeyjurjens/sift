@@ -76,6 +76,24 @@ articles = await results.aobjects()  # async, through Django's async ORM
 
 `objects()` loads with `get_queryset()` in one query, so its `select_related()` applies. Objects deleted since they were indexed are skipped.
 
+## Starting from a queryset: `search_in()`
+
+Django scopes data well: managers, `published()`, a section's articles, a user's own. `search_in()` starts the index's search from such a queryset, with its filters and ordering applied by the engine, and the same typed API from there:
+
+```python
+search = ArticleIndex.search_in(Article.objects.published().filter(section=section))
+results = (
+    search.query("climate")
+    .filter(ArticleIndex.views > 100)
+    .facet(ArticleIndex.category.terms())
+    .execute()
+)
+```
+
+It translates what means exactly the same in the engine: `exact`, `in`, comparisons, `range`, `startswith` and `isnull` on the index's filterable fields (a field reads the model field of its name, or its `source`), the primary key (by document id), `and`, `or` and `not`, and `order_by()` on sortable fields. Anything else, a join to another model, a subquery, `icontains`, raises `django_sift.querysets.Untranslatable`, naming the filter, rather than dropping it: give the index a filterable field for it, or filter in sift.
+
+An index decides how model fields and subclasses map to it, by overriding `queryset_field(model_field)` and `queryset_types(model)`; [django-sift-modelsearch](modelsearch-and-wagtail.md)'s indexes, which hold a model and its subclasses, do.
+
 ## Meta options for model indexes
 
 | Option | Default |

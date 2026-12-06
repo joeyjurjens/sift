@@ -163,7 +163,7 @@ def test_an_index_can_be_printed_as_code():
     out = StringIO()
     call_command("sift_modelsearch_export", "site.BlogPage", stdout=out)
     code = out.getvalue()
-    assert "class PageIndex(sift.ModelIndex):" in code
+    assert "class PageIndex(ModelSearchIndex):" in code
     assert "body = sift.TextField(null=True, searchable=True)" in code
     assert "featured = sift.BooleanField(" in code
     compile(code, "exported", "exec")
@@ -197,3 +197,50 @@ def test_model_viewsets_search_with_sift():
     Region.objects.create(name="Southern coast")
     regions = client.get("/admin/regions/", {"q": "nort"}).content.decode()
     assert "Northern hills" in regions and "Southern coast" not in regions, "Indexed"
+
+
+def test_wagtails_scoping_goes_on_as_a_sift_search(pages):
+    PageIndex = made(Page)
+    search = PageIndex.search_in(BlogPage.objects.live().child_of(pages["home"]))
+    results = search.query("copper").facet(PageIndex.featured.terms()).execute()
+    assert results.total == 2
+    assert {b.value: b.count for b in results.facets["featured"].buckets} == {
+        True: 1,
+        False: 1,
+    }
+    loaded = results.objects()
+    assert {type(page) for page in loaded} == {BlogPage}, "specific pages back"
+    assert any(page.featured for page in loaded)
+
+
+def test_a_site_search_page_wagtail_scopes_and_sift_searches(pages, client):
+    page = client.get("/search/", {"q": "copper", "featured": "true"})
+    html = page.content.decode()
+    assert "Copper kettle (Blog page)" in html and "Copper lamp" not in html
+    assert "<legend>Featured</legend>" in html, "facets from sift's default form"
+    unpublished = pages["lamp"]
+    unpublished.live = False
+    unpublished.save()
+    assert "Copper lamp" not in client.get("/search/", {"q": "lamp"}).content.decode()
+
+
+def test_an_exported_index_replaces_the_made_one(pages):
+    out = StringIO()
+    call_command("sift_modelsearch_export", "wagtailcore.Page", stdout=out)
+    made_one = made(Page)
+    # As a project's sift.py would: the code, registered under the same name.
+    code = out.getvalue().replace("@sift.register\n", "")
+    namespace: dict[str, Any] = {}
+    exec(compile(code, "sift.py", "exec"), namespace)
+    owned = namespace["PageIndex"]
+    registry.replace(owned)
+    try:
+        assert indexes.index_for(BlogPage) is owned, "a registered index wins"
+        indexing.rebuild(owned)
+        assert titles(q(BlogPage.objects).search("water")) == ["Copper kettle"]
+        assert {type(page) for page in owned.search("copper").execute().objects()} == {
+            BlogPage,
+            Page,
+        }
+    finally:
+        registry.replace(made_one)

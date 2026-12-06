@@ -166,7 +166,30 @@ def test_an_index_can_be_printed_as_code():
     out = StringIO()
     call_command("sift_modelsearch_export", "shop.Ebook", stdout=out)
     code = out.getvalue()
-    assert "class ProductIndex(sift.ModelIndex):" in code
+    assert "class ProductIndex(ModelSearchIndex):" in code
     assert "file_format = sift.TextField(null=True, searchable=True)" in code
     assert "price = sift.IntegerField(" in code
     compile(code, "exported", "exec")
+
+
+def test_a_queryset_goes_on_as_the_indexs_search(products):
+    from django_sift.querysets import Untranslatable
+
+    ProductIndex = made(Product)
+    search = ProductIndex.search_in(
+        Product.objects.filter(price__gte=20).order_by("-price")
+    )
+    results = search.facet(ProductIndex.available.terms()).execute()
+    assert [hit.doc.title for hit in results] == ["Copper kettle", "Copper lamp"]
+    assert {b.value: b.count for b in results.facets["available"].buckets} == {
+        True: 1,
+        False: 1,
+    }
+    ebooks = ProductIndex.search_in(Ebook.objects.all()).query("copper").execute()
+    assert [type(obj) for obj in ebooks.objects()] == [Ebook], "a subclass's own"
+    everything = ProductIndex.search_in(Product.objects.all()).query("mining")
+    assert [type(obj) for obj in everything.execute().objects()] == [Ebook]
+    with pytest.raises(Untranslatable, match="isn't filterable"):
+        ProductIndex.search_in(Product.objects.filter(title__icontains="lamp"))
+    with pytest.raises(Untranslatable, match="'icontains' lookup"):
+        ProductIndex.search_in(Product.objects.filter(price__icontains="4"))
