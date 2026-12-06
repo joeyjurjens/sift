@@ -16,7 +16,7 @@ class ArticleIndex(sift.ModelIndex):
 ```
 
 - **Facets** are counted within the restriction.
-- **Permissions kept in other tables** (teams, shares, object permissions): on the PostgreSQL and SQLite backends, filter with a queryset, `search.filter(sift.in_queryset(readable_articles))`, run as a subquery in the same SQL. See [querysets in a search](database-backends.md#using-querysets-in-a-search). On search engines, index what the restriction needs, e.g. a list of team ids.
+- **Permissions kept in other tables** (teams, shares, object permissions): filter with a queryset, `search.filter(sift.in_queryset(readable_articles))`. On the PostgreSQL and SQLite backends it runs as a subquery in the same SQL; on search engines as the readable objects' ids, up to `SEARCH_QUERYSET_LIMIT`. See [querysets in a search](database-backends.md#using-querysets-in-a-search). When a user can read more than that, index what the restriction needs, e.g. a list of team ids.
 - **Cached results** are kept apart, because the restriction is part of the cache key.
 - **Per-view scoping** (a site, a section) goes in a view's `get_base_search()`, which calls `restrict()` first.
 - **The admin sandbox** doesn't apply restrictions.

@@ -200,9 +200,16 @@ def test_model_viewsets_search_with_sift():
 
 
 def test_wagtails_scoping_goes_on_as_a_sift_search(pages):
+    import django_sift as sift
+
     PageIndex = made(Page)
-    search = PageIndex.search_in(BlogPage.objects.live().child_of(pages["home"]))
-    results = search.query("copper").facet(PageIndex.featured.terms()).execute()
+    blog = sift.in_queryset(BlogPage.objects.live().child_of(pages["home"]))
+    results = (
+        PageIndex.search("copper")
+        .filter(blog)
+        .facet(PageIndex.featured.terms())
+        .execute()
+    )
     assert results.total == 2
     assert {b.value: b.count for b in results.facets["featured"].buckets} == {
         True: 1,

@@ -34,9 +34,10 @@ Then `manage.py update_index`. Each model gets a sift index made from its `searc
 
 ## 2. Use sift in your own code
 
-Every index has `search_in(queryset)` ([model indexes](models.md#starting-from-a-queryset-search_in)): the queryset's model, filters and ordering become the search's, applied in the engine, and from there it's sift's API, as for any index. `index_of(Page)` gives the index made from `search_fields`:
+The index made from `search_fields` is a sift index like any other: `index_of(Page)` gives it. Search it with sift's API, and scope it with any queryset Wagtail or Django can express, `sift.in_queryset()` ([querysets in a search](database-backends.md#using-querysets-in-a-search)):
 
 ```python
+import django_sift as sift
 from django_sift_modelsearch.indexes import index_of
 from myblog.models import BlogPage
 from wagtail.models import Page
@@ -46,25 +47,25 @@ PageIndex = index_of(Page)
 
 def blog_search(blog, text):
     return (
-        PageIndex.search_in(BlogPage.objects.live().child_of(blog))
-        .query(text)
+        PageIndex.search(text)
+        .filter(sift.in_queryset(BlogPage.objects.live().child_of(blog)))
         .facet(PageIndex.featured.terms())
         .page(1, size=20)
         .execute()
     )
 ```
 
-`results.objects()` gives the pages as their own types (`BlogPage`, with its fields), in the engine's order. A filter sift can't apply exactly (a join to another model, `icontains`) raises `Untranslatable`, naming it, rather than being dropped: filter on an index field instead, or add one in the console.
+`results.objects()` gives the pages as their own types (`BlogPage`, with its fields), in the engine's order. The queryset can be anything (`public()`, permissions, joins): the database runs it. On a search engine its objects travel as ids, up to `SEARCH_QUERYSET_LIMIT` (10,000); for scopes larger than that, filter on what the index stores (`PageIndex.live == True`).
 
 A made index's fields are read at runtime (`PageIndex.featured`), so type checkers see them as `Any`: the class is made from `search_fields` when Django starts. For typed fields, own the index (step 3); the code stays the same.
 
 A site's search page, with facets and sorting from sift's generated form (adjustable in the console), scoped by Wagtail:
 
 ```python
-from wagtail.models import Locale, Page
-
+import django_sift as sift
 from django_sift.views import SearchView
 from django_sift_modelsearch.indexes import index_of
+from wagtail.models import Locale, Page
 
 PageIndex = index_of(Page)
 
@@ -75,9 +76,9 @@ class SiteSearchView(SearchView):
     load_objects = True
 
     def get_base_search(self, form):
-        return PageIndex.search_in(
-            Page.objects.live().filter(locale=Locale.get_active())
-        )
+        # The index's restrictions first (search_for(request)), then Wagtail's scope.
+        live = Page.objects.live().filter(locale=Locale.get_active())
+        return super().get_base_search(form).filter(sift.in_queryset(live))
 ```
 
 The same works with sift's JSON view, DRF view and sift.js; see [forms and views](forms-and-views.md).

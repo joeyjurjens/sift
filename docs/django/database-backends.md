@@ -23,7 +23,7 @@ So the ORM doesn't query this table. Search through sift's API instead, which co
 
 ## Using querysets in a search
 
-`sift.in_queryset(queryset)` filters a search to documents of objects in a queryset. Use it for conditions the index doesn't hold, such as permissions in other tables:
+`sift.in_queryset(queryset)` filters a search to documents of objects in a queryset: any queryset Django can express, with joins, subqueries, a manager's `published()`, Wagtail's `live().descendant_of(blog)`. Use it for scoping the index doesn't hold, such as permissions in other tables. It works on every backend ([below](#on-search-engines)); on the database backends it's a subquery:
 
 ```python
 import django_sift as sift
@@ -42,7 +42,15 @@ class ArticleIndex(sift.ModelIndex):
 - **It narrows everything**: hits, totals, facet counts and cursors, like any other filter. It combines with `&`, `|`, `~`, `exclude()` and other filters.
 - **Document ids are primary keys**, as `ModelIndex` makes them. With a custom `get_document_id()`, this doesn't apply.
 - **The queryset must be on the search table's database** (`OPTIONS["database"]`); `queryset.using(...)` picks it.
-- **Search engines can't run SQL**, so Elasticsearch, Meilisearch and the others raise `UnsupportedFeature`. There, index what you filter on (e.g. a `team_ids` list field), or filter by `sift.DocumentIds(...)` for a small, known set of ids.
+- **It's an ordinary filter**, so it combines with `search_for(request)` and `restrict()`: scope a view in `get_base_search()` with `super().get_base_search(form).filter(sift.in_queryset(...))`, which keeps the index's restrictions.
+
+### On search engines
+
+Elasticsearch, OpenSearch, Meilisearch, Typesense and Solr can't run SQL. There the queryset's primary keys are read first, in one query, and the engine filters on those document ids; the result is the same set.
+
+- **Up to `SEARCH_QUERYSET_LIMIT` objects** (10,000 by default): the ids travel with every search, and engines cap such lists (Elasticsearch at 65,536 terms). A larger queryset raises `django_sift.orm.TooManyObjects` rather than sending them. For scopes that large ("all live pages"), store what you filter on in the index (a `live` field, a `team_ids` list) and filter on that; the engine then needs no ids.
+- **Read for each search**: the scope is the database's as it is, so these searches aren't served from the result cache.
+- Small, known sets of ids can also go in directly, `sift.DocumentIds(...)`.
 
 ## Native SQL
 

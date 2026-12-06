@@ -1,5 +1,6 @@
 from wagtail.models import Locale, Page
 
+import django_sift as sift
 from django_sift.views import SearchView
 from django_sift_modelsearch.indexes import index_of
 
@@ -14,6 +15,6 @@ class SiteSearchView(SearchView):
     load_objects = True
 
     def get_base_search(self, form):
-        return PageIndex.search_in(
-            Page.objects.live().filter(locale=Locale.get_active())
-        )
+        # restrict() first, as search_for(request) does; then Wagtail's scope.
+        live = Page.objects.live().filter(locale=Locale.get_active())
+        return super().get_base_search(form).filter(sift.in_queryset(live))

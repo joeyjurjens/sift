@@ -51,6 +51,10 @@ See [Keeping model indexes in sync](django/syncing.md).
 | `task_backend` | Django's default | Task mode: the Django task backend to enqueue on |
 | `queue_name` | the backend's default | Task mode: the queue |
 
+### `SEARCH_QUERYSET_LIMIT`
+
+How many objects `sift.in_queryset()` may hold on a search engine, which gets them as document ids with every search (the database backends run the queryset as a subquery, without a limit). Default `10000`; a larger queryset raises `django_sift.orm.TooManyObjects`. See [querysets in a search](django/database-backends.md#using-querysets-in-a-search).
+
 ### `SEARCH_THROTTLE`
 
 Rate limits for the search views. Off until set; see [Security in Django](django/security.md).

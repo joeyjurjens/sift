@@ -58,10 +58,44 @@ def test_values_stay_bound(search):
     ]
 
 
-def test_other_backends_refuse_it(search):
+@pytest.fixture
+def engine(settings, db):
+    """The memory backend: a search engine, which can't run SQL."""
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Django search", category="dev", views=500)
+    Article.objects.create(title="Search engines", category="dev", views=50)
+    Article.objects.create(title="Search for food", category="food", views=150)
+    indexing.rebuild(ArticleIndex)
+    yield ArticleIndex.search()
+    indexing.clear(ArticleIndex)
+
+
+def test_search_engines_filter_on_the_querysets_ids(engine):
+    # Any queryset: a join, a case-insensitive match; the database runs it.
+    dev = sift.in_queryset(Article.objects.filter(category__iexact="DEV"))
+    found = engine.query("search").filter(dev).execute()
+    assert titles(found) == ["Django search", "Search engines"]
+    assert titles(engine.exclude(dev).execute()) == ["Search for food"]
+    popular = engine.filter(dev, ArticleIndex.views > 100).execute()
+    assert titles(popular) == ["Django search"], "with the typed API"
+
+
+def test_it_reads_the_database_for_each_search(engine):
     dev = sift.in_queryset(Article.objects.filter(category="dev"))
-    with pytest.raises(UnsupportedFeature):
-        ArticleIndex.search().filter(dev).execute()  # the memory backend
+    assert engine.filter(dev).execute().total == 2
+    Article.objects.filter(title="Search engines").update(category="food")
+    assert engine.filter(dev).execute().total == 1, "not served from a cache"
+    with_text = ArticleIndex.search().without_rewrites().filter(dev)
+    assert with_text.execute().total == 1, "resolved without rewriters too"
+
+
+def test_too_large_a_queryset_says_what_to_do(engine, settings):
+    from django_sift.orm import TooManyObjects
+
+    settings.SEARCH_QUERYSET_LIMIT = 2
+    everything = sift.in_queryset(Article.objects.all())
+    with pytest.raises(TooManyObjects, match="Filter on a field the index stores"):
+        engine.filter(everything).execute()
 
 
 def test_the_queryset_must_be_on_the_search_database(search):

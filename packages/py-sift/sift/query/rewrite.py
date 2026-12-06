@@ -20,11 +20,25 @@ type Rewriter = Callable[[type["Index"], "SearchSpec", "BaseBackend"], "SearchSp
 
 rewriters: list[Rewriter] = []
 
+resolvers: list[Rewriter] = []
+"""Run on every search, ``without_rewrites()`` too: they make nodes the
+backend can't take into ones it can (an integration's own filter, such as
+django-sift's queryset, into document ids on a search engine). Unlike
+rewriters (synonyms, curations), the search means the same afterwards."""
+
 
 def register_rewriter(rewriter: Rewriter) -> Rewriter:
     if rewriter not in rewriters:
         rewriters.append(rewriter)
     return rewriter
+
+
+def register_resolver(resolver: Rewriter) -> Rewriter:
+    """Run ``resolver`` on every search before the backend sees it; see
+    ``resolvers``."""
+    if resolver not in resolvers:
+        resolvers.append(resolver)
+    return resolver
 
 
 def rewrite(
@@ -36,6 +50,8 @@ def rewrite(
     # Always: translated fields are read in the search's language, and
     # normalized fields compared with normalized values.
     spec = normalize_spec(index, localize(index, _user_syntax(spec, backend)))
+    for resolver in resolvers:
+        spec = resolver(index, spec, backend)
     if not spec.rewrite:
         return spec
     for rewriter in rewriters:

@@ -1,26 +1,17 @@
-"""Searches that start from a queryset: ``ArticleIndex.search_in(queryset)``.
+"""A queryset's filters as sift filters, where they mean exactly the same,
+for the backend: modelsearch hands each search its queryset (in Wagtail,
+pages under a section, in a locale, live, the user's own).
 
-Django scopes data well (``Article.objects.published().filter(section=s)``,
-Wagtail's ``Page.objects.live().descendant_of(blog)``); sift searches it
-well. ``ModelIndex.search_in()`` turns a queryset into the index's search,
-typed as ever, with the queryset's filters and ordering applied by the
-engine, so code goes on with sift's API::
-
-    search = ArticleIndex.search_in(Article.objects.published())
-    search.query("django").filter(ArticleIndex.views > 100).execute()
-
-Filters translate where they mean exactly the same: ``exact``, ``in``,
-comparisons, ``range``, ``startswith``, ``isnull``, on the index's
-filterable fields (a field reads a model field of its name, or its
-``source``) and the primary key (by document id), combined with and, or
+What the index can filter on becomes a sift filter the engine applies
+(``exact``, ``in``, comparisons, ``range``, ``startswith`` for the page
+tree, ``isnull``, the primary key by document id), combined with and, or
 and not as in the query. Anything else (a join to another model, a
-subquery, a case-insensitive match, SQL) raises ``Untranslatable``,
-naming it: filter on an index field instead. Nothing is dropped or
-approximated.
+subquery, a case-insensitive match, SQL) raises ``Untranslatable``; the
+backend then lets the database apply the queryset to the engine's
+candidates, so no filter is ever dropped or approximated.
 
-How an index maps model fields and subclasses is its own to say
-(``ModelIndex.queryset_field``, ``ModelIndex.queryset_types``): an index
-holding several models (django-sift-modelsearch's) tells types apart.
+In your own code, filter with ``sift.in_queryset(queryset)`` instead: any
+queryset, run by the database (see ``django_sift.orm``).
 """
 
 import datetime as dt
@@ -48,7 +39,6 @@ from sift.query.nodes import (
     Range,
     StartsWith,
 )
-from sift.query.sorting import Sort
 
 
 class Untranslatable(Exception):
@@ -156,35 +146,3 @@ def _lookup(
     if kind == "isnull":
         return Not(Exists(name)) if rhs else Exists(name)
     raise Untranslatable(f"the {kind!r} lookup")
-
-
-def ordering(index: Any, queryset: models.QuerySet[Any]) -> tuple[Sort, ...]:
-    """The queryset's explicit ``order_by()`` as sift sorts."""
-    found = []
-    for item in queryset.query.order_by:
-        if not isinstance(item, str) or "__" in item or item in ("?", "pk", "-pk"):
-            raise Untranslatable(f"ordering by {item!r}")
-        name = index.queryset_field(queryset.model._meta.get_field(item.lstrip("-")))
-        if name == PK or not index.get_field(name).sortable:
-            raise Untranslatable(f"ordering by {item!r}: not sortable in the index")
-        found.append(Sort(name, descending=item.startswith("-")))
-    return tuple(found)
-
-
-def scoped(index: Any, queryset: models.QuerySet[Any]) -> Any:
-    """``index``'s search narrowed as ``queryset`` is; see ``search_in``."""
-    model = queryset.model
-    if not issubclass(model, index.get_model()):
-        raise Untranslatable(
-            f"{index._meta.name} holds {index.get_model()._meta.label}, "
-            f"not {model._meta.label}"
-        )
-    found = (
-        *translate(queryset, index.queryset_field),
-        *index.queryset_types(model),
-    )
-    search = index.search()
-    if found:
-        search = search.filter(*found)
-    sorts = ordering(index, queryset)
-    return search.order_by(*sorts) if sorts else search

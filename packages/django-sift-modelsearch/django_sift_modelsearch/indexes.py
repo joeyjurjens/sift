@@ -39,6 +39,7 @@ from asgiref.sync import sync_to_async
 from modelsearch import index as ms
 
 from django_sift.indexes import ModelIndex
+from django_sift_modelsearch import filters
 from sift import fields as sift_fields
 from sift.query.nodes import AnyOf
 from sift.registry import registry
@@ -142,6 +143,46 @@ def index_for(model: type[models.Model]) -> type[ModelIndex] | None:
         registry.register(made)
         _made[root] = made
     return _made[root]
+
+
+def queryset_field(index: type[ModelIndex], target: Any) -> str:
+    """The index field the backend filters a queryset's condition on the
+    model field ``target`` with: a filterable field reading it (same name,
+    its ``source``, or a searched field's keyword copy ``<name>_filter``,
+    as made indexes name it); the primary key by document id.
+    ``Untranslatable`` otherwise. Any model index, made or a project's."""
+    spec = getattr(index, "spec", None)
+    if spec is not None:
+        for name in (target.name, target.attname):
+            if name in spec.filters:
+                return spec.filters[name]
+    declared = index.get_fields()
+    copy = f"{target.name}_filter"
+    if copy in declared and declared[copy].filterable:
+        return copy
+    names = {target.name, target.attname}
+    for name, field in declared.items():
+        if (field.source or name) in names and field.filterable:
+            return name
+    if target.primary_key:
+        return filters.PK
+    raise filters.Untranslatable(
+        f"{target.name} isn't filterable in {index._meta.name}"
+    )
+
+
+def queryset_types(
+    index: type[ModelIndex], model: type[models.Model]
+) -> tuple[Any, ...]:
+    """A subclass's own documents, by the types each holds (``sift_types``);
+    ``Untranslatable`` when the index can't tell them apart."""
+    if model is index.get_model():
+        return ()
+    if TYPES not in index.get_fields():
+        raise filters.Untranslatable(
+            f"{index._meta.name} can't tell {model._meta.label} from other types"
+        )
+    return (AnyOf(TYPES, (model._meta.label_lower,)),)
 
 
 def index_of(model: type[models.Model]) -> type[ModelIndex]:
@@ -381,20 +422,11 @@ class ModelSearchIndex(ModelIndex, abstract=True):
 
     @classmethod
     def queryset_field(cls, target: Any) -> str:
-        """As any model index, and a field searched as text filters through
-        its keyword copy, ``<name>_filter`` (as made indexes name it)."""
-        declared = cls.get_fields()
-        copy = f"{target.name}_filter"
-        if copy in declared and declared[copy].filterable:
-            return copy
-        return super().queryset_field(target)
+        return queryset_field(cls, target)
 
     @classmethod
     def queryset_types(cls, model: type[models.Model]) -> tuple[Any, ...]:
-        """A subclass's own documents, by the types each holds (``sift_types``)."""
-        if model is cls.get_model() or TYPES not in cls.get_fields():
-            return super().queryset_types(model)
-        return (AnyOf(TYPES, (model._meta.label_lower,)),)
+        return queryset_types(cls, model)
 
 
 class MadeIndex(ModelSearchIndex, abstract=True):
@@ -403,14 +435,6 @@ class MadeIndex(ModelSearchIndex, abstract=True):
 
     generated_from_search_fields = True
     spec: Spec
-
-    @classmethod
-    def queryset_field(cls, target: Any) -> str:
-        """By ``search_fields``' names, as the index was made from them."""
-        for name in (target.name, target.attname):
-            if name in cls.spec.filters:
-                return cls.spec.filters[name]
-        return super().queryset_field(target)
 
     @classmethod
     def public_fields(cls) -> dict[str, Any]:

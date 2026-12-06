@@ -37,7 +37,7 @@ sift is search for Python with one typed API across engines: PostgreSQL, SQLite,
 - **[Admin](django/admin.md)**: index management, the search sandbox, synonyms, curations, stopwords, analytics.
 - **[Setting up with an assistant (MCP)](django/mcp.md)**: an MCP endpoint with OAuth, for Claude's connectors, Claude Code and other clients.
 - **[Security](django/security.md)**: per-user restrictions, rate limiting, permissions.
-- **[From django-modelsearch and Wagtail to sift](django/modelsearch-and-wagtail.md)**: switch the backend and Wagtail keeps working, then use sift itself from a queryset (`search_in()`), then own the index.
+- **[From django-modelsearch and Wagtail to sift](django/modelsearch-and-wagtail.md)**: switch the backend and Wagtail keeps working, then use sift itself, scoped by any queryset (`sift.in_queryset()`), then own the index.
 - **[django-modelsearch](../packages/django-sift-modelsearch/README.md)** (django-sift-modelsearch): the backend, and indexes made from `search_fields`.
 - **[Wagtail](../packages/django-sift-wagtail/README.md)** (django-sift-wagtail): on top of that, sift's console in Wagtail's admin and snippets searched without `search_fields`.
 

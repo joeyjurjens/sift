@@ -46,9 +46,9 @@ from modelsearch.backends.base import (
     EmptySearchResults,
 )
 
-from django_sift import querysets, tracking
+from django_sift import tracking
 from django_sift.indexes import ModelIndex
-from django_sift_modelsearch import indexes
+from django_sift_modelsearch import filters, indexes
 from sift import indexing
 from sift.query.facets import TermsFacet
 from sift.query.nodes import (
@@ -97,8 +97,8 @@ class Plan:
             search = search.query(text)
         self.exact = order_by_relevance or queryset.query.order_by == ()
         try:
-            found = querysets.translate(queryset, self._field_name)
-        except querysets.Untranslatable:
+            found = filters.translate(queryset, self._field_name)
+        except filters.Untranslatable:
             found = ()
             self.exact = False
         types = self._types()
@@ -112,14 +112,14 @@ class Plan:
             self.exact = False
 
     def _field_name(self, target: models.Field[Any, Any]) -> str:
-        return self.index.queryset_field(target)
+        return indexes.queryset_field(self.index, target)
 
     def _types(self) -> tuple[Node, ...] | None:
         """Only the queryset model's documents; None when the index can't
         tell types apart (the database narrows instead)."""
         try:
-            return self.index.queryset_types(self.queryset.model)
-        except querysets.Untranslatable:
+            return indexes.queryset_types(self.index, self.queryset.model)
+        except filters.Untranslatable:
             return None
 
     def objects(self, start: int, stop: int | None, score: str | None) -> list[Any]:

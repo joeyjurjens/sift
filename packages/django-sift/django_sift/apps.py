@@ -13,12 +13,12 @@ class SiftConfig(AppConfig):
         from django.core import checks
         from django.utils.module_loading import autodiscover_modules
 
-        from django_sift import configuration, rewrites, tracking
+        from django_sift import configuration, orm, rewrites, tracking
         from django_sift.cache import result_cache
         from django_sift.checks import check_backends, check_searches
         from sift.backends.handler import backends
         from sift.query import cursor, stopwords, synonyms
-        from sift.query.rewrite import register_rewriter
+        from sift.query.rewrite import register_resolver, register_rewriter
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
         # The project's i18n package, so translated fields follow it.
@@ -43,5 +43,7 @@ class SiftConfig(AppConfig):
         rewrites.connect()
         configuration.connect()
         register_rewriter(rewrites.apply)
+        # A queryset filter as document ids, on backends that can't run SQL.
+        register_resolver(orm.resolve)
         synonyms.set_source(rewrites.index_synonyms)
         stopwords.set_source(rewrites.index_stopwords)

@@ -2,7 +2,7 @@
 
 [django-modelsearch](https://github.com/kaedroho/django-modelsearch) on [sift](../../README.md): `Model.objects.search(q)` and `autocomplete(q)` run on sift's engines (Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, Postgres, SQLite), with what sift's console sets up: synonyms, curations, stopwords, search profiles, analytics. Wagtail's search is modelsearch (since 7.2), so this is also what Wagtail runs on; [django-sift-wagtail](../django-sift-wagtail/README.md) adds what's Wagtail's own.
 
-**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (`Index.search_in(queryset)`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [From django-modelsearch and Wagtail to sift](../../docs/django/modelsearch-and-wagtail.md).
+**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (scoped by any queryset with `sift.in_queryset()`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [From django-modelsearch and Wagtail to sift](../../docs/django/modelsearch-and-wagtail.md).
 
 ## Set up
 
@@ -58,22 +58,23 @@ With sift's change tracking on (`SEARCH_INDEXING`, the default), sift indexes sa
 
 ## Going on with sift
 
-Any sift model index starts from a queryset with `search_in()`, these too:
+The made indexes are sift indexes like any other: search them with sift's API, scoped by any queryset.
 
 ```python
+import django_sift as sift
 from django_sift_modelsearch.indexes import index_of
 
 ProductIndex = index_of(Product)
 results = (
-    ProductIndex.search_in(Product.objects.filter(available=True).order_by("-price"))
-    .query("kettle")
-    .facet(ProductIndex.brand.terms())
+    ProductIndex.search("kettle")
+    .filter(sift.in_queryset(Product.objects.filter(brand__name="Acme")))
+    .facet(ProductIndex.available.terms())
     .execute()
 )
 results.objects()  # the products, each as its own type, in the engine's order
 ```
 
-The queryset's model, filters and ordering become the search's, applied in the engine; one sift can't apply exactly raises `Untranslatable`, naming it. A made index's fields are read at runtime (typed `Any`); for typed ones, own the index: `sift_modelsearch_export` prints it as code on `ModelSearchIndex`, and the code above stays the same.
+`sift.in_queryset()` takes any queryset: the database runs it (see [querysets in a search](../../docs/django/database-backends.md#using-querysets-in-a-search)). A made index's fields are read at runtime (typed `Any`); for typed ones, own the index: `sift_modelsearch_export` prints it as code on `ModelSearchIndex`, and the code above stays the same.
 
 ## For integrations
 
