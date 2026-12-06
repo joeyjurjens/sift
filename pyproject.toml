@@ -48,7 +48,7 @@ dev = [
 ]
 
 [tool.tox]
-env_list = ["core", "django52", "django60", "django61", "wagtail74", "siftmodelsearch", "siftwagtail", "siftwagtail74"]
+env_list = ["core", "django52", "django60", "django61", "siftmodelsearch", "siftwagtail", "siftwagtail74"]
 
 [tool.tox.env_run_base]
 runner = "uv-venv-runner"
@@ -79,11 +79,6 @@ deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=
 [tool.tox.env.django61]
 description = "django-sift on Django 6.1 (current)"
 deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=6.1,<6.2"]
-
-[tool.tox.env.wagtail74]
-description = "The Wagtail adapter on the LTS releases: Wagtail 7.4 on Django 5.2"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
-commands = [["pytest", "tests/test_wagtail.py", "tests/test_translated_fields.py", { replace = "posargs", extend = true }]]
 
 [tool.tox.env.siftmodelsearch]
 description = "django-sift-modelsearch, without Wagtail"

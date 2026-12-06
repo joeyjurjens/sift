@@ -19,6 +19,9 @@ class SiftWagtailConfig(AppConfig):
     verbose_name = "sift for Wagtail"
 
     def ready(self) -> None:
+        from django_sift import translations
         from django_sift_modelsearch import indexes
+        from django_sift_wagtail.translations import WagtailLocales
 
         indexes.hide_from_forms(*BOOKKEEPING)
+        translations.add_adapter(WagtailLocales())

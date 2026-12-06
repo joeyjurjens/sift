@@ -71,7 +71,7 @@ Views can use another rate key with `search_throttle_scope = "..."`, or opt out 
 
 ### `SEARCH_TRANSLATIONS`
 
-The project's translation source ([languages](languages.md#where-languages-come-from-translation-sources)): a dotted path to a class or instance. Unset: adapters for django-modeltranslation, django-parler and Wagtail when installed, else the site's `LANGUAGES` with a column per language.
+The project's translation source ([languages](languages.md#where-languages-come-from-translation-sources)): a dotted path to a class or instance. Unset: adapters for django-modeltranslation and django-parler when installed, and those packages add (django-sift-wagtail: Wagtail's locales), else the site's `LANGUAGES` with a column per language.
 
 ### `SEARCH_ANALYTICS`
 

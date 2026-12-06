@@ -2,11 +2,12 @@
 
 django-sift picks the project's i18n package when it starts:
 ``SEARCH_TRANSLATIONS = "path.to.Source"`` (a class or an instance) if set,
-else an adapter for each package installed, django-modeltranslation,
-django-parler and Wagtail's localized pages, combined, else the plain
-source: the site's ``LANGUAGES``, the request's language and columns per
-language (``title_nl``) for fields marked ``translate=True``. A package can
-also register its own source in its ``AppConfig.ready()``:
+else an adapter for each package installed (django-modeltranslation,
+django-parler, and those other packages add with ``add_adapter()``, as
+django-sift-wagtail does for Wagtail's localized pages), combined, else the
+plain source: the site's ``LANGUAGES``, the request's language and columns
+per language (``title_nl``) for fields marked ``translate=True``. A package
+can also replace the source in its ``AppConfig.ready()``:
 ``sift.schema.translations.register(MySource())``.
 """
 
@@ -93,52 +94,35 @@ class Parler:
         )
 
 
-class WagtailLocales:
-    """Wagtail's localized pages and snippets: an object per language
-    (``TranslatableMixin``), each with its locale."""
+_adapters: list[TranslationSource] = []
+"""Adapters other packages added (``add_adapter``)."""
+_installed: TranslationSource | None = None
+"""The source ``install()`` registered, while it's still the project's."""
 
-    def languages(self) -> Sequence[str]:
-        found = (
-            getattr(settings, "WAGTAIL_CONTENT_LANGUAGES", None) or settings.LANGUAGES
-        )
-        return tuple(code for code, _name in found)
 
-    def default_language(self) -> str:
-        return settings.LANGUAGE_CODE.split("-")[0]
-
-    def active_language(self) -> str | None:
-        return translation.get_language()
-
-    def translated_fields(self, cls: type) -> Collection[str]:
-        return ()
-
-    def value(self, obj: Any, name: str, language: str) -> Any:
-        return None
-
-    def has_object_languages(self, cls: type) -> bool:
-        # Imported by name: Wagtail is optional.
-        mixin = import_string("wagtail.models.TranslatableMixin")
-        return issubclass(cls, mixin)
-
-    def language_of(self, obj: Any) -> str | None:
-        locale = getattr(obj, "locale", None)
-        return getattr(locale, "language_code", None)
+def add_adapter(adapter: TranslationSource) -> None:
+    """Add a package's adapter to the sources django-sift combines: called
+    from the package's ``AppConfig.ready()`` (django-sift-wagtail adds
+    Wagtail's locales), before or after django-sift's own, whichever order
+    the apps are in. ``SEARCH_TRANSLATIONS`` still overrides them all."""
+    _adapters.append(adapter)
+    if _installed is not None and translations.source() is _installed:
+        _register_configured()
 
 
 def configured() -> TranslationSource:
-    """The project's source: ``SEARCH_TRANSLATIONS``, else adapters for the
-    i18n packages installed, else the plain one."""
+    """The project's source: ``SEARCH_TRANSLATIONS``, else the adapters
+    packages added and those for the i18n packages installed, else the
+    plain one."""
     chosen = getattr(settings, "SEARCH_TRANSLATIONS", None)
     if chosen is not None:
         found = import_string(chosen) if isinstance(chosen, str) else chosen
         return found() if isinstance(found, type) else found
-    adapters: list[TranslationSource] = []
+    adapters = list(_adapters)
     if apps.is_installed("modeltranslation"):
         adapters.append(ModelTranslation())
     if apps.is_installed("parler"):
         adapters.append(Parler())
-    if apps.is_installed("wagtail"):
-        adapters.append(WagtailLocales())
     # The plain source last: fields marked translate=True read its columns.
     return Combined(*adapters, DjangoColumns()) if adapters else DjangoColumns()
 
@@ -146,4 +130,10 @@ def configured() -> TranslationSource:
 def install() -> None:
     """Register the project's source, unless a package registered its own."""
     if translations.source() is None:
-        translations.register(configured())
+        _register_configured()
+
+
+def _register_configured() -> None:
+    global _installed
+    _installed = configured()
+    translations.register(_installed)
