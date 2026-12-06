@@ -393,18 +393,37 @@ def add_field(
     )
 
 
+@transaction.atomic
 def remove_added_field(index: type[Index], name: str) -> None:
-    deleted, _ = (
-        FieldConfig.objects.filter(index_name=index._meta.name, name=name)
-        .exclude(origin=FieldConfig.Origin.CODE)
-        .delete()
+    """Remove a field the admin added, with its looks. Refused while
+    variants or search page entries read it: they'd quietly stop working."""
+    index_name = index._meta.name
+    added = FieldConfig.objects.filter(index_name=index_name, name=name).exclude(
+        origin=FieldConfig.Origin.CODE
     )
-    if not deleted:
-        raise ChangeError(f"{index._meta.name} has no added field {name!r}.")
-    ValueLook.objects.filter(index_name=index._meta.name, field_name=name).delete()
-    ValueLookSource.objects.filter(
-        index_name=index._meta.name, field_name=name
-    ).delete()
+    if not added.exists():
+        raise ChangeError(f"{index_name} has no added field {name!r}.")
+    variants = list(
+        FieldConfig.objects.filter(index_name=index_name, variant_of=name)
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    if variants:
+        raise ChangeError(
+            f"{name} has variants ({', '.join(variants)}): remove them first, "
+            "on their own field pages."
+        )
+    titles = {form.key: form.title for form in managed_forms.forms_for(index)}
+    entries = FormSetting.objects.filter(form__in=titles, field=name)
+    if entries.exists():
+        used = ", ".join(f"{entry.name} on {titles[entry.form]}" for entry in entries)
+        raise ChangeError(
+            f"Search pages filter on {name} ({used}): remove those entries under "
+            "Search pages first."
+        )
+    added.delete()
+    ValueLook.objects.filter(index_name=index_name, field_name=name).delete()
+    ValueLookSource.objects.filter(index_name=index_name, field_name=name).delete()
 
 
 def analyzer_steps(steps: list[dict[str, Any]]) -> list[AnalyzerStep]:
@@ -693,7 +712,6 @@ def check_rule(
         )
 
 
-@transaction.atomic
 @dataclass(frozen=True)
 class Picking:
     """A nested field with facets on two or more of its sub-fields in a
@@ -743,15 +761,20 @@ def save_picking(form: ManagedForm, chosen: Mapping[str, bool | None]) -> None:
     nested = {
         name for name, composite in form.index._objects.items() if composite.nested
     }
-    for name, together in chosen.items():
-        if name not in nested:
-            raise ChangeError(f"{form.index._meta.name} has no nested field {name!r}.")
-        if together is None:
-            FormPicking.objects.filter(form=form.key, field=name).delete()
-        else:
-            FormPicking.objects.update_or_create(
-                form=form.key, field=name, defaults={"together": together}
-            )
+    unknown = [name for name in chosen if name not in nested]
+    if unknown:
+        raise ChangeError(
+            f"{form.index._meta.name} has no nested field {unknown[0]!r}; its "
+            f"nested fields: {', '.join(sorted(nested)) or 'none'}."
+        )
+    with transaction.atomic():
+        for name, together in chosen.items():
+            if together is None:
+                FormPicking.objects.filter(form=form.key, field=name).delete()
+            else:
+                FormPicking.objects.update_or_create(
+                    form=form.key, field=name, defaults={"together": together}
+                )
 
 
 def save_rules(form: ManagedForm, rules: list[configuration.FormRuleEntry]) -> None:
@@ -767,22 +790,23 @@ def save_rules(form: ManagedForm, rules: list[configuration.FormRuleEntry]) -> N
                 "keep one."
             )
         seen.add(key)
-    FormRule.objects.filter(form=form.key).delete()
-    FormRule.objects.bulk_create(
-        FormRule(
-            form=form.key,
-            when=rule.when,
-            equals=rule.equals,
-            name=rule.name,
-            show=rule.show,
-            position=rule.position,
-            label=rule.label,
-            facet_size=rule.facet_size,
+    with transaction.atomic():
+        FormRule.objects.filter(form=form.key).delete()
+        FormRule.objects.bulk_create(
+            FormRule(
+                form=form.key,
+                when=rule.when,
+                equals=rule.equals,
+                name=rule.name,
+                show=rule.show,
+                position=rule.position,
+                label=rule.label,
+                facet_size=rule.facet_size,
+            )
+            for rule in rules
         )
-        for rule in rules
-    )
-    # bulk_create sends no signals: tell every process the rules changed.
-    transaction.on_commit(configuration.loader.invalidate)
+        # bulk_create sends no signals: tell every process the rules changed.
+        transaction.on_commit(configuration.loader.invalidate)
 
 
 @dataclass

@@ -374,6 +374,38 @@ def test_adding_and_removing_attribute_fields(admin_client: Client):
     assert not FieldConfig.objects.exclude(origin="code").exists()
 
 
+def test_field_changes_reach_other_processes_only_once_committed(
+    admin_client: Client, django_capture_on_commit_callbacks, monkeypatch
+):
+    bumped = []
+    monkeypatch.setattr(configuration.loader, "invalidate", lambda: bumped.append(1))
+    with django_capture_on_commit_callbacks(execute=True):
+        admin_client.post(FIELDS + "category/", field_data("category", label="Topic"))
+        admin_client.post(FIELDS + "category/", {"action": "reset"})
+        assert not bumped, "a version bumped before commit lets old rows load"
+    assert bumped
+
+
+def test_an_added_field_others_read_is_kept_with_the_reason(admin_client: Client):
+    from django_sift.configuration import changes
+    from django_sift.models import FormSetting
+
+    added_field(index_name="testapp.article", name="size", source="meta", key="size")
+    reload()
+    changes.add_variant(ArticleIndex, "size", "words")
+    reload()
+    response = admin_client.post(FIELDS + "size/", {"action": "remove"}, follow=True)
+    assert "has variants (size_words): remove them first" in response.content.decode()
+    assert FieldConfig.objects.filter(name="size").exists()
+    FieldConfig.objects.filter(name="size_words").delete()
+    FormSetting.objects.create(form="testapp.article", name="length", field="size")
+    with pytest.raises(changes.ChangeError, match="length on Default form"):
+        changes.remove_added_field(ArticleIndex, "size")
+    FormSetting.objects.all().delete()
+    changes.remove_added_field(ArticleIndex, "size")
+    assert not FieldConfig.objects.filter(name="size").exists()
+
+
 def test_a_taken_name_adds_nothing(admin_client: Client):
     response = admin_client.post(
         ADD_FIELD,

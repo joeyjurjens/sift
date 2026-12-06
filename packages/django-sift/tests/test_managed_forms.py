@@ -396,6 +396,20 @@ def test_rules_are_checked():
         save_rules(rule("tags", show="hide"), rule("tags", label="Again"))
 
 
+def test_rules_that_fail_to_save_leave_the_old_ones(monkeypatch):
+    from django_sift.models import FormRule
+
+    save_rules(rule("views", show="hide"))
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(FormRule.objects, "bulk_create", broken)
+    with pytest.raises(RuntimeError):
+        save_rules(rule("tags", show="show"))
+    assert list(FormRule.objects.values_list("name", flat=True)) == ["views"]
+
+
 def test_the_builder_saves_and_previews_rules(articles, admin_client: Client):
     data = form_page_data(
         **{

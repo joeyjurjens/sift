@@ -150,3 +150,27 @@ def test_the_builder_previews_the_choice_before_it_is_saved():
     with managed_forms.trying(managed.key, {}, (), editor.tried()):
         _form, results = run(PlainShirtForm, {"color": ["red"], "size": ["M"]})
     assert sorted(hit.doc.name for hit in results) == ["Cotton shirt", "Linen shirt"]
+
+
+@pytest.mark.django_db
+def test_pickings_are_plain_values():
+    from django_sift import managed_forms
+    from django_sift.configuration import changes
+
+    managed = managed_forms.get(Shirts, "tests.shirts")
+    assert managed is not None
+    [picking] = changes.pickings(managed)
+    assert isinstance(picking, changes.Picking)
+
+
+@pytest.mark.django_db
+def test_a_picking_naming_an_unknown_field_saves_nothing():
+    from django_sift import managed_forms
+    from django_sift.configuration import changes
+    from django_sift.models import FormPicking
+
+    managed = managed_forms.get(Shirts, "tests.shirts")
+    assert managed is not None
+    with pytest.raises(changes.ChangeError, match="no nested field 'bogus'"):
+        changes.save_picking(managed, {"variants": False, "bogus": True})
+    assert not FormPicking.objects.exists()
