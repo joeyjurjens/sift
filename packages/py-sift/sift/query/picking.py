@@ -162,12 +162,14 @@ def plan(search: "Search[Any]") -> Plan | None:
         for path, group in grouped.items()
         if (node := _within(path, group)) is not None
     ]
-    main = search._with(
+    main = replace(
+        spec,
         filters=(*spec.filters, *within),
         facets=tuple(f for f in spec.facets if id(f) not in grouped_facets),
     )
     limit = search.get_backend().features.limits.max_page_size
-    counting = search._with(
+    counting = replace(
+        spec,
         sort=(),
         highlight=(),
         snippets=None,
@@ -178,7 +180,7 @@ def plan(search: "Search[Any]") -> Plan | None:
         page=1,
         page_size=FACET_SCAN if limit is None else min(limit, FACET_SCAN),
     )
-    return Plan(main, counting)
+    return Plan(replace(search, spec=main), replace(search, spec=counting))
 
 
 def _count(count: Count, found: "Results[Any]") -> FacetResult:
