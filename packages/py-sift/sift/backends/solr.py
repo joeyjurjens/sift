@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from sift import analysis, languages
-from sift.backends import highlight
+from sift.backends import highlight, variants
 from sift.backends.base import BaseBackend, Issue, Level, Rebuild, WriteResult
 from sift.backends.compiler import Compiler, handles
 from sift.backends.features import Feature, Features, WriteVisibility
@@ -193,7 +193,12 @@ def from_solr(declared: Field[Any], value: Any) -> Any:
 
 
 def to_solr(index: type["Index"], doc: Document) -> Json:
-    body: Json = {"id": doc.id, SOURCE_FIELD: json.dumps(index.to_json(doc.data))}
+    # Variants Solr fills itself (copyField) are left out, in sift_source too.
+    natives = variants.native_variants(index)
+    body: Json = {
+        "id": doc.id,
+        SOURCE_FIELD: json.dumps(variants.without(index.to_json(doc.data), natives)),
+    }
     for name, nested in nested_fields(index).items():
         elements = doc.data.get(name) or []
         if elements:
@@ -214,6 +219,8 @@ def to_solr(index: type["Index"], doc: Document) -> Json:
     for name, declared in index.get_fields().items():
         if isinstance(declared, ElementsField):
             continue  # kept in sift_source; its sub-fields are indexed
+        if name in natives:
+            continue  # copied from its source by Solr (copy_fields_for)
         value = doc.data.get(name)
         if value is None or value == []:
             continue
@@ -357,6 +364,15 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
                 {"name": POLYGON_PREFIX + name, "type": "sift_geo3d", "stored": False}
             )
     return list(types.values()), fields
+
+
+def copy_fields_for(index: type["Index"]) -> list[Json]:
+    """The ``copyField`` rules that fill variants from their source
+    (``sift.backends.variants``), as Schema API definitions."""
+    return [
+        {"source": solr_name(source), "dest": solr_name(name)}
+        for name, source in variants.native_variants(index).items()
+    ]
 
 
 class FilterCompiler(Compiler[Json]):
@@ -660,6 +676,7 @@ class SolrBackend(BaseBackend):
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
                 Feature.ANALYZERS,
+                Feature.NATIVE_VARIANTS,
                 Feature.USER_SYNTAX,
                 Feature.SYNONYMS,
                 Feature.STOPWORDS,
@@ -826,6 +843,23 @@ class SolrBackend(BaseBackend):
                 for key, value in spec.items()
             ):
                 commands.setdefault("replace-field", []).append(spec)
+        # Copy rules into the index's own fields: added when missing, dropped
+        # when a variant is no longer filled this way.
+        wanted = {(c["source"], c["dest"]) for c in copy_fields_for(index)}
+        ours = {spec["name"] for spec in fields}
+        have_copies = {
+            (c["source"], c["dest"])
+            for c in current.get("copyFields", [])
+            if c["dest"] in ours
+        }
+        for source, dest in sorted(have_copies - wanted):
+            commands.setdefault("delete-copy-field", []).append(
+                {"source": source, "dest": dest}
+            )
+        for source, dest in sorted(wanted - have_copies):
+            commands.setdefault("add-copy-field", []).append(
+                {"source": source, "dest": dest}
+            )
         if commands:
             self._call("POST", f"/{collection}/schema", json=commands)
 
@@ -1369,6 +1403,7 @@ def parse_response[I: "Index"](
 ) -> "Results[I]":
     highlighting = body.get("highlighting", {})
     docs = body["response"]["docs"]
+    natives = variants.native_variants(index)
     next_mark = body.get("nextCursorMark")
     hits = []
     for position, doc in enumerate(docs):
@@ -1393,7 +1428,12 @@ def parse_response[I: "Index"](
         hits.append(
             Hit(
                 id=doc_id,
-                doc=index.from_document(Document(doc_id, index.from_json(source))),
+                doc=index.from_document(
+                    Document(
+                        doc_id,
+                        variants.filled(index, index.from_json(source), natives),
+                    )
+                ),
                 score=doc.get("score")
                 if spec.query is not None or spec.boosts
                 else None,

@@ -52,6 +52,10 @@ class Feature(StrEnum):
     """Searching within a facet's values (``facet_values()``)."""
     HIGHLIGHT = "highlight"
     ATOMIC_REBUILD = "indexing.atomic_rebuild"
+    NATIVE_VARIANTS = "indexing.native_variants"
+    """The engine fills text variants (``Field(variant_of=...)``) from their
+    field's value itself, so documents carry it once; see
+    ``sift.backends.variants``. Without it, sift fills them when indexing."""
     CURSOR_PAGINATION = "pagination.cursor"
     SNAPSHOT = "cursor.snapshot"
     """Paging over a point-in-time view of the index (``snapshot()``)."""

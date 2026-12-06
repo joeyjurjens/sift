@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from sift import analysis, languages
 from sift.analysis import Analyzer, Stage
-from sift.backends import highlight
+from sift.backends import highlight, variants
 from sift.backends.base import FACET_SCAN, BaseBackend, Rebuild, WriteResult
 from sift.backends.compiler import Compiler, handles
 from sift.backends.features import (
@@ -131,11 +131,14 @@ def mapping_for(
     normalizers may be DSL objects (``elasticsearch.dsl.analyzer(...)``);
     the mapping gets their names and ``analysis_for()`` their definitions.
     """
-    properties = {}
+    properties: dict[str, Json] = {}
     autocomplete = _autocomplete_names(index)
+    natives = native_variants(index)
     for name, field in index.get_fields().items():
         if nested_parent(field) is not None:
             continue  # mapped inside its nested field, copied to the root
+        if name in natives:
+            continue  # a multi-field of its source, below
         if isinstance(field, ElementsField):
             nested = field.parent
             properties[name] = {
@@ -155,6 +158,15 @@ def mapping_for(
             autocomplete=name in autocomplete,
             dims=(dims or {}).get(name),
         )
+    # Variants the engine fills: a multi-field of their source, and an alias
+    # under their own name, so searches, filters, sorting, facets and
+    # highlights name them as everywhere else.
+    fields = index.get_fields()
+    for name, source in natives.items():
+        properties[source].setdefault("fields", {})[name] = _field_mapping(
+            fields[name], family, autocomplete=False
+        )
+        properties[name] = {"type": "alias", "path": native_path(name, source)}
     # The document id as a sortable keyword: the tiebreak that makes cursor
     # pagination exact (Elasticsearch 9 can't sort on _id).
     properties[ID_FIELD] = {"type": "keyword"}
@@ -196,10 +208,36 @@ def _field_mapping(
     return _named(mapping)
 
 
+def native_variants(index: type["Index"]) -> dict[str, str]:
+    """The variants the engine fills (``sift.backends.variants``), except
+    those completed as you type: their ``search_as_you_type`` subfields
+    can't be reached through an alias."""
+    autocomplete = _autocomplete_names(index)
+    return {
+        name: source
+        for name, source in variants.native_variants(index).items()
+        if name not in autocomplete and source not in autocomplete
+    }
+
+
+def native_path(name: str, source: str) -> str:
+    """Where a natively filled variant lives: a multi-field of its source."""
+    return f"{source}.{name}"
+
+
+def concrete_name(index: type["Index"], name: str) -> str:
+    """The field the engine holds for ``name``: a natively filled variant's
+    multi-field, for the APIs that don't follow aliases (analyze, the term
+    suggester); ``name`` itself otherwise."""
+    source = native_variants(index).get(name)
+    return native_path(name, source) if source is not None else name
+
+
 def source_for(index: type["Index"], doc: Document) -> Json:
     """A document's ``_source``. Nested fields' sub-fields are left out:
-    Elasticsearch derives them from the elements (``include_in_root``)."""
-    data = index.to_json(doc.data)
+    Elasticsearch derives them from the elements (``include_in_root``); so
+    are variants it fills from their source (``native_variants``)."""
+    data = variants.without(index.to_json(doc.data), native_variants(index))
     for name, field in index.get_fields().items():
         if nested_parent(field) is not None:
             del data[name]
@@ -705,7 +743,10 @@ def build_body(
         body["search_after"] = list(spec.after)
         body["from"] = 0
     if spec.fields is not None:
-        body["_source"] = {"includes": [*spec.fields, ID_FIELD]}
+        # A natively filled variant isn't in _source: its field's value is.
+        natives = native_variants(index)
+        wanted = dict.fromkeys(natives.get(name, name) for name in spec.fields)
+        body["_source"] = {"includes": [*wanted, ID_FIELD]}
     if spec.highlight:
         body["highlight"] = {
             "pre_tags": [highlight.START],
@@ -845,11 +886,15 @@ def _aggregation(
 def parse_response[I: "Index"](
     index: type[I], spec: "SearchSpec", body: Json
 ) -> "Results[I]":
+    natives = native_variants(index)
     hits = tuple(
         Hit(
             id=hit["_id"],
             doc=index.from_document(
-                Document(hit["_id"], index.from_json(hit["_source"]))
+                Document(
+                    hit["_id"],
+                    variants.filled(index, index.from_json(hit["_source"]), natives),
+                )
             ),
             score=hit.get("_score") if spec.query is not None or spec.boosts else None,
             sort_key=tuple(hit["sort"]) if "sort" in hit else None,
@@ -1030,6 +1075,7 @@ class ESFamilyBackend(BaseBackend):
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
                 Feature.ANALYZERS,
+                Feature.NATIVE_VARIANTS,
                 Feature.PINNED,
                 Feature.TEXT_FUZZY,
                 Feature.FILTER_STARTSWITH,
@@ -1168,7 +1214,9 @@ class ESFamilyBackend(BaseBackend):
         return ESFamilyRebuild(self, index)
 
     def _analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
-        return self.analyze_text(self.alias_name(index), field, text)
+        return self.analyze_text(
+            self.alias_name(index), concrete_name(index, field), text
+        )
 
     def _explain(self, analyzer: Analyzer, text: str, searching: bool) -> list[Stage]:
         request = analysis.elasticsearch_explain_request(
@@ -1199,7 +1247,7 @@ class ESFamilyBackend(BaseBackend):
                 **{
                     f"f{n}": {
                         "term": {
-                            "field": name,
+                            "field": concrete_name(index, name),
                             "suggest_mode": "always",
                             "max_edits": 2,
                             "size": 10,

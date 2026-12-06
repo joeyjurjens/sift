@@ -44,6 +44,8 @@ The mapping is generated from your fields:
 
 The mapping is `dynamic: false`, so only declared fields are indexed. A hidden `sift_id` keyword is the tiebreak for cursors.
 
+**Variants the engine fills.** A text variant (`title_words = TextField(variant_of="title")`) is a multi-field of its source (`title.title_words`, with its own analyzer), plus an `alias` named `title_words`, so searches, highlights and profiles name it as usual and documents carry the title once; hits get its value back from the title's. Keyword variants (an empty value would become `""`), normalized ones (the engine folds case and accents unlike Python) and "as you type" ones (their shingle subfields can't be reached by an alias) are filled by sift. Moving an existing index to this storage needs a `rebuild`.
+
 **Changing fields.** `setup` adds new fields in place. Changing a field's type or analyzer can't be done to an existing index; `setup` raises a `ConfigurationError` that says to run `manage.py sift rebuild`.
 
 ## Text analysis: analyzers

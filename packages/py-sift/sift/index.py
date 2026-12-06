@@ -516,12 +516,7 @@ class Index(Record):
             doc._data[name] = value
         for name, field in cls.get_fields().items():
             if field.variant_of:
-                value = doc._data.get(field.variant_of)
-                doc._data[name] = (
-                    field.grouping.apply(value)
-                    if field.grouping is not None
-                    else field.normalize(configuration.coerce(field, value))
-                )
+                doc._data[name] = cls.variant_value(name, doc._data)
                 continue
             embed_from = getattr(field, "embed_from", ())
             if embed_from and name not in doc._data:
@@ -530,6 +525,17 @@ class Index(Record):
                 ).strip()
                 doc._data[name] = text or None
         return Document(doc._id, doc._data)
+
+    @classmethod
+    def variant_value(cls, name: str, data: Mapping[str, Any]) -> Any:
+        """What the variant ``name`` holds, from its field's value in
+        ``data``: as indexing fills it, and as a backend whose engine fills
+        variants itself (``Feature.NATIVE_VARIANTS``) gives it back."""
+        field = cls.get_fields()[name]
+        value = data.get(field.variant_of) if field.variant_of else None
+        if field.grouping is not None:
+            return field.grouping.apply(value)
+        return field.normalize(configuration.coerce(field, value))
 
     @classmethod
     def to_json(cls, data: Mapping[str, Any]) -> dict[str, Any]:

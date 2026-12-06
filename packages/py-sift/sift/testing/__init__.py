@@ -241,6 +241,7 @@ class ConformanceTitledIndex(Index):
     title = TextField()
     title_exact = KeywordField(variant_of="title", filterable=True, sortable=True)
     title_typed = TextField(variant_of="title", autocomplete=True)
+    title_words = TextField(variant_of="title", searchable=True)
     tags = ListField(KeywordField(), filterable=True)
     tag_words = ListField(TextField(), variant_of="tags", searchable=True)
 
@@ -1112,6 +1113,21 @@ class BackendConformance:
             assert hit.doc.tag_words == ["stainless steel"]
             words = search.query(Match("steel", fields=(index.tag_words.boosted(1),)))
             assert [hit.id for hit in words.execute()] == ["kettle"]
+            # A text variant reads like its field wherever it's stored, and
+            # hits show it, whether sift or the engine filled it
+            # (Feature.NATIVE_VARIANTS).
+            titled = search.query(
+                Match("stand", fields=(index.title_words.boosted(1),))
+            )
+            found = titled.execute()
+            assert [hit.id for hit in found] == ["stand"]
+            assert found.hits[0].doc.title_words == "Kettle stand"
+            only = titled.only(index.title_words).execute().hits[0]
+            assert only.doc.title_words == "Kettle stand"
+            if backend.features.has(Feature.HIGHLIGHT):
+                marked = titled.highlight(index.title_words).execute().hits[0]
+                (fragment,) = marked.highlights["title_words"]
+                assert "<mark>stand</mark>" in fragment.lower()
             if backend.features.has(Feature.TEXT_AUTOCOMPLETE):
                 typed = Autocomplete("cop", fields=(index.title_typed.boosted(1),))
                 found = search.query(typed).execute()

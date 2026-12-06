@@ -91,6 +91,7 @@ Each backend's `OPTIONS` are listed on its page; [Settings](../settings.md) has 
 | Facet value search (`facet_values()`) | E | E | E | ✓ | ✓ | ✓ | E |
 | Highlighting, snippets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Analyze text (`analyze()`) | | ✓ | | ✓ | | | ✓ |
+| Variants (`variant_of=`) | E | E | E | ✓ text variants: multi-fields; E others | E | E | ✓ text variants: `copyField`; E others |
 | Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ | | | ✓ |
 | Pinned results | ✓ | ✓ | ✓ | ✓ (OpenSearch: E) | E | ✓ | E |
 | Synonyms | E (query expansion) | E | E | E | ✓ | ✓ | ✓ managed |
