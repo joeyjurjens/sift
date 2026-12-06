@@ -1,5 +1,102 @@
 # Contributing
 
+sift aims at great UI, UX and DX. The DX lives mostly in the code: what people import, subclass, read in a traceback and find when they open a module. So the code is held to the standard below, and reviews check against it.
+
+## The standard
+
+### Every line earns its place
+
+Code is there because it gives users something. Less code is better, but never at the cost of quality: a clear twenty lines beat a clever five. Features that cost more to maintain than they give are candidates to remove.
+
+### Where things live
+
+It must be obvious where to find something. A package holds one kind of thing, and its name says which: `backends/` holds the engines, not the machinery around them; `query/` holds what builds a search. A module named after a concept (`picking.py`) lives with the other modules of that concept, not at the top level because it was convenient. When a directory mixes kinds, split it.
+
+### One concern per module and class
+
+A class does one job. A method that's handy to have somewhere but belongs to another concern goes to that concern (a search class doesn't know the ORM; a form doesn't know an engine). The same for modules: one that serves two masters becomes two.
+
+### Shared pieces instead of copies
+
+Logic repeated in two places with the same meaning becomes one shared piece, named for what it does. Repetition that only looks alike (two things that will change for different reasons) stays separate. Abstractions come from real repetition, not from guessing at future needs.
+
+### Abstractions
+
+Inside the package, compose small pieces (has-a). Where users extend sift (indexes, forms, views, backends), use Django-style subclassing, since that's what Django developers expect. Things other packages own (languages, model extensions, look kinds, widgets) plug in through a small contract plus a registry, so indexes get support automatically.
+
+### Typed properly
+
+Everything is typed, and `ty check` passes without blanket ignores; a `ty: ignore` names its rule and says why when it isn't obvious. Public signatures use precise types: generics, `Self`, `Protocol`s for contracts, typed field expressions over strings. `Any` only where values are genuinely dynamic (documents, engine JSON). Users' type checkers catch their mistakes: `ArticleIndex.views >= "ten"` fails to type-check.
+
+### Named properly
+
+Names say what a thing is or does, in the domain's words: plain names (`Index`, `Search`, `Period`), no package name in identifiers, no abbreviations a reader must decode, no short aliases (`ArticleIndex.title`, never `A = ArticleIndex`). Examples in code, docstrings and help text span domains (shops, news, rentals, listings), not commerce only.
+
+### Idiomatic Python
+
+The code reads like good modern Python:
+- `ruff` and `ruff format` clean.
+- Plain data in `dataclass`es (frozen when it's a value), choices in `Enum`s, contracts as `Protocol`s.
+- Comprehensions, context managers, `pathlib`, f-strings; the standard library before a dependency.
+- Properties over getters and setters; no mutable defaults; explicit `__all__` where a package re-exports.
+- Exceptions over sentinel return values for errors; `None` only for "not there".
+
+### Sync and async
+
+Every entry point that waits on the network or the database works in both: search, indexing, views, backends. The logic is written once; sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both are tested.
+
+### Fast
+
+Searches make as few engine requests as their features need, and the docs say when a feature costs more. Pages and views make a bounded number of database queries (no N+1); admin configuration is read from the cached loader, not per request. Hot paths aren't left slow for convenience; slow paths are measured before they're optimised.
+
+### Errors that help
+
+An error says what's wrong and what to do about it ("`price` isn't sortable: declare it `sortable=True`"). It raises a specific class from `sift.exceptions` (or the Django package's own), so callers can catch what they mean. Problems that can be found before production are found by `sift check` or Django's system checks.
+
+### Public and private
+
+The public API is what a package exports from its `__init__` and what the docs show. Everything else may change freely and is named or placed as internal (a leading underscore for helpers, or an internal module). Public API gets the most care: consistent names and argument orders across packages, keyword-only options, and no leaking of internal types.
+
+### Comments and docstrings
+
+Docstrings and comments explain why, what's surprising, or what a caller must know; type hints say the rest. No RST roles (`:class:`), no section-divider comments (`# --- x ---`), no docstrings that restate the name and types.
+
+### Admin and frontend
+
+- Configurable in the admin first; code is the escape hatch.
+- Every field an admin sees has a `help_text` that says what it does and what changes.
+- Show what a setting will do before it's saved: previews, "try it".
+- The console is sift's own views inside the admin's frame, plain JS and the host's CSS variables; no component libraries.
+- Front-end JS supports both HTML-swap and JSON-render pages (`mode: "html" | "json"`).
+- Accessible: the browser tests run axe on every console page.
+
+### Tests
+
+- Behaviour that must hold on every backend is in the shared conformance suite (`sift.testing`), run against each engine.
+- A test's name is a sentence saying what holds.
+- No test depends on another's order or leftovers: each sets up what it needs.
+- Sync and async paths are both tested.
+
+### Compatibility
+
+Nothing is released, so nothing needs to stay compatible: rename, move and remove cleanly, without shims.
+
+## Reviewing
+
+A review checks the code against the standard, area by area (py-sift's query and core, the backends, Django's forms and views, the console, analytics, the modelsearch and Wagtail packages). It looks for, in order:
+
+1. Correctness: bugs, and backends behaving differently where they shouldn't.
+2. Structure: things in the wrong place, modules and classes with more than one concern.
+3. Public API: consistency across packages, typing, naming; it's frozen at the first release.
+4. Duplication and abstractions: copies that should be shared, abstractions that don't pay.
+5. Value: code that doesn't earn its place.
+6. Sync and async parity.
+7. Performance: engine requests per search, database queries per page.
+8. Tests: gaps, slow or order-dependent tests.
+9. Everything else in the standard: naming, idioms, comments, errors.
+
+Findings come as a list per area, each with where, what and a proposed fix; nothing changes until they're agreed. Security has its own audit.
+
 ## Package layout
 
 ```
