@@ -196,6 +196,15 @@ def test_mapping_follows_field_declarations(family: str) -> None:
     assert properties["embedding"]["type"] == vector_type
 
 
+def test_pinning_is_native_on_elasticsearch_and_emulated_on_opensearch() -> None:
+    from sift.backends.elasticsearch import ElasticsearchBackend
+    from sift.backends.opensearch import OpenSearchBackend
+
+    pinned = sift.Feature.PINNED
+    assert ElasticsearchBackend.features.support(pinned) is sift.Support.NATIVE
+    assert OpenSearchBackend.features.support(pinned) is sift.Support.EMULATED
+
+
 def _folding(family: str) -> Any:
     if family == "elasticsearch":
         from elasticsearch.dsl import analyzer

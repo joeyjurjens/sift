@@ -722,6 +722,16 @@ class BackendConformance:
         everything = [hit.id for hit in ranked.page(1, size=10).execute()]
         assert self._walk(ranked, 1) == everything
 
+    def test_cursor_pagination_ordered_by_boosts_alone(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.CURSOR_BY_RELEVANCE, Feature.RANKING_BOOST)
+        boosted = search.boost(ConformancePlaceIndex.price)
+        everything = [hit.id for hit in boosted.page(1, size=10).execute()]
+        assert everything == ["2", "4", "1", "3"]
+        assert self._walk(boosted, 1) == everything
+        assert self._walk(boosted, 3) == everything
+
     def test_cursors_must_match_the_sort(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
@@ -1422,6 +1432,18 @@ class BackendConformance:
             dt.date(2026, 2, 1): 2,
             dt.date(2026, 3, 1): 1,
         }
+
+    def test_histograms_count_within_the_picked_values(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.FACET_HISTOGRAM)
+        index = ConformancePlaceIndex
+        results = search.facet(
+            index.kind.terms().select("apartment"),
+            index.price.histogram(interval=100),
+        ).execute()
+        prices = {b.value: b.count for b in results.facets[index.price].buckets}
+        assert prices == {100: 1, 200: 1}
 
     def test_selected_ranges(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

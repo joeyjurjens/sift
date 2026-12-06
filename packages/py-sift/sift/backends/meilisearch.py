@@ -1080,12 +1080,9 @@ class MeilisearchBackend(BaseBackend):
                 found = bounds.get(facet.field)
                 if found is None:
                     continue
-                try:
-                    buckets = histogram_buckets(
-                        declared, facet, found["min"], found["max"]
-                    )
-                except ValueError as exc:
-                    raise UnsupportedFeature(str(exc), backend=self.alias) from exc
+                buckets = histogram_buckets(
+                    declared, facet, found["min"], found["max"], backend=self.alias
+                )
                 planned += [(facet.field, b.key, b.lower, b.upper) for b in buckets]
             elif isinstance(facet, RangeFacet):
                 planned += [

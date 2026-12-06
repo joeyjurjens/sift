@@ -30,7 +30,7 @@ from sift.query.nodes import (
 from sift.query.profiles import MAIN, Profile
 from sift.query.ranking import Boost
 from sift.query.rewrite import rewrite, rewriters
-from sift.query.sorting import SCORE, Sort
+from sift.query.sorting import SCORE, Sort, by_score
 from sift.schema import translations
 from sift.schema.fields import Field, ListField
 
@@ -321,12 +321,12 @@ class Search[I: "Index"]:
             return self._with(after=None, after_sort="")
         key, fingerprint, snapshot = cursor_tokens.decode(cursor)
         if fingerprint == cursor_tokens.sort_fingerprint(
-            self.spec.sort, self.spec.query is not None
+            self.spec.sort, by_score(self.spec)
         ):
             # Checked here too, so callers handling InvalidCursor from
             # after() see bad values at once; execute() checks again.
             cursor_tokens.check_key(
-                self.index, self.spec.sort, self.spec.query is not None, key
+                self.index, self.spec.sort, by_score(self.spec), key
             )
         if snapshot is not None:
             # The cursor came from a snapshot search: keep paging over it.
@@ -389,7 +389,7 @@ class Search[I: "Index"]:
         backend.require(Feature.CURSOR_PAGINATION, hint="scan() pages with cursors.")
         search = self._with(facets=(), highlight=(), snippets=None, after=None)
         search = search.page(1, size=size)
-        if self.spec.query is not None and not self.spec.sort:
+        if by_score(self.spec) and not self.spec.sort:
             backend.require(
                 Feature.CURSOR_BY_RELEVANCE,
                 hint="Order the search by fields to scan it on this backend.",

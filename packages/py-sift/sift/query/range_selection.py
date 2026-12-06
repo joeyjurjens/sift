@@ -63,6 +63,7 @@ def _own_counts(spec: "SearchSpec", facet: RangeFacet) -> "SearchSpec":
         page_size=1,
         after=None,
         after_sort="",
+        snapshot=None,
     )
 
 
@@ -82,7 +83,9 @@ def _finish(
                 for bucket in counted.buckets
             ),
         )
-    return replace(results, spec=spec, facets=FacetResults(facets))
+    # The original spec, but with the snapshot id the hits came from.
+    kept = replace(spec, snapshot=results.spec.snapshot)
+    return replace(results, spec=kept, facets=FacetResults(facets))
 
 
 def execute(

@@ -28,8 +28,8 @@ MAX_CURSOR = 8192
 """Characters; snapshot ids make cursors longer, but not this long."""
 
 
-def sort_fingerprint(sort: Sequence[Sort], has_text: bool) -> str:
-    return hashlib.sha256(repr((tuple(sort), has_text)).encode()).hexdigest()[:16]
+def sort_fingerprint(sort: Sequence[Sort], scored: bool) -> str:
+    return hashlib.sha256(repr((tuple(sort), scored)).encode()).hexdigest()[:16]
 
 
 _secret: bytes | None = None
@@ -119,7 +119,7 @@ def decode(cursor: str) -> tuple[tuple[Any, ...], str, Snapshot | None]:
 
 
 def check_key(
-    index: Any, sort: Sequence[Sort], has_text: bool, key: Sequence[Any]
+    index: Any, sort: Sequence[Sort], scored: bool, key: Sequence[Any]
 ) -> None:
     """Refuse cursor values that don't fit the sort's fields.
 
@@ -131,7 +131,7 @@ def check_key(
 
     from sift.query.sorting import SCORE
 
-    names = [item.field for item in sort] or ([SCORE] if has_text else [])
+    names = [item.field for item in sort] or ([SCORE] if scored else [])
     if len(key) != len(names) + 1 or not isinstance(key[-1], str):
         raise InvalidCursor("This cursor doesn't match the search's sort.")
     for name, value in zip(names, key, strict=False):

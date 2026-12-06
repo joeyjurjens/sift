@@ -1185,12 +1185,9 @@ class TypesenseBackend(BaseBackend):
                 found = bounds.get(facet.field) or {}
                 if "min" not in found:
                     continue
-                try:
-                    histogram = histogram_buckets(
-                        declared, facet, found["min"], found["max"]
-                    )
-                except ValueError as exc:
-                    raise UnsupportedFeature(str(exc), backend=self.alias) from exc
+                histogram = histogram_buckets(
+                    declared, facet, found["min"], found["max"], backend=self.alias
+                )
                 keyed = [(b.key, b.lower, b.upper) for b in histogram]
             elif isinstance(facet, RangeFacet):
                 keyed = [

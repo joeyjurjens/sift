@@ -102,3 +102,27 @@ def test_documents_keep_their_text_until_written():
     (embedded,) = TripIndex.embed_documents([doc])
     assert isinstance(embedded.data["meaning"], tuple)
     assert doc.data["meaning"] == "Sea and more sea\nwaves", "the original is unchanged"
+
+
+def test_opensearch_searches_and_writes_never_deploy_a_model(monkeypatch):
+    """Deploying waits up to minutes; only setup() may, never a search or a
+    write (or an event loop would block on it)."""
+    from sift.backends.opensearch import OpenSearchBackend
+    from sift.testing import ConformanceStoryIndex
+
+    backend = OpenSearchBackend("engine", {})
+    asked: list[str] = []
+
+    def ml(method, path, body=None):
+        asked.append(path)
+        return {"hits": {"hits": []}}
+
+    monkeypatch.setattr(backend, "_ml", ml)
+    index = ConformanceStoryIndex
+    assert backend.engine_embedded(index) == {"meaning"}
+    assert "index.default_pipeline" in backend.settings_for(index)
+    assert asked == []
+    nearest = index.search().query(index.meaning.nearest_text("cat")).spec
+    with pytest.raises(sift.ConfigurationError, match="setup"):
+        backend.request(index, nearest)
+    assert asked == ["/models/_search"], "looked up, not registered or deployed"

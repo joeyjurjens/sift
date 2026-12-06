@@ -11,7 +11,7 @@ from sift.exceptions import UnsupportedFeature
 from sift.query import cursor, embedding, hybrid, range_selection, similar, spelling
 from sift.query.facets import Bucket, RangeFacet, TermsFacet, value_matches
 from sift.query.nodes import AnyOf
-from sift.query.sorting import SCORE
+from sift.query.sorting import SCORE, by_score
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
@@ -200,20 +200,21 @@ class BaseBackend:
             )
         if spec.after is not None:
             self.require(Feature.CURSOR_PAGINATION)
-            if spec.query is not None and (
-                not spec.sort or any(item.field == SCORE for item in spec.sort)
+            scored = by_score(spec)
+            if (scored and not spec.sort) or any(
+                item.field == SCORE for item in spec.sort
             ):
                 self.require(
                     Feature.CURSOR_BY_RELEVANCE,
                     hint="Order by fields to page this backend with cursors.",
                 )
             if index is not None:
-                cursor.check_key(index, spec.sort, spec.query is not None, spec.after)
+                cursor.check_key(index, spec.sort, scored, spec.after)
             if spec.page != 1:
                 raise ValueError(
                     "A cursor replaces the page number; use page(1, size=...)."
                 )
-            expected = cursor.sort_fingerprint(spec.sort, spec.query is not None)
+            expected = cursor.sort_fingerprint(spec.sort, scored)
             if spec.after_sort != expected:
                 raise cursor.InvalidCursor(
                     "This cursor came from a search with another sort."
