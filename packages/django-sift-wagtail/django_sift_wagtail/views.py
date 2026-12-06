@@ -1,13 +1,19 @@
 """Wagtail admin listings searched with sift, for models that don't inherit
-modelsearch's ``Indexed``: a snippet with a sift index is searchable in
-the admin as it is.
+modelsearch's ``Indexed``: a model with a sift index is searchable in the
+admin as it is, in a snippet's listing or a ``ModelViewSet``'s.
 
     class ProductViewSet(SnippetViewSet):
         model = Product
         index_view_class = SiftIndexView
 
-Wagtail only uses a search backend for ``Indexed`` models; other models'
-listings filter with ``icontains`` in the database. With this view they
+
+    class SupplierViewSet(ModelViewSet):
+        model = Supplier
+        index_view_class = SiftModelIndexView
+
+Wagtail only uses a search backend for ``Indexed`` models (those already
+search with sift, through ``WAGTAILSEARCH_BACKENDS``); other models'
+listings filter with ``icontains`` in the database. With these views they
 search the model's sift index instead.
 """
 
@@ -16,6 +22,7 @@ from typing import Any
 
 from django.db.models import QuerySet
 
+from wagtail.admin.views.generic.models import IndexView as ModelIndexView
 from wagtail.snippets.views.snippets import IndexView
 
 from django_sift_modelsearch import indexes
@@ -55,3 +62,7 @@ class SiftSearchMixin:
 
 class SiftIndexView(SiftSearchMixin, IndexView):
     """A snippet listing searched with sift."""
+
+
+class SiftModelIndexView(SiftSearchMixin, ModelIndexView):
+    """A ``ModelViewSet`` listing searched with sift."""

@@ -25,18 +25,28 @@ WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backen
 
 Then `manage.py update_index`. How searches run, the made indexes and their options: [django-sift-modelsearch](../django-sift-modelsearch/README.md).
 
-## Snippets without search_fields
+## Admin listings without search_fields
 
-Wagtail only searches `Indexed` models with a backend. A snippet with a sift index of its own needs no `search_fields` and no `Indexed`:
+Models that inherit modelsearch's `Indexed` already search with sift everywhere in Wagtail's admin, snippets and `ModelViewSet`s alike, through `WAGTAILSEARCH_BACKENDS`. Wagtail only uses a search backend for those; other models' listings filter with `icontains` in the database. A model with a sift index of its own needs no `search_fields` and no `Indexed`; give its listing sift's view:
 
 ```python
-from django_sift_wagtail.views import SiftIndexView
+from wagtail.admin.viewsets.model import ModelViewSet
+from wagtail.snippets.views.snippets import SnippetViewSet
+
+from django_sift_wagtail.views import SiftIndexView, SiftModelIndexView
 
 
 class ProductViewSet(SnippetViewSet):
     model = Product
     index_view_class = SiftIndexView
+
+
+class SupplierViewSet(ModelViewSet):
+    model = Supplier
+    index_view_class = SiftModelIndexView
 ```
+
+The search matches as you type when the index has `autocomplete=True` fields, by whole words otherwise.
 
 ## Languages
 

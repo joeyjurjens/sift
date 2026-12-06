@@ -182,3 +182,18 @@ def test_wagtails_page_bookkeeping_stays_out_of_search_pages():
     assert "path" not in offered and "translation_key" not in offered
     assert "live" in offered, "a page's own state stays"
     assert made(Page).get_field("path").filterable, "Wagtail still filters on it"
+
+
+def test_model_viewsets_search_with_sift():
+    from tests.site.models import Region, Supplier
+
+    client = Client()
+    client.force_login(User.objects.create_superuser("admin", "a@example.com", "x"))
+    Supplier.objects.create(name="Copper works")
+    Supplier.objects.create(name="Glass factory")
+    listing = client.get("/admin/suppliers/", {"q": "copp"}).content.decode()
+    assert "Copper works" in listing and "Glass factory" not in listing, "no Indexed"
+    Region.objects.create(name="Northern hills")
+    Region.objects.create(name="Southern coast")
+    regions = client.get("/admin/regions/", {"q": "nort"}).content.decode()
+    assert "Northern hills" in regions and "Southern coast" not in regions, "Indexed"

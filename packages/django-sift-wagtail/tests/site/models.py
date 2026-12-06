@@ -42,3 +42,23 @@ class Product(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+class Supplier(models.Model):
+    """Listed by a ModelViewSet, with a sift index and no search_fields."""
+
+    name = models.CharField(max_length=200)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Region(index.Indexed, models.Model):
+    """Listed by a ModelViewSet, searched the modelsearch way."""
+
+    name = models.CharField(max_length=200)
+
+    search_fields = [index.SearchField("name"), index.AutocompleteField("name")]
+
+    def __str__(self) -> str:
+        return self.name
