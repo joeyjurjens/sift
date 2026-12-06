@@ -226,3 +226,17 @@ def test_async_hybrid_searches_run_both_sides_at_once():
     )
     results = asyncio.run(hybrid.aexecute(Waiting(), PlaceIndex, search.spec))  # ty: ignore[invalid-argument-type]
     assert results.total >= 1
+
+
+def test_hybrid_searches_refuse_sorts_and_cursors_as_they_are_built():
+    near = PlaceIndex.embedding.nearest([1.0, 0.0, 0.0], k=4)
+    hybrid = PlaceIndex.search().hybrid("sea", near)
+    with pytest.raises(sift.InvalidSearch, match="drop order_by"):
+        hybrid.order_by(PlaceIndex.price.asc())
+    with pytest.raises(sift.InvalidSearch, match="drop order_by"):
+        PlaceIndex.search().order_by(PlaceIndex.price.asc()).hybrid("sea", near)
+    indexing.update(PlaceIndex, PLACES)
+    by_price = PlaceIndex.search().order_by(PlaceIndex.price.asc()).page(1, size=2)
+    following = by_price.execute().next_cursor
+    with pytest.raises(sift.InvalidSearch, match="instead of after"):
+        PlaceIndex.search().after(following).hybrid("sea", near)

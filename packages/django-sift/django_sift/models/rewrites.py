@@ -56,7 +56,8 @@ class SynonymRule(models.Model):
         return self.rule
 
     def clean(self) -> None:
-        from sift.query.synonyms import InvalidRule, parse
+        from sift.exceptions import InvalidRule
+        from sift.query.synonyms import parse
 
         try:
             parse([self.rule])

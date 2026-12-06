@@ -15,8 +15,9 @@ from django.utils.safestring import SafeString
 
 from django_sift.console.merchandising import IdLinesField
 from django_sift.models import Curation, SearchQuery, StopwordList, SynonymRule
+from sift.exceptions import InvalidRule
 from sift.query import stopwords
-from sift.query.synonyms import InvalidRule, parse
+from sift.query.synonyms import parse
 from sift.registry import registry
 
 

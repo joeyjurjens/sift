@@ -8,9 +8,8 @@ import pytest
 import sift
 from sift.backends.base.handler import backends
 from sift.backends.solr import schema_for, solr_name
-from sift.exceptions import UnsupportedFeature
+from sift.exceptions import InvalidCursor, UnsupportedFeature
 from sift.query import cursor
-from sift.query.cursor import InvalidCursor
 from sift.testing import (
     PLACES,
     PRODUCTS,

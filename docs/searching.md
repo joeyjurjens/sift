@@ -389,9 +389,11 @@ A site-wide search box often searches articles, products and pages together. `Mu
 ```python
 results = (
     sift.MultiSearch(
-        ArticleIndex.search("climate"),
-        ProductIndex.search("climate").filter(ProductIndex.in_stock == True),
-        weights=[1, 0.5],  # optional: favour articles
+        (
+            ArticleIndex.search("climate"),
+            ProductIndex.search("climate").filter(ProductIndex.in_stock == True),
+        ),
+        weights=(1, 0.5),  # optional: favour articles
     )
     .page(1, size=20)
     .execute()
@@ -406,7 +408,7 @@ results.to_json({"blog.article": ["title"], "shop.product": ["name", "price"]})
 
 - **How hits are merged.** Scores from different indexes, and different engines, aren't comparable, so hits are merged by **reciprocal rank fusion**. A hit at position `r` of a search scores `weight / (60 + r)`, so each search's best hits come first and alternate.
 - **Each search runs as usual:** its own backend, filters, facets, highlighting and sorting. Searches can be on different backends.
-- **Paging.** To fill page `n`, each search fetches its first `n × size` hits, so deep pages cost more. Pages stop at the first 1,000 hits, and cursors aren't supported.
+- **Paging.** To fill page `n`, each search fetches its first `n × size` hits, so deep pages cost more. Pages stop at the first 1,000 hits, and cursors aren't supported (both raise `InvalidSearch`).
 - **Async.** `await multi.aexecute()` runs the searches concurrently.
 - **Per-user scoping** applies per search: build each from the search your view scoped for the user.
 

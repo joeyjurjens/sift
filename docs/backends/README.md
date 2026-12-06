@@ -172,3 +172,5 @@ Neither replaces running your tests against the production engine (the [shared c
 | `ConfigurationError` | Invalid options, or storage that can't be changed in place (rebuild) |
 | `RegistryError` | Two indexes claim the same name |
 | `InvalidCursor` | A cursor from another sort, or a forged one |
+| `InvalidSearch` | A search combines things that can't run together, such as `order_by()` or `after()` on a hybrid search. Raised as the search is built. |
+| `InvalidRule` | A synonym rule that can't be read |

@@ -34,9 +34,13 @@ from sift.backends.base.features import Feature, Features, WriteVisibility
 from sift.backends.base.histograms import edge, numeric_buckets
 from sift.backends.base.loops import PerLoop
 from sift.backends.base.pinning import PINNED_SCORE
-from sift.exceptions import ConfigurationError, SiftError, UnsupportedFeature
+from sift.exceptions import (
+    ConfigurationError,
+    InvalidCursor,
+    SiftError,
+    UnsupportedFeature,
+)
 from sift.query import stopwords, synonyms, syntax
-from sift.query.cursor import InvalidCursor
 from sift.query.facets import (
     Bucket,
     CalendarInterval,

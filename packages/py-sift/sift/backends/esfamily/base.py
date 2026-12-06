@@ -32,8 +32,7 @@ from sift.backends.base.features import (
     WriteVisibility,
 )
 from sift.backends.base.pinning import PINNED_SCORE
-from sift.exceptions import ConfigurationError, UnsupportedFeature
-from sift.query.cursor import InvalidCursor
+from sift.exceptions import ConfigurationError, InvalidCursor, UnsupportedFeature
 from sift.query.embedding import find_text
 from sift.query.facets import (
     TEXT_TYPES,

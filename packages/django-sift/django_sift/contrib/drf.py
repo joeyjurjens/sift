@@ -45,8 +45,8 @@ from rest_framework.views import APIView
 from django_sift import analytics
 from django_sift.forms import FacetField, SearchForm
 from django_sift.throttling import SearchRateThrottle
+from sift.exceptions import InvalidCursor
 from sift.params import MAX_TEXT_LENGTH
-from sift.query.cursor import InvalidCursor
 from sift.query.search import Search
 from sift.results import Results
 from sift.schema.index import Index

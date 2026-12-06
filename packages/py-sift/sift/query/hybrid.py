@@ -2,8 +2,11 @@
 
 A hybrid search runs its text query and its vector query as two searches
 with the same filters, then ranks every document by
-``(1 - ratio) / (K + text rank) + ratio / (K + vector rank)``. RRF only
-uses positions, so the engines' incomparable score scales don't matter.
+``(1 - ratio) / (K + text rank) + ratio / (K + vector rank)``
+(``sift.query.fusion``). RRF only uses positions, so the engines'
+incomparable score scales don't matter. Hybrid searches rank by relevance
+and page by number: ``Search`` refuses ``order_by()`` and ``after()`` on
+them.
 
 Each side fetches enough hits to fill the requested page. Facets and
 highlights come from the text side; ``total`` counts the text matches plus
@@ -14,6 +17,8 @@ import asyncio
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from sift.exceptions import InvalidSearch
+from sift.query import fusion
 from sift.query.nodes import Hybrid, Pinned
 from sift.results import Hit, Results
 
@@ -21,9 +26,6 @@ if TYPE_CHECKING:
     from sift.backends.base.base import BaseBackend
     from sift.query.search import SearchSpec
     from sift.schema.index import Index
-
-K = 60
-MAX_WINDOW = 1000
 
 
 def find_hybrid(spec: "SearchSpec") -> tuple[Hybrid, tuple[str, ...]] | None:
@@ -36,15 +38,28 @@ def find_hybrid(spec: "SearchSpec") -> tuple[Hybrid, tuple[str, ...]] | None:
     return None
 
 
+def check_hybrid(spec: "SearchSpec") -> None:
+    """Refuse what a hybrid search can't do, where the search is built
+    rather than when it runs."""
+    if find_hybrid(spec) is None:
+        return
+    if spec.sort:
+        raise InvalidSearch(
+            "Hybrid searches rank by relevance; drop order_by(), or search "
+            "text or vectors alone to sort."
+        )
+    if spec.after is not None:
+        raise InvalidSearch(
+            "Hybrid searches page by number, not by cursor; use page() "
+            "instead of after()."
+        )
+
+
 def split(spec: "SearchSpec") -> tuple["SearchSpec", "SearchSpec"]:
     found = find_hybrid(spec)
     assert found is not None
     hybrid, pins = found
-    if spec.sort:
-        raise ValueError("Hybrid searches rank by relevance; drop order_by().")
-    if spec.after is not None:
-        raise ValueError("Hybrid searches page by number, not by cursor.")
-    window = min(MAX_WINDOW, spec.page * spec.page_size)
+    window = fusion.window(spec.page, spec.page_size)
     text_query = Pinned(pins, hybrid.text) if pins else hybrid.text
     text = replace(spec, query=text_query, page=1, page_size=window)
     vector = replace(
@@ -67,11 +82,11 @@ def fuse[I: "Index"](
     ratio = hybrid.semantic_ratio
     scores: dict[str, float] = {}
     hits: dict[str, Hit[I]] = {}
-    for rank, hit in enumerate(text.hits, start=1):
-        scores[hit.id] = (1 - ratio) / (K + rank)
+    for hit, score in fusion.ranked(text.hits, 1 - ratio):
+        scores[hit.id] = score
         hits[hit.id] = hit
-    for rank, hit in enumerate(vector.hits, start=1):
-        scores[hit.id] = scores.get(hit.id, 0.0) + ratio / (K + rank)
+    for hit, score in fusion.ranked(vector.hits, ratio):
+        scores[hit.id] = scores.get(hit.id, 0.0) + score
         hits.setdefault(hit.id, hit)
     pinned = {doc_id: position for position, doc_id in enumerate(pins)}
     ordered = sorted(

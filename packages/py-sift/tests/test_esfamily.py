@@ -11,7 +11,7 @@ import sift
 from sift.backends.base.handler import backends
 from sift.backends.esfamily import query as es
 from sift.backends.esfamily.base import ESFamilyBackend, mapping_for
-from sift.query.cursor import InvalidCursor
+from sift.exceptions import InvalidCursor
 from sift.testing import BackendConformance, ConformancePlaceIndex
 
 pytestmark = pytest.mark.containers

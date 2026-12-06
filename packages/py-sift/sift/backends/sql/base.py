@@ -21,8 +21,7 @@ from sift.backends.base import highlight
 from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.sql.connection import EngineConnection, SqlConnection
-from sift.exceptions import ConfigurationError
-from sift.query.cursor import InvalidCursor
+from sift.exceptions import ConfigurationError, InvalidCursor
 from sift.query.facets import (
     Bucket,
     Facet,

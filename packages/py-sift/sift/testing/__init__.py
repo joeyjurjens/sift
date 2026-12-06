@@ -30,8 +30,7 @@ from sift.backends.base.handler import backends
 from sift.backends.base.highlight import Snippets
 from sift.configuration import AddedField, FieldSettings, IndexSettings
 from sift.display.grouping import Grouping, ValueGroup
-from sift.exceptions import UnsupportedFeature
-from sift.query.cursor import InvalidCursor
+from sift.exceptions import InvalidCursor, UnsupportedFeature
 from sift.query.facets import CalendarInterval, Stats
 from sift.query.nodes import (
     Autocomplete,

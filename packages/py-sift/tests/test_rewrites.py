@@ -6,6 +6,7 @@ import pytest
 
 import sift
 from sift import indexing
+from sift.exceptions import InvalidRule
 from sift.query import curation, rewrite
 from sift.query.curation import Curation, MatchType
 from sift.query.nodes import (
@@ -19,7 +20,7 @@ from sift.query.nodes import (
     Pinned,
     UserQuery,
 )
-from sift.query.synonyms import InvalidRule, expand, parse
+from sift.query.synonyms import expand, parse
 from sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex

@@ -29,10 +29,10 @@ from django_sift.console.preview import _title_field
 from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
 from sift import params
 from sift.configuration import ProfileSettings
-from sift.exceptions import SiftError
+from sift.exceptions import InvalidRule, SiftError
 from sift.query import stopwords
 from sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
-from sift.query.synonyms import InvalidRule, parse
+from sift.query.synonyms import parse
 
 ALL = "all"
 

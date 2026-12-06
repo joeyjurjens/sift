@@ -252,9 +252,7 @@ def test_unsigned_cursors_with_wrong_types_are_refused():
     forged = base64.urlsafe_b64encode(
         json.dumps({**payload, "k": ["not a number", "3"]}).encode()
     ).decode()
-    with pytest.raises(
-        sift.InvalidCursor if hasattr(sift, "InvalidCursor") else Exception
-    ):
+    with pytest.raises(sift.ParamError, match="Malformed cursor"):
         Feed.parse({"cursor": forged}).search().execute()
 
 

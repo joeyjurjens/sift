@@ -4,9 +4,9 @@ import pytest
 
 from sift import indexing
 from sift.backends.base.handler import backends
-from sift.exceptions import UnsupportedFeature
+from sift.exceptions import InvalidCursor, UnsupportedFeature
 from sift.query import cursor, range_selection
-from sift.query.cursor import InvalidCursor, Snapshot
+from sift.query.cursor import Snapshot
 from sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex

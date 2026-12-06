@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from sift.backends.base.cache import ResultCache
 from sift.backends.base.features import Feature, Features, WriteVisibility
-from sift.exceptions import UnsupportedFeature
+from sift.exceptions import InvalidCursor, UnsupportedFeature
 from sift.query import cursor, embedding, hybrid, range_selection, similar, spelling
 from sift.query.facets import (
     Bucket,
@@ -220,9 +220,7 @@ class BaseBackend:
                 )
             expected = cursor.sort_fingerprint(spec.sort, scored)
             if spec.after_sort != expected:
-                raise cursor.InvalidCursor(
-                    "This cursor came from a search with another sort."
-                )
+                raise InvalidCursor("This cursor came from a search with another sort.")
         limits = self.features.limits
         depth = spec.page * spec.page_size
         if limits.max_total_hits is not None and depth > limits.max_total_hits:

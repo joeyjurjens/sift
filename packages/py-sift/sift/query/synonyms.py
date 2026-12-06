@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from sift.exceptions import InvalidRule
 from sift.query.nodes import (
     And,
     Match,
@@ -44,10 +45,6 @@ class Synonyms:
 
     def __bool__(self) -> bool:
         return bool(self.mapping)
-
-
-class InvalidRule(ValueError):
-    pass
 
 
 type Source = Callable[[type["Index"]], "Synonyms"]

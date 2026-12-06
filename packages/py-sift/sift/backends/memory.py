@@ -18,8 +18,8 @@ from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.base.features import Feature, Features
 from sift.backends.base.pinning import PINNED_SCORE
+from sift.exceptions import InvalidCursor
 from sift.query import ranking, spelling
-from sift.query.cursor import InvalidCursor
 from sift.query.evaluate import (
     ID_KEY,
     Data,

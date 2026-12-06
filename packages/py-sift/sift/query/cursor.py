@@ -16,13 +16,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sift.exceptions import SiftError
+from sift.exceptions import InvalidCursor
 from sift.query.sorting import Sort
-
-
-class InvalidCursor(SiftError, ValueError):
-    pass
-
 
 MAX_CURSOR = 8192
 """Characters; snapshot ids make cursors longer, but not this long."""

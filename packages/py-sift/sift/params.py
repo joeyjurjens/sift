@@ -36,9 +36,8 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, Self, cast
 
 from sift.display import looks as looks_
-from sift.exceptions import SiftError
+from sift.exceptions import InvalidCursor, SiftError
 from sift.query import picking
-from sift.query.cursor import InvalidCursor
 from sift.query.facets import Bucket
 from sift.query.nodes import FieldBoost, UserQuery
 from sift.query.sorting import Sort as SortOrder

@@ -25,8 +25,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from sift.backends.base.features import Feature, Support
+from sift.exceptions import InvalidRule
 from sift.query import curation, stopwords
-from sift.query.synonyms import InvalidRule, Synonyms, expand, parse, words
+from sift.query.synonyms import Synonyms, expand, parse, words
 
 if TYPE_CHECKING:
     from django_sift.models import Curation

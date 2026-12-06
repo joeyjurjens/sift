@@ -10,6 +10,7 @@ from sift.exceptions import FieldError
 from sift.query import cursor as cursor_tokens
 from sift.query import matching, picking
 from sift.query.facets import Bucket, Facet
+from sift.query.hybrid import check_hybrid
 from sift.query.lookups import Q
 from sift.query.nodes import (
     And,
@@ -164,7 +165,7 @@ class Search[I: "Index"]:
             )
         query = self._resolve_autocomplete(query)
         self._check_nodes((query,))
-        return self._with(query=query)
+        return self._checked(query=query)
 
     def hybrid(
         self,
@@ -187,7 +188,7 @@ class Search[I: "Index"]:
             return self.query(vector)
         query = Hybrid(text_node, vector, semantic_ratio)
         self._check_nodes((query,))
-        return self._with(query=query)
+        return self._checked(query=query)
 
     def filter(self, *nodes: Node, **lookups: Any) -> Self:
         new = self._as_nodes(nodes, lookups, "filter")
@@ -215,7 +216,7 @@ class Search[I: "Index"]:
                 self._require_flag(sort.field, "filterable")
             elif sort.field != SCORE:
                 self._require_flag(sort.field, "sortable")
-        return self._with(sort=sorts)
+        return self._checked(sort=sorts)
 
     def collapse(self, field: Field[Any] | None) -> Self:
         """One hit per value of ``field`` (e.g. per product family): the best
@@ -330,8 +331,8 @@ class Search[I: "Index"]:
             )
         if snapshot is not None:
             # The cursor came from a snapshot search: keep paging over it.
-            return self._with(after=key, after_sort=fingerprint, snapshot=snapshot)
-        return self._with(after=key, after_sort=fingerprint)
+            return self._checked(after=key, after_sort=fingerprint, snapshot=snapshot)
+        return self._checked(after=key, after_sort=fingerprint)
 
     def snapshot(self, *, keep_alive: int = 60) -> Self:
         """Page over a point-in-time view of the index, so a walk through
@@ -630,6 +631,12 @@ class Search[I: "Index"]:
 
     def _with(self, **changes: Any) -> Self:
         return replace(self, spec=replace(self.spec, **changes))
+
+    def _checked(self, **changes: Any) -> Self:
+        """``_with(**changes)``, refusing combinations that can't run."""
+        search = self._with(**changes)
+        check_hybrid(search.spec)
+        return search
 
     def _boosts(
         self, fields: Sequence[Field[Any] | FieldBoost] | None
