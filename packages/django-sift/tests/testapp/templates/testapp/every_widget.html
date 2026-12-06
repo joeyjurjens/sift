@@ -1,0 +1,20 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head><title>Rentals</title></head>
+<body>
+<main>
+<h1>Rentals</h1>
+<form id="search" method="get" action="/every-widget/" role="search" aria-label="Rentals">
+  {% for field in form %}{{ field.as_field_group }}{% endfor %}
+  <button type="submit">Search</button>
+</form>
+<div data-sift-results><p>{{ results.total }} results</p>
+  <ul>{% for hit in results %}<li>{{ hit.doc.name }}</li>{% endfor %}</ul>
+</div>
+</main>
+<script type="module">
+  import { searchForm } from "{% static 'django_sift/sift.js' %}";
+  searchForm(document.getElementById("search"), { mode: "html", targets: ["[data-sift-results]"] });
+</script>
+</body>
+</html>

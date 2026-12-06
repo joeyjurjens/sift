@@ -107,3 +107,28 @@ def test_console_pages_have_no_axe_violations(browser, site: str, scheme: str) -
             ]
     context.close()
     assert not found, "\n".join(f"{path}: {issues}" for path, issues in found.items())
+
+
+def test_a_public_search_page_with_every_widget_has_no_axe_violations(
+    page: Page, live_server, transactional_db
+) -> None:
+    from tests.testapp.every_widget import RentalIndex
+
+    indexing.rebuild(RentalIndex)
+    try:
+        page.goto(f"{live_server.url}/every-widget/?rating=4..")
+        html = page.content()
+        for shown in (
+            "sift-facet-toggle",
+            "sift-facet-stars",
+            "<select",
+            'type="checkbox"',
+        ):
+            assert shown in html, f"{shown} is on the page"
+        violations = [
+            f"{v['id']}: {v['help']} e.g. {v['nodes'][0]['html'][:160]}"
+            for v in Axe().run(page).response["violations"]
+        ]
+        assert not violations, "\n".join(violations)
+    finally:
+        indexing.clear(RentalIndex)

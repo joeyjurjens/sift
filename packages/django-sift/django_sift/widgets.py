@@ -263,8 +263,6 @@ class Stars(FacetWidget):
         option["stars"] = [n < filled for n in range(self.out_of)]
         option["count"] = getattr(self, "counts", {}).get(str(option["value"]))
         option["open"] = str(option["value"]).endswith("..")
-        # The stars are pictures; the band's label names the box.
-        option["attrs"] = {**option["attrs"], "aria-label": str(option["label"])}
         return option
 
 
