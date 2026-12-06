@@ -41,6 +41,7 @@ from sift.query.nodes import (
 
 if TYPE_CHECKING:
     from sift.schema.fields import Field
+    from sift.schema.index import Index
 
 MAIN = "main"
 """The profile plain text searches use."""
@@ -171,3 +172,68 @@ def defaults(
             tuple(Searched(b.field, b.boost, Matching.PREFIX) for b in completing),
         )
     return found
+
+
+def for_index(index: type["Index"]) -> dict[str, Profile]:
+    """``index``'s search profiles: its own, and ``main`` and
+    ``autocomplete`` made from its fields where it declares none, then
+    those configured outside the code (``configuration.ProfileSettings``),
+    which replace the code's of the same name."""
+    return {
+        **defaults(index.searchable_fields(), _marked_autocomplete(index)),
+        **index._profiles,
+        **configured(index),
+    }
+
+
+def configured(index: type["Index"]) -> dict[str, Profile]:
+    """``index``'s profiles as configured outside the code."""
+    from sift import configuration
+
+    settings = configuration.settings_for(index)
+    if settings is None or not settings.profiles:
+        return {}
+    # Profiles may name a translated field by its own name.
+    fields = {**index.get_fields(), **index._translated}
+    found = {}
+    for name, given in settings.profiles.items():
+        # Entries that no longer fit (a field removed, or no longer
+        # searched) are left out rather than breaking every search.
+        entries = tuple(
+            entry
+            for entry in given.entries
+            if (declared := fields.get(entry.name)) is not None
+            and declared.searchable
+            and entry.boost > 0
+        )
+        if entries:
+            found[name] = Profile.of(
+                name, entries, label=given.label, description=given.description
+            )
+    return found
+
+
+def declared(index: type["Index"], name: str) -> Profile | None:
+    """The profile ``name`` as configured, else as the code declares it;
+    ``None`` where only the default made from the fields would be."""
+    return configured(index).get(name) or index._profiles.get(name)
+
+
+def autocomplete_fields(index: type["Index"]) -> tuple[FieldBoost, ...]:
+    """Fields ``Autocomplete`` uses by default: the ``autocomplete``
+    profile's, else those declared ``autocomplete=True``, else every
+    searchable one."""
+    found = declared(index, AUTOCOMPLETE)
+    if found is not None:
+        return tuple(FieldBoost(e.name, e.boost) for e in found.entries)
+    return _marked_autocomplete(index) or index.searchable_fields()
+
+
+def _marked_autocomplete(index: type["Index"]) -> tuple[FieldBoost, ...]:
+    from sift.schema.fields import TextField
+
+    return tuple(
+        FieldBoost(name, field.boost)
+        for name, field in index.get_fields().items()
+        if isinstance(field, TextField) and field.autocomplete
+    )

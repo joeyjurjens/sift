@@ -22,7 +22,7 @@ class ProductIndex(sift.ModelIndex):
 
     def prepare_selections(self, product):
         codes = [s.code for s in product.selections.all()]
-        return codes or [sift.schema.catalogs.EVERYONE]  # in no selection: everyone's
+        return codes or [sift.query.catalogs.EVERYONE]  # in no selection: everyone's
 
 
 class CustomerCatalog:
@@ -45,7 +45,7 @@ class ProductSearch(CustomerCatalog, SearchView):
 ```
 
 - **Selections, not customers.** List assortments ("contract-a", "dealers-eu") on products, not customer ids: a product sold to 10,000 customers then has a few values, and a customer's searches filter by a few. `customer_selections(request)` is yours: from the user's company, contract or group.
-- **`sift.visible_to(field, selections)`** matches the customer's selections and the products everyone may see (`"*"`, `sift.schema.catalogs.EVERYONE`). A visitor without selections sees only those.
+- **`sift.visible_to(field, selections)`** matches the customer's selections and the products everyone may see (`"*"`, `sift.query.catalogs.EVERYONE`). A visitor without selections sees only those.
 - **In the views:** a mixin gives every view a customer searches with the filter (the page, its JSON, autocomplete, the DRF view); see [scoping in views](django/security.md#per-user-scoping-in-your-views). Results are cached per filter, so cached results never cross customers.
 - **Prices per customer group:** a [dimension](dimensions.md): a price per group in the same document, read in the customer's group.
 

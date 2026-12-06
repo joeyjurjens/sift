@@ -7,6 +7,7 @@ import sift
 from sift.backends.esfamily.base import mapping_for, source_for
 from sift.exceptions import ConfigurationError, DocumentError, FieldError
 from sift.query.nodes import Within
+from sift.results import document_json
 
 
 class Author(sift.Object):
@@ -81,7 +82,7 @@ def test_documents_expose_typed_objects():
     doc = BookIndex.from_document(BookIndex.prepare(book()))
     assert doc.author.name == "Frank Herbert"
     assert [v.color for v in doc.variants] == ["red", "blue"]
-    assert BookIndex.document_json(doc._data, ["author", "variants"]) == {
+    assert document_json(BookIndex, doc._data, ["author", "variants"]) == {
         "author": {"name": "Frank Herbert", "joined": "1965-08-01"},
         "variants": [{"color": "red", "stock": 1}, {"color": "blue", "stock": 0}],
     }

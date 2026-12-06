@@ -3,7 +3,7 @@ import pytest
 import sift
 from sift import indexing
 from sift.exceptions import ConfigurationError
-from sift.schema.embedders import CachedEmbedder, FunctionEmbedder
+from sift.schema.embedders import CachedEmbedder, FunctionEmbedder, embed_documents
 
 WORDS = ("sea", "forest", "city")
 calls: list[list[str]] = []
@@ -130,7 +130,7 @@ def test_cache_keeps_the_texts_used_last():
 def test_documents_keep_their_text_until_written():
     (doc,) = TripIndex.prepare_many([TRIPS[0]], embed=False)
     assert doc.data["meaning"] == "Sea and more sea\nwaves"
-    (embedded,) = TripIndex.embed_documents([doc])
+    (embedded,) = embed_documents(TripIndex, [doc])
     assert isinstance(embedded.data["meaning"], tuple)
     assert doc.data["meaning"] == "Sea and more sea\nwaves", "the original is unchanged"
 

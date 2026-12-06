@@ -16,6 +16,7 @@ from sift.query.facets import (
     value_matches,
 )
 from sift.query.sorting import SCORE, by_score
+from sift.schema import embedders
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
@@ -355,7 +356,9 @@ class BaseBackend:
     ) -> list["Document"]:
         """Documents as this backend stores them: vector text embedded in
         Python, except where the engine embeds it."""
-        return index.embed_documents(list(docs), skip=self.engine_embedded(index))
+        return embedders.embed_documents(
+            index, list(docs), skip=self.engine_embedded(index)
+        )
 
     def upsert(self, index: type["Index"], docs: Iterable["Document"]) -> WriteResult:
         docs = self.prepare_writes(index, docs)

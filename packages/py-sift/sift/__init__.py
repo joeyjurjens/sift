@@ -45,6 +45,7 @@ from sift.exceptions import (
     UnsupportedFeature,
 )
 from sift.params import SearchParams
+from sift.query.catalogs import visible_to
 from sift.query.facets import (
     Bucket,
     CalendarInterval,
@@ -83,7 +84,6 @@ from sift.query.sorting import Sort, score
 from sift.registry import register, registry
 from sift.results import Highlights, Hit, Results
 from sift.schema.attributes import Attributes
-from sift.schema.catalogs import visible_to
 from sift.schema.fields import (
     BooleanField,
     DateField,

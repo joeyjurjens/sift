@@ -105,13 +105,14 @@ Each directory holds one kind of thing; its name says which.
 packages/
 ├── py-sift/sift/          the framework-agnostic core; must not import Django
 │   ├── schema/            defining indexes: index.py (Index), fields.py, objects.py and
-│   │                      periods.py (structured values), attributes.py, dimensions.py,
-│   │                      partitions.py, translations.py, catalogs.py, embedders.py,
-│   │                      grouping.py (value groups)
+│   │                      periods.py (structured values), variants.py, attributes.py,
+│   │                      dimensions.py, partitions.py, translations.py, embedders.py,
+│   │                      grouping.py (value groups), names.py and paths.py
 │   ├── query/             building searches: search.py (Search, SearchSpec), nodes.py (the
 │   │                      query tree), facets.py, sorting.py, lookups.py, rewrite.py and the
-│   │                      rewrites (synonyms, curation, stopwords), matching.py and picking.py
-│   │                      (nested fields), profiles.py, hybrid.py, multi.py, cursor.py, …
+│   │                      rewrites (synonyms, curation, stopwords), localize.py (languages and
+│   │                      dimensions), matching.py and picking.py (nested fields),
+│   │                      profiles.py, catalogs.py, hybrid.py, multi.py, cursor.py, …
 │   ├── text/              how text is analysed: analysis.py, normalizers.py, languages.py
 │   ├── display/           how facet values show: looks.py, colours.py
 │   ├── backends/          the engines: memory, elasticsearch, opensearch, solr, meilisearch,

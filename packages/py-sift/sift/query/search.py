@@ -8,7 +8,7 @@ from sift.backends.base.features import Feature
 from sift.backends.base.highlight import Snippets
 from sift.exceptions import FieldError
 from sift.query import cursor as cursor_tokens
-from sift.query import localize, matching, picking
+from sift.query import localize, matching, picking, profiles
 from sift.query.facets import Bucket, Facet
 from sift.query.lookups import Q
 from sift.query.nodes import (
@@ -615,7 +615,7 @@ class Search[I: "Index"]:
             return profile
         # Not the default made from the searchable fields: without a
         # profile of its own, the backend searches those itself.
-        return self.index._declared_profile(MAIN)
+        return profiles.declared(self.index, MAIN)
 
     def _resolve_autocomplete(self, node: Node) -> Node:
         """Give ``Autocomplete`` nodes without fields the index's autocomplete fields."""

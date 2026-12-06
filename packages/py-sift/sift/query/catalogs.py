@@ -25,21 +25,21 @@ use which: the docs (Customer catalogs).
 """
 
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING
 
-from sift.query.nodes import AnyOf, Node
+from sift.query.nodes import AnyOf
+
+if TYPE_CHECKING:
+    from sift.schema.fields import Filterable
 
 EVERYONE = "*"
 """The selection of products every customer, and every visitor, may see."""
 
 
 def visible_to(
-    field: Any, selections: Iterable[str], *, everyone: str = EVERYONE
-) -> Node:
+    field: "Filterable[str]", selections: Iterable[str], *, everyone: str = EVERYONE
+) -> AnyOf:
     """Documents in any of ``selections``, or in ``everyone``'s: what a
     customer with those selections may find. No selections: only what
     everyone may see."""
-    codes = list(dict.fromkeys([*selections, everyone]))
-    found = field.any_of(codes)
-    assert isinstance(found, AnyOf)
-    return found
+    return field.any_of(dict.fromkeys([*selections, everyone]))
