@@ -48,7 +48,7 @@ python manage.py sift_modelsearch_export shop.Product
 
 - The query (text, or modelsearch's `PlainText`, `Phrase`, `Fuzzy`, `And`, `Or`, `Not`, `MatchAll`) becomes sift's. `Boost` raises `UnsupportedFeature`: sift weighs fields (`SearchField(boost=)`), not parts of a query; `fields=` names fields as `search_fields` does; `autocomplete()` matches the last word as a prefix.
 - The queryset's filters (in Wagtail: a section's pages, a locale, live, a user's own) become filters the engine applies, where they mean exactly the same: `exact`, `in`, comparisons, `range`, `startswith` (the page tree), `isnull`, with and, or and not. Pages and counts are then the engine's, exact.
-- Anything else (a join, a subquery, `icontains`, ordering by the queryset's own fields): the engine finds the candidates, the first `CANDIDATES` (1000) by relevance, and the database applies the queryset to them. Every filter is honoured and the queryset's ordering kept; matches past the candidates are left out.
+- Anything else (a join, a subquery, `icontains`, ordering by the queryset's own fields): the engine finds the candidates, the first `CANDIDATES` (1000; 250 on Typesense, its largest page) by relevance, and the database applies the queryset to them. Every filter is honoured and the queryset's ordering kept; matches past the candidates are left out.
 
 Options in the backend's entry: `CANDIDATES`, and `USING` (one of `SEARCH_BACKENDS`; default each index's first).
 

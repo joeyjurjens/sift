@@ -24,10 +24,10 @@ How a search runs:
   (``filters``), and the engine pages the results: counts and pages are
   exact.
 - Otherwise (a filter sift can't express, or ordering by the queryset's
-  own fields) the engine finds the candidates, up to ``CANDIDATES`` (1000)
-  in relevance order, and the database applies the queryset to them:
-  every filter honoured, the queryset's ordering kept; only matches past
-  the candidates are left out.
+  own fields) the engine finds the candidates, up to ``CANDIDATES`` (1000;
+  250 on Typesense, its largest page) in relevance order, and the database
+  applies the queryset to them: every filter honoured, the queryset's
+  ordering kept; only matches past the candidates are left out.
 
 Options: ``CANDIDATES``, and ``USING`` (a sift backend alias; default:
 each index's first).
@@ -126,7 +126,7 @@ class Plan:
 
     def objects(self, start: int, stop: int | None, score: str | None) -> list[Any]:
         if self.exact:
-            size = (stop - start) if stop is not None else self.backend.candidates
+            size = (stop - start) if stop is not None else self._candidate_limit
             if size <= 0:
                 return []
             hits = _window(self.search, start, size)
@@ -150,12 +150,19 @@ class Plan:
             return self.search.page(1, size=1).execute().total
         return self._candidates_queryset().count()
 
+    @property
+    def _candidate_limit(self) -> int:
+        """``CANDIDATES``, or fewer on an engine with smaller pages
+        (Typesense: 250), as the engine is asked in one page."""
+        limits = self.search.get_backend().features.limits
+        return limits.page_size(self.backend.candidates)
+
     def _candidates_queryset(self) -> models.QuerySet[Any]:
         """The queryset narrowed to the engine's candidates, in relevance
         order unless it has its own; the engine is asked once per plan."""
         if self._candidates is not None:
             return self._candidates
-        results = self.search.page(1, size=self.backend.candidates).execute()
+        results = self.search.page(1, size=self._candidate_limit).execute()
         ids = [hit.id for hit in results.hits]
         self._scores = {hit.id: hit.score for hit in results.hits}
         convert = _pk(self.queryset)

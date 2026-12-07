@@ -124,6 +124,29 @@ def test_open_ended_exact_results_read_the_backends_candidates(products, setting
     assert len(list(results[1:])) == 1, "one candidate, from the second"
 
 
+def test_candidates_stay_within_the_engines_largest_page(products, settings):
+    from python_sift.backends.base.handler import backends
+
+    # Typesense returns at most 250 hits a page, fewer than CANDIDATES.
+    settings.SEARCH_BACKENDS = {
+        "default": {
+            "BACKEND": "python_sift.backends.memory.MemoryBackend",
+            "OPTIONS": {
+                "behave_like": "python_sift.backends.typesense.TypesenseBackend"
+            },
+        }
+    }
+    backends.close_all()
+    try:
+        indexing.rebuild(made(Product))
+        everything = ["Copper kettle", "Copper lamp", "Copper mining"]
+        assert titles(q(Product.objects).search("copper")) == everything
+        by_title = q(Product.objects.order_by("title")).search("copper")
+        assert titles(by_title) == everything, "the database orders the candidates"
+    finally:
+        backends.close_all()
+
+
 def test_modelsearchs_query_objects(products):
     phrase = q(Product.objects).search(ms_query.Phrase("water fast"))
     assert titles(phrase) == ["Copper kettle"]

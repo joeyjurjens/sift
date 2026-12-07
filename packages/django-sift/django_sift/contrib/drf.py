@@ -379,8 +379,9 @@ class SearchFilter(BaseFilterBackend):
 
     The view sets ``search_index`` (a ``ModelIndex``); optional attributes are
     ``search_param`` (default ``"q"``) and ``search_max_results`` (default
-    1000, the most hits considered). Queries longer than 200 characters are
-    a 400.
+    1000, the most hits considered; fewer where the engine's pages are
+    smaller, 250 on Typesense). Queries longer than 200 characters are a
+    400.
     """
 
     def filter_queryset(
@@ -402,7 +403,10 @@ class SearchFilter(BaseFilterBackend):
         limit = getattr(view, "search_max_results", 1000)
         # The view's queryset scopes the results (DRF's get_queryset()): hits
         # outside it are dropped below.
-        search = index.search().query(text).page(1, size=limit)
+        search = index.search().query(text)
+        search = search.page(
+            1, size=search.get_backend().features.limits.page_size(limit)
+        )
         ids = [hit.id for hit in search.execute()]
         if not ids:
             return queryset.none()

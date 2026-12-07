@@ -50,7 +50,7 @@ How a modelsearch search runs:
 
 - **The query** (`PlainText`, `Phrase`, `Fuzzy`, `And`, `Or`, `Not`, `MatchAll`) becomes a sift query. `Boost` raises `UnsupportedFeature`: sift weighs fields, not parts of a query.
 - **Queryset filters** the engine can express exactly (`exact`, `in`, comparisons, `range`, `startswith`, `isnull`, with and, or, not) become engine filters. Pages and counts are then exact.
-- **Anything else** (a join, `icontains`, ordering by the queryset's own fields): the engine finds the first `CANDIDATES` (1,000) by relevance, and the database applies the queryset to them. Matches past the candidates are left out.
+- **Anything else** (a join, `icontains`, ordering by the queryset's own fields): the engine finds the first `CANDIDATES` (1,000; 250 on Typesense, its largest page) by relevance, and the database applies the queryset to them. Matches past the candidates are left out.
 
 Backend options, in the `WAGTAILSEARCH_BACKENDS` entry:
 

@@ -66,6 +66,28 @@ def test_search_filter_narrows_a_viewset_in_relevance_order():
     assert get("/api/articles/", q="nothing-matches").json() == []
 
 
+def test_search_filter_asks_for_no_more_hits_than_the_engines_largest_page(settings):
+    from python_sift.backends.base.handler import backends
+
+    # Typesense returns at most 250 hits a page, fewer than search_max_results.
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "default": {
+            "BACKEND": "python_sift.backends.memory.MemoryBackend",
+            "OPTIONS": {
+                "behave_like": "python_sift.backends.typesense.TypesenseBackend"
+            },
+        },
+    }
+    backends.close_all()
+    try:
+        indexing.update(ArticleIndex)
+        titles = [item["title"] for item in get("/api/articles/", q="django").json()]
+        assert titles == ["Django search"]
+    finally:
+        backends.close_all()
+
+
 def test_search_api_caps_paging_depth():
     assert get("/api/search/", page=10_000).status_code == 404
 

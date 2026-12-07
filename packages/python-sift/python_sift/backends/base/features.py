@@ -108,6 +108,13 @@ class Limits:
     max_page_size: int | None = None
     """The most hits one page may ask for."""
 
+    def page_size(self, wanted: int) -> int:
+        """``wanted``, or the largest page if that's smaller: for code that
+        asks for "the first n hits" in one request (Typesense: 250)."""
+        if self.max_page_size is None:
+            return wanted
+        return min(wanted, self.max_page_size)
+
 
 @dataclass(frozen=True)
 class Features:

@@ -128,7 +128,7 @@ class ArticleViewSet(viewsets.ReadOnlyModelViewSet):
     search_index = ArticleIndex
 ```
 
-`SearchFilter` considers at most `search_max_results` (1,000) hits, and rejects queries over 200 characters. The viewset's `get_queryset()` still scopes the results.
+`SearchFilter` considers at most `search_max_results` (1,000) hits (250 on Typesense, its largest page), and rejects queries over 200 characters. The viewset's `get_queryset()` still scopes the results.
 
 ## django-filter
 
