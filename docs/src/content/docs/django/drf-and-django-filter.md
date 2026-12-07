@@ -66,6 +66,16 @@ A search that a [curation](../guides/relevance.md#curations) redirects answers `
 
 The view also takes `filterset_class` and `using` (a backend alias).
 
+### Schema and browsable API
+
+`SearchAPIView` sets these up for you. Use them directly to give a view of your own the same documentation:
+
+| Name | What it is |
+|---|---|
+| `SearchSchema` | An `AutoSchema` that documents the form's fields as OpenAPI query parameters |
+| `SearchFormFilter` | A filter backend that only shows the search form, and the filterset's form, in the browsable API's filter panel |
+| `form_parameters(form_class)` | The OpenAPI query parameters of a search form's fields |
+
 ### Cursor pagination
 
 `SearchCursorPagination` pages with cursors instead of page numbers. The cost is the same at any depth, but it only goes forward:
@@ -137,6 +147,8 @@ The filterset's `search` attribute is the filtered search. Pass `search=` to sta
 search = ProductFilterSet(request.GET).search
 search = ProductFilterSet(request.GET, search=scoped_search).search
 ```
+
+`SearchFilterSet` builds on three helpers in `django_sift.contrib.filters`. `filter_for(name, field, lookup)` makes the django-filter filter for an index field and lookup, as `Meta.fields` does. `FilterableSearch` wraps a search in the part of the QuerySet API that django-filter's filters call. `node_from_q(q)` turns a Django `Q` into search filters.
 
 Filters can use the search's own lookups: `exact`, `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull` and `startswith`. Other lookups, such as `icontains`, raise `FieldError`. Filters that build `Q` objects, such as `MultipleChoiceFilter`, are converted to search filters.
 

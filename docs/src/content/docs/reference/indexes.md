@@ -114,7 +114,7 @@ The functions in `python_sift.indexing` write to every backend in the index's `M
 | `delete(index, ids, *, using=None)` | Deletes documents by id. |
 | `clear(index, *, using=None)` | Deletes every document. |
 
-`progress` is called with the size of each batch. The first write to an index in a process sets up its storage, but doesn't apply later changes.
+`progress` is called with the size of each batch. Its type is `indexing.Progress`, a callable that takes an `int`. The first write to an index in a process sets up its storage, but doesn't apply later changes.
 
 ### `WriteResult`
 

@@ -157,7 +157,7 @@ def client_address(request):
 SEARCH_CLIENT = "myproject.clients.client_address"
 ```
 
-`masked_ip()` cuts an IPv6 address to its /64 network. Only trust a header that your proxy sets and overwrites. Clients can send any header they like.
+`masked_ip()` cuts an IPv6 address to its /64 network. Your function replaces `default_client(request)`, which returns `"user:<pk>"` for a logged-in user and `"ip:<masked address>"` otherwise, so call it yourself if you want to keep telling users apart by id. `client_key(request)` returns the client as the throttle and analytics see it, and `client_digest(request, *parts)` a keyed hash of it, for cache keys that hold no addresses. Only trust a header that your proxy sets and overwrites. Clients can send any header they like.
 
 ## Cursors
 

@@ -187,6 +187,44 @@ ProductIndex.search().facet(
 
 A value goes to the group that lists it in `values`. Otherwise it goes to the first group that has one of its `contains` words as a whole word. "blue" catches "navy blue" but not "blueberry". Case and spacing don't matter. Values that fall in no group are kept as they are.
 
+## How values look
+
+A facet value can show with a label, a colour, an image or a symbol. Looks say how. They belong to search parameters and forms, not to the index, and changing them needs no rebuild. Pass them to a facet parameter's `looks`:
+
+```python
+import python_sift as sift
+
+
+class ProductSearch(sift.SearchParams):
+    colour = sift.params.Facet(
+        ProductIndex.colour,
+        looks=[sift.Labels({"navy": "Navy blue"}), sift.ColourNames()],
+    )
+    origin = sift.params.Facet(ProductIndex.origin, looks=[sift.Flags()])
+    brand = sift.params.Facet(
+        ProductIndex.brand,
+        looks=[sift.Images({"acme": "/logos/acme.svg"}), sift.Symbols({"eco": "♻"})],
+    )
+
+    class Meta:
+        index = ProductIndex
+```
+
+`to_json()` and `describe_buckets()` then add the looks to each value, such as `{"value": "navy", "label": "Navy blue", "colour": "#000080", ...}`.
+
+| Look | Kind | Gives |
+|---|---|---|
+| `sift.Labels(values)` | `label` | Text shown for values, from a dict or a function. A facet's `labels=` is short for this. |
+| `sift.Colours(values)` | `colour` | Colours such as `#1e40af`, for swatches |
+| `sift.ColourNames()` | `colour` | Colours read from the values' names, as CSS names them: "Sky blue" is `skyblue`. Names CSS doesn't have, such as "Burgundy", get the colour of their family. |
+| `sift.Images(values)` | `image` | Image URLs, such as brand logos |
+| `sift.Symbols(values)` | `symbol` | A short symbol shown before a value, such as an emoji |
+| `sift.Flags()` | `symbol` | Flag emoji for country codes. `Flags(languages=True)` reads language codes, such as "en-GB". |
+
+When several looks of one kind know a value, the first wins, so put specific looks before general ones. To add a kind of your own, subclass `sift.Look`, set `kind` and implement `of(value)`, which returns the value's look or `None`.
+
+In Django, admins can set looks per value in the search console. See [How values look](../django/search-console.md#how-values-look).
+
 ## How backends count
 
 | Backend | Terms | Multi-select, ranges, stats | Histograms |

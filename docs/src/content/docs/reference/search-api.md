@@ -112,6 +112,8 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 
 Call `.select(*values)` on a terms or ranges facet to select values. See [Selecting values](../guides/facets.md#selecting-values).
 
+These methods return frozen facet requests, `sift.TermsFacet`, `sift.RangeFacet`, `sift.HistogramFacet` and `sift.StatsFacet`, which you pass to `search.facet()`. Each holds the field's name in `field`, plus its options: `size`, `multi` and `selected` on `TermsFacet`, `ranges`, `stats`, `multi` and `selected` on `RangeFacet`, and `interval` on `HistogramFacet`.
+
 ## Query nodes
 
 | Node | Matches |
@@ -127,6 +129,16 @@ Call `.select(*values)` on a terms or ranges facet to select values. See [Select
 | `field.nearest(vector, *, k=10)`, `field.nearest_text(text, *, k=10)` | The `k` closest vectors |
 
 Text nodes can be combined with `&`, `|` and `~`. Filters can too.
+
+Filters on fields build nodes too. They are in `python_sift.query.nodes`. Most code never names them, but they show up when you read a search's spec in a [rewriter](../guides/relevance.md#writing-a-rewriter):
+
+| Node | Built by |
+|---|---|
+| `python_sift.query.nodes.Compare(field, op, value)` | `field == v`, `field < v` and the other comparisons. `op` is a `sift.Comparison`: `EQ`, `NE`, `GT`, `GTE`, `LT` or `LTE`. |
+| `sift.GeoBox(field, top, left, bottom, right)` | `geo.within_box(top_left, bottom_right)`. `left` greater than `right` crosses the 180th meridian. |
+| `sift.GeoPolygon(field, points)` | `geo.within_polygon(points)`. `points` are `(lat, lon)` corners in order, without repeating the first. |
+
+`sift.FieldBoost(field, boost=1.0)` names a field to search in with its weight. `ArticleIndex.title.boosted(3)` makes one, and `Index.searchable_fields()` returns them.
 
 ## Filters on fields
 
@@ -145,6 +157,19 @@ See the [field types reference](field-types.md) for which field offers which fil
 | `period.covers(start, end)`, `overlaps`, `within` | |
 
 `sift.Q(**lookups)` combines lookups with `&`, `|` and `~`.
+
+## Searching several indexes
+
+`sift.MultiSearch(searches)` runs several searches and merges their hits. See [Multiple indexes](../guides/multiple-indexes.md#search-several-indexes-at-once). Executing it returns `sift.MultiResults`:
+
+| Attribute | Meaning |
+|---|---|
+| `hits` | `sift.MultiHit`s in merged order. Iterating over the results gives the same. |
+| `parts` | Each search's own `Results`, with its facets, total and raw response |
+| `total`, `total_is_exact` | Summed over the searches |
+| `page`, `page_size`, `num_pages` | Paging of the merged list |
+
+A `MultiHit` has the `index` it came from, its `hit`, the merged `score` and `search`, the position of the search that found it. `id`, `doc` and `highlights` read through to the hit. `hit.score` keeps the engine's own score.
 
 ## Sorting
 

@@ -9,7 +9,7 @@ Caching is configured per backend and is off until a backend has a `CACHE` setti
 
 ## Providing a store
 
-A store is any object with `get(key)` and `set(key, value, timeout)` methods, plus `aget` and `aset` for async searches. These rules apply:
+A store is any object with `get(key)` and `set(key, value, timeout)` methods, plus `aget` and `aset` for async searches. `sift.CacheStore` is the protocol it follows, for type checkers. These rules apply:
 
 - Values are Python objects: `Results`, and small values for invalidation. A store that keeps bytes must pickle them.
 - `get()` returns `None` for a key that is missing or has expired.

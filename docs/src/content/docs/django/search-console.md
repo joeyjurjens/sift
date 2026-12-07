@@ -72,7 +72,7 @@ Groups are stored with the documents, so changing them needs a rebuild.
 
 A keyword field's values can show with a label, a colour, an image or a symbol on every search page. These changes don't need a rebuild.
 
-Rules can fill in the looks for every value: **Colours from colour names**, **Flags from country codes** and **Flags from language codes**. A look you set by hand for one value wins over a rule. In code, the same rules are `sift.Symbols({...})`, `sift.Flags()` and `sift.Flags(languages=True)`.
+Rules can fill in the looks for every value: **Colours from colour names**, **Flags from country codes** and **Flags from language codes**. A look you set by hand for one value wins over a rule. In code, the same rules are `sift.ColourNames()`, `sift.Flags()` and `sift.Flags(languages=True)`. See [How values look](../guides/facets.md#how-values-look).
 
 ## Search pages
 
