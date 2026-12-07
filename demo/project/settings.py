@@ -1,4 +1,6 @@
-"""Settings for the django-sift demo shop. Not for production use.
+"""Settings for the django-sift demo: a shop, and a Wagtail journal whose
+search (Wagtail's admin, its listings, the site's search page) runs on sift.
+Not for production use.
 
 Search runs on SQLite FTS5 by default. Set DEMO_ELASTICSEARCH_URL (e.g. to
 the compose.yaml service, http://localhost:59200) to also index into
@@ -23,8 +25,23 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "django_filters",
+    "taggit",
+    "modelcluster",
+    "wagtail",
+    "wagtail.admin",
+    "wagtail.users",
+    "wagtail.snippets",
+    "wagtail.images",
+    "wagtail.documents",
+    "wagtail.sites",
+    "wagtail.search",
     "django_sift",
+    # After django_sift: indexes made from Wagtail's search_fields.
+    "django_sift_modelsearch",
+    # The console in Wagtail's admin, sift-searched listings, Wagtail's locales.
+    "django_sift_wagtail",
     "shop",
+    "journal",
 ]
 
 LOGIN_URL = "/admin/login/"
@@ -71,10 +88,17 @@ if url := os.environ.get("DEMO_ELASTICSEARCH_URL"):
         "OPTIONS": {"hosts": [url], "index_prefix": "sift-demo-"},
     }
 SEARCH_INDEXING = {"mode": "on_commit"}
+# Wagtail's own searching (its admin, choosers, Page.objects.search()) on sift.
+WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
 SEARCH_ANALYTICS = {"enabled": True}
 
 REST_FRAMEWORK = {"DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"]}
 
+WAGTAIL_SITE_NAME = "django-sift demo journal"
+WAGTAILADMIN_BASE_URL = "http://localhost:8100"
+
 STATIC_URL = "static/"
+MEDIA_URL = "media/"
+MEDIA_ROOT = BASE_DIR / "media"
 USE_TZ = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

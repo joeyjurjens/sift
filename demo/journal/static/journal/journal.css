@@ -1,0 +1,20 @@
+/* On top of the shop's stylesheet: reading pages and article cards. */
+header h1 a { color: inherit; text-decoration: none; }
+.journal { max-width: 860px; margin: auto; padding: 1.5rem; }
+.page-title { font-size: 1.8rem; margin: 0.5rem 0; }
+.lead { font-size: 1.15rem; color: #374151; }
+.note { color: var(--muted); font-size: 0.88rem; }
+.search.inline { display: flex; gap: 0.5rem; }
+.cards { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
+.cards li { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 0.9rem 1rem; }
+.cards h4 { margin: 0 0 0.25rem; font-size: 1.05rem; }
+.cards p { margin: 0.25rem 0 0; color: #374151; font-size: 0.92rem; }
+.cards.featured li { border-color: var(--accent); }
+.article .body { font-size: 1.05rem; line-height: 1.65; }
+.article .body h2 { font-size: 1.25rem; margin-top: 1.75rem; }
+.article blockquote { margin: 1.5rem 0; padding: 0.5rem 1.25rem; border-left: 4px solid var(--accent); background: white; }
+.article blockquote footer { color: var(--muted); font-size: 0.9rem; }
+.tags { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.tags a { padding: 0.15rem 0.6rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; font-size: 0.85rem; background: white; }
+.results .excerpt { color: var(--muted); font-size: 0.88rem; }
+.article .about { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92rem; }

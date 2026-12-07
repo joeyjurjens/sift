@@ -1,0 +1,38 @@
+{% extends "journal/base.html" %}
+{% load wagtailcore_tags %}
+
+{% block content %}
+<div class="journal">
+  <h2 class="page-title">{{ page.title }}</h2>
+  {% if page.intro %}<p class="lead">{{ page.intro }}</p>{% endif %}
+
+  <form method="get" class="search inline">
+    <input type="search" name="q" value="{{ query }}" placeholder="Search with Wagtail's .search(), run by sift" aria-label="Search articles">
+    <button type="submit">Search</button>
+  </form>
+  <p class="note">
+    This box calls Wagtail's own <code>ArticlePage.objects.live().descendant_of(page).search(q)</code>, which runs on sift.
+    For facets, highlights and suggestions, use the <a href="{% url 'journal-search' %}{% if query %}?q={{ query|urlencode }}{% endif %}">search page</a>.
+  </p>
+
+  {% if featured %}
+    <h3>Featured</h3>
+    <ul class="cards featured">
+      {% for article in featured %}{% include "journal/article_card.html" %}{% endfor %}
+    </ul>
+  {% endif %}
+
+  <h3>{% if query %}{{ articles.paginator.count }} article{{ articles.paginator.count|pluralize }} for “{{ query }}”{% else %}Latest{% endif %}</h3>
+  <ul class="cards">
+    {% for article in articles %}{% include "journal/article_card.html" %}{% empty %}<li>Nothing found.</li>{% endfor %}
+  </ul>
+  {% if articles.has_other_pages %}
+    <nav class="pagination">
+      {% for number in articles.paginator.page_range %}
+        {% if number == articles.number %}<span class="current">{{ number }}</span>
+        {% else %}<a href="?{% if query %}q={{ query|urlencode }}&amp;{% endif %}page={{ number }}">{{ number }}</a>{% endif %}
+      {% endfor %}
+    </nav>
+  {% endif %}
+</div>
+{% endblock %}

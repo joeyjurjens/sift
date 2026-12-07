@@ -1,0 +1,88 @@
+{% extends "journal/base.html" %}
+{% load static wagtailcore_tags %}
+
+{% block title %}{% if form.q.value %}{{ form.q.value }} – {% endif %}Search{% endblock %}
+
+{% block content %}
+<form method="get" id="search-form">
+<main>
+  <aside>
+    <div data-sift-facets>
+    {% for field in form.facet_fields %}{{ field.as_field_group }}{% endfor %}
+    </div>
+    {% for field in form.other_fields %}
+      <fieldset>
+        <label class="group">{{ field.label }}</label>{{ field.errors }}
+        <div class="range">{{ field }}</div>
+      </fieldset>
+    {% endfor %}
+    <fieldset><button type="submit">Apply</button> <a href="{% url 'journal-search' %}">Reset</a></fieldset>
+  </aside>
+  <section>
+    <div class="search">
+      {{ form.q }}
+      {{ form.q.errors }}
+    </div>
+    <div data-sift-results>
+      {% include "sift/selected.html" %}
+      <div class="toolbar">
+        <span>{{ results.total }} article{{ results.total|pluralize }}{% if form.q.value %} for “{{ form.q.value }}”{% endif %}</span>
+        <label>Sort {{ form.sort }}</label>
+      </div>
+      {% if suggestion %}<p class="note">Did you mean <a href="?q={{ suggestion.text|urlencode }}">{{ suggestion.text }}</a>?</p>{% endif %}
+      <ul class="results">
+        {% for hit, article in rows %}
+          <li>
+            <h2><a href="{% pageurl article %}">{% if hit.highlights.title %}{{ hit.highlights.title.0|safe }}{% else %}{{ article.title }}{% endif %}</a></h2>
+            <div class="meta">
+              {{ article.date|date:"j F Y" }}
+              {% if article.author %}· {{ article.author }}{% endif %}
+              {% if article.category %}· {{ article.category }}{% endif %}
+              {% if article.featured %}· featured{% endif %}
+              {% if hit.score is not None %}· score {{ hit.score|floatformat:2 }}{% endif %}
+            </div>
+            <p>{% if hit.highlights.intro %}{{ hit.highlights.intro.0|safe }}{% else %}{{ article.intro }}{% endif %}</p>
+            {% if hit.highlights.body %}<p class="excerpt">{{ hit.highlights.body.0|safe }}</p>{% endif %}
+          </li>
+        {% empty %}
+          <li>No articles match. Try fewer filters.</li>
+        {% endfor %}
+      </ul>
+      {% if is_paginated %}
+        <nav class="pagination">
+          {% for number in paginator.get_elided_page_range|default:"" %}
+            {% if number == page_obj.number %}<span class="current">{{ number }}</span>
+            {% elif number == paginator.ELLIPSIS %}<span>…</span>
+            {% else %}<a href="?{% for key, values in request.GET.lists %}{% if key != 'page' %}{% for value in values %}{{ key }}={{ value|urlencode }}&amp;{% endfor %}{% endif %}{% endfor %}page={{ number }}">{{ number }}</a>{% endif %}
+          {% endfor %}
+        </nav>
+      {% endif %}
+    </div>
+  </section>
+</main>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+  import { searchForm, autocomplete } from "{% static 'django_sift/sift.js' %}";
+
+  const form = document.getElementById("search-form");
+
+  // Results and facet counts update in place; the URL stays shareable.
+  searchForm(form, { mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"] });
+
+  // Suggestions from live articles' titles, with their section and date.
+  autocomplete(form.querySelector("[data-autocomplete-url]"), {
+    render(item) {
+      const text = document.createElement("span");
+      text.className = "suggestion";
+      text.innerHTML = item.highlighted; // escaped by the server, <mark> added
+      const details = document.createElement("small");
+      details.textContent = [item.document.category_name?.[0], item.document.date].filter(Boolean).join(" · ");
+      text.append(details);
+      return text;
+    },
+  });
+</script>
+{% endblock %}

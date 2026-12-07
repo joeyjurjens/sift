@@ -15,8 +15,9 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Local databases
+# Local databases and uploads
 *.sqlite3
+/demo/media/
 
 # macOS
 **/.DS_Store

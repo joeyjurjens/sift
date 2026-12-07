@@ -2,6 +2,7 @@ import datetime as dt
 import random
 from decimal import Decimal
 
+from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
@@ -109,13 +110,20 @@ CITIES = [
 
 
 class Command(BaseCommand):
-    help = "Create demo products and index them (deterministic; safe to rerun)."
+    help = "Create the demo shop and journal and index them (deterministic; safe to rerun)."
 
     def add_arguments(self, parser):
         parser.add_argument("--count", type=int, default=400)
 
-    @transaction.atomic
     def handle(self, *args, count, **options):
+        # Storage first: the saves below are indexed as they commit.
+        indexing.setup(ProductIndex)
+        self.seed(count)
+        # The Wagtail journal next to the shop, so one command seeds the demo.
+        call_command("seed_journal")
+
+    @transaction.atomic
+    def seed(self, count):
         rng = random.Random(42)
         Product.objects.all().delete()
         brands = [Brand.objects.get_or_create(name=name)[0] for name in BRANDS]

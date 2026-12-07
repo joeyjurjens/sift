@@ -1,0 +1,5 @@
+{% load wagtailcore_tags %}<li>
+  <h4><a href="{% pageurl article %}">{{ article.title }}</a></h4>
+  <div class="meta">{{ article.date|date:"j F Y" }}{% if article.author %} · {{ article.author }}{% endif %}{% if article.category %} · {{ article.category }}{% endif %}</div>
+  <p>{{ article.intro }}</p>
+</li>

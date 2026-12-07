@@ -1,0 +1,21 @@
+{% extends "journal/base.html" %}
+{% load wagtailcore_tags %}
+
+{% block content %}
+<article class="journal article">
+  <p class="meta"><a href="{% pageurl page.get_parent %}">Journal</a>{% if page.category %} · <a href="{% url 'journal-search' %}?category={{ page.category.name|urlencode }}">{{ page.category }}</a>{% endif %}</p>
+  <h2 class="page-title">{{ page.title }}</h2>
+  <p class="lead">{{ page.intro }}</p>
+  <p class="meta">
+    {{ page.date|date:"j F Y" }}{% if page.author %} · by <a href="{% url 'journal-search' %}?author={{ page.author.name|urlencode }}">{{ page.author }}</a>{% if page.author.role %}, {{ page.author.role }}{% endif %}{% endif %}
+    {% if page.featured %}· featured{% endif %}
+  </p>
+  <div class="body">{{ page.body }}</div>
+  {% with tags=page.tags.all %}
+    {% if tags %}
+      <p class="tags">{% for tag in tags %}<a href="{% url 'journal-search' %}?tags={{ tag.name|urlencode }}">{{ tag }}</a>{% endfor %}</p>
+    {% endif %}
+  {% endwith %}
+  {% if page.author.bio %}<aside class="about"><strong>{{ page.author }}</strong> {{ page.author.bio }}</aside>{% endif %}
+</article>
+{% endblock %}
