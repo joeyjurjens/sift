@@ -21,8 +21,8 @@ from sift.query.nodes import (
     Node,
     Not,
     Pinned,
-    TextNode,
     required,
+    typed_text,
 )
 from sift.query.rewrite import RuleSource
 from sift.text.words import words
@@ -65,12 +65,14 @@ class Curation:
 
 
 def typed_words(spec: "SearchSpec") -> tuple[str, ...] | None:
-    """The words a user typed: none for a search without text, None when the
-    query is more than plain text (a curation doesn't guess at those)."""
+    """The words a user typed, however the profile reads them: none for a
+    search without text, None when the query is more than plain text (a
+    curation doesn't guess at those)."""
     query = spec.query
     if query is None or isinstance(query, Everything):
         return ()
-    return words(query.text) if isinstance(query, TextNode) else None
+    text = typed_text(query)
+    return words(text) if text is not None else None
 
 
 def narrowed_to(

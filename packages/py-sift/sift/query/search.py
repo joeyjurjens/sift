@@ -27,6 +27,7 @@ from sift.query.nodes import (
     SimilarTo,
     TextNode,
     transform,
+    typed_text,
 )
 from sift.query.profiles import MAIN, Profile
 from sift.query.ranking import Boost
@@ -575,8 +576,7 @@ class Search[I: "Index"]:
         query = self.spec.query
         while isinstance(query, Pinned):
             query = query.query
-        typed = query.text if isinstance(query, TextNode) else None
-        results = replace(results, alias=alias, query_text=typed)
+        results = replace(results, alias=alias, query_text=typed_text(query))
         results = matching.annotate(self.spec, results)
         return trimmed(results, self.spec.fields)
 

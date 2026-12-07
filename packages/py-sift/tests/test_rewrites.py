@@ -26,6 +26,28 @@ from sift.testing import PLACES, ConformancePlaceIndex
 PlaceIndex = ConformancePlaceIndex
 
 
+class Shelf(sift.Index):
+    """A main profile matching words in one field and prefixes in another."""
+
+    name = sift.TextField(searchable=True)
+    name_typed = sift.TextField(variant_of="name", searchable=True)
+
+    main = sift.Profile(
+        sift.Searched(name, boost=2),
+        sift.Searched(name_typed, match=sift.Matching.PREFIX),
+    )
+
+    class Meta:
+        name = "rewrites_shelf"
+
+
+SHELVES = [
+    {"id": "1", "name": "Desk lamp"},
+    {"id": "2", "name": "Floor lamp"},
+    {"id": "3", "name": "Lampshade"},
+]
+
+
 class TestSynonyms:
     rules = parse(["tv, television, telly", "ipod, i-pod => ipod", "new york, nyc"])
 
@@ -82,6 +104,30 @@ class TestCurations:
         applied = curation.apply(spec, [Curation("sea", pinned=("3",), hidden=("1",))])
         assert applied.query == Pinned(("3",), spec.query)
         assert applied.filters[-1] == Not(DocumentIds(("1",)))
+
+    def test_apply_to_what_was_typed_when_the_profile_mixes_matching(self):
+        spec = Shelf.search("desk lamp").spec
+        assert isinstance(spec.query, Or)
+        assert curation.typed_words(spec) == ("desk", "lamp")
+        applied = curation.apply(spec, [Curation("desk lamp", pinned=("2",))])
+        assert applied.query == Pinned(("2",), spec.query)
+
+    def test_a_mixed_profile_search_pins_and_can_suggest(self):
+        indexing.update(Shelf, SHELVES)
+        curation.rules.use(lambda index: [Curation("lamp", pinned=("2",))])
+        try:
+            results = Shelf.search("lamp").execute()
+            assert [hit.id for hit in results][0] == "2"
+            assert results.query_text == "lamp"
+        finally:
+            curation.rules.source = None
+            indexing.clear(Shelf)
+
+    def test_text_matched_differently_in_each_part_is_not_typed_text(self):
+        spec = replace(
+            Shelf.search("lamp").spec, query=Match("lamp") | sift.Phrase("desk")
+        )
+        assert curation.typed_words(spec) is None
 
 
 class TestPipeline:

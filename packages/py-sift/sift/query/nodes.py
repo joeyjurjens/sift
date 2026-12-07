@@ -340,6 +340,19 @@ def transform(node: Node, change: Callable[[Node], Node]) -> Node:
     return change(replace(node, **changes) if changes else node)
 
 
+def typed_text(node: Node | None) -> str | None:
+    """What the visitor typed, when ``node`` is just that text: a text node,
+    or the any-of a profile makes of one text matched several ways (words
+    and prefixes); ``None`` for anything else."""
+    if isinstance(node, TextNode):
+        return node.text
+    if isinstance(node, Or) and all(isinstance(c, TextNode) for c in node.children):
+        texts = {child.text for child in node.children if isinstance(child, TextNode)}
+        if len(texts) == 1:
+            return texts.pop()
+    return None
+
+
 def required(nodes: Iterable[Node]) -> Iterator[Node]:
     """The filters every hit meets: ``nodes`` themselves and the parts of
     their ands, not what sits under an or or a not (a hit may be there for

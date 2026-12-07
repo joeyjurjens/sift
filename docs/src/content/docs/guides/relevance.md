@@ -155,7 +155,7 @@ curation.rules.use(
 
 Curations match the words as typed, before synonyms, so a curation for "tv" doesn't also fire for "television".
 
-Curations only apply to plain text searches. If your index's `main` profile mixes kinds of matching (for example words and `PREFIX`), the search becomes a combined query and curations are skipped.
+Curations apply to text searches however the profile reads the text, also when it mixes kinds of matching (for example words and `PREFIX`). They're skipped for queries built from nodes that aren't one typed text, such as `Phrase("a") | Match("b")`.
 
 In Django, the console's **Merchandising** section edits curations with a document finder, drag-to-order pins, a preview and a schedule. A curation can also redirect a search to a page (`/help/returns/` for "returns"). Search views then answer with a redirect, and JSON views with `{"redirect": url}`. Set `follow_redirects = False` on a view to turn that off.
 
