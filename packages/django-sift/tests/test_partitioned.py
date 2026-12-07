@@ -78,7 +78,7 @@ def test_a_view_picks_the_customers_catalog():
     request = RequestFactory().get("/", {"customer": "globex", "q": "widget"})
     response: Any = CatalogSearch.as_view()(request)
     assert json.loads(response.content)["total"] == 1
-    with pytest.raises(Exception, match="pick one"):
+    with pytest.raises(sift.InvalidSearch, match="pick one"):
         Catalog.search().query("widget").execute()
 
 

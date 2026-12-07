@@ -7,7 +7,7 @@ import pytest
 
 import sift
 from sift import indexing
-from sift.exceptions import ConfigurationError
+from sift.exceptions import ConfigurationError, InvalidSearch
 from sift.schema import dimensions
 
 
@@ -105,7 +105,7 @@ def test_a_dimension_without_default_must_be_picked_when_used():
     indexing.rebuild(Shop)
     # Not touching stock: fine without a warehouse.
     assert Shop.search().query("kettle").execute().total == 1
-    with pytest.raises(ConfigurationError, match="pick a warehouse"):
+    with pytest.raises(InvalidSearch, match="pick a warehouse"):
         Shop.search().filter(Shop.stock > 0).execute()
     in_stock = Shop.search().for_keys(warehouse="rtm").filter(Shop.stock > 0).execute()
     assert [hit.doc.name for hit in in_stock] == ["Lamp"]

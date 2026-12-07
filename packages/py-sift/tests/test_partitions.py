@@ -6,7 +6,7 @@ import pytest
 import sift
 from sift import indexing
 from sift.backends.base.handler import backends
-from sift.exceptions import ConfigurationError
+from sift.exceptions import ConfigurationError, InvalidSearch
 from sift.schema import translations
 
 
@@ -80,7 +80,7 @@ def test_customer_partitions_must_be_picked():
         def get_documents(cls):
             return [{"id": 1, "name": "Widget"}]
 
-    with pytest.raises(ConfigurationError, match="pick one"):
+    with pytest.raises(InvalidSearch, match="pick one"):
         Catalog.search().query("widget").execute()
     indexing.rebuild(Catalog)
     assert Catalog.search().partition("acme").query("widget").execute().total == 1

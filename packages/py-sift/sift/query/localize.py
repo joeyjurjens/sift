@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from sift.exceptions import ConfigurationError
+from sift.exceptions import InvalidSearch
 from sift.query.nodes import AnyOf, FieldBoost, Node, TextNode, transform
 from sift.results import FacetResults
 from sift.schema import dimensions, translations
@@ -47,7 +47,7 @@ class Localized:
 
     def _name(self, name: str) -> str:
         if name in self.unpicked:
-            raise ConfigurationError(self.unpicked[name])
+            raise InvalidSearch(self.unpicked[name])
         return self.names.get(name, name)
 
     def text_fields(self, boosts: tuple[FieldBoost, ...]) -> tuple[FieldBoost, ...]:
@@ -150,7 +150,7 @@ def localized(
                 languages[keyed_name(name, other)] = name
             try:
                 key = dimensions.chosen_key(varying, within or {}, index._meta.name)
-            except ConfigurationError as exc:
+            except InvalidSearch as exc:
                 unpicked[name] = str(exc)
                 continue
             names[name] = keyed_name(name, key)

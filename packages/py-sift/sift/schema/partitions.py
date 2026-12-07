@@ -28,7 +28,7 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
-from sift.exceptions import ConfigurationError
+from sift.exceptions import InvalidSearch
 from sift.schema.names import INDEX_NAME_PART
 
 activate: Callable[[str], AbstractContextManager[Any]] | None = None
@@ -69,7 +69,7 @@ class Partitions:
             )
         if self.default is not None:
             return self.default
-        raise ConfigurationError(
+        raise InvalidSearch(
             f"{owner} is partitioned; pick one: search.partition(...), e.g. in "
             "the view, for the request's customer."
         )

@@ -48,7 +48,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from sift.exceptions import ConfigurationError
+from sift.exceptions import ConfigurationError, InvalidSearch
 from sift.schema.fields import Field
 from sift.schema.names import FIELD_NAME_PART
 
@@ -235,7 +235,7 @@ def chosen_key(varying: Varying, picked: Mapping[str, str], owner: str) -> str:
     ):
         if candidate is not None and candidate in varying.keys:
             return candidate
-    raise ConfigurationError(
+    raise InvalidSearch(
         f"{owner}: pick a {varying.dimension}, e.g. "
         f"search.for_keys({varying.dimension}=...), in the view for the request."
     )

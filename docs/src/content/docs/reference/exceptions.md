@@ -19,10 +19,10 @@ except sift.UnsupportedFeature as error:
 | `UnsupportedFeature` | The backend can't do what the search asks. Raised before anything is sent. `feature`, `backend` and `hint` say what and why. | Drop the feature for that backend, or pick another backend. See [Features per backend](backends/index.md). |
 | `FieldError` | An unknown field, a field used for something it isn't declared for (`sortable`, `facetable`, …), or an unknown lookup | Fix the name, or add the flag to the field |
 | `DocumentError` | A document can't be built, such as `None` for a non-null field | Return a value, or declare the field `null=True` |
-| `ConfigurationError` | Something declared or configured can't work: an index, field options, value groups. Also raised by `setup` when storage can't change in place, and by searches that must pick a partition or dimension key and didn't. | Read the message: it says what to change, or to rebuild |
+| `ConfigurationError` | Something declared or configured can't work: an index, field options, value groups. Also raised by `setup` when storage can't change in place. | Read the message: it says what to change, or to rebuild |
 | `InvalidBackend` | An alias isn't configured, or its `BACKEND` can't be imported. A `ConfigurationError`. | Check `SEARCH_BACKENDS` |
 | `RegistryError` | Two indexes claim the same name, or an abstract index is registered | Rename, or use `sift.registry.replace()` |
-| `InvalidSearch` | A search combines things that can't run together, such as `order_by()` on a hybrid search, or cursors on a `MultiSearch`. Raised as the search is built. | Remove one of them |
+| `InvalidSearch` | A search combines things that can't run together, such as `order_by()` on a hybrid search, or cursors on a `MultiSearch`. Raised as the search is built. Also raised when a search must pick a partition or a dimension key and didn't. | Remove one of them, or pick: `.partition(...)`, `.for_keys(...)`; the message says which |
 | `InvalidCursor` | A cursor that's malformed, forged, from another sort, or past its snapshot's lifetime | Start again from the first page. Django views answer 404. |
 | `InvalidRule` | A synonym rule that can't be read | Fix the rule; the message quotes it |
 | `InvalidParams` | `SearchParams.parse(..., strict=True)` found invalid parameters. `errors` maps names to `ParamError`s. | Answer 400 |
