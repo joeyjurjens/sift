@@ -54,6 +54,17 @@ FIELD_DEFAULTS: Json = {
 """What Solr assumes for a field property it doesn't list."""
 
 
+CHILD_ID_SEPARATOR = "\x00"
+"""Joins a child document's id from its parent's id, the nested field and
+the element's place. Ids with it are refused (``SolrBackend.check_document``),
+so no parent id can be spelled like a child's."""
+
+
+def child_id(parent: str, field: str, position: int) -> str:
+    """The id of a nested element's child document."""
+    return CHILD_ID_SEPARATOR.join((parent, field, str(position)))
+
+
 def element_field(path: str, attr: str) -> str:
     """The child document field for sub-field ``attr`` of nested field ``path``."""
     return f"sift_el_{solr_name(path)}__{attr}"
@@ -203,7 +214,7 @@ def to_solr(index: type["Index"], doc: Document, natives: dict[str, str]) -> Jso
             # One child document per element, for match() (block join).
             body[name] = [
                 {
-                    "id": f"{doc.id}!{name}!{position}",
+                    "id": child_id(doc.id, name, position),
                     **{
                         element_field(name, attr): _element_value(sub, item[attr])
                         for attr, sub in nested.fields.items()

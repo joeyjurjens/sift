@@ -18,6 +18,7 @@ from sift.backends.solr import analysis
 from sift.backends.solr.planning import build_body, histogram_body
 from sift.backends.solr.results import parse_response, with_histograms
 from sift.backends.solr.schema import (
+    CHILD_ID_SEPARATOR,
     FIELD_DEFAULTS,
     MANAGED,
     copy_fields_for,
@@ -25,7 +26,7 @@ from sift.backends.solr.schema import (
     to_solr,
 )
 from sift.backends.solr.values import Json, solr_name
-from sift.exceptions import BackendError, InvalidCursor
+from sift.exceptions import BackendError, DocumentError, InvalidCursor
 from sift.query import stopwords, synonyms
 from sift.query.synonyms import Synonyms
 from sift.results import Results
@@ -418,6 +419,15 @@ class SolrBackend(BaseBackend):
         return WriteResult(
             self.alias, len(ids), waiter=lambda timeout: self.commit(collection)
         )
+
+    def check_document(self, index: type["Index"], doc: Document) -> None:
+        if CHILD_ID_SEPARATOR in doc.id:
+            raise DocumentError(
+                f"The {index._meta.name} document id {doc.id!r} has a NUL "
+                "character (\\x00). On Solr, NUL joins nested elements' ids to "
+                "their document's and separates ids in id filters: use ids "
+                "without one."
+            )
 
     def _live_target(self, index: type["Index"]) -> str:
         return self.alias_name(index)

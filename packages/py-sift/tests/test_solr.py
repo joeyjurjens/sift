@@ -138,6 +138,31 @@ class TestSolrBackend(BackendConformance):
         found = index.search().using(backend.alias).filter(index.kind == "")
         assert [hit.id for hit in found.execute()] == ["1"]
 
+    def test_child_ids_never_collide_with_a_parent_id(self, backend) -> None:
+        """Elements are child documents with ids of their own; a parent id
+        spelled like one stays a document of its own."""
+        index = ConformanceProductIndex
+        backend.setup(index)
+        backend.clear(index).wait()
+        first = PRODUCTS[0]  # two variants, two sale periods
+        lookalikes = [{**first, "id": f"1!variants!{n}"} for n in range(2)]
+        backend.upsert(index, index.prepare_many([first, *lookalikes])).wait()
+        everything = backend.client.post(
+            f"/{backend.alias_name(index)}/query", json={"query": "*:*", "limit": 0}
+        ).json()
+        assert everything["response"]["numFound"] == 3 * 5, "each with 4 elements"
+        backend.delete(index, ["1"]).wait()
+        found = index.search().using(backend.alias).execute()
+        assert sorted(hit.id for hit in found) == ["1!variants!0", "1!variants!1"]
+        backend.clear(index).wait()
+
+    def test_ids_with_nul_characters_are_refused_before_writing(self, backend) -> None:
+        """Child documents' ids join the parent's id and the element's place
+        with NUL characters, so no parent id may contain one."""
+        index = ConformancePlaceIndex
+        with pytest.raises(sift.DocumentError, match="NUL"):
+            backend.upsert(index, [index.prepare({**PLACES[0], "id": "a\x00b"})])
+
     def test_analyzer_previews_leave_no_field_types_behind(self, backend) -> None:
         collection = backend.analysis_collection()
 
