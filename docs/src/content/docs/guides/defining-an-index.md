@@ -203,7 +203,7 @@ sift creates the storage for an index itself, the way a search engine creates it
 
 In Django, `python manage.py sift setup` creates storage and applies new fields in place where the engine allows it. Some changes can't be made in place, such as a new field type or language. For those, `setup` raises `ConfigurationError` and tells you to run `python manage.py sift rebuild`.
 
-Without Django, call `python_sift.indexing.setup(ListingIndex)`. The first write to an index also sets up its storage.
+Without Django, call `python_sift.indexing.setup(ListingIndex)`. The first write to an index in a process also sets up its storage, but later writes don't apply changes. Run `setup` or `rebuild` after changing an index.
 
 ## See also
 

@@ -315,7 +315,8 @@ class BaseBackend:
     def setup(self, index: type["Index"]) -> None:
         """Create whatever storage ``index`` needs (tables, mappings, settings).
 
-        Must be idempotent: it runs before every indexing pass.
+        Must be idempotent: ``python_sift.indexing.setup()`` runs it whenever
+        asked, and writes run it once per backend (``ensure_setup()``).
         """
 
     async def asetup(self, index: type["Index"]) -> None:
@@ -324,9 +325,16 @@ class BaseBackend:
     def ensure_setup(self, index: type["Index"]) -> None:
         """``setup()`` once per index in this backend's lifetime, for writes
         that can arrive before anyone set the index up: an app's saves on a
-        fresh database, before its first rebuild."""
+        fresh database, before its first rebuild. Changed settings are
+        applied by an explicit setup or a rebuild, not by writes."""
+        run(self._ensure_setup(index))
+
+    async def aensure_setup(self, index: type["Index"]) -> None:
+        await arun(self._ensure_setup(index))
+
+    def _ensure_setup(self, index: type["Index"]) -> Steps[None]:
         if index._meta.name not in self._set_up:
-            self.setup(index)
+            yield Call(lambda: self.setup(index), lambda: self.asetup(index))
             self._set_up.add(index._meta.name)
 
     def prepare_writes(

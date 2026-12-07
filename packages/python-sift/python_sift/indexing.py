@@ -2,7 +2,9 @@
 of its partitions (``python_sift.schema.partitions``).
 
 Each action has an async twin (``aupdate``, ``arebuild``, ...) that awaits
-the backends' async writes. Documents are prepared (``get_documents()``,
+the backends' async writes. Writes set an index's storage up the first time
+a backend sees it (``BaseBackend.ensure_setup()``); ``setup()`` and
+``rebuild()`` apply changed settings. Documents are prepared (``get_documents()``,
 ``prepare_many()``) in one worker thread per call, since preparing may read
 a database that belongs to the thread using it.
 """
@@ -15,6 +17,7 @@ from typing import Any
 from python_sift.backends.base.handler import backends
 from python_sift.backends.base.steps import Call, Offload, Steps, arun, run
 from python_sift.backends.base.writes import Rebuild, WriteResult
+from python_sift.registry import registry
 from python_sift.schema.index import Document, Index
 
 type Progress = Callable[[int], None]
@@ -105,6 +108,39 @@ async def arebuild(
         )
 
 
+def refresh(
+    index: type[Index] | str,
+    ids: Sequence[str],
+    *,
+    using: Sequence[str] | None = None,
+    batch_size: int = 500,
+) -> list[WriteResult]:
+    """Bring the documents ``ids`` in line with their source objects.
+
+    Objects ``index.load_objects()`` returns are upserted, and the ids it
+    doesn't return are deleted: their objects are gone, or no longer belong
+    in the index. This is what a background worker runs for objects that
+    changed. ``index`` may be a registered index's name, so a task's
+    arguments can be plain strings.
+    """
+    target = _index(index)
+    return run(_refresh(target, ids, _aliases(target, using), batch_size))
+
+
+async def arefresh(
+    index: type[Index] | str,
+    ids: Sequence[str],
+    *,
+    using: Sequence[str] | None = None,
+    batch_size: int = 500,
+) -> list[WriteResult]:
+    target = _index(index)
+    with _preparing() as executor:
+        return await arun(
+            _refresh(target, ids, _aliases(target, using), batch_size, executor)
+        )
+
+
 def delete(
     index: type[Index], ids: Sequence[str], *, using: Sequence[str] | None = None
 ) -> list[WriteResult]:
@@ -129,6 +165,10 @@ async def aclear(
     return await arun(_clear(index, _aliases(index, using)))
 
 
+def _index(index: type[Index] | str) -> type[Index]:
+    return registry.get(index) if isinstance(index, str) else index
+
+
 def _aliases(index: type[Index], using: Sequence[str] | None) -> tuple[str, ...]:
     return tuple(using or index._meta.backends)
 
@@ -142,6 +182,16 @@ def _setup(index: type[Index], aliases: tuple[str, ...]) -> Steps[None]:
         for alias in aliases:
             backend = backends[alias]
             yield Call(lambda: backend.setup(stored), lambda: backend.asetup(stored))
+
+
+def _ensure_setup(index: type[Index], aliases: tuple[str, ...]) -> Steps[None]:
+    for stored in index.partitions():
+        for alias in aliases:
+            backend = backends[alias]
+            yield Call(
+                lambda: backend.ensure_setup(stored),
+                lambda: backend.aensure_setup(stored),
+            )
 
 
 def _batches(
@@ -185,7 +235,7 @@ def _update(
     executor: Executor | None = None,
 ) -> Steps[list[WriteResult]]:
     partitions = index.partitions()
-    yield from _setup(index, aliases)
+    yield from _ensure_setup(index, aliases)
     batches = yield from _batches(index, objs, batch_size, executor)
     results: list[WriteResult] = []
     while (
@@ -257,9 +307,70 @@ def _rebuild(
     return results
 
 
+def _refresh(
+    index: type[Index],
+    ids: Sequence[str],
+    aliases: tuple[str, ...],
+    batch_size: int,
+    executor: Executor | None = None,
+) -> Steps[list[WriteResult]]:
+    results: list[WriteResult] = []
+    for chunk in batched(ids, batch_size):
+        objs = yield Call(
+            lambda: index.load_objects(chunk), lambda: index.aload_objects(chunk)
+        )
+        found = {index.get_document_id(obj) for obj in objs}
+        gone = [doc_id for doc_id in chunk if doc_id not in found]
+        results += yield from _write(index, objs, gone, aliases, executor)
+    return results
+
+
+def _write(
+    index: type[Index],
+    objs: Sequence[Any],
+    gone: Sequence[str],
+    aliases: tuple[str, ...],
+    executor: Executor | None = None,
+) -> Steps[list[WriteResult]]:
+    """Upsert ``objs`` and delete the documents ``gone``, in each partition
+    on each backend. Shared with django-sift's change tracking."""
+    yield from _ensure_setup(index, aliases)
+    partitions = index.partitions()
+    docs = yield Offload(
+        lambda: {
+            target: target.prepare_many(objs, embed=False) for target in partitions
+        },
+        executor,
+    )
+    results: list[WriteResult] = []
+    for target, documents in docs.items():
+        for alias in aliases:
+            backend = backends[alias]
+            if documents:
+                results.append(
+                    (
+                        yield Call(
+                            lambda: backend.upsert(target, documents),
+                            lambda: backend.aupsert(target, documents),
+                        )
+                    )
+                )
+            if gone:
+                results.append(
+                    (
+                        yield Call(
+                            lambda: backend.delete(target, gone),
+                            lambda: backend.adelete(target, gone),
+                        )
+                    )
+                )
+    return results
+
+
 def _delete(
     index: type[Index], ids: Sequence[str], aliases: tuple[str, ...]
 ) -> Steps[list[WriteResult]]:
+    yield from _ensure_setup(index, aliases)
     results: list[WriteResult] = []
     for stored in index.partitions():
         for alias in aliases:

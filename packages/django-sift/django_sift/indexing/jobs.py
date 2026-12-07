@@ -76,6 +76,7 @@ def run_job(job_id: int) -> None:
                 if whole:
                     drift.record_applied(index, job.backend, first_only=True)
             case IndexJob.Action.UPDATE:
+                indexing.setup(target, using=[job.backend])
                 indexing.update(target, using=[job.backend], progress=progress)
                 if whole:
                     drift.record_applied(index, job.backend)

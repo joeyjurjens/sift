@@ -15,7 +15,7 @@ from python_sift.schema.index import Index
 ACTIONS = {
     "status": "Show each index, its backends and document counts.",
     "setup": "Create the storage each index needs (tables, mappings). Idempotent.",
-    "update": "Index all documents, overwriting existing ones.",
+    "update": "Apply the index's settings and index all documents, overwriting existing ones.",
     "clear": "Remove all documents from the indexes.",
     "rebuild": (
         "Replace all documents. Backends with atomic rebuilds keep serving the "
@@ -204,6 +204,9 @@ class Command(BaseCommand):
     def update(
         self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]
     ) -> None:
+        # Writes alone don't apply changed settings; an update run by hand
+        # should, as the drift record below says it did.
+        indexing.setup(index, using=aliases)
         results = indexing.update(
             index, using=aliases, batch_size=options["batch_size"]
         )

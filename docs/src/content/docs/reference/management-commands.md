@@ -39,7 +39,7 @@ Creates the storage each index needs, such as tables, mappings and index setting
 
 ### `update`
 
-Indexes every document, and overwrites documents that are already in the index.
+Applies the index's settings, as `setup` does, then indexes every document. Documents that are already in the index are overwritten.
 
 | Option | Meaning |
 |---|---|

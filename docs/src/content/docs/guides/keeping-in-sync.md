@@ -15,6 +15,7 @@ from python_sift import indexing
 indexing.setup(EventIndex)  # create storage (safe to call again)
 indexing.update(EventIndex)  # add or replace everything from get_documents()
 indexing.update(EventIndex, changed_events)  # add or replace these objects
+indexing.refresh(EventIndex, ["12", "13"])  # re-read these ids from the source
 indexing.rebuild(EventIndex)  # replace everything, atomically
 indexing.delete(EventIndex, ["12", "13"])  # delete by document id
 indexing.clear(EventIndex)  # delete every document
@@ -22,7 +23,11 @@ indexing.clear(EventIndex)  # delete every document
 
 `update()` and `rebuild()` work in batches of `batch_size` objects, 500 by default. They call the `progress` callback with the size of each batch.
 
-Each function has an async version: `asetup()`, `aupdate()`, `arebuild()`, `adelete()` and `aclear()`.
+`refresh()` takes document ids and loads their objects with the index's `load_objects()`. It upserts the objects it gets back and deletes the documents of the ids it doesn't. Use it when you know which objects changed but not whether they still exist, as in a [background worker](#background-workers). The index can also be given by its registered name, such as `indexing.refresh("events", ids)`.
+
+The first write to an index sets up its storage on each backend, once per process. Later writes don't apply changed settings. Run `setup()` or `rebuild()` for that.
+
+Each function has an async version: `asetup()`, `aupdate()`, `arefresh()`, `arebuild()`, `adelete()` and `aclear()`.
 
 ## When writes become visible
 
