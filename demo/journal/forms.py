@@ -1,8 +1,8 @@
 from django.urls import reverse_lazy
 
+from project.sorting import best_match
 from wagtail.models import Page
 
-import django_sift as sift
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, SortField
 from django_sift_modelsearch.indexes import index_of
 
@@ -35,7 +35,7 @@ class ArticleSearchForm(SearchForm):
     date = RangeField(PageIndex.date, label="Published")
     sort = SortField(
         {
-            "relevance": ("Best match", (sift.score.desc(), PageIndex.date.desc())),
+            "relevance": ("Best match", best_match(PageIndex.date.desc())),
             "newest": ("Newest first", PageIndex.date.desc()),
             "oldest": ("Oldest first", PageIndex.date.asc()),
         }

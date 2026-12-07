@@ -1,7 +1,8 @@
 from django import forms
 from django.urls import reverse_lazy
 
-import django_sift as sift
+from project.sorting import best_match
+
 from django_sift.forms import (
     FacetField,
     QueryField,
@@ -37,10 +38,7 @@ class ProductSearchForm(SearchForm):
     top_rated = TopRatedField(required=False, label="Rated 4.5 or more")
     sort = SortField(
         {
-            "relevance": (
-                "Best match",
-                (sift.score.desc(), ProductIndex.rating.desc()),
-            ),
+            "relevance": ("Best match", best_match(ProductIndex.rating.desc())),
             "price": ("Price, low to high", ProductIndex.price.asc()),
             "-price": ("Price, high to low", ProductIndex.price.desc()),
             "newest": ("Newest", ProductIndex.released.desc()),

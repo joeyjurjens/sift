@@ -22,14 +22,44 @@ uv run python manage.py runserver 8100
 `seed_demo` replaces the shop's products and every Wagtail page; it's safe to
 rerun. `seed_journal` seeds the journal alone.
 
-Search runs on SQLite FTS5. To index into Elasticsearch as well, start it from
-the repository's `compose.yaml` and point the demo at it:
+Search runs on SQLite FTS5 unless you pick an engine.
+
+## Run it on a real engine
+
+`DEMO_ENGINE` picks the engine the whole demo searches on (the shop, the
+journal and Wagtail): `sqlite` (the default), `postgres`, `elasticsearch`,
+`opensearch`, `meilisearch`, `typesense` or `solr`. It uses the service of
+the same name in the repository's `compose.yaml`, on its port;
+`DEMO_<ENGINE>_URL` (`DEMO_MEILISEARCH_URL`, ...) points elsewhere. Start the
+service from the repository's root, then index and run the demo:
 
 ```bash
-docker compose up -d elasticsearch            # or: podman compose up -d elasticsearch
-export DEMO_ELASTICSEARCH_URL=http://localhost:59200
-uv run python manage.py sift rebuild
+podman compose up -d meilisearch              # or: docker compose up -d meilisearch
+cd demo
+DEMO_ENGINE=meilisearch uv run python manage.py sift rebuild
+DEMO_ENGINE=meilisearch uv run python manage.py runserver 8100
 ```
+
+On `postgres` the demo's own tables move to PostgreSQL too (the journal's
+search scopes with a subquery there), so set it up once before the rebuild:
+`migrate`, `seed_demo` and `createsuperuser` as above, each with
+`DEMO_ENGINE=postgres`.
+
+What the engines do differently in the console (from
+[Features per backend](../docs/src/content/docs/reference/backends/index.md);
+✓ native, **E** emulated by sift, – not there):
+
+| | SQLite | PostgreSQL | Elasticsearch | OpenSearch | Meilisearch | Typesense | Solr |
+|---|---|---|---|---|---|---|---|
+| Analyzers: try-outs, per-field analyzers, variant token previews | – | – | ✓ | ✓ | – | – | ✓ |
+| A field's tokens (`backend.analyze()`) | – | ✓ | ✓ | ✓ | – | – | ✓ |
+| Synonyms and stopwords | E | E | E | E | ✓ | ✓ | ✓ |
+| Typo tolerance | – | ✓ (the demo turns on `fuzzy`) | ✓ | ✓ | ✓ always on | ✓ always on | ✓ |
+| "Did you mean" | ✓ | ✓ (with `fuzzy`) | ✓ | ✓ | E | E | ✓ |
+| Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
+
+On Meilisearch, "Best match" sorts by relevance alone: it only sorts by
+relevance after other fields, not before them.
 
 ## The shop
 
