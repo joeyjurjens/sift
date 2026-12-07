@@ -119,3 +119,21 @@ def test_naive_and_aware_datetimes_sort_and_facet_together():
     assert found.stats is not None
     assert found.stats.min == dt.datetime(2026, 3, 1, 8, tzinfo=dt.UTC)
     assert found.stats.max == dt.datetime(2026, 3, 3, 1, tzinfo=dt.UTC)
+
+
+class ClosingBackend(MemoryBackend):
+    closed: list[str] = []
+
+    async def aclose(self) -> None:
+        type(self).closed.append(self.alias)
+
+
+def test_aclose_all_closes_every_open_backend_and_forgets_it(search_backends):
+    import asyncio
+
+    search_backends["closing"] = {"BACKEND": f"{__name__}.ClosingBackend"}
+    ClosingBackend.closed = []
+    opened = backends["closing"]
+    asyncio.run(backends.aclose_all())
+    assert ClosingBackend.closed == ["closing"]
+    assert backends["closing"] is not opened, "a new one opens on next use"

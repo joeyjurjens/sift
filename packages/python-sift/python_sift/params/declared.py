@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
+from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.exceptions import (
     ConfigurationError,
     FieldError,
@@ -255,10 +256,24 @@ class ParsedParams:
         ``fields`` must be given (``None`` means every field), so a public
         endpoint never publishes internal fields by accident.
         """
+        return run(self._json(results, fields))
+
+    async def ato_json(
+        self, results: "Results[Any]", *, fields: Sequence[str] | None
+    ) -> dict[str, Any]:
+        """``to_json()`` for async code: the suggestion is awaited."""
+        return await arun(self._json(results, fields))
+
+    def _json(
+        self, results: "Results[Any]", fields: Sequence[str] | None
+    ) -> Steps[dict[str, Any]]:
         data = results.to_json(fields)
         data["facets"] = self.facets(results)
-        # "Did you mean" when nothing was found and the backend can suggest.
-        suggestion = results.suggest() if not results.total else None
+        # "Did you mean" when nothing was found and the backend can suggest:
+        # an extra request.
+        suggestion = (
+            None if results.total else (yield Call(results.suggest, results.asuggest))
+        )
         data["suggestion"] = suggestion.text if suggestion is not None else None
         data["errors"] = {
             name: [{"code": e.code, "message": str(e)} for e in errors]

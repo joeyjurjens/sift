@@ -285,6 +285,19 @@ def test_no_hits_come_with_a_suggestion():
     )
 
 
+def test_ato_json_awaits_the_suggestion():
+    import asyncio
+
+    empty = PlaceSearch.parse({"q": "cotage"})
+
+    async def answer():
+        return await empty.ato_json(await empty.search().aexecute(), fields=["title"])
+
+    data = asyncio.run(answer())
+    assert data == empty.to_json(empty.search().execute(), fields=["title"])
+    assert data["suggestion"] == "cottage"
+
+
 def test_text_with_search_syntax():
     class Typed(sift.SearchParams):
         q = Query(syntax=True)
