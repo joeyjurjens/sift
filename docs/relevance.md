@@ -35,7 +35,7 @@ Where an engine has the feature natively, sift gives it the rules instead of rew
 - **When native rules are pushed:** whenever the rules change, and whenever an index is set up or rebuilt.
 - **The result cache** needs no extra invalidation, because the rewritten query is part of the cache key.
 - **To see or skip rewriting:** `search.rewritten()` shows the spec the backend will receive, and `.without_rewrites()` skips rewriting for one search.
-- **The admin sandbox** shows the rewritten query.
+- **The admin's search preview** shows what the rules changed in a search.
 
 ## Synonyms
 

@@ -3,13 +3,8 @@
 
 {% block extrastyle %}{{ block.super }}
 <style>
-  .sift-tag { display: inline-block; padding: 1px 6px; margin: 2px; border-radius: 4px; background: var(--darkened-bg); font-family: monospace; }
-  .sift-tag.sift-meets { background: var(--message-success-bg); outline: 1px solid var(--message-success-bg); font-weight: bold; }
-  .sift-stages td, .sift-stages th { vertical-align: top; }
   .sift-explain dt { font-weight: bold; margin-top: 0.5rem; }
   .sift-explain dd { margin: 0 0 0 1rem; }
-  .sift-try label { display: block; font-weight: bold; margin-top: 0.5rem; }
-  .sift-try input[type=text] { width: 100%; max-width: 40rem; }
   .sift-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 0.6rem; margin: 0.5rem 0 1rem; max-width: 72rem; }
   .sift-preset { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.7rem 0.9rem; border: 1px solid var(--hairline-color); border-radius: 6px; color: var(--body-fg); }
   .sift-preset, .sift-preset * { text-decoration: none !important; }
@@ -48,47 +43,10 @@
 
 {{ block.super }}
 
-{% if trial %}
-<div class="module sift-try" style="padding: 0.5rem 1rem">
-  <h2>{% translate "Try it" %}</h2>
-  {% if not analyzing_backends %}
-    <p class="help">{% translate "Trying analyzers needs a backend with custom analysis (Elasticsearch, OpenSearch or Solr) in SEARCH_BACKENDS." %}</p>
-  {% else %}
-  <form method="get">
-    <label for="sift-try-text">{% translate "Text as stored, e.g. a product name" %}</label>
-    <input id="sift-try-text" type="text" name="try_text" value="{{ trial.text }}" placeholder="Café desk lamps, 40W">
-    <label for="sift-try-query">{% translate "A search" %}</label>
-    <input id="sift-try-query" type="text" name="try_query" value="{{ trial.query }}" placeholder="lamp">
-    {% if analyzing_backends|length > 1 %}
-      <label for="sift-try-backend">{% translate "On" %}</label>
-      <select id="sift-try-backend" name="try_backend">{% for alias in analyzing_backends %}<option{% if alias == trial.backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select>
-    {% endif %}
-    <p><button type="submit" class="button default">{% translate "Try" %}</button>
-    {% if example %}<a style="margin: 0 0.75rem" href="?try_text={{ example.0|urlencode }}&amp;try_query={{ example.1|urlencode }}{% if trial.backend %}&amp;try_backend={{ trial.backend|urlencode }}{% endif %}">{% blocktranslate with search=example.1 stored=example.0 %}Try the example: “{{ search }}” finding “{{ stored }}”{% endblocktranslate %}</a>{% endif %}
-    <span class="help">{% translate "Uses the saved steps: save first after changing them." %}</span></p>
-  </form>
-  {% if trial.error %}<p class="errornote">{{ trial.error }}</p>{% endif %}
-  {% if trial.stored %}
-    <table class="sift-stages" style="width: 100%">
-      <thead><tr><th>{% translate "Step" %}</th><th>{% translate "Stored text becomes" %}</th>{% if trial.searched %}<th>{% translate "The search becomes" %}</th>{% endif %}</tr></thead>
-      <tbody>
-      {% for stage in trial.stored %}
-        <tr>
-          <th scope="row">{{ stage.label }}<div class="help">{{ stage.explanation }}</div></th>
-          <td>{% for token in stage.tokens %}<span class="sift-tag">{{ token }}</span>{% empty %}<span class="help">{% translate "no tokens left" %}</span>{% endfor %}</td>
-          {% if trial.searched %}<td>{% for searched in trial.searched %}{% if searched.label == stage.label %}{% for token in searched.tokens %}<span class="sift-tag">{{ token }}</span>{% endfor %}{% endif %}{% empty %}{% endfor %}</td>{% endif %}
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% if trial.query %}
-      <p><strong>{% if trial.matches %}{% translate "The search finds this text." %}{% else %}{% translate "The search doesn't find this text with every word." %}{% endif %}</strong>
-      {% translate "Stored tokens, with the ones the search meets highlighted:" %}
-      {% for token, meets in trial.meets %}<span class="sift-tag{% if meets %} sift-meets{% endif %}">{{ token }}</span>{% endfor %}</p>
-      <p class="help">{% translate "Steps marked for stored text only (prefixes) aren't applied to searches, so “lam” meets “lamp” without “lamp” also matching every word starting with “la”." %}</p>
-    {% endif %}
-  {% endif %}
-  {% endif %}
+{% if console_url %}
+<div class="module" style="padding: 0.5rem 1rem">
+  <p><a href="{{ console_url }}">{% translate "Try this analyzer on your engines in the search console" %}</a>
+  <span class="help">{% translate "It shows what each step makes of some text and whether a search meets it." %}</span></p>
 </div>
 {% endif %}
 {% endblock %}

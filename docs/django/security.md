@@ -69,7 +69,7 @@ django-sift signs pagination cursors with a key derived from `SECRET_KEY`, so on
 
 ## Admin permissions
 
-The admin's **Try a search** sandbox shows every stored field of every document, so it needs its own permission, `django_sift.use_sandbox`. Viewing index status (`view_indexjob`) doesn't grant it. See [Admin](admin.md#permissions).
+The admin's **Search preview** shows every stored field of every document, so it needs its own permission, `django_sift.use_sandbox`. Viewing index status (`view_indexjob`) doesn't grant it. See [Admin](admin.md#permissions).
 
 ## Published fields
 

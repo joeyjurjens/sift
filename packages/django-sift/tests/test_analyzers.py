@@ -6,6 +6,7 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
+from django_sift.configuration import drift
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
 from sift.backends.base.features import Feature
 from sift.backends.base.handler import backends
@@ -59,7 +60,7 @@ def test_an_analyzer_becomes_the_portable_definition():
 
 
 def test_fields_get_analyzers_and_changes_need_a_rebuild():
-    configuration.record_applied(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     analyzer = prefixes()
     FieldConfig.objects.create(
         index_name="testapp.article", name="title", analyzer=analyzer
@@ -67,15 +68,11 @@ def test_fields_get_analyzers_and_changes_need_a_rebuild():
     reload()
     applied = ArticleIndex.get_field("title").analyzer
     assert applied is not None and applied.name == "typing"
-    assert "title: analyzer changed" in configuration.pending_changes(
-        ArticleIndex, "default"
-    )
-    configuration.record_applied(ArticleIndex, "default")
+    assert "title: analyzer changed" in drift.pending_changes(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     AnalyzerStep.objects.create(analyzer=analyzer, position=5, kind="asciifolding")
     reload()
-    assert configuration.pending_changes(ArticleIndex, "default"), (
-        "editing steps counts"
-    )
+    assert drift.pending_changes(ArticleIndex, "default"), "editing steps counts"
 
 
 def test_the_fields_tab_picks_analyzers(admin_client: Client):
@@ -115,27 +112,9 @@ def test_presets_fill_the_add_page(admin_client: Client):
     assert "<q>zoe saldana</q> finds <q>Zoë Saldaña</q>" in page
 
 
-def test_try_it_shows_each_step_and_where_a_search_meets(
-    admin_client: Client, settings
-):
-    settings.SEARCH_BACKENDS = {
-        **settings.SEARCH_BACKENDS,
-        "explaining": {"BACKEND": f"{__name__}.ExplainingBackend"},
-    }
-    backends.close_all()
-    analyzer = prefixes()
-    page = admin_client.get(
-        f"/admin/django_sift/analyzer/{analyzer.pk}/change/",
-        {"try_text": "Desk Lamp", "try_query": "DESK"},
-    ).content.decode()
-    assert "Stored text becomes" in page
-    assert '<span class="sift-tag sift-meets">desk</span>' in page
-    assert "The search finds this text." in page
-
-
-def test_try_it_explains_when_no_backend_can(admin_client: Client):
+def test_the_change_form_links_to_trying_it_in_the_console(admin_client: Client):
     analyzer = prefixes()
     page = admin_client.get(
         f"/admin/django_sift/analyzer/{analyzer.pk}/change/"
     ).content.decode()
-    assert "needs a backend with custom analysis" in page
+    assert f'href="/admin/django_sift/searchindex/analyzers/{analyzer.name}/"' in page

@@ -18,6 +18,7 @@ from django_sift.admin import rewrites as rewrites
 from django_sift.console import access
 from django_sift.console.hosts import Host, admin_host
 from django_sift.console.urls import console_urls
+from django_sift.indexing.outbox import flush
 from django_sift.models import IndexJob, PendingChange, SearchIndex
 
 
@@ -102,8 +103,6 @@ class PendingChangeAdmin(admin.ModelAdmin):
 
     @admin.action(description="Retry the selected changes now")
     def retry_now(self, request: HttpRequest, queryset: Any) -> None:
-        from django_sift.indexing.outbox import flush
-
         queryset.update(retry_at=None)
         report = flush()
         level = messages.ERROR if report.failed else messages.SUCCESS

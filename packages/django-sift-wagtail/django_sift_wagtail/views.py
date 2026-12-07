@@ -4,12 +4,12 @@ admin as it is, in a snippet's listing or a ``ModelViewSet``'s.
 
     class ProductViewSet(SnippetViewSet):
         model = Product
-        index_view_class = SiftIndexView
+        index_view_class = SnippetIndexView
 
 
     class SupplierViewSet(ModelViewSet):
         model = Supplier
-        index_view_class = SiftModelIndexView
+        index_view_class = ModelIndexView
 
 Wagtail only uses a search backend for ``Indexed`` models (those already
 search with sift, through ``WAGTAILSEARCH_BACKENDS``); other models'
@@ -24,30 +24,30 @@ from django.db.models import QuerySet
 
 from modelsearch.backends import get_search_backend, import_backend
 from modelsearch.conf import get_app_config
-from wagtail.admin.views.generic.models import IndexView as ModelIndexView
-from wagtail.snippets.views.snippets import IndexView
+from wagtail.admin.views.generic.models import IndexView as WagtailModelIndexView
+from wagtail.snippets.views.snippets import IndexView as WagtailSnippetIndexView
 
 from django_sift_modelsearch import indexes
-from django_sift_modelsearch.backend import SiftSearchBackend
+from django_sift_modelsearch.backend import SearchBackend
 
 
-def sift_backend() -> SiftSearchBackend:
+def search_backend() -> SearchBackend:
     """The project's sift backend from ``WAGTAILSEARCH_BACKENDS``, with its
     options (``CANDIDATES``, ``USING``): the default when it's sift's, else
     the first entry that is; plain sift when none is (the project searches
     its ``Indexed`` models another way)."""
     default = get_search_backend()
-    if isinstance(default, SiftSearchBackend):
+    if isinstance(default, SearchBackend):
         return default
     for alias, params in get_app_config().get_search_backend_config().items():
         # Some backends are factories rather than classes (the database's).
         found = import_backend(params["BACKEND"])
-        if isinstance(found, type) and issubclass(found, SiftSearchBackend):
-            return cast(SiftSearchBackend, get_search_backend(alias))
-    return SiftSearchBackend({})
+        if isinstance(found, type) and issubclass(found, SearchBackend):
+            return cast(SearchBackend, get_search_backend(alias))
+    return SearchBackend({})
 
 
-class SiftSearchMixin:
+class SearchMixin:
     """For an admin listing view: search with the model's sift index."""
 
     model: Any
@@ -65,7 +65,7 @@ class SiftSearchMixin:
         index = indexes.index_for(queryset.model)
         if not self.is_searching or index is None:
             return super().search_queryset(queryset)  # ty: ignore[missing-attribute]
-        backend = sift_backend()
+        backend = search_backend()
         typing = any(
             getattr(field, "autocomplete", False)
             for field in index.get_fields().values()
@@ -78,9 +78,9 @@ class SiftSearchMixin:
         )
 
 
-class SiftIndexView(SiftSearchMixin, IndexView):
+class SnippetIndexView(SearchMixin, WagtailSnippetIndexView):
     """A snippet listing searched with sift."""
 
 
-class SiftModelIndexView(SiftSearchMixin, ModelIndexView):
+class ModelIndexView(SearchMixin, WagtailModelIndexView):
     """A ``ModelViewSet`` listing searched with sift."""

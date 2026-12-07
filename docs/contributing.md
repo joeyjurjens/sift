@@ -142,10 +142,14 @@ packages/
     ├── indexing/          keeping indexes in step with the database: settings.py
     │                      (SEARCH_INDEXING), tracking.py, sync.py, outbox.py, batching.py,
     │                      tasks.py, jobs.py
-    ├── configuration/     what the admin configures: the loader (__init__), changes.py
-    │                      (writing it), rewrites.py, looks.py, variants.py
+    ├── configuration/     what the admin configures: reading it (__init__, loading.py's
+    │                      VersionedLoader), changes/ (writing it, one module per kind of
+    │                      setting), drift.py (code and documents drifting from it),
+    │                      rewrites.py, looks.py, variants.py
     ├── analytics/         recording searches (__init__) and conversions.py
-    ├── console/           the search console's pages; editors/ holds the editors inside them
+    ├── console/           the search console's pages (base.py: ConsoleBase, IndexPage);
+    │                      api.py the editors' JSON, editors/ the editors inside pages,
+    │                      previews/ what the bucket and value-group editors preview
     ├── admin/             Django admin registrations, and the console hosted in the admin
     ├── models/            the models, one module per concern
     ├── backends/          Django's connections for the SQL backends

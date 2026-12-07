@@ -1,21 +1,17 @@
 """The console's home: every search index at a glance, its health on each
 backend and what needs attention, and where the rest of search lives."""
 
-from typing import Any, ClassVar
+from typing import Any
 
-from django.core.exceptions import PermissionDenied
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import HttpRequest, HttpResponse
-from django.template.response import TemplateResponse
 from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
-from django.views import View
 
-from django_sift import configuration
+from django_sift.configuration import drift
 from django_sift.console import access
-from django_sift.console.base import GLOBAL_NAV
-from django_sift.console.hosts import Host
+from django_sift.console.base import ConsoleBase
 from django_sift.console.status import backend_statuses
 from django_sift.forms.managed import forms_for
 from django_sift.models import IndexJob, PendingChange
@@ -28,8 +24,6 @@ ELSEWHERE = (
 )
 """Search settings still kept as admin lists, until the console has a
 section for them: model name and label."""
-SECTION_PERMISSIONS = {"analyzers": access.VIEW_ANALYZERS}
-"""What a console section needs beyond viewing the console."""
 
 
 def _source(index: Any) -> str:
@@ -58,17 +52,13 @@ def _last_jobs(names: list[str]) -> dict[str, IndexJob]:
     return {job.index_name: job for job in jobs}
 
 
-class Home(View):
-    host: Host = None  # ty: ignore[invalid-assignment] - given to as_view()
-    template_name: ClassVar[str] = "sift/console/home.html"
+class Home(ConsoleBase):
+    template_name = "sift/console/home.html"
 
     def get(self, request: HttpRequest) -> HttpResponse:
-        assert self.host is not None, "give the page a host: as_view(host=...)"
-        if not access.has_perm(request, access.VIEW):
-            raise PermissionDenied
         found = sorted(registry, key=lambda index: index._meta.name)
         names = [index._meta.name for index in found]
-        applied = configuration.applied_signatures(names)
+        applied = drift.applied_signatures(names)
         waiting = _waiting(names)
         last_jobs = _last_jobs(names)
         indexes = []
@@ -99,20 +89,13 @@ class Home(View):
                 }
             )
         context = {
-            **self.host.context(request),
-            "console_frame": self.host.frame,
-            "title": _("Search"),
-            "crumbs": [{"label": _("Search indexes"), "url": ""}],
+            **self.frame_context(
+                request, _("Search"), [{"label": _("Search indexes"), "url": ""}]
+            ),
             "indexes": indexes,
-            "indexes_url": self.host.url("changelist"),
             "elsewhere": self._elsewhere(request),
-            "sections": [
-                {"key": key, "label": label, "url": self.host.url(page)}
-                for key, page, label in GLOBAL_NAV
-                if access.has_perm(request, *SECTION_PERMISSIONS.get(key, ()))
-            ],
         }
-        return TemplateResponse(request, self.template_name, context)
+        return self.respond(request, context)
 
     def _elsewhere(self, request: HttpRequest) -> list[dict[str, Any]]:
         links = []

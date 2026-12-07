@@ -1,8 +1,7 @@
 """Synonyms and curations managed in the admin, applied to every search.
 
-Rows are loaded once per process and kept until they change. Saving or
-deleting one bumps a version key in Django's cache, so other processes reload
-within ``CHECK_INTERVAL`` seconds; the process that saved reloads at once.
+Rows are loaded once per process and kept until they change (see
+``VersionedLoader``).
 
 Engines with native synonyms (``Feature.TEXT_SYNONYMS``: Meilisearch, Typesense)
 get the rules pushed to them when rules change and whenever an index is set
@@ -11,8 +10,6 @@ expanded queries.
 """
 
 import logging
-import threading
-import time
 from collections import defaultdict
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -20,12 +17,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
 from asgiref.sync import sync_to_async
 
+from django_sift.configuration.loading import VersionedLoader
 from sift.backends.base.features import Feature, Support
 from sift.exceptions import InvalidRule
 from sift.query import curation, stopwords
@@ -41,7 +38,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 VERSION_KEY = "sift:rewrites:version"
-CHECK_INTERVAL = 1.0
 ALL_INDEXES = ""
 
 
@@ -69,30 +65,6 @@ class Rules:
 
     def __bool__(self) -> bool:
         return bool(self.synonyms or self.curations or self.stopwords)
-
-
-class Loader:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._rules: Rules | None = None
-        self._version: Any = None
-        self._checked_at = 0.0
-
-    def invalidate(self) -> None:
-        cache.set(VERSION_KEY, time.time_ns(), None)
-        self._rules = None
-
-    def rules(self) -> Rules:
-        now = time.monotonic()
-        if self._rules is not None and now - self._checked_at < CHECK_INTERVAL:
-            return self._rules
-        version = cache.get(VERSION_KEY)
-        with self._lock:
-            if self._rules is None or version != self._version:
-                self._rules = load()
-                self._version = version
-            self._checked_at = now
-            return self._rules
 
 
 def load() -> Rules:
@@ -143,7 +115,7 @@ def load() -> Rules:
     )
 
 
-loader = Loader()
+loader = VersionedLoader(VERSION_KEY, load, Rules)
 
 
 def synonyms_for(rules: Rules, index_name: str) -> Synonyms:
@@ -214,7 +186,7 @@ def redirect_for(index_name: str, text: str) -> str:
     if not typed:
         return ""
     now = timezone.now()
-    for scheduled in loader.rules().curations.get(index_name, []):
+    for scheduled in loader.get().curations.get(index_name, []):
         if (
             scheduled.redirect
             and scheduled.active(now)
@@ -233,7 +205,7 @@ def apply(
     Curations match the words as typed, so a curation for "tv" doesn't also
     fire for "television"; synonyms then expand the (possibly pinned) query.
     """
-    rules = loader.rules()
+    rules = loader.get()
     name = index._meta.name
     active = _curations(name, rules)
     if active:
@@ -258,12 +230,12 @@ async def run_blocking(work: Callable[[], "SearchSpec"]) -> "SearchSpec":
 
 def index_synonyms(index: type["Index"]) -> Synonyms:
     """The current rules for ``index``: what native-synonym engines are given."""
-    return synonyms_for(loader.rules(), index._meta.name)
+    return synonyms_for(loader.get(), index._meta.name)
 
 
 def index_stopwords(index: type["Index"]) -> frozenset[str]:
     """The current stopwords for ``index``: what native-stopword engines are given."""
-    return stopwords_for(loader.rules(), index._meta.name)
+    return stopwords_for(loader.get(), index._meta.name)
 
 
 def push_stopwords() -> None:
@@ -338,7 +310,7 @@ def explain(index_name: str, text: str) -> dict[str, Any]:
     triggers, the words synonyms add, and the stopwords left out. For people
     asking why a search finds what it finds."""
     typed = words(text)
-    rules = loader.rules()
+    rules = loader.get()
     now = timezone.now()
     found_curations = [
         scheduled.rule

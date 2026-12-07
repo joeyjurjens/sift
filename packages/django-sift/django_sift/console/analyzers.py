@@ -16,7 +16,6 @@ from typing import Any
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
@@ -357,6 +356,7 @@ class AnalyzerPage(ConsolePage):
     section = "analyzers"
     template_name = "sift/console/analyzers/page.html"
     permissions = access.VIEW_ANALYZERS
+    edit_permissions = access.EDIT_ANALYZERS
 
     def analyzer(self, name: str | None) -> Analyzer:
         if name is None:
@@ -373,11 +373,9 @@ class AnalyzerPage(ConsolePage):
         return self._page(request, editor)
 
     def post(self, request: HttpRequest, name: str | None = None) -> HttpResponse:
-        if not access.has_perm(request, *access.EDIT_ANALYZERS):
-            raise PermissionDenied
         analyzer = self.analyzer(name)
         if request.POST.get("action") == "delete" and analyzer.pk:
-            analyzer.delete()
+            changes.delete_analyzer(analyzer)
             messages.success(
                 request,
                 _(

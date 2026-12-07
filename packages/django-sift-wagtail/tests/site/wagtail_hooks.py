@@ -3,13 +3,13 @@ from wagtail.admin.viewsets.model import ModelViewSet
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSet
 
-from django_sift_wagtail.views import SiftIndexView, SiftModelIndexView
+from django_sift_wagtail.views import ModelIndexView, SnippetIndexView
 from tests.site.models import Notice, Product, Region, Supplier
 
 
 class ProductViewSet(SnippetViewSet):
     model = Product
-    index_view_class = SiftIndexView
+    index_view_class = SnippetIndexView
 
 
 register_snippet(Notice)
@@ -18,7 +18,7 @@ register_snippet(ProductViewSet)
 
 class SupplierViewSet(ModelViewSet):
     model = Supplier
-    index_view_class = SiftModelIndexView
+    index_view_class = ModelIndexView
     icon = "group"
     form_fields = ["name"]
     add_to_admin_menu = True

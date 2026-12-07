@@ -11,6 +11,8 @@ import math
 from decimal import Decimal
 from typing import Any
 
+from django.http import HttpRequest
+
 from django_sift import configuration
 from django_sift.console.base import console_search
 from sift.query.facets import RangeFacet, StatsFacet
@@ -49,17 +51,21 @@ def label_for(declared: Field[Any], lower: Any, upper: Any) -> str:
     return f"{_show(declared, lower)} – {_show(declared, upper)}"
 
 
-def _search(index: type[Index], backend: str) -> Any:
-    return console_search(index).using(backend).cache(False).page(1, size=1)
+def _search(index: type[Index], request: HttpRequest, backend: str) -> Any:
+    return console_search(index, request).using(backend).cache(False).page(1, size=1)
 
 
 def preview(
-    index: type[Index], name: str, raw: list[dict[str, Any]], backend: str
+    index: type[Index],
+    request: HttpRequest,
+    name: str,
+    raw: list[dict[str, Any]],
+    backend: str,
 ) -> dict[str, Any]:
     """Counts per bucket, the field's values, and documents in no bucket."""
     declared = index.get_fields()[name]
     stored = configuration.stored_buckets(raw)
-    with_value = _search(index, backend).filter(Exists(name))
+    with_value = _search(index, request, backend).filter(Exists(name))
     if not stored:
         stats = with_value.facet(StatsFacet(name)).execute()
         found = stats.facets[name].stats
@@ -104,12 +110,14 @@ def _nice(step: float) -> float:
     return 10 * power
 
 
-def suggest(index: type[Index], name: str, backend: str) -> list[dict[str, Any]]:
+def suggest(
+    index: type[Index], request: HttpRequest, name: str, backend: str
+) -> list[dict[str, Any]]:
     """Buckets that suit the field's values: stars for ratings, years for
     dates, round bands for other numbers, without empty ones."""
     declared = index.get_fields()[name]
     stats = (
-        _search(index, backend)
+        _search(index, request, backend)
         .filter(Exists(name))
         .facet(StatsFacet(name))
         .execute()
@@ -149,7 +157,7 @@ def suggest(index: type[Index], name: str, backend: str) -> list[dict[str, Any]]
     ranges = [(None, edges[0]), *zip(edges, edges[1:], strict=False), (edges[-1], None)]
     counted = {
         bucket.value: bucket.count
-        for bucket in _search(index, backend)
+        for bucket in _search(index, request, backend)
         .facet(RangeFacet(name, ranges=tuple(ranges)))
         .execute()
         .facets[name]

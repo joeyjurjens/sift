@@ -31,7 +31,7 @@
   <div class="sift-card-body sift-profiles">
     {% for profile in profiles %}
     <div>
-      <h3><a href="{{ profile.url }}">{{ profile.label }}</a>{% if profile.key != profile.label %} <code class="sift-sub" style="display: inline">{{ profile.key }}</code>{% endif %}{% if profile.saved %} <span class="sift-badge sift-badge-accent">{% translate "set here" %}</span>{% endif %}</h3>
+      <h3><a href="{{ profile.url }}">{{ profile.label }}</a>{% if profile.key != profile.label %} <code class="sift-sub sift-sub-inline">{{ profile.key }}</code>{% endif %}{% if profile.saved %} <span class="sift-badge sift-badge-accent">{% translate "set here" %}</span>{% endif %}</h3>
       {% if profile.description %}<p class="sift-sub">{{ profile.description }}</p>{% endif %}
       <ul class="sift-doc-list">
         {% for entry in profile.entries %}<li><span class="sift-doc-title">{% if entry.url %}<a href="{{ entry.url }}">{{ entry.label }}</a>{% else %}{{ entry.label }}{% endif %}<span class="sift-sub">{{ entry.name }}{% if entry.match != "words" %} · {{ entry.match }}{% endif %}</span></span><span class="sift-chip">×{{ entry.boost|floatformat:"-2" }}</span></li>{% endfor %}
@@ -60,7 +60,7 @@
           <td>{% if rule.enabled %}<span class="sift-status sift-status-ok">{% translate "On" %}</span>{% else %}<span class="sift-status">{% translate "Off" %}</span>{% endif %}</td>
           <td class="sift-row-actions">
             {% if can_edit_synonyms %}
-            <form method="post" style="display: inline">{% csrf_token %}<input type="hidden" name="pk" value="{{ rule.pk }}">
+            <form method="post" class="sift-inline">{% csrf_token %}<input type="hidden" name="pk" value="{{ rule.pk }}">
               <button type="submit" name="action" value="toggle" class="sift-btn">{% if rule.enabled %}{% translate "Turn off" %}{% else %}{% translate "Turn on" %}{% endif %}</button>
               <button type="submit" name="action" value="delete" class="sift-btn sift-btn-danger" data-confirm="{% blocktranslate with rule=rule.rule %}Delete the rule “{{ rule }}”?{% endblocktranslate %}">{% translate "Delete" %}</button>
             </form>

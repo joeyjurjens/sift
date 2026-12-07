@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}What just happened. The live region is always on the page, empty when
+there's nothing to say, so screen readers announce the toasts that in-place
+navigation brings into it.{% endcomment %}
+<div class="sift-toasts" role="status" aria-live="polite" data-sift-toasts>{% for message in messages %}<div class="sift-toast{% if message.tags %} sift-toast-{{ message.tags }}{% endif %}"><span>{{ message }}</span><button type="button" class="sift-toast-close" aria-label="{% translate 'Dismiss' %}">×</button></div>{% endfor %}</div>

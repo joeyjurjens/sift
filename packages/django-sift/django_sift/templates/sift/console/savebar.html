@@ -1,0 +1,11 @@
+{% load i18n %}{% comment %}The save bar at the foot of an editing form: says when there are unsaved
+changes (`dirty`, else "Unsaved changes") and saves (action "save"). An optional
+second button, `undo` (its action), `undo_label`, `undo_confirm` and
+`undo_danger`, deletes or resets what the form edits.{% endcomment %}
+<div class="sift-savebar" data-sift-savebar>
+  {% translate "No unsaved changes" as clean %}<span class="sift-savebar-status" data-clean="{{ clean }}" data-dirty="{% if dirty %}{{ dirty }}{% else %}{% translate 'Unsaved changes' %}{% endif %}" aria-live="polite">{{ clean }}</span>
+  <div class="sift-actions-row">
+    {% if undo %}<button type="submit" name="action" value="{{ undo }}" class="sift-btn{% if undo_danger %} sift-btn-danger{% endif %}" formnovalidate data-confirm="{{ undo_confirm }}">{{ undo_label }}</button>{% endif %}
+    <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
+  </div>
+</div>

@@ -1,41 +1,22 @@
-{% extends console_frame %}
+{% extends "sift/console/app.html" %}
 {% load i18n %}
-{% comment %}The app around console pages about search as a whole (not one index):
+{% comment %}The layout of console pages about search as a whole (not one index):
 the indexes and these sections in the sidebar. Pages fill "heading", "actions"
 and "page".{% endcomment %}
 
-{% block console %}
-<div class="sift-app" data-sift-app data-sift-base="{{ indexes_url }}">
-  <aside class="sift-app-side">
-    <nav aria-label="{% translate 'Search settings' %}">
-      <ul class="sift-sections">
-        <li><a href="{{ indexes_url }}">{% include "sift/console/icon.html" with name="overview" %}<span>{% translate "All indexes" %}</span></a></li>
-        {% for item in sections %}
-        <li><a href="{{ item.url }}"{% if item.key == section %} aria-current="page"{% endif %}>{% include "sift/console/icon.html" with name=item.key %}<span>{{ item.label }}</span></a></li>
-        {% endfor %}
-      </ul>
-    </nav>
-    {% if indexes %}
-    <nav aria-label="{% translate 'Search indexes' %}" class="sift-home-elsewhere">
-      <p class="sift-eyebrow">{% translate "Indexes" %}</p>
-      <ul>{% for item in indexes %}<li><a href="{{ item.url }}">{{ item.name }}</a></li>{% endfor %}</ul>
-    </nav>
-    {% endif %}
-  </aside>
-
-  <div class="sift-app-main" data-sift-main data-title="{{ title }}">
-    <header class="sift-topbar">
-      <div class="sift-topbar-heading">{% block heading %}<h1>{{ title }}</h1>{% endblock %}</div>
-      <div class="sift-actions-row">{% block actions %}{% endblock %}</div>
-    </header>
-
-    {% if messages %}
-    <div class="sift-toasts" role="status" aria-live="polite">
-      {% for message in messages %}<div class="sift-toast{% if message.tags %} sift-toast-{{ message.tags }}{% endif %}"><span>{{ message }}</span><button type="button" class="sift-toast-close" aria-label="{% translate 'Dismiss' %}">×</button></div>{% endfor %}
-    </div>
-    {% endif %}
-
-    {% block page %}{% endblock %}
-  </div>
-</div>
+{% block side %}
+<nav aria-label="{% translate 'Search settings' %}">
+  <ul class="sift-sections">
+    <li><a href="{{ indexes_url }}">{% include "sift/console/icon.html" with name="overview" %}<span>{% translate "All indexes" %}</span></a></li>
+    {% for item in sections %}
+    <li><a href="{{ item.url }}"{% if item.key == section %} aria-current="page"{% endif %}>{% include "sift/console/icon.html" with name=item.key %}<span>{{ item.label }}</span></a></li>
+    {% endfor %}
+  </ul>
+</nav>
+{% if indexes %}
+<nav aria-label="{% translate 'Search indexes' %}" class="sift-home-elsewhere">
+  <p class="sift-eyebrow">{% translate "Indexes" %}</p>
+  <ul>{% for item in indexes %}<li><a href="{{ item.url }}">{{ item.name }}</a></li>{% endfor %}</ul>
+</nav>
+{% endif %}
 {% endblock %}

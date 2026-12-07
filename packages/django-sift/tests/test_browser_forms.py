@@ -278,8 +278,9 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
     page: Page, site: str
 ) -> None:
     from django_sift import configuration
+    from django_sift.configuration import drift
 
-    configuration.record_applied(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     User.objects.create_superuser("admin", "admin@example.com", "secret")
     fields = "/admin/django_sift/searchindex/testapp.article/fields/"
     page.goto(f"{site}/admin/login/?next={fields}")
@@ -362,11 +363,12 @@ def test_admin_buckets_with_live_counts_reach_the_configured_page(
 
 def test_admin_groups_values_into_one_facet_value(page: Page, site: str) -> None:
     from django_sift import configuration
+    from django_sift.configuration import drift
 
     Article.objects.create(title="Navy one", category="navy", views=5)
     Article.objects.create(title="Sky one", category="sky blue", views=5)
     indexing.update(ArticleIndex)
-    configuration.record_applied(ArticleIndex, "default")
+    drift.record_applied(ArticleIndex, "default")
     User.objects.create_superuser("admin", "admin@example.com", "secret")
     field = "/admin/django_sift/searchindex/testapp.article/fields/category/"
     page.goto(f"{site}/admin/login/?next={field}")
@@ -605,10 +607,10 @@ def test_admin_adds_a_rule_and_tries_it_in_the_preview(page: Page, site: str) ->
     page.press("[name=password]", "Enter")
     preview = page.locator("[data-sift-builder-preview]")
     expect(preview.locator("legend", has_text="Tags")).to_have_count(1)
-    page.fill("[name=rule-0-when]", "category")
-    page.fill("[name=rule-0-equals]", "food")
-    page.select_option("[name=rule-0-name]", "tags")
-    page.select_option("[name=rule-0-show]", "hide")
+    page.fill("[name=rules-0-when]", "category")
+    page.fill("[name=rules-0-equals]", "food")
+    page.select_option("[name=rules-0-name]", "tags")
+    page.select_option("[name=rules-0-show]", "hide")
     # Elsewhere the page stays; on a page about food, tags go.
     expect(preview.locator("legend", has_text="Tags")).to_have_count(1)
     page.fill("#sift-about-name", "category")

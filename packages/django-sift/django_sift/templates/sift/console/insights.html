@@ -176,7 +176,7 @@
           <td>{% if row.zero_results %}{{ row.zero_share }}%{% else %}<span class="sift-sub">—</span>{% endif %}</td>
           <td>{% if row.click_rate is None %}<span class="sift-sub">—</span>{% else %}{{ row.click_rate }}%{% endif %}</td>
           <td>{% if row.average_position is None %}<span class="sift-sub">—</span>{% else %}{% blocktranslate with position=row.average_position %}#{{ position }}{% endblocktranslate %}{% endif %}</td>
-          <td>{% if row.conversion_rate is None %}<span class="sift-sub">—</span>{% else %}<span title="{% for kind, count in row.conversions.items %}{{ count }} {{ kind }}{% if not forloop.last %}, {% endif %}{% endfor %}">{{ row.conversion_rate }}%</span>{% endif %}{% if row.below_average %}<span class="sift-sub" style="color: var(--sift-warn-fg)">{% translate "under half the usual rate" %}</span>{% endif %}</td>
+          <td>{% if row.conversion_rate is None %}<span class="sift-sub">—</span>{% else %}<span title="{% for kind, count in row.conversions.items %}{{ count }} {{ kind }}{% if not forloop.last %}, {% endif %}{% endfor %}">{{ row.conversion_rate }}%</span>{% endif %}{% if row.below_average %}<span class="sift-sub sift-warn-text">{% translate "under half the usual rate" %}</span>{% endif %}</td>
           <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a>{% if row.curate_url %}<a class="sift-btn" href="{{ row.curate_url }}">{% translate "Curate" %}</a>{% endif %}</td>
         </tr>
       {% empty %}

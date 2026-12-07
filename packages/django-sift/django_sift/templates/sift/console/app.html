@@ -1,0 +1,23 @@
+{% extends console_frame %}
+{% comment %}The shell of every console page: the toasts, then the app with its sidebar
+and main area. Layouts fill "side", and "status" beside the page's actions,
+and "notices" above the page; pages fill "heading", "actions" and "page".
+In-place navigation swaps the app; the toasts' live region stays.{% endcomment %}
+
+{% block console %}
+{% include "sift/console/toasts.html" %}
+<div class="sift-app" data-sift-app data-sift-base="{{ indexes_url }}">
+  <aside class="sift-app-side">{% block side %}{% endblock %}</aside>
+
+  <div class="sift-app-main" data-sift-main data-title="{{ title }}">
+    <header class="sift-topbar">
+      <div class="sift-topbar-heading">{% block heading %}<h1>{{ title }}</h1>{% endblock %}</div>
+      <div class="sift-actions-row">{% block actions %}{% endblock %}{% block status %}{% endblock %}</div>
+    </header>
+
+    {% block notices %}{% endblock %}
+
+    {% block page %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

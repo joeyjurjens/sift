@@ -14,6 +14,7 @@ import pytest
 from django_sift import configuration
 from django_sift.configuration import changes
 from django_sift.console.editors.form_entries import FormEditor
+from django_sift.console.editors.form_rules import RuleEditor
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, managed
 from django_sift.models import FieldConfig, FormSetting
 from sift import indexing, params
@@ -74,6 +75,8 @@ def form_page_data(key: str = "testapp.articles", **changed: Any) -> dict[str, A
                     data[bound.html_name] = "on"
             elif value is not None:
                 data[bound.html_name] = value
+    management = RuleEditor(articles_page(key)).management_form
+    data.update({bound.html_name: bound.value() for bound in management})
     for name, value in changed.items():
         if value is None:
             data.pop(name, None)
@@ -433,10 +436,10 @@ def test_rules_that_fail_to_save_leave_the_old_ones(monkeypatch):
 def test_the_builder_saves_and_previews_rules(articles, admin_client: Client):
     data = form_page_data(
         **{
-            "rule-0-when": "category",
-            "rule-0-equals": "food",
-            "rule-0-name": "views",
-            "rule-0-show": "hide",
+            "rules-0-when": "category",
+            "rules-0-equals": "food",
+            "rules-0-name": "views",
+            "rules-0-show": "hide",
         }
     )
     preview = MANAGED + "preview/"
@@ -462,9 +465,9 @@ def test_the_builder_saves_and_previews_rules(articles, admin_client: Client):
         MANAGED,
         {
             **data,
-            "rule-1-when": "category",
-            "rule-1-equals": "dev",
-            "rule-1-name": "tags",
+            "rules-1-when": "category",
+            "rules-1-equals": "dev",
+            "rules-1-name": "tags",
         },
     ).content.decode()
     assert "changes nothing" in bad

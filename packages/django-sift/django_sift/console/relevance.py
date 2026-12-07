@@ -110,15 +110,14 @@ class Relevance(IndexPage):
             raise PermissionDenied
         found = self._rule(request.POST.get("pk"))
         if action == "delete" and found is not None:
-            found.delete()
+            changes.delete_synonym(found)
             messages.success(request, _("Deleted “%(rule)s”.") % {"rule": found.rule})
             return HttpResponseRedirect(here)
         if action == "toggle" and found is not None:
-            found.enabled = not found.enabled
-            found.save(update_fields=["enabled", "updated_at"])
+            on = changes.toggle_synonym(found)
             messages.success(
                 request,
-                (_("“%(rule)s” is on.") if found.enabled else _("“%(rule)s” is off."))
+                (_("“%(rule)s” is on.") if on else _("“%(rule)s” is off."))
                 % {"rule": found.rule},
             )
             return HttpResponseRedirect(here)
@@ -144,20 +143,13 @@ class Relevance(IndexPage):
         form.is_valid()
         words = form.cleaned_data.get("words", "")
         name = self.index._meta.name
-        own = StopwordList.objects.filter(index_name=name).first()
-        if not stopwords.parse(words):
-            if own is not None:
-                own.delete()
+        if changes.save_stopwords(name, words):
+            messages.success(request, _("Saved the stopwords."))
+        else:
             messages.success(
                 request,
                 _("%(index)s has no stopwords of its own now.") % {"index": name},
             )
-        else:
-            own = own or StopwordList(index_name=name)
-            own.words = words
-            own.enabled = True
-            own.save()
-            messages.success(request, _("Saved the stopwords."))
         return HttpResponseRedirect(here)
 
     def _page(
@@ -330,6 +322,7 @@ class ProfilePage(IndexPage):
 
     tab = "relevance"
     template_name = "sift/console/profile.html"
+    edit_permissions = access.EDIT_PROFILES
 
     def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
         super().setup(request, *args, **kwargs)
@@ -383,8 +376,6 @@ class ProfilePage(IndexPage):
     def post(
         self, request: HttpRequest, name: str, key: str | None = None
     ) -> HttpResponse:
-        if not access.has_perm(request, *access.EDIT_PROFILES):
-            raise PermissionDenied
         here = self.host.url("relevance", name)
         if request.POST.get("action") == "reset" and key:
             try:

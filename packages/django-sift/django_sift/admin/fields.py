@@ -6,7 +6,6 @@ setting. The console's Fields pages are the main way in; this list is for
 engine options and bulk changes.
 """
 
-import re
 from typing import Any
 
 from django import forms
@@ -15,11 +14,10 @@ from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
 
 from django_sift import configuration
+from django_sift.configuration import changes
+from django_sift.configuration.changes import FLAGS
 from django_sift.models import FieldConfig
 from sift.registry import registry
-
-FLAGS = ("searchable", "filterable", "facetable", "sortable")
-_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 
 
 def index_choices() -> list[tuple[str, str]]:
@@ -108,13 +106,11 @@ class FieldConfigForm(forms.ModelForm):
                     },
                 )
             return cleaned
-        if name and not _NAME.match(name):
-            self.add_error(
-                "name",
-                _(
-                    "Use lowercase letters, digits and underscores, starting with a letter."
-                ),
-            )
+        if name:
+            try:
+                changes.check_name(name)
+            except changes.ChangeError as exc:
+                self.add_error("name", str(exc))
         if name in index._fields:
             self.add_error("name", _("The code already has a field with this name."))
         if cleaned.get("source") not in index._attributes:

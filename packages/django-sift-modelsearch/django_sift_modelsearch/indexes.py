@@ -206,20 +206,6 @@ def _join(value: Any) -> Any:
     return value
 
 
-def _plain(value: Any) -> Any:
-    """A filter value as sift stores it: ids, text, numbers, dates."""
-    if isinstance(value, models.Model):
-        return value.pk
-    if (
-        value is not None
-        and not isinstance(value, str | int | float | bool | list | tuple)
-        and not hasattr(value, "isoformat")
-        and not hasattr(value, "as_tuple")
-    ):
-        return str(value)
-    return value
-
-
 class Spec:
     """What the index is made of, worked out from ``search_fields``: the
     fields to declare, how each reads its value, and how modelsearch's
@@ -274,7 +260,9 @@ class Spec:
             self._declare(target, *TYPED.get(internal, KEYWORD))
             if target != name or _is_reference(model, name):
                 self.internal.add(target)
-            self.readers[target] = lambda obj, entry=entry: _plain(entry.get_value(obj))
+            self.readers[target] = lambda obj, entry=entry: filters.plain_value(
+                entry.get_value(obj), strict=False
+            )
             self.filters[name] = target
             self.filters[entry.get_attname(model)] = target
         for name, (model, entry) in related.items():
@@ -330,7 +318,9 @@ def _related(entry: ms.RelatedFields, sub: Any, obj: Any, text: bool) -> Any:
     values = [sub.get_value(item) for item in items]
     if text:
         return _join([_join(v) for v in values])
-    return [str(_plain(v)) for v in values if v not in (None, "")]
+    return [
+        str(filters.plain_value(v, strict=False)) for v in values if v not in (None, "")
+    ]
 
 
 def types_of(obj: Any, root: type[models.Model]) -> list[str]:

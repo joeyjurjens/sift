@@ -14,7 +14,6 @@ Saving goes through ``django_sift.configuration.changes``, as the assistant's to
 from typing import Any
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import (
     Http404,
@@ -74,6 +73,7 @@ class SearchPages(IndexPage):
 class SearchPageBuilder(IndexPage):
     tab = "forms"
     template_name = "sift/console/forms/page.html"
+    edit_permissions = access.EDIT_FORMS
 
     def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
         super().setup(request, *args, **kwargs)
@@ -96,8 +96,6 @@ class SearchPageBuilder(IndexPage):
         )
 
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
-        if not access.has_perm(request, *access.EDIT_FORMS):
-            raise PermissionDenied
         managed = self.managed()
         editor = FormEditor(managed, request.POST)
         rules = RuleEditor(managed, request.POST)
@@ -148,7 +146,7 @@ class SearchPageBuilder(IndexPage):
             buckets_url=self.host.url("buckets", name),
             preview_url=self.host.url("form_preview", name, managed.key),
             try_url=f"{self.host.url('search', name)}?sift_form={managed.key}",
-            preview=page_preview(managed),
+            preview=page_preview(managed, request),
         )
         return self.respond(request, context)
 
@@ -158,10 +156,13 @@ class SearchPagePreview(SearchPageBuilder):
     fields as they stand (POST) or as saved (GET): an HTML fragment."""
 
     template_name = "sift/console/forms/preview.html"
+    edit_permissions = ()
 
     def get(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
         return TemplateResponse(
-            request, self.template_name, {"preview": page_preview(self.managed())}
+            request,
+            self.template_name,
+            {"preview": page_preview(self.managed(), request)},
         )
 
     def post(self, request: HttpRequest, name: str, key: str) -> HttpResponse:
@@ -175,12 +176,13 @@ class SearchPagePreview(SearchPageBuilder):
             preview = {"error": _("Fix the marked entries to preview them.")}
         else:
             with trying(managed.key, editor.tried(), rules.tried(), picking.tried()):
-                preview = page_preview(managed, tried, about.dict())
+                preview = page_preview(managed, request, tried, about.dict())
         return TemplateResponse(request, self.template_name, {"preview": preview})
 
 
 def page_preview(
     managed: ManagedForm,
+    request: HttpRequest,
     data: QueryDict | None = None,
     about: dict[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -195,7 +197,11 @@ def page_preview(
             # The builder shows every facet, empty ones too, to place them.
             field.hide_empty = False
     try:
-        results = form.get_search(console_search(managed.index)).cache(False).execute()
+        results = (
+            form.get_search(console_search(managed.index, request))
+            .cache(False)
+            .execute()
+        )
     except (SiftError, ValueError, TypeError) as exc:
         return {"error": f"{type(exc).__name__}: {exc}", "form": form}
     form.update_from(results)

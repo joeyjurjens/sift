@@ -144,7 +144,7 @@ An analyzer's page edits it: what it's called, how text is cut into words, and i
   | Exact value | tags, colours, e-mail addresses | "dark grey" finds "Dark Grey", but "grey" doesn't |
   | Product codes | SKUs and model numbers | "wd40" finds "WD-40 Spray" |
 
-  Presets are built in: a field's Analyzer menu offers them as they are, under **Built in**, with nothing to create. Start from one only to change its steps; the copy is called `my_<preset>` (built-in names are reserved, so the two never clash on an engine), and its Try it panel offers the example in one click.
+  Presets are built in: a field's Analyzer menu offers them as they are, under **Built in**, with nothing to create. Start from one only to change its steps; the copy is called `my_<preset>` (built-in names are reserved, so the two never clash on an engine). An analyzer's admin change form links to its console page to try it.
 
 **Try it.** Type text as it would be stored (a product name) and a search: the tokens after every step, for both, with the stored tokens the search meets marked. It runs on a backend with custom analysis (Elasticsearch, OpenSearch or Solr), without needing an index. The admin's Analyzers list stays, for bulk changes.
 
@@ -158,7 +158,7 @@ Steps for stored text only (prefixes) aren't applied to searches, so "lam" finds
 |---|---|
 | `django_sift.view_indexjob` | viewing the index pages and job history |
 | `django_sift.add_indexjob` | running set up, update, rebuild and clear |
-| `django_sift.use_sandbox` | **Try a search**, which shows every stored field of every document |
+| `django_sift.use_sandbox` | the **Search preview**, which shows every stored field of every document |
 | the models' own add, change and delete permissions | editing what they store: fields (`fieldconfig`), search pages (`formsetting`, `formrule` and `formpicking`), analyzers, search profiles, synonym rules, stopword lists, curations and suggested searches. All of a page's permissions are listed in `django_sift.console.access` |
 
 Superusers have all of them.

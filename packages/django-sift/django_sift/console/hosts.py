@@ -8,6 +8,8 @@ import django
 from django.http import HttpRequest
 from django.urls import reverse
 
+from django_sift.models import SearchIndex
+
 
 @dataclass(frozen=True)
 class Host:
@@ -26,7 +28,6 @@ class Host:
 
 def admin_host(site: Any) -> Host:
     """Inside the Django admin: its frame, login and sidebar."""
-    from django_sift.models import SearchIndex
 
     def context(request: HttpRequest) -> dict[str, Any]:
         return {

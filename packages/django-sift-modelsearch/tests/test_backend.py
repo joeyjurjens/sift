@@ -13,8 +13,9 @@ from modelsearch import query as ms_query
 from modelsearch.backends import get_search_backend
 
 from django_sift_modelsearch import indexes
-from django_sift_modelsearch.backend import SiftSearchBackend
+from django_sift_modelsearch.backend import SearchBackend
 from sift import indexing
+from sift.exceptions import UnsupportedFeature
 from sift.registry import registry
 from tests.shop.models import Brand, Ebook, Product
 
@@ -62,7 +63,7 @@ def titles(results: Any) -> list[str]:
 
 
 def test_the_backend_is_modelsearchs():
-    assert isinstance(get_search_backend(), SiftSearchBackend)
+    assert isinstance(get_search_backend(), SearchBackend)
 
 
 def test_an_index_is_made_from_search_fields():
@@ -116,6 +117,12 @@ def test_modelsearchs_query_objects(products):
     assert titles(q(Product.objects).search(both)) == ["Copper lamp"]
     every = q(Product.objects.filter(price__lt=30)).search(ms_query.MatchAll())
     assert titles(every) == ["Copper lamp", "Copper mining"]
+
+
+def test_a_boosted_query_is_refused_rather_than_searched_unboosted(products):
+    boosted = ms_query.Boost(ms_query.PlainText("copper"), 2.0)
+    with pytest.raises(UnsupportedFeature, match="weigh fields instead"):
+        titles(q(Product.objects).search(boosted))
 
 
 def test_the_querysets_filters_run_on_the_engine(products):
