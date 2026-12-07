@@ -15,7 +15,8 @@ latest, within ``attribution_hours`` of the click, 24 by default), once
 per kind for each click. A button on the result itself, an "add to cart"
 in the result card marked ``data-sift-convert="add_to_cart"``, counts at
 once through sift.js; the kinds it may send are ``beacon_kinds``
-(``["add_to_cart"]`` by default), so a forged beacon can't make up others.
+(only ``"add_to_cart"`` by default), so a forged beacon can't make up
+others. A site that also counts saves from the result card allows them::
 
     SEARCH_ANALYTICS = {
         "enabled": True,

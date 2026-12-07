@@ -279,7 +279,7 @@ ArticleIndex.search("climate").using("postgres")
 
 ## When a backend can't do something
 
-Each backend declares what it supports. A search that needs something its backend can't do raises `sift.UnsupportedFeature` before anything is sent, with the reason. When the engine refuses a request, sift raises `sift.exceptions.BackendError` with the engine's message. See [Features per backend](../reference/backends/index.md) and [Exceptions](../reference/exceptions.md).
+Each backend declares what it supports. A search that needs something its backend can't do raises `sift.UnsupportedFeature` before anything is sent, with the reason. When the engine refuses a request, sift raises `sift.BackendError` with the engine's message. See [Features per backend](../reference/backends/index.md) and [Exceptions](../reference/exceptions.md).
 
 ## Sync and async
 

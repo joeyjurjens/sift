@@ -1,5 +1,9 @@
+import inspect
 import subprocess
 import sys
+
+import sift
+from sift import exceptions
 
 FRAMEWORK_AGNOSTIC = [
     "sift",
@@ -28,7 +32,8 @@ FRAMEWORK_AGNOSTIC = [
 
 
 def test_framework_agnostic_modules_import_without_django():
-    """py-sift must work without Django installed (see docs/plan.md)."""
+    """py-sift must work without Django installed (see "Package layout" in
+    docs/src/content/docs/contributing.md)."""
     code = "import sys; sys.modules['django'] = None\n" + "".join(
         f"import {module}\n" for module in FRAMEWORK_AGNOSTIC
     )
@@ -36,3 +41,16 @@ def test_framework_agnostic_modules_import_without_django():
         [sys.executable, "-c", code], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_every_sift_error_is_exported_from_sift():
+    errors = {
+        name
+        for name, value in vars(exceptions).items()
+        if inspect.isclass(value) and issubclass(value, exceptions.SiftError)
+    }
+    assert errors <= set(sift.__all__)
+
+
+def test_sift_exports_are_sorted():
+    assert sift.__all__ == sorted(sift.__all__)

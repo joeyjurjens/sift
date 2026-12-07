@@ -3,7 +3,7 @@ title: Exceptions
 description: The errors sift raises, what each means, and what to do.
 ---
 
-Every sift error subclasses `sift.SiftError`. They live in `sift.exceptions`; the common ones are also exported from `sift` (and so from `django_sift`).
+Every sift error subclasses `sift.SiftError`. They live in `sift.exceptions` and are all exported from `sift` (and so from `django_sift`).
 
 ```python
 import sift
@@ -27,8 +27,8 @@ except sift.UnsupportedFeature as error:
 | `InvalidRule` | A synonym rule that can't be read | Fix the rule; the message quotes it |
 | `InvalidParams` | `SearchParams.parse(..., strict=True)` found invalid parameters. `errors` maps names to `ParamError`s. | Answer 400 |
 | `ParamError` | One parameter's invalid value, with a `code` and a user-facing message | Show it, or translate it with `message` and `params` |
-| `BackendError` | The engine refused a request or failed to carry it out. The message says what the engine reported. `sift.exceptions.BackendError`. | Read the engine's message |
-| `RebuildRunning` | A rebuild of the index is already running, or one was interrupted. `sift.exceptions.RebuildRunning`. | Wait, or `rebuild(..., force=True)` / `sift rebuild --force` for an interrupted one |
+| `BackendError` | The engine refused a request or failed to carry it out. The message says what the engine reported. | Read the engine's message |
+| `RebuildRunning` | A rebuild of the index is already running, or one was interrupted. | Wait, or `rebuild(..., force=True)` / `sift rebuild --force` for an interrupted one |
 | `TooManyObjects` | `sift.in_queryset()` on a search engine got more objects than `SEARCH_QUERYSET_LIMIT`. `django_sift.orm.TooManyObjects`. | Index what you filter on, or raise the limit |
 
 ## Django checks

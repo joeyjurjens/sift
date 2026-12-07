@@ -33,6 +33,7 @@ from sift.display.looks import (
     Symbols,
 )
 from sift.exceptions import (
+    BackendError,
     ConfigurationError,
     DocumentError,
     FieldError,
@@ -42,6 +43,7 @@ from sift.exceptions import (
     InvalidRule,
     InvalidSearch,
     ParamError,
+    RebuildRunning,
     RegistryError,
     SiftError,
     UnsupportedFeature,
@@ -113,6 +115,7 @@ from sift import params
 __all__ = [
     "Attributes",
     "Autocomplete",
+    "BackendError",
     "BaseBackend",
     "BooleanField",
     "Bucket",
@@ -151,9 +154,9 @@ __all__ = [
     "IntegerField",
     "InvalidBackend",
     "InvalidCursor",
+    "InvalidParams",
     "InvalidRule",
     "InvalidSearch",
-    "InvalidParams",
     "Issue",
     "KeywordField",
     "Labels",
@@ -181,6 +184,7 @@ __all__ = [
     "Profile",
     "Q",
     "RangeFacet",
+    "RebuildRunning",
     "RegistryError",
     "Results",
     "Search",
