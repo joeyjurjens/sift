@@ -25,6 +25,8 @@ Each index has these sections:
 | Merchandising | Pin and hide results for chosen searches |
 | Insights | See what visitors search for and what finds nothing. Shown when the analytics app is installed. See [Analytics](analytics.md). |
 
+The console only shows what the index's backends can do. Merchandising, for example, needs an engine that can pin results. A section that none of them supports is left out of the sidebar, and an old link to it goes back to the index with a message. Settings work the same way: see [Fields](#fields).
+
 When changes are waiting for a rebuild, a banner on every page says so. It has a **Rebuild** button for each backend. Warnings also appear where the admin's settings and the code have drifted apart.
 
 ## Jobs
@@ -49,6 +51,8 @@ For each field you can set:
 | Variants | The same value stored another way, for another kind of search |
 
 A variant starts from a recipe: exact value, as you type, without accents, product codes, its words, or in another language. Each recipe shows what it would store for some of the field's values.
+
+A field's page only offers what its index's backends use. **Language** shows when a backend reads text by language. **Analyzer** and the recipes as you type, without accents and product codes show when a backend applies analyzers: Elasticsearch, OpenSearch or Solr. **In another language** also needs a backend that reads text by language. **Engine options** shows on Elasticsearch, OpenSearch, Solr, Typesense and Meilisearch. On SQLite, for example, the page has none of these. When the code sets a language or an analyzer that the backend ignores, the page says so in one sentence instead of showing the control. Saving the page keeps such settings as they are.
 
 **Add a field** adds fields that aren't in the code. It lists the keys that your [attribute sources](../guides/fields.md#fields-added-without-code) produce in the first 100 documents, with how often each appears, example values and a guessed type. Tick the ones to add.
 
@@ -100,7 +104,7 @@ The **Relevance** section has four parts.
 
 **Try a search** shows what a search becomes before the engine receives it: synonyms added, stopwords removed, and curations triggered.
 
-**What searches read** lists each [search profile](../guides/relevance.md#search-profiles) with its fields, weights and matching. You can edit a profile and compare the results before and after, side by side. A profile saved here replaces the code's profile of the same name, or adds a new one.
+**What searches read** lists each [search profile](../guides/relevance.md#search-profiles) with its fields, weights and matching. You can edit a profile and compare the results before and after, side by side. Matching "despite typos" is offered only when one of the index's backends forgives typos. A profile saved here replaces the code's profile of the same name, or adds a new one.
 
 **Synonyms** lists the rules for this index and the rules for every index, each with a description of what it does. You can add, edit, turn off or delete rules in place.
 
@@ -127,17 +131,15 @@ The search preview and Insights can also pin or hide a result for a search in on
 
 ## Analyzers
 
-The **Analyzers** section is on the console's home page. It shows how text becomes searchable words.
+Analyzers decide which searches find which text. One decides whether "running" finds "run", another whether "Zoë" finds "zoe", and another whether "wd40" finds "WD-40". Each text field uses one, and you pick it on the field's page in **Fields**. Changing it needs a rebuild.
 
-**Try them** takes some stored text and a search, and shows the words after every step. You can compare up to three analyzers side by side, on a real engine.
+Only Elasticsearch, OpenSearch and Solr apply analyzers. The **Analyzers** section is in the sidebar of the console's home page when at least one configured backend is one of them. Other engines match text their own way, so on them the section, the field's analyzer setting and the Django admin's list of analyzers are left out. On those engines, set the field's [language](../guides/fields.md#text-fields) instead, where the engine reads text by language.
 
-**Presets** are ready-made analyzers: standard, names, language, search as you type, exact value, and product codes. Each says what it's good for.
+The page starts with **Try it**. Type some text and a search for it, and pick up to three analyzers to compare. For each one the page says whether the search finds the text, and shows the words the text is stored as and the words the search looks for. **Step by step** shows the words after every step. The try-out runs on a real engine, and starts with an example until you type your own.
 
-**Yours** are analyzers you make by copying a preset and changing its steps. The steps are lowercasing, ignoring accents, stopwords, stemming, prefixes for search as you type, word parts, and length limits. The word parts step makes "40W", "40 W" and "40-w" match each other.
+**Built in** lists the ready-made analyzers: standard, names, language, search as you type, exact value, and product codes. Each says what it's good for, with an example search, and the fields that use it. **How it works** lists its steps.
 
-Pick an analyzer for a text field on the **Fields** tab. Changing it needs a rebuild.
-
-Only Elasticsearch, OpenSearch and Solr apply analyzers. Other engines ignore them. On those engines, set the field's [language](../guides/fields.md#text-fields) instead.
+**Your own** lists the analyzers made for the site. To make one, copy a built-in one with **Copy to change**, or start with **New analyzer**. The steps are lowercasing, ignoring accents, stopwords, stemming, prefixes for search as you type, word parts, and length limits. The word parts step makes "40W", "40 W" and "40-w" match each other.
 
 ## Permissions
 
