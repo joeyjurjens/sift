@@ -425,6 +425,7 @@ def test_admin_adjusts_a_form_defined_in_code(page: Page, site: str) -> None:
     expect(page.locator("[data-sift-entry]").nth(1)).to_have_attribute(
         "data-sift-entry", "views"
     )
+    page.locator(".sift-add-card summary").click()
     page.select_option("[name=add-field]", "topics")
     expect(preview.locator("legend", has_text="Topics")).to_be_visible()
     # The preview can be tried: ticking a value narrows the counts.
@@ -604,6 +605,7 @@ def test_admin_adds_a_rule_and_tries_it_in_the_preview(page: Page, site: str) ->
     page.press("[name=password]", "Enter")
     preview = page.locator("[data-sift-builder-preview]")
     expect(preview.locator("legend", has_text="Tags")).to_have_count(1)
+    page.get_by_role("button", name="Add a rule").click()
     page.fill("[name=rules-0-when]", "category")
     page.fill("[name=rules-0-equals]", "food")
     page.select_option("[name=rules-0-name]", "tags")

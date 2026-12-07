@@ -352,11 +352,13 @@
   // form), for lists edited with "Add …" buttons rather than empty rows.
   sift.start("[data-sift-add-entry]", (button) => {
     const form = button.closest("form") || document.getElementById(button.getAttribute("form"));
-    const template = form?.querySelector("template[data-sift-entry-template]");
-    const rows = form?.querySelector("[data-sift-entries]");
-    const total = form?.querySelector("[name$=-TOTAL_FORMS]");
+    // A form of several lists marks each one's part: data-sift-formset.
+    const scope = button.closest("[data-sift-formset]") || form;
+    const template = scope?.querySelector("template[data-sift-entry-template]");
+    const rows = scope?.querySelector("[data-sift-entries]");
+    const total = scope?.querySelector("[name$=-TOTAL_FORMS]");
     if (!template || !rows || !total) return;
-    const none = form.querySelector("[data-sift-none]");
+    const none = scope.querySelector("[data-sift-none]");
     button.hidden = false;
     button.addEventListener("click", () => {
       const index = Number(total.value);
