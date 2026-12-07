@@ -62,6 +62,9 @@ class BaseBackend:
     node_families: ClassVar[frozenset[str]] = frozenset()
     """Node families accepted besides ``family``, e.g. ones shared with a sibling engine."""
     features: Features = Features()
+    field_options: ClassVar[bool] = False
+    """Whether a field's ``options[family]`` reach the engine, merged into
+    its mapping or schema. Engines without settings per field ignore them."""
     request_kind: ClassVar[str] = ""
     """What ``native()`` hooks are handed, when backends share it (the SQL
     backends' ``SqlRequest``); by default each family builds its own."""

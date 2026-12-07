@@ -95,6 +95,7 @@ def staging_uid(uid: str) -> str:
 
 class MeilisearchBackend(BaseBackend):
     family = "meilisearch"
+    field_options = True
     features = Features(
         supported=frozenset(
             {

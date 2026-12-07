@@ -89,6 +89,7 @@ def rebuild_marker(alias: str) -> str:
 
 class TypesenseBackend(BaseBackend):
     family = "typesense"
+    field_options = True
     features = Features(
         supported=frozenset(
             {

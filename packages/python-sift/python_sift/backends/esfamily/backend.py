@@ -163,6 +163,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
     text_compiler: ClassVar[type[TextCompiler]] = TextCompiler
 
     node_families = frozenset({"esfamily"})
+    field_options = True
     features = Features(
         supported=frozenset(
             {
