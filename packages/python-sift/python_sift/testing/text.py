@@ -8,6 +8,7 @@ import pytest
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.display.highlight import Snippets
+from python_sift.exceptions import UnsupportedFeature
 from python_sift.query import rewrite, stopwords, synonyms
 from python_sift.query.nodes import (
     Autocomplete,
@@ -169,6 +170,42 @@ class TextConformance(ConformanceBase):
         assert "1" in similar or "2" in similar, "the other sea places"
         narrowed = ids(search.similar_to("4").filter(index.kind == "apartment"))
         assert narrowed == ["2"]
+
+    def test_text_combinations_are_searched_or_refused(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Engines that take one query string refuse ``Match | Match``
+        rather than searching something else."""
+        requires(backend, Feature.TEXT_MATCH)
+        either = search.query(Match("sea") | Match("cabin"))
+        try:
+            found = ids(either)
+        except UnsupportedFeature:
+            return
+        expected = set(ids(search.query("sea"))) | set(ids(search.query("cabin")))
+        assert set(found) == expected
+
+    def test_synonyms_stored_in_the_engine_widen_searches(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_SYNONYMS, native=True)
+        backend.set_synonyms(ConformancePlaceIndex, synonyms.parse(["hut, cabin"]))
+        try:
+            assert ids(search.query("hut")) == ["3"]
+            strict = Match("forest hut", operator=Operator.AND)
+            assert ids(search.query(strict)) == ["3"]
+        finally:
+            backend.set_synonyms(ConformancePlaceIndex, synonyms.parse([]))
+
+    def test_stopwords_stored_in_the_engine_are_left_out(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_STOPWORDS, native=True)
+        backend.set_stopwords(ConformancePlaceIndex, frozenset({"the", "in"}))
+        try:
+            assert ids(search.query("cabin in the")) == ["3"]
+        finally:
+            backend.set_stopwords(ConformancePlaceIndex, frozenset())
 
     @pytest.mark.usefixtures("synonym_rules")
     def test_synonyms_widen_and_stopwords_drop_words(

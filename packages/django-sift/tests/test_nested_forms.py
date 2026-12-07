@@ -153,14 +153,18 @@ def test_the_builder_previews_the_choice_before_it_is_saved():
 
 
 @pytest.mark.django_db
-def test_pickings_are_plain_values():
+def test_a_nested_field_with_two_facets_offers_a_picking_choice():
     from django_sift.configuration import changes
     from django_sift.forms.managed import managed_form
 
     managed = managed_form(Shirts, "tests.shirts")
     assert managed is not None
     [picking] = changes.pickings(managed)
-    assert isinstance(picking, changes.Picking)
+    assert (picking.field, picking.facets, picking.chosen) == ("variants", 2, None)
+    assert picking.together, "within one element unless the admin says otherwise"
+    changes.save_picking(managed, {"variants": False})
+    [picking] = changes.pickings(managed)
+    assert picking.chosen is False and not picking.together
 
 
 @pytest.mark.django_db

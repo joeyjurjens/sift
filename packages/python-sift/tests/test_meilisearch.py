@@ -46,10 +46,6 @@ class TestMeilisearchBackend(BackendConformance):
         ]
         assert hooked.facet_values(kind, "ap") == []
 
-    def test_text_combinations_are_refused(self, search) -> None:
-        with pytest.raises(UnsupportedFeature):
-            search.query(sift.Match("sea") | sift.Match("cabin")).execute()
-
     def test_sort_then_relevance(self, search) -> None:
         index = ConformancePlaceIndex
         ordered = search.query("sea").order_by(index.price.asc())
@@ -120,25 +116,3 @@ class TestMeilisearchBackend(BackendConformance):
         assert settings["rankingRules"][0] == "sort"
         assert "sift_n_listed" in settings["sortableAttributes"]
         assert "_geo" in settings["filterableAttributes"]
-
-    def test_native_synonyms(self, backend, search) -> None:
-        from python_sift.query.synonyms import parse
-
-        assert (
-            backend.features.support(sift.Feature.TEXT_SYNONYMS) is sift.Support.NATIVE
-        )
-        backend.set_synonyms(ConformancePlaceIndex, parse(["hut, cabin"]))
-        try:
-            assert [hit.id for hit in search.query("hut").execute()] == ["3"]
-            strict = sift.Match("forest hut", operator=sift.Operator.AND)
-            assert [hit.id for hit in search.query(strict).execute()] == ["3"]
-        finally:
-            backend.set_synonyms(ConformancePlaceIndex, parse([]))
-
-    def test_native_stopwords(self, backend, search) -> None:
-        backend.set_stopwords(ConformancePlaceIndex, frozenset({"the", "in"}))
-        try:
-            found = [hit.id for hit in search.query("cabin in the").execute()]
-            assert found == ["3"]
-        finally:
-            backend.set_stopwords(ConformancePlaceIndex, frozenset())

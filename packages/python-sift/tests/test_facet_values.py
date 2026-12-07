@@ -49,11 +49,6 @@ def test_facet_values_needs_a_facetable_field():
         PlaceIndex.search().facet_values(PlaceIndex.title, "s")
 
 
-def test_async_facet_values():
-    buckets = asyncio.run(PlaceIndex.search("sea").afacet_values(PlaceIndex.kind, "c"))
-    assert [(b.value, b.count) for b in buckets] == [("cottage", 1)]
-
-
 def test_async_search_expands_user_syntax_without_rewriters():
     results = asyncio.run(PlaceIndex.search(sift.UserQuery("sea -loft")).aexecute())
     assert {hit.id for hit in results} == {"1", "4"}

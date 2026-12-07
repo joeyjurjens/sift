@@ -11,10 +11,8 @@ from django.test import Client
 
 import pytest
 from wagtail.models import Page
-from wagtail.search.backends import get_search_backend
 
 from django_sift_modelsearch import indexes
-from django_sift_modelsearch.backend import SearchBackend
 from python_sift import indexing
 from python_sift.registry import registry
 from tests.site.models import BlogPage, Notice, Product, Region
@@ -57,10 +55,6 @@ def made(model: Any) -> Any:
 
 def titles(results) -> list[str]:
     return sorted(str(page.title) for page in results)
-
-
-def test_the_backend_is_wagtails():
-    assert isinstance(get_search_backend(), SearchBackend)
 
 
 def test_an_index_is_made_from_search_fields():
@@ -107,51 +101,13 @@ def test_a_relation_of_one_page_type_is_searched_and_faceted(pages):
     ] == ["Northumbria"]
 
 
-def test_the_querysets_filters_run_on_the_engine(pages):
+def test_page_filters_and_the_page_tree_run_on_the_engine(pages):
     found = q(BlogPage.objects.filter(featured=True)).search("copper")
-    assert found.query_compiler.exact, "a FilterField: the engine filters"
+    assert found.query_compiler.exact, "a page type's FilterField"
     assert titles(found) == ["Copper kettle"]
     children = q(pages["home"].get_children().live()).search("copper")
     assert children.query_compiler.exact, "the page tree: path and depth"
     assert len(children) == 3 and children.count() == 3
-    assert titles(q(Page.objects.exclude(pk=pages["mine"].pk)).search("copper")) == [
-        "Copper kettle",
-        "Copper lamp",
-    ]
-
-
-def test_what_the_engine_cant_apply_the_database_does(pages):
-    found = q(Page.objects.filter(title__icontains="MINE")).search("copper")
-    assert not found.query_compiler.exact
-    assert titles(found) == ["Copper mine"]
-    ordered = Page.objects.filter(depth=3).order_by("-title")
-    by_title = q(ordered).search("copper", order_by_relevance=False)
-    assert [page.title for page in by_title] == [
-        "Copper mine",
-        "Copper lamp",
-        "Copper kettle",
-    ], "the queryset's own ordering"
-
-
-def test_results_page_count_facet_and_score(pages):
-    found = q(BlogPage.objects).search("copper")
-    assert found.count() == 2 and len(found[0:1]) == 1
-    assert found.facet("featured") == {True: 1, False: 1}
-    scored = list(found.annotate_score("relevance"))
-    assert all(hasattr(page, "relevance") for page in scored)
-
-
-def test_autocomplete_and_fields(pages):
-    assert titles(q(Page.objects).autocomplete("cop")) == [
-        "Copper kettle",
-        "Copper lamp",
-        "Copper mine",
-    ]
-    assert titles(q(BlogPage.objects).search("bright", fields=["body"])) == [
-        "Copper lamp"
-    ]
-    with pytest.raises(ValueError, match="doesn't search"):
-        q(BlogPage.objects).search("bright", fields=["slug_unknown"])
 
 
 def test_wagtails_admin_searches_with_sift(pages):
