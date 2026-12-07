@@ -195,9 +195,7 @@ from blog.search import ArticleIndex
 
 def test_finds_articles_on_meilisearch(meilisearch_backend):
     article = {"id": "1", "title": "Climate policy explained"}
-    for result in indexing.update(
-        ArticleIndex, [article], using=[meilisearch_backend]
-    ):
+    for result in indexing.update(ArticleIndex, [article], using=[meilisearch_backend]):
         result.wait()
 
     search = ArticleIndex.search("climate").using(meilisearch_backend)
