@@ -1,13 +1,8 @@
 # sift
 
-Search for Python with one typed API across engines: PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, or in memory. Django gets a full integration on top: model indexes that stay in sync, admin pages, forms, views, DRF and django-filter.
+Search for Python and Django with one typed API on PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense and Solr.
 
 > **Status:** early development. The API may still change.
-
-| Package | Import | For |
-|---|---|---|
-| [`py-sift`](packages/py-sift) | `sift` | any Python project |
-| [`django-sift`](packages/django-sift) | `django_sift` | Django projects (includes `py-sift`) |
 
 ```python
 import django_sift as sift  # without Django: import sift
@@ -17,7 +12,7 @@ import django_sift as sift  # without Django: import sift
 class ArticleIndex(sift.ModelIndex):  # without Django: sift.Index
     title = sift.TextField(boost=3)
     body = sift.TextField()
-    category = sift.KeywordField(filterable=True, facetable=True)
+    section = sift.KeywordField(filterable=True, facetable=True)
     published_at = sift.DateTimeField(filterable=True, sortable=True)
 
     class Meta:
@@ -27,33 +22,41 @@ class ArticleIndex(sift.ModelIndex):  # without Django: sift.Index
 results = (
     ArticleIndex.search("climate policy")
     .filter(ArticleIndex.published_at >= last_month)
-    .facet(ArticleIndex.category.terms(multi=True))
+    .facet(ArticleIndex.section.terms(multi=True))
     .highlight(ArticleIndex.body, snippets=True)
     .execute()
 )
-for hit in results:
-    print(hit.doc.title, hit.highlights["body"])
 ```
 
-## Why sift
-
-- **One API, any engine.** Text, filters, facets, geo, vectors, highlighting, synonyms and pinned results work the same way on every backend. Swap engines in settings, or run several at once.
-- **Nothing silently ignored.** Each backend declares what it supports. A search that needs something its backend can't do fails before it's sent, with the reason, and the [docs](docs/backends/README.md) say what's native, emulated or unsupported where.
-- **The engine stays reachable.** Engine-specific settings per field (analyzers, locales), native request hooks, and raw clients.
-- **Typed.** Fields only offer operations that make sense for them, results are typed per index, and your type checker catches mistakes.
-- **Safe with request input.** Declared parameters only, typed conversion, size limits, signed cursors, escaped highlights, per-user restrictions in one place, and optional rate limits.
-- **Admin-first on Django.** Rebuild indexes, try searches, manage synonyms, stopwords and curations, and see what visitors search for and don't find.
+- **One API on every engine.** Switch engines in settings; your indexes and searches stay the same.
+- **Nothing silently ignored.** A search that needs something its backend can't do fails before it's sent, with the reason.
+- **Typed.** Fields only offer what makes sense for them, so your type checker catches mistakes.
+- **Django built in.** Model indexes that stay in sync, search forms and views, `sift.js`, DRF, django-filter, Wagtail, and a search console in the admin.
 
 ## Documentation
 
-**[Read the docs](docs/README.md)**. To begin, see [Getting started](docs/getting-started.md), with or without Django.
+Start with [What is sift](docs/src/content/docs/index.md) and the [Quick start](docs/src/content/docs/start/quick-start.md).
 
 | | |
 |---|---|
-| Using sift | [Indexes](docs/indexes.md) · [Keeping them up to date](docs/indexing.md) · [Searching](docs/searching.md) · [Vectors](docs/vectors.md) · [Relevance tuning](docs/relevance.md) · [Search parameters](docs/search-params.md) · [Caching](docs/caching.md) · [Security](docs/security.md) |
-| Django | [Forms, views, sift.js](docs/django/forms-and-views.md) · [DRF and django-filter](docs/django/api.md) · [Admin](docs/django/admin.md) |
-| Backends | [Overview and support table](docs/backends/README.md) · [PostgreSQL](docs/backends/postgres.md) · [SQLite](docs/backends/sqlite.md) · [Elasticsearch / OpenSearch](docs/backends/elasticsearch.md) · [Meilisearch](docs/backends/meilisearch.md) · [Typesense](docs/backends/typesense.md) · [Solr](docs/backends/solr.md) · [Memory](docs/backends/memory.md) |
-| Reference | [Settings](docs/settings.md) · [Escape hatches](docs/escape-hatches.md) · [Writing a backend](docs/writing-a-backend.md) · [Contributing](docs/contributing.md) |
+| Start here | [Installation](docs/src/content/docs/start/installation.md) · [Quick start](docs/src/content/docs/start/quick-start.md) · [Choosing a backend](docs/src/content/docs/start/choosing-a-backend.md) |
+| Guides | [Defining an index](docs/src/content/docs/guides/defining-an-index.md) · [Searching](docs/src/content/docs/guides/searching.md) · [Facets](docs/src/content/docs/guides/facets.md) · [Search pages](docs/src/content/docs/guides/search-pages.md) · [Relevance](docs/src/content/docs/guides/relevance.md) · [Vectors](docs/src/content/docs/guides/vectors.md) |
+| Reference | [Settings](docs/src/content/docs/reference/settings.md) · [Search API](docs/src/content/docs/reference/search-api.md) · [Features per backend](docs/src/content/docs/reference/backends/index.md) |
+
+The docs are a Starlight site in [`docs/`](docs/). To read them locally: `cd docs && npm install && npm run dev`.
+
+## Packages
+
+| Package | Import | For |
+|---|---|---|
+| [`py-sift`](packages/py-sift) | `sift` | Any Python project |
+| [`django-sift`](packages/django-sift) | `django_sift` | Django projects (includes `py-sift`) |
+| [`django-sift-modelsearch`](packages/django-sift-modelsearch) | `django_sift_modelsearch` | django-modelsearch on sift |
+| [`django-sift-wagtail`](packages/django-sift-wagtail) | `django_sift_wagtail` | Wagtail on sift |
+
+## Contributing
+
+See [Contributing](docs/src/content/docs/contributing.md).
 
 ## License
 
