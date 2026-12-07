@@ -22,15 +22,15 @@ from sift.schema.index import Index
 def formfield_for(param: params.Param[Any]) -> forms.Field | None:
     """The Django form field for a search parameter; None for paging, which views handle."""
     label = param.help if param.help and len(param.help) < 40 else None
-    if isinstance(param, params.Text):
+    if isinstance(param, params.Query):
         return QueryField(param=param, label=label or "Text")
     if isinstance(param, params.Facet):
         return FacetField(param=param, label=label)
     if isinstance(param, params.Range):
         return RangeField(param=param, label=label or f"{param.name} range")
-    if isinstance(param, params.PeriodFilter):
+    if isinstance(param, params.Period):
         return PeriodField(param=param, label=label or param.name)
-    if isinstance(param, params.SortChoice):
+    if isinstance(param, params.Sort):
         return SortField(param=param, label=label)
     return None
 

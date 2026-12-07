@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from sift.exceptions import InvalidCursor, ParamError
 from sift.params.base import Param, QueryData, last_value
-from sift.query.sorting import Sort
+from sift.query import sorting
 
 if TYPE_CHECKING:
     from sift.query.search import Search
@@ -15,19 +15,19 @@ if TYPE_CHECKING:
 MAX_RESULTS = 10_000
 
 
-class SortChoice(Param[str]):
+class Sort(Param[str]):
     """A choice of orders: ``{key: (label, sort or [sorts])}``; the first is the default."""
 
     def __init__(
         self,
-        options: Mapping[str, tuple[str, Sort | Sequence[Sort]]],
+        options: Mapping[str, tuple[str, sorting.Sort | Sequence[sorting.Sort]]],
         *,
         name: str = "",
         help: str = "",
     ) -> None:
         self.labels = {key: label for key, (label, _) in options.items()}
         self.options = {
-            key: (sorts,) if isinstance(sorts, Sort) else tuple(sorts)
+            key: (sorts,) if isinstance(sorts, sorting.Sort) else tuple(sorts)
             for key, (_, sorts) in options.items()
         }
         self.name = name

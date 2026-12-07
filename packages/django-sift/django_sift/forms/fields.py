@@ -58,10 +58,10 @@ class QueryField(SearchInput, forms.CharField):
         autocomplete_url: str | Promise | None = None,
         syntax: bool = False,
         profile: str | None = None,
-        param: params.Text | None = None,
+        param: params.Query | None = None,
         **kwargs: Any,
     ) -> None:
-        self.param = param or params.Text(
+        self.param = param or params.Query(
             fields=fields,
             max_length=kwargs.get("max_length", params.MAX_TEXT_LENGTH),
             syntax=syntax,
@@ -293,7 +293,7 @@ class BoundsField(SearchInput, forms.MultiValueField):
     left empty: what ranges and periods share. Forms read ``suffixes`` for
     the query keys a filter takes, to show, remove and count it."""
 
-    param: params.Range | params.PeriodFilter
+    param: params.Range | params.Period
     suffixes: tuple[str, str]
     kind: str
     """What ``SearchForm.describe()`` calls it, for JavaScript front ends."""
@@ -384,12 +384,12 @@ class PeriodField(BoundsField):
         field: Any = None,
         *,
         relation: Literal["covers", "overlaps", "within"] = "covers",
-        param: params.PeriodFilter | None = None,
+        param: params.Period | None = None,
         **kwargs: Any,
     ) -> None:
         if param is None:
             try:
-                param = params.PeriodFilter(field, relation=relation)
+                param = params.Period(field, relation=relation)
             except FieldError as exc:
                 raise ImproperlyConfigured(
                     f"PeriodField needs a sift.Period field, not {field!r}."
@@ -412,13 +412,13 @@ class SortField(SearchInput, forms.ChoiceField):
         self,
         options: Mapping[str, tuple[str, Sort | Sequence[Sort]]] | None = None,
         *,
-        param: params.SortChoice | None = None,
+        param: params.Sort | None = None,
         **kwargs: Any,
     ) -> None:
         if param is None:
             if options is None:
                 raise ImproperlyConfigured("SortField needs its options.")
-            param = params.SortChoice(options)
+            param = params.Sort(options)
         self.param = param
         kwargs.setdefault("required", False)
         super().__init__(choices=list(param.labels.items()), **kwargs)

@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 from sift.exceptions import ConfigurationError, FieldError, InvalidParams, ParamError
 from sift.params.base import Param, QueryData, as_query_data
-from sift.params.filters import Band, Buckets, Facet, Range, Text, can_range
-from sift.params.paging import Cursor, Page, SortChoice
-from sift.query import picking
-from sift.query.sorting import Sort, score
+from sift.params.filters import Band, Buckets, Facet, Query, Range, can_range
+from sift.params.paging import Cursor, Page, Sort
+from sift.query import picking, sorting
+from sift.query.sorting import score
 from sift.schema.fields import Field, Filterable, Numeric, Temporal
 
 if TYPE_CHECKING:
@@ -117,7 +117,7 @@ class SearchParams:
                 if eligible(declared) and (names is None or name in names)
             )
 
-        attrs: dict[str, Any] = {"q": Text()}
+        attrs: dict[str, Any] = {"q": Query()}
         for name, bands in banded.items():
             declared = fields[name]
             if not can_range(declared):
@@ -150,9 +150,9 @@ class SearchParams:
         }
         for name in chosen(sorts, lambda f: f.sortable):
             up, down = _sort_labels(fields[name])
-            options[name] = (up, Sort(name))
-            options[f"-{name}"] = (down, Sort(name, descending=True))
-        attrs["sort"] = SortChoice(options)
+            options[name] = (up, sorting.Sort(name))
+            options[f"-{name}"] = (down, sorting.Sort(name, descending=True))
+        attrs["sort"] = Sort(options)
         if page is not None:
             attrs["page"] = page
         attrs["Meta"] = type("Meta", (), {"index": index})

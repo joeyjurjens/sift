@@ -108,7 +108,7 @@ class TestScopingInViews:
         import sift
 
         class Params(sift.SearchParams):
-            q = sift.params.Text()
+            q = sift.params.Query()
 
             class Meta:
                 index = ArticleIndex

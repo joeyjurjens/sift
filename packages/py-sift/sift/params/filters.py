@@ -39,7 +39,7 @@ def can_range(declared: object) -> "TypeIs[Ordered[Any]]":
     return isinstance(declared, Ordered) and not isinstance(declared, ListField)
 
 
-class Text(Param[str]):
+class Query(Param[str]):
     """Free text, matched by ``search.query()`` in ``fields`` (default: all searchable).
 
     ``syntax=True`` reads what people type into search boxes: quoted
@@ -270,7 +270,7 @@ class Range(Param[tuple[Any, Any]]):
         ]
 
 
-class PeriodFilter(Param[tuple[dt.date, dt.date]]):
+class Period(Param[tuple[dt.date, dt.date]]):
     """A span of days (``<name>_from``, ``<name>_to``) asked of a period
     field (``sift.Period``): one period ``covers`` it (the default: free for
     the whole stay), ``overlaps`` it or lies ``within`` it. One day alone is
@@ -287,7 +287,7 @@ class PeriodFilter(Param[tuple[dt.date, dt.date]]):
         help: str = "",
     ) -> None:
         if not (isinstance(field, type) and issubclass(field, periods.Period)):
-            raise FieldError(f"PeriodFilter needs a sift.Period field, not {field!r}.")
+            raise FieldError(f"params.Period needs a sift.Period field, not {field!r}.")
         if relation not in self.RELATIONS:
             raise ConfigurationError(
                 f"relation is one of {', '.join(self.RELATIONS)}, not {relation!r}."

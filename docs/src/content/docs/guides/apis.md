@@ -12,12 +12,12 @@ import sift
 
 
 class ArticleSearch(sift.SearchParams):
-    q = sift.params.Text()
+    q = sift.params.Query()
     section = sift.params.Facet(ArticleIndex.section, labels={"tech": "Technology"})
     published = sift.params.Range(
         ArticleIndex.published_at
     )  # published_min, published_max
-    sort = sift.params.SortChoice(
+    sort = sift.params.Sort(
         {
             "relevance": ("Relevance", sift.score.desc()),
             "newest": ("Newest", ArticleIndex.published_at.desc()),
@@ -44,14 +44,16 @@ Pass a scoped search to narrow it for the user first: `parsed.search(scoped_for(
 
 | Parameter | Query keys | Applies |
 |---|---|---|
-| `Text(fields=..., max_length=200, syntax=False, profile=None)` | `name` | A text search |
+| `Query(fields=..., max_length=200, syntax=False, profile=None)` | `name` | A text search |
 | `Facet(field, multi=True, size=10, max_selected=20, labels=...)` | `name`, repeated | A terms facet with those values selected |
 | `Range(field)` | `name_min`, `name_max` | `field.range(min, max)` |
 | `Buckets(field, [("Under 50", None, 50), ...], multi=True)` | `name`, repeated, as bounds: `..50`, `50..100`, `4..` | A range facet with the named ranges picked |
-| `PeriodFilter(field, relation="covers")` | `name_from`, `name_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter |
-| `SortChoice({key: (label, sort)})` | `name` | `order_by(...)`. The first option is the default. |
+| `Period(field, relation="covers")` | `name_from`, `name_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter |
+| `Sort({key: (label, sort)})` | `name` | `order_by(...)`. The first option is the default. |
 | `Page(size=20, size_param=None, max_size=100, max_results=10_000)` | `name`, and `size_param` if set | `page(number, size=...)` |
 | `Cursor(size=20, snapshot=None)` | `name` | Cursor paging. `snapshot=60` pages over a [snapshot](searching.md#snapshots) kept open 60 seconds. |
+
+Each has a Django form field named after it: `QueryField`, `FacetField`, `RangeField`, `PeriodField`, `SortField`; see [Search pages](search-pages.md#form-fields).
 
 ### Invalid input
 

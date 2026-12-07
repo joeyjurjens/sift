@@ -92,7 +92,7 @@ Keep these to code, never to request input: `.native()` hooks, engine query node
 
 | Limit | Default | Where to change it |
 |---|---|---|
-| Query length | 200 characters | `params.Text(max_length=...)`, `QueryField(max_length=...)` |
+| Query length | 200 characters | `params.Query(max_length=...)`, `QueryField(max_length=...)` |
 | Values ticked per facet | 20 | `params.Facet(max_selected=...)`, `FacetField(max_selected=...)` |
 | Filter values per request | 30 | The form's `Meta.max_filters` |
 | Paging depth (page × size) | 10,000 | `params.Page(max_results=...)`, `max_results` on views |

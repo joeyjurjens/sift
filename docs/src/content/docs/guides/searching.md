@@ -70,7 +70,7 @@ ArticleIndex.search(sift.UserQuery('climate "carbon tax" -opinion'))
 | `-opinion`, `-"press release"` | Not this word or phrase |
 | `cabin or cottage` | Either word |
 
-Anything else is read as plain words, so no input can break a search. Meilisearch and Typesense read quotes and `-` themselves, but can't express `or`; there a query with `or` matches any of the words. In forms, `QueryField(syntax=True)` and `sift.params.Text(syntax=True)` turn it on.
+Anything else is read as plain words, so no input can break a search. Meilisearch and Typesense read quotes and `-` themselves, but can't express `or`; there a query with `or` matches any of the words. In forms, `QueryField(syntax=True)` and `sift.params.Query(syntax=True)` turn it on.
 
 ## Filters
 

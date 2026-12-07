@@ -5,7 +5,7 @@ import pytest
 import sift
 from sift import indexing
 from sift.exceptions import ConfigurationError
-from sift.params import Cursor, Facet, Page, PeriodFilter, Range, SortChoice, Text
+from sift.params import Cursor, Facet, Page, Period, Query, Range, Sort
 from sift.testing import (
     PLACES,
     PRODUCTS,
@@ -17,12 +17,12 @@ PlaceIndex = ConformancePlaceIndex
 
 
 class PlaceSearch(sift.SearchParams):
-    q = Text()
+    q = Query()
     kind = Facet(PlaceIndex.kind, labels={"cabin": "Cabins"})
     amenities = Facet(PlaceIndex.amenities, multi=False, max_selected=2)
     price = Range(PlaceIndex.price)
     listed = Range(PlaceIndex.listed)
-    sort = SortChoice(
+    sort = Sort(
         {
             "relevance": ("Relevance", sift.score.desc()),
             "cheapest": ("Cheapest", PlaceIndex.price.asc()),
@@ -121,7 +121,7 @@ def test_facets_come_back_labelled():
 
 def test_cursor_pages():
     class Feed(sift.SearchParams):
-        sort = SortChoice({"price": ("Price", PlaceIndex.price.asc())})
+        sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
         cursor = Cursor(size=3)
 
         class Meta:
@@ -167,7 +167,7 @@ def test_conflicting_keys_are_refused():
 
         class Broken(sift.SearchParams):
             price = Range(PlaceIndex.price)
-            price_min = Text()
+            price_min = Query()
 
 
 @pytest.mark.parametrize(
@@ -202,7 +202,7 @@ class TestSignedCursors:
 
     def feed(self):
         class Feed(sift.SearchParams):
-            sort = SortChoice({"price": ("Price", PlaceIndex.price.asc())})
+            sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
             cursor = Cursor(size=3)
 
             class Meta:
@@ -237,7 +237,7 @@ def test_unsigned_cursors_with_wrong_types_are_refused():
     from sift.query import cursor
 
     class Feed(sift.SearchParams):
-        sort = SortChoice({"price": ("Price", PlaceIndex.price.asc())})
+        sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
         cursor = Cursor(size=3)
 
         class Meta:
@@ -270,7 +270,7 @@ def test_no_hits_come_with_a_suggestion():
 
 def test_text_with_search_syntax():
     class Typed(sift.SearchParams):
-        q = Text(syntax=True)
+        q = Query(syntax=True)
 
         class Meta:
             index = PlaceIndex
@@ -295,7 +295,7 @@ def test_cursor_param_can_start_a_snapshot():
 class VariantSearch(sift.SearchParams):
     color = Facet(ConformanceProductIndex.variants.color)
     size = Facet(ConformanceProductIndex.variants.size)
-    on_sale = PeriodFilter(ConformanceProductIndex.on_sale)
+    on_sale = Period(ConformanceProductIndex.on_sale)
 
     class Meta:
         index = ConformanceProductIndex

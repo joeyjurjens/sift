@@ -308,7 +308,7 @@ class TestSharedParams:
         from django_sift.forms import FacetField, RangeField, form_for
 
         class ArticleParams(sift.SearchParams):
-            q = sift.params.Text()
+            q = sift.params.Query()
             category = sift.params.Facet(ArticleIndex.category)
             views = sift.params.Range(ArticleIndex.views)
 
@@ -325,6 +325,21 @@ class TestSharedParams:
         ]
         same = ArticleParams.parse({"q": "search", "views_min": "100"})
         assert titles(same.search().execute()) == ["Django search", "Search for food"]
+
+    def test_each_form_field_is_named_after_the_param_it_wraps(self):
+        import sift
+        from django_sift.forms import formfield_for
+
+        declared = [
+            sift.params.Query(),
+            sift.params.Facet(ArticleIndex.category),
+            sift.params.Range(ArticleIndex.views),
+            sift.params.Sort({"views": ("Views", ArticleIndex.views.desc())}),
+        ]
+        for param in declared:
+            param.name = "x"
+            field = formfield_for(param)
+            assert type(field).__name__ == f"{type(param).__name__}Field"
 
     def test_forms_report_the_core_limits(self):
         form = ArticleSearchForm(

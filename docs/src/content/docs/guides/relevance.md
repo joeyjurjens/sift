@@ -61,7 +61,7 @@ ProductIndex.search().query("AB-123", profile="codes")
 
 - **`main`** is what plain text searches read. **`autocomplete`** is what `sift.Autocomplete` reads. An index without its own gets them from its fields: the searchable ones with their boosts, and the `autocomplete=True` ones.
 - **Matching:** `WORDS` (the default, any order), `PREFIX` (as you type), `FUZZY` (despite typos), `PHRASE` (together, in order). A profile that mixes them searches each way and adds up the scores.
-- **Search boxes** read `main`. `QueryField(profile="codes")` or `sift.params.Text(profile="codes")` picks another.
+- **Search boxes** read `main`. `QueryField(profile="codes")` or `sift.params.Query(profile="codes")` picks another.
 - **Meilisearch and Typesense** take one query per search, so a profile becomes one query over all its fields. Typesense matches each field as a prefix or not as the profile says. Meilisearch always tolerates typos and matches the last word as a prefix in all fields when any field is `PREFIX`. Phrase entries are matched as words on both.
 
 A profile set in the search console replaces the code's profile of the same name, or adds a new one.
