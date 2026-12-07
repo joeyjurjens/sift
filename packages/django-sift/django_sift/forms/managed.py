@@ -227,8 +227,8 @@ def adjust(form: "SearchForm") -> None:
         if entry is not None and entry.hidden:
             continue
         adjusted = _adjusted(field, name, entry, fields, grouped_default)
-        if entry is not None and entry.profile:
-            _use_profile(adjusted, entry.profile, form.index)
+        if entry is not None:
+            _configure_search_box(adjusted, entry, form.index)
         position = (order + 1) * 10
         if entry is not None and entry.position is not None:
             position = entry.position
@@ -325,17 +325,23 @@ def _use_widget(field: Any, name: str) -> None:
         field.use_widget(name)
 
 
-def _use_profile(field: Any, profile: str, index: type[Index]) -> None:
-    """The admin's search profile for a search box, while the index still
-    has it; the param is shared, so the field gets its own copy."""
-
+def _configure_search_box(
+    field: Any, entry: configuration.FormEntry, index: type[Index]
+) -> None:
+    """The admin's search profile (while the index still has it) and last
+    word for a search box; the param is shared, so the field gets its own
+    copy."""
+    if not isinstance(field, QueryField) or not (entry.profile or entry.last_word):
+        return
+    field.param = copy.copy(field.param)
     if (
-        isinstance(field, QueryField)
+        entry.profile
         and field.param.fields is None
-        and profile in index.get_profiles()
+        and entry.profile in index.get_profiles()
     ):
-        field.param = copy.copy(field.param)
-        field.param.profile = profile
+        field.param.profile = entry.profile
+    if entry.last_word:
+        field.param.prefix_last = entry.last_word == "prefix"
 
 
 def _configure_widget(field: Any, options: dict[str, Any]) -> None:

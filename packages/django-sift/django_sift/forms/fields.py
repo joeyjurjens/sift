@@ -48,6 +48,10 @@ class QueryField(SearchInput, forms.CharField):
     ``autocomplete_url`` (e.g. ``reverse_lazy("article-autocomplete")``) is
     rendered as ``data-autocomplete-url`` for front-end code to use.
 
+    The last word also matches as the start of a word, so a page that
+    searches as people type finds "train" from "trai"; whole words rank
+    first. ``prefix_last=False`` matches whole words only.
+
     ``max_length`` defaults to 200 characters, so request input can't make
     for arbitrarily large queries.
     """
@@ -59,6 +63,7 @@ class QueryField(SearchInput, forms.CharField):
         autocomplete_url: str | Promise | None = None,
         syntax: bool = False,
         profile: str | None = None,
+        prefix_last: bool = True,
         param: params.Query | None = None,
         **kwargs: Any,
     ) -> None:
@@ -67,6 +72,7 @@ class QueryField(SearchInput, forms.CharField):
             max_length=kwargs.get("max_length", params.MAX_TEXT_LENGTH),
             syntax=syntax,
             profile=profile,
+            prefix_last=prefix_last,
         )
         kwargs.setdefault("required", False)
         kwargs.setdefault("max_length", self.param.max_length)

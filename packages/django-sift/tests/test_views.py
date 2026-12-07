@@ -50,6 +50,16 @@ class TestSearchForm:
             "food": "food (1)",
         }
 
+    def test_a_search_box_finds_words_from_their_start(self):
+        _, results = self.run(q="garde")
+        assert titles(results) == ["Gardening"]
+        _, results = self.run(q="engines sear")
+        assert titles(results) == [
+            "Django search",
+            "Search engines",
+            "Search for food",
+        ]
+
     def test_range_custom_field_and_sort(self):
         _, results = self.run(
             views_min="40", views_max="600", popular="on", sort="popular"

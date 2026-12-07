@@ -24,6 +24,10 @@ class FormSetting(models.Model):
         RAW = "raw", _("Each value")
         GROUPED = "grouped", _("Value groups")
 
+    class LastWord(models.TextChoices):
+        PREFIX = "prefix", _("Also as the start of a word")
+        WHOLE = "whole", _("As a whole word only")
+
     form = models.CharField(
         _("form"),
         max_length=200,
@@ -122,6 +126,19 @@ class FormSetting(models.Model):
             "For the search box: which kind of search its text is read with (the "
             "index's search profiles, under Relevance), e.g. “codes”. Empty keeps "
             "the form's, usually text search (“main”)."
+        ),
+    )
+    last_word = models.CharField(
+        _("last word"),
+        max_length=10,
+        blank=True,
+        choices=LastWord.choices,
+        help_text=_(
+            "For the search box: how the last word typed is matched. “Also as "
+            "the start of a word” finds “train” and “trail” from “trai”, so "
+            "results show while visitors type; whole words still rank first. "
+            "“As a whole word only” finds nothing for “trai”. Empty keeps the "
+            "form's, which is usually the start of a word too."
         ),
     )
     widget_options = models.JSONField(

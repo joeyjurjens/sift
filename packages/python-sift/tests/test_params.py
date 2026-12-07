@@ -81,6 +81,18 @@ def test_values_are_typed_and_applied():
     assert ids(parsed) == ["4", "2"]
 
 
+def test_text_from_a_search_box_matches_its_last_word_as_a_prefix():
+    assert ids(PlaceSearch.parse({"q": "cott"})) == ["1"]
+
+    class WholeWords(sift.SearchParams):
+        q = Query(prefix_last=False)
+
+        class Meta:
+            index = PlaceIndex
+
+    assert ids(WholeWords.parse({"q": "cott"})) == []
+
+
 def test_plain_dicts_work_too():
     parsed = PlaceSearch.parse(
         {"listed_max": "2026-02-15", "sort": "cheapest", "size": "3"}

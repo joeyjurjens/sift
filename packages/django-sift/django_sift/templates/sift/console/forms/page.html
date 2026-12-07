@@ -55,6 +55,10 @@
                 <label class="sift-setting-label" for="{{ form.profile.id_for_label }}">{% translate "Searches with" %}<small>{% translate "Which kind of search reads its text: the fields it looks in and their weights, set under Relevance." %}</small></label>
                 <div>{{ form.profile }}{{ form.profile.errors }}</div>
               </div>
+              <div class="sift-setting">
+                <label class="sift-setting-label" for="{{ form.last_word.id_for_label }}">{% translate "Last word" %}<small>{% translate "As the start of a word, “trai” finds “train” while visitors type; whole words still rank first." %}</small></label>
+                <div>{{ form.last_word }}{{ form.last_word.errors }}</div>
+              </div>
               {% endif %}
               {% if row.facet %}
               <div class="sift-setting">

@@ -68,6 +68,8 @@ class FormEntry:
     """A facet's widget by name; see ``django_sift.widgets``."""
     profile: str = ""
     """For the search box: the search profile its text is read with."""
+    last_word: str = ""
+    """For the search box: ``prefix`` or ``whole``, how its last word matches."""
     # dataclasses.field: this class's own ``field`` hides the import here.
     widget_options: dict[str, Any] = dataclasses.field(default_factory=dict)
     """The widget's options; see ``widgets.clean_options``."""
@@ -189,6 +191,7 @@ def load() -> Loaded:
             widget=row.widget,
             widget_options=row.widget_options or {},
             profile=row.profile,
+            last_word=row.last_word,
         )
     rules: dict[str, list[FormRuleEntry]] = {}
     for rule in FormRule.objects.all():

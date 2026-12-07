@@ -70,6 +70,12 @@ class EntryRowForm(forms.Form):
     )
     profile = forms.ChoiceField(required=False, label=_("Searches with"))
     """For the search box: a search profile of the index, or empty for the form's."""
+    last_word = forms.ChoiceField(
+        required=False,
+        label=_("Last word"),
+        choices=[("", _("Form's choice")), *FormSetting.LastWord.choices],
+    )
+    """For the search box: how the last word typed matches, or empty for the form's."""
     widget = forms.CharField(required=False, max_length=40)
     """A widget's name, or empty for the form's; the page offers those that fit."""
     remove = forms.BooleanField(required=False)
@@ -271,6 +277,7 @@ class FormEditor:
         )
         initial["widget"] = row.widget if row else ""
         initial["profile"] = row.profile if row else ""
+        initial["last_word"] = row.last_word if row else ""
         form = EntryRowForm(data, prefix=f"e-{name}", initial=initial)
         profile = form.fields["profile"]
         assert isinstance(profile, forms.ChoiceField)
@@ -369,6 +376,7 @@ class FormEditor:
                     widget=data["widget"] if row.facet else "",
                     widget_options=row.widget_options() if row.facet else {},
                     profile=data["profile"] if row.kind == "search" else "",
+                    last_word=data["last_word"] if row.kind == "search" else "",
                 ),
             )
         added = []
@@ -406,6 +414,7 @@ class FormEditor:
                 widget=data["widget"] if row.facet else "",
                 widget_options=row.widget_options() if row.facet else {},
                 profile=data["profile"] if row.kind == "search" else "",
+                last_word=data["last_word"] if row.kind == "search" else "",
             )
         added = (
             self.add_form.cleaned_data.get("field") if self.add_form.is_valid() else ""
