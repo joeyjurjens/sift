@@ -7,16 +7,17 @@ in the cache; every write replaces it, which makes all older entries for that
 index unreachable at once, across processes sharing the cache.
 
 The store is pluggable: anything with ``get``/``set`` (and ``aget``/``aset``)
-works. The Django integration adapts Django's cache framework (see
-``django_sift.cache``); the core itself depends on no framework.
+works (``CacheStore``). The Django integration adapts Django's cache
+framework (see ``django_sift.cache``); the core itself depends on no
+framework.
 """
 
 import hashlib
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, Self
 
 from python_sift.backends.base.steps import Call, Steps
 
@@ -27,6 +28,14 @@ if TYPE_CHECKING:
 
 
 class CacheStore(Protocol):
+    """Where cached results live.
+
+    Values are Python objects (``Results``, generation tokens, timestamps):
+    a store that keeps bytes pickles them. ``get`` returns None for a
+    missing or expired key. ``timeout`` is in seconds and may be a float;
+    None means the value doesn't expire.
+    """
+
     def get(self, key: str) -> Any: ...
 
     def set(self, key: str, value: Any, timeout: float | None) -> None: ...
@@ -55,6 +64,19 @@ class ResultCache:
     max_staleness: float = 0
     store_raw: bool = False
     clock: Callable[[], float] = time.time
+
+    @classmethod
+    def from_config(cls, config: Mapping[str, Any], *, store: CacheStore) -> Self:
+        """A cache from a backend's ``CACHE`` setting: ``TIMEOUT`` (60),
+        ``KEY_PREFIX`` ("sift"), ``MAX_STALENESS`` (0) and ``STORE_RAW``
+        (False), keeping results in ``store``."""
+        return cls(
+            store=store,
+            timeout=config.get("TIMEOUT", 60),
+            prefix=config.get("KEY_PREFIX", "sift"),
+            max_staleness=config.get("MAX_STALENESS", 0),
+            store_raw=config.get("STORE_RAW", False),
+        )
 
     def generation_key(self, alias: str, index: type["Index"]) -> str:
         return f"{self.prefix}:generation:{alias}:{index._meta.name}"

@@ -51,10 +51,6 @@ class DjangoCacheStore:
 
 def result_cache(config: Mapping[str, Any]) -> ResultCache:
     """Build a backend's ``ResultCache`` from its ``CACHE`` setting."""
-    return ResultCache(
-        store=DjangoCacheStore(config.get("ALIAS", "default")),
-        timeout=config.get("TIMEOUT", 60),
-        prefix=config.get("KEY_PREFIX", "sift"),
-        max_staleness=config.get("MAX_STALENESS", 0),
-        store_raw=config.get("STORE_RAW", False),
+    return ResultCache.from_config(
+        config, store=DjangoCacheStore(config.get("ALIAS", "default"))
     )

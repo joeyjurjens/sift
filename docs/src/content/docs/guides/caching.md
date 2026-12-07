@@ -31,18 +31,53 @@ SEARCH_BACKENDS = {
 
 ## Caching without Django
 
-Without Django, you provide the store. A store is any object with `get(key)` and `set(key, value, timeout)` methods, plus `aget` and `aset` for async searches.
+Without Django, you provide the store. A store is any object with `get(key)` and `set(key, value, timeout)` methods, plus `aget` and `aset` for async searches. These rules apply:
 
-Set `cache_factory` to a function that builds a `ResultCache` from a backend's `CACHE` setting. Set it before you configure the backends:
+- Values are Python objects: `Results`, and small values for invalidation. A store that keeps bytes must pickle them.
+- `get()` returns `None` for a key that is missing or has expired.
+- `timeout` is in seconds and can be a float. `None` means the value doesn't expire.
+
+This store keeps results in Redis, with the `redis` package:
+
+```python
+import pickle
+
+import redis
+import redis.asyncio
+
+
+class RedisStore:
+    def __init__(self, url: str) -> None:
+        self.client = redis.Redis.from_url(url)
+        self.async_client = redis.asyncio.Redis.from_url(url)
+
+    def get(self, key):
+        value = self.client.get(key)
+        return None if value is None else pickle.loads(value)
+
+    def set(self, key, value, timeout):
+        expiry = None if timeout is None else max(1, int(timeout * 1000))
+        self.client.set(key, pickle.dumps(value), px=expiry)
+
+    async def aget(self, key):
+        value = await self.async_client.get(key)
+        return None if value is None else pickle.loads(value)
+
+    async def aset(self, key, value, timeout):
+        expiry = None if timeout is None else max(1, int(timeout * 1000))
+        await self.async_client.set(key, pickle.dumps(value), px=expiry)
+```
+
+Unpickling runs code, so use a Redis that only your application can write to.
+
+Then set `cache_factory` to a function that builds a `ResultCache` from a backend's `CACHE` setting. `ResultCache.from_config()` reads the same keys as Django does, except `ALIAS`. Set it before you configure the backends:
 
 ```python
 import python_sift as sift
-from python_sift.backends.base.cache import ResultCache
 
-sift.search_backends.cache_factory = lambda config: ResultCache(
-    store=MyRedisStore(),
-    timeout=config.get("TIMEOUT", 60),
-    max_staleness=config.get("MAX_STALENESS", 0),
+store = RedisStore("redis://localhost:6379/0")
+sift.search_backends.cache_factory = lambda config: sift.ResultCache.from_config(
+    config, store=store
 )
 sift.search_backends.configure(
     {
@@ -53,8 +88,6 @@ sift.search_backends.configure(
     }
 )
 ```
-
-`ResultCache` also takes `prefix` (default `"sift"`) and `store_raw` (default `False`).
 
 A backend with a `CACHE` setting but no `cache_factory` raises `InvalidBackend`.
 

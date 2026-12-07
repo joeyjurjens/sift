@@ -15,6 +15,7 @@ from python_sift.backends import (
 from python_sift.backends import (
     backends as search_backends,
 )
+from python_sift.backends.base.cache import CacheStore, ResultCache
 from python_sift.backends.base.features import (
     Feature,
     Features,
@@ -119,6 +120,7 @@ __all__ = [
     "BaseBackend",
     "BooleanField",
     "Bucket",
+    "CacheStore",
     "CalendarInterval",
     "ColourNames",
     "Colours",
@@ -186,6 +188,7 @@ __all__ = [
     "RangeFacet",
     "RebuildRunning",
     "RegistryError",
+    "ResultCache",
     "Results",
     "Search",
     "SearchParams",
