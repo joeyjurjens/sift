@@ -67,7 +67,7 @@ class TestExpressions:
         with pytest.raises(sift.FieldError, match="Available: .*gte.*startswith"):
             sift.Q(price__around=100)
 
-    def test_custom_lookup(self):
+    def test_registered_lookups_build_filters(self):
         @sift.register_lookup("between_exclusive")
         def between_exclusive(field, value):
             lower, upper = value
@@ -81,7 +81,7 @@ class TestExpressions:
         finally:
             del lookups["between_exclusive"]
 
-    def test_boosted_fields(self):
+    def test_boosted_names_a_field_and_its_weight(self):
         assert PlaceIndex.title.boosted(3) == FieldBoost("title", 3)
 
     def test_field_references_stay_intact_on_other_classes(self):
@@ -98,11 +98,11 @@ class TestExpressions:
 
 
 class TestValidation:
-    def test_unknown_field(self):
+    def test_filtering_an_unknown_field_is_refused(self):
         with pytest.raises(sift.FieldError, match="has no field 'colour'"):
             PlaceIndex.search().filter(colour="red")
 
-    def test_undeclared_role(self):
+    def test_fields_are_used_only_as_declared(self):
         with pytest.raises(sift.FieldError, match="not filterable"):
             NotedPlaceIndex.search().filter(NotedPlaceIndex.internal_note == "x")
         with pytest.raises(sift.FieldError, match="not facetable"):
@@ -148,7 +148,7 @@ class TestValidation:
                 PlaceIndex.price.terms(), PlaceIndex.price.histogram(interval=50)
             )
 
-    def test_unknown_backend_alias(self):
+    def test_an_unknown_backend_alias_is_refused(self):
         with pytest.raises(sift.InvalidBackend, match="not configured"):
             PlaceIndex.search().using("nope").execute()
 

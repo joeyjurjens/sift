@@ -15,7 +15,7 @@ def test_search_modules_are_autodiscovered():
     assert ArticleIndex._meta.description == "Articles from the test app"
 
 
-def test_backend_checks_pass():
+def test_the_test_projects_backend_checks_pass():
     assert checks.run_checks(tags=["search"]) == []
 
 
@@ -58,7 +58,7 @@ def test_async_search_and_object_loading():
 
 
 @pytest.mark.django_db
-def test_results_to_json():
+def test_results_convert_to_json_with_facets_and_highlights():
     Article.objects.create(title="Django search", category="dev", tags="python,django")
     indexing.update(ArticleIndex)
     data = (

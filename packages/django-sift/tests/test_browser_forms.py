@@ -179,7 +179,7 @@ def test_json_pages_load_in_place_and_back_returns(page: Page, site: str) -> Non
     expect(page.locator("#sort")).to_have_value("popular")
 
 
-def test_json_ranges_filter(page: Page, site: str) -> None:
+def test_a_range_filters_a_json_rendered_page(page: Page, site: str) -> None:
     page.goto(f"{site}/live-form-json/")
     page.fill("[name=views_max]", "100")
     page.press("[name=views_max]", "Tab")

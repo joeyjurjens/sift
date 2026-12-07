@@ -124,7 +124,7 @@ def test_schema_signature_changes_with_storage_relevant_settings():
         ("keyword", "", None),
     ],
 )
-def test_coerce(type_, value, expected):
+def test_settings_values_are_coerced_to_the_field_type(type_, value, expected):
     field = configuration.FIELD_TYPES[type_](null=True)
     assert coerce(field, value) == expected
 

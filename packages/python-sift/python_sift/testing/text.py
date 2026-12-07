@@ -155,9 +155,15 @@ class TextConformance(ConformanceBase):
         async def suggest() -> list[str | None]:
             texts = ["cotage by the sea", "forest cabin"]
             found = [await search.asuggest(text) for text in texts]
+            results = await search.query("cotage by the sea").aexecute()
+            found.append(await results.asuggest())
             return [str(suggestion) if suggestion else None for suggestion in found]
 
-        assert asyncio.run(suggest()) == ["cottage by the sea", None]
+        assert asyncio.run(suggest()) == [
+            "cottage by the sea",
+            None,
+            "cottage by the sea",
+        ]
 
     def test_similar_documents_share_words_and_follow_filters(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

@@ -123,7 +123,7 @@ class TestThrottling:
     def clear(self):
         cache.clear()
 
-    def test_off_until_configured(self):
+    def test_throttling_is_off_until_configured(self):
         client = Client()
         assert all(
             client.get("/autocomplete/?q=sea").status_code == 200 for _ in range(30)

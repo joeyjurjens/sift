@@ -225,6 +225,15 @@ def test_integrations_hide_their_bookkeeping_from_forms():
         indexes._hidden.discard("price")
 
 
+def test_hits_load_as_their_most_specific_objects_async_too(products):
+    from asgiref.sync import async_to_sync
+
+    results = made(Product).search("copper").execute()
+    loaded = async_to_sync(results.aobjects)()
+    assert loaded == results.objects()
+    assert {type(obj) for obj in loaded} == {Product, Ebook}
+
+
 def test_an_index_can_be_printed_as_code():
     out = StringIO()
     call_command("sift_modelsearch_export", "shop.Ebook", stdout=out)

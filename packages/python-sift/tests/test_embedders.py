@@ -50,7 +50,7 @@ def test_documents_are_embedded_in_one_batch():
     assert calls[0][0] == "Sea and more sea\nwaves"
 
 
-def test_search_by_text():
+def test_text_is_embedded_to_search_by_meaning():
     hits = TripIndex.search().query(TripIndex.meaning.nearest_text("by the sea", k=2))
     assert [hit.id for hit in hits.execute()] == ["1", "3"]
 

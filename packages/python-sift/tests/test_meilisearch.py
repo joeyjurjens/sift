@@ -46,14 +46,14 @@ class TestMeilisearchBackend(BackendConformance):
         ]
         assert hooked.facet_values(kind, "ap") == []
 
-    def test_sort_then_relevance(self, search) -> None:
+    def test_relevance_can_only_follow_a_sort(self, search) -> None:
         index = ConformancePlaceIndex
         ordered = search.query("sea").order_by(index.price.asc())
         assert [hit.id for hit in ordered.execute()] == ["1", "4", "2"]
         with pytest.raises(UnsupportedFeature):
             search.query("sea").order_by(sift.score.desc(), index.price.asc()).execute()
 
-    def test_pinned_pages(self, search) -> None:
+    def test_pinned_documents_lead_the_first_page_only(self, search) -> None:
         pinned = search.query(sift.Pinned(("3", "2"), sift.Match("sea")))
         first = [hit.id for hit in pinned.page(1, size=3).execute()]
         second = pinned.page(2, size=3).execute()
@@ -107,7 +107,7 @@ class TestMeilisearchBackend(BackendConformance):
         backend.delete(index, ["ab"]).wait()
         assert "Ab" in [hit.id for hit in search.execute()]
 
-    def test_settings(self, backend) -> None:
+    def test_setup_writes_the_index_settings(self, backend) -> None:
         assert isinstance(backend, MeilisearchBackend)
         settings = backend.client.index(
             backend.index_uid(ConformancePlaceIndex)

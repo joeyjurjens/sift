@@ -49,7 +49,7 @@ class TestMemoryBackend(BackendConformance):
             search.native(called.append).execute()
         assert called == []
 
-    def test_features_as_data(self, backend):
+    def test_features_read_as_plain_data(self, backend):
         features = backend.features.as_dict()
         assert features["text"]["fuzzy"] is None
         assert features["facet"]["disjunctive"] is sift.Support.NATIVE

@@ -47,7 +47,7 @@ class TestAdminManagedRewrites:
         assert self.ids("guide") == [str(self.radio.pk)]
         assert str(self.tv.pk) in self.ids("television guide")
 
-    def test_curation_schedule(self):
+    def test_a_curation_waits_for_its_start(self):
         from datetime import timedelta
 
         from django.utils import timezone
@@ -60,7 +60,9 @@ class TestAdminManagedRewrites:
         )
         assert str(self.tv.pk) in self.ids("guide")
 
-    def test_saving_reloads_rules(self, django_capture_on_commit_callbacks):
+    def test_saving_and_deleting_rules_reloads_them(
+        self, django_capture_on_commit_callbacks
+    ):
         assert self.ids("tv") == []
         with django_capture_on_commit_callbacks(execute=True):
             SynonymRule.objects.create(rule="tv, television")
@@ -84,7 +86,7 @@ class TestAdminManagedRewrites:
             raise RuntimeError
         assert self.ids("tv") == []
 
-    def test_validation(self):
+    def test_invalid_rules_and_curations_fail_validation(self):
         from django.core.exceptions import ValidationError
 
         with pytest.raises(ValidationError):
@@ -231,7 +233,7 @@ def test_stopwords_are_left_out_or_pushed(settings, django_capture_on_commit_cal
 
 
 @pytest.mark.django_db
-def test_stopword_admin(client):
+def test_the_stopword_admin_explains_the_list(client):
     from django.contrib.auth.models import User
 
     client.force_login(User.objects.create_superuser("admin", "a@example.com", "x"))

@@ -40,7 +40,7 @@ def titles(**params) -> list[str]:
     return [hit.doc.title for hit in search.page(1, size=10).execute()]
 
 
-def test_declared_filters():
+def test_declared_filters_narrow_the_search():
     assert sorted(titles(min_views="100")) == ["Django search", "Search for food"]
     assert sorted(titles(categories=["food", "home"])) == [
         "Gardening",
@@ -53,7 +53,7 @@ def test_declared_filters():
     ]
 
 
-def test_ordering_filter():
+def test_the_ordering_filter_sorts_the_search():
     assert titles(ordering="-views") == [
         "Django search",
         "Search for food",

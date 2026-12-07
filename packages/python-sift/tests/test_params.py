@@ -5,7 +5,17 @@ import pytest
 import python_sift as sift
 from python_sift import indexing
 from python_sift.exceptions import ConfigurationError
-from python_sift.params import Cursor, DateRange, Facet, Page, Query, Range, Sort
+from python_sift.params import (
+    Band,
+    Buckets,
+    Cursor,
+    DateRange,
+    Facet,
+    Page,
+    Query,
+    Range,
+    Sort,
+)
 from python_sift.testing import (
     PLACES,
     PRODUCTS,
@@ -134,7 +144,7 @@ def test_cursor_pages():
         Feed.parse({"cursor": "garbage"}).search()
 
 
-def test_openapi_parameters():
+def test_parameters_describe_themselves_for_openapi():
     specs = {spec["name"]: spec for spec in PlaceSearch.openapi()}
     assert specs["q"]["schema"] == {"type": "string", "maxLength": 200}
     assert specs["kind"]["schema"]["type"] == "array" and specs["kind"]["explode"]
@@ -322,3 +332,80 @@ def test_periods_take_a_first_and_last_day():
     assert [error.code for error in parsed.errors["on_sale"]] == ["inverted"]
     keys = [parameter["name"] for parameter in VariantSearch.openapi()]
     assert {"on_sale_from", "on_sale_to"} <= set(keys)
+
+
+@pytest.mark.parametrize(
+    ("relation", "data", "expected"),
+    [
+        ("covers", {"on_sale_from": "2027-07-08", "on_sale_to": "2027-07-12"}, ["2"]),
+        (
+            "overlaps",
+            {"on_sale_from": "2027-07-08", "on_sale_to": "2027-07-12"},
+            ["1", "2"],
+        ),
+        ("within", {"on_sale_from": "2027-06-30", "on_sale_to": "2027-07-11"}, ["1"]),
+        ("covers", {"on_sale_to": "2027-07-12"}, ["2"]),
+    ],
+)
+def test_date_ranges_relate_to_periods_as_asked(relation, data, expected):
+    class Sales(sift.SearchParams):
+        on_sale = DateRange(ConformanceProductIndex.on_sale, relation=relation)
+
+        class Meta:
+            index = ConformanceProductIndex
+
+    indexing.update(ConformanceProductIndex, PRODUCTS)
+    assert sorted(ids(Sales.parse(data))) == expected
+
+
+def test_date_ranges_report_bad_dates_and_refuse_bad_declarations():
+    parsed = VariantSearch.parse({"on_sale_from": "soon"})
+    assert [error.code for error in parsed.errors["on_sale"]] == ["invalid"]
+    with pytest.raises(sift.FieldError, match="needs a sift.Period field"):
+        DateRange(ConformanceProductIndex.title)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(ConfigurationError, match="relation is one of"):
+        DateRange(ConformanceProductIndex.on_sale, relation="during")  # ty: ignore[invalid-argument-type]
+
+
+class PriceBands(sift.SearchParams):
+    price = Buckets(
+        PlaceIndex.price,
+        [
+            ("Under 100", None, 100),
+            Band("100 to 150", 100.0, 150),
+            ("150 and up", 150, None),
+        ],
+    )
+
+    class Meta:
+        index = PlaceIndex
+
+
+def test_buckets_select_named_ranges_by_their_bounds():
+    indexing.update(PlaceIndex, PLACES)
+    price = PriceBands.params["price"]
+    assert isinstance(price, Buckets)
+    assert price.key((100.0, 150)) == "100..150", "whole numbers stay whole"
+    assert price.label((None, 100)) == "Under 100"
+    assert price.label((1, 2)) == "1..2", "an unknown range shows its bounds"
+    cheap = PriceBands.parse({"price": "..100"})
+    prices = [hit.doc.price for hit in cheap.search().execute()]
+    assert prices and all(value < 100 for value in prices)
+    both = PriceBands.parse({"price": ["..100", "150..", "..100"]})
+    assert both.values["price"] == [(None, 100), (150, None)]
+    wrong = PriceBands.parse({"price": "1..2"})
+    assert [error.code for error in wrong.errors["price"]] == ["invalid_choice"]
+
+
+@pytest.mark.parametrize(
+    ("field", "bands", "message"),
+    [
+        (PlaceIndex.title, [("All", None, None)], "number or date field"),
+        (PlaceIndex.price, [], "between 1 and"),
+        (PlaceIndex.price, [("Nothing", 100, 50)], "is empty"),
+        (PlaceIndex.price, [("A", 1, 2), ("B", 1, 2)], "same bounds"),
+    ],
+)
+def test_buckets_refuse_bands_that_cant_work(field, bands, message):
+    with pytest.raises((sift.FieldError, ConfigurationError), match=message):
+        Buckets(field, bands)
