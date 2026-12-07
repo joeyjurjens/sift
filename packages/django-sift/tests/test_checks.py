@@ -108,6 +108,23 @@ def test_the_console_preview_is_checked():
     assert names == ["the console's search preview"]
 
 
+def test_a_queryset_filter_passes_on_a_search_engine_without_reading_the_database(
+    django_assert_num_queries,
+):
+    import django_sift as sift
+    from python_sift import checks as sift_checks
+    from python_sift.backends.base.handler import backends
+    from tests.testapp.models import Article
+
+    # Searches resolve it into the queryset's ids when they run; a check
+    # only needs to know they will, and may run before the tables exist.
+    dev = sift.in_queryset(Article.objects.filter(category="dev"))
+    search = _article_index().search().query("climate").filter(dev)
+    with django_assert_num_queries(0):
+        issues = sift_checks.check_search(search, backends["default"], what="a view")
+    assert issues == []
+
+
 def _article_index():
     from tests.testapp.sift import ArticleIndex
 

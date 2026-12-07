@@ -26,6 +26,7 @@ from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.health import Issue, Level
 from python_sift.exceptions import SiftError
+from python_sift.query import rewrite
 from python_sift.query.nodes import Autocomplete
 from python_sift.query.profiles import MAIN
 
@@ -138,8 +139,15 @@ def check_search(
     targets = [backend] if backend.like is None else [backend, backend.like]
     for target in targets:
         try:
-            target.validate(spec, search.index)
-            _build(target, search.index, spec)
+            # What runs is the resolved search: an integration's filter (a
+            # Django queryset) may only reach a search engine resolved.
+            checking = rewrite.checking.set(True)
+            try:
+                resolved = rewrite.resolve(search.index, spec, target)
+            finally:
+                rewrite.checking.reset(checking)
+            target.validate(resolved, search.index)
+            _build(target, search.index, resolved)
         except SiftError as exc:
             # The message already carries the exception's hint.
             issues.append(

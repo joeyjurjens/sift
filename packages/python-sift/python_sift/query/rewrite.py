@@ -10,6 +10,7 @@ rewritten search, so changing a rule changes which entries are used.
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 from python_sift.backends.base.features import Feature, Support
@@ -40,6 +41,12 @@ resolvers: list[Rewriter] = []
 backend can't take into ones it can (an integration's own filter, such as
 django-sift's queryset, into document ids on a search engine). Unlike
 rewriters (synonyms, curations), the search means the same afterwards."""
+
+checking: ContextVar[bool] = ContextVar("checking", default=False)
+"""True while ``python_sift.checks`` resolves a search it only builds and
+never runs: a resolver makes the nodes it would, without reading anything
+(django-sift's queryset becomes document ids, none of them read), since a
+check may run before there's anything to read."""
 
 
 def register_rewriter(rewriter: Rewriter) -> Rewriter:
@@ -109,12 +116,20 @@ def rewrite(
     spec = localize.normalize(
         index, localize.localize(index, _user_syntax(spec, backend))
     )
-    for resolver in resolvers:
-        spec = resolver(index, spec, backend)
+    spec = resolve(index, spec, backend)
     if not spec.rewrite:
         return spec
     for rewriter in rewriters:
         spec = rewriter(index, spec, backend)
+    return spec
+
+
+def resolve(
+    index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+) -> "SearchSpec":
+    """``spec`` with the ``resolvers`` applied, for ``backend``."""
+    for resolver in resolvers:
+        spec = resolver(index, spec, backend)
     return spec
 
 

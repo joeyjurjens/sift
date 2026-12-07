@@ -30,6 +30,7 @@ from django.db.models import QuerySet, TextField
 from django.db.models.functions import Cast
 
 from python_sift.exceptions import SiftError
+from python_sift.query import rewrite
 from python_sift.query.nodes import And, DocumentIds, Node, Not, Or
 
 FAMILY = "django-database"
@@ -122,7 +123,8 @@ def ids_of(node: InQueryset) -> DocumentIds:
 
 def _resolved(node: Any) -> Any:
     if isinstance(node, InQueryset):
-        return ids_of(node)
+        # A check only needs the node's kind, and may run before migrating.
+        return DocumentIds(()) if rewrite.checking.get() else ids_of(node)
     if isinstance(node, And | Or):
         return type(node)(tuple(_resolved(child) for child in node.children))
     if isinstance(node, Not):
