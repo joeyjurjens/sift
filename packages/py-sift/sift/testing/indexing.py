@@ -9,7 +9,7 @@ from sift.backends.base.base import BaseBackend
 from sift.backends.base.features import Feature
 from sift.exceptions import RebuildRunning
 from sift.query.search import Search
-from sift.testing.base import ConformanceBase, ids, requires
+from sift.testing.base import ConformanceBase, aids, ids, requires
 from sift.testing.documents import PLACES, ConformancePlaceIndex
 
 
@@ -100,10 +100,10 @@ class IndexingConformance(ConformanceBase):
         async def write() -> None:
             await backend.asetup(index)
             await (await backend.adelete(index, ["1", "2"]))
-            assert sorted(ids(search)) == ["3", "4"]
+            assert sorted(await aids(search)) == ["3", "4"]
             updated = {**PLACES[2], "price": 999}
             await (await backend.aupsert(index, [index.prepare(updated)]))
-            assert ids(search.filter(index.price == 999)) == ["3"]
+            assert await aids(search.filter(index.price == 999)) == ["3"]
             await (await backend.aclear(index))
 
         asyncio.run(write())
@@ -121,7 +121,8 @@ class IndexingConformance(ConformanceBase):
             await (await staged.aupsert([index.prepare(PLACES[0])]))
             backend.forget_rebuild_checks()
             await (await backend.aupsert(index, [index.prepare(PLACES[1])]))
-            assert search.execute().total == 4, "the old documents stay meanwhile"
+            found = await search.aexecute()
+            assert found.total == 4, "the old documents stay meanwhile"
             await staged.apromote()
 
         asyncio.run(rebuild())

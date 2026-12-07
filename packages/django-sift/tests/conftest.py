@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 
 import pytest
@@ -50,3 +51,12 @@ def fresh_rewrites(
     } & set(request.fixturenames)
     if not uses_db:
         monkeypatch.setattr(rewrites.loader, "load", rewrites.Rules)
+
+
+def pytest_collection_finish(session):
+    """Playwright runs an event loop in the test's thread, so Django's
+    sync-only guard would refuse the browser tests' own database access.
+    Only a session that runs browser tests gets the exemption (they run on
+    their own, ``-m browser``): everywhere else the guard catches mistakes."""
+    if any(item.get_closest_marker("browser") for item in session.items):
+        os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")

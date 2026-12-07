@@ -2,8 +2,6 @@
 light and dark mode. Automated checks catch only part of what matters; the
 browser tests cover keyboard use of the flows."""
 
-import os
-
 from django.contrib.auth.models import User
 
 import pytest
@@ -18,7 +16,6 @@ from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.browser
-os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
 
 INDEX = "/admin/django_sift/searchindex/testapp.article/"
 PAGES = [

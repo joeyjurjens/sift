@@ -1,6 +1,5 @@
 """Search forms in a real browser: plain forms, sift.js in both modes, the admin."""
 
-import os
 import re
 
 from django.contrib.auth.models import User
@@ -14,9 +13,6 @@ from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.browser
 
-# Playwright runs an event loop in this thread; Django's sync-only guard
-# would otherwise refuse the test's database access.
-os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
 
 # Delays the response for one query, to stand in for a slow network.
 SLOW_FETCH = """

@@ -1,6 +1,5 @@
 """sift.js in a real browser (Playwright, headless Chromium)."""
 
-import os
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.policy import default
@@ -14,10 +13,6 @@ from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.browser
-
-# Playwright runs an event loop in this thread; Django's sync-only guard
-# would otherwise refuse the test's database access.
-os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
 
 
 @pytest.fixture

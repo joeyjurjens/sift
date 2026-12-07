@@ -26,6 +26,11 @@ def ids[I: Index](search: Search[I]) -> list[str]:
     return [hit.id for hit in search.execute()]
 
 
+async def aids[I: Index](search: Search[I]) -> list[str]:
+    """``ids`` from async code: database backends refuse sync calls there."""
+    return [hit.id for hit in await search.aexecute()]
+
+
 def requires(backend: BaseBackend, *features: Feature) -> None:
     missing = [feature for feature in features if not backend.features.has(feature)]
     if missing:
