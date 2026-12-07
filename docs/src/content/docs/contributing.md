@@ -136,7 +136,10 @@ packages/
 │   │                      filters.py, paging.py, declared.py (SearchParams)
 │   ├── configuration.py   settings an admin layers over the code's indexes
 │   ├── checks.py, registry.py, exceptions.py
-│   └── testing/           the shared backend test suite, container services, pytest fixtures
+│   └── testing/           the shared backend test suite: BackendConformance (__init__)
+│                          composing a mixin per concern (text.py, filters.py, facets.py, …),
+│                          base.py (fixtures, documents loaded once per class) and
+│                          documents.py; services.py (containers) and fixtures.py (pytest)
 └── django-sift/django_sift/
     ├── indexes.py         ModelIndex
     ├── forms/             search forms: fields.py, form.py (SearchForm), factories.py
