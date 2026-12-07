@@ -187,11 +187,12 @@ def queryset_types(
     return (AnyOf(TYPES, (model._meta.label_lower,)),)
 
 
-def index_of(model: type[models.Model]) -> type[ModelIndex]:
+def index_of(model: type[models.Model]) -> Any:
     """``index_for(model)``, for code that uses the index: raises
     ``LookupError`` for a model with neither a sift index nor
-    ``search_fields``. Fields are read at runtime (``PageIndex.featured``);
-    for typed ones, own the index (``sift_modelsearch_export``)."""
+    ``search_fields``. Typed ``Any``: its fields are made at runtime from
+    ``search_fields`` (``PageIndex.featured``), so type checkers can't know
+    them; for typed ones, own the index (``sift_modelsearch_export``)."""
     found = index_for(model)
     if found is None:
         raise LookupError(
