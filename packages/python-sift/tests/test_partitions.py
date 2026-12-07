@@ -114,3 +114,19 @@ def test_translation_partitions_need_languages():
 def test_partition_values_are_safe_in_index_names():
     with pytest.raises(ConfigurationError, match="letters, digits"):
         sift.Partitions(("a b",)).all()
+
+
+def test_partition_values_can_be_a_list():
+    partitions = sift.Partitions(["eu", "us"])
+    assert partitions.all() == ("eu", "us")
+    assert partitions == sift.Partitions(("eu", "us"))
+
+
+def test_partition_values_refuse_a_bare_string():
+    with pytest.raises(ConfigurationError, match="a list of values"):
+        sift.Partitions("eu")
+
+
+def test_partition_values_from_a_function_refuse_a_bare_string():
+    with pytest.raises(ConfigurationError, match="a list of values"):
+        sift.Partitions(lambda: "eu").all()

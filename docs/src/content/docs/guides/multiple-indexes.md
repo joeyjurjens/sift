@@ -78,14 +78,14 @@ class ProductIndex(sift.Index):
 
     class Meta:
         name = "products"
-        partitions = sift.Partitions(("eu", "us", "asia"))
+        partitions = sift.Partitions(["eu", "us", "asia"])
 
 
 ProductIndex.search("kettle").partition("eu")
 ProductIndex.in_partition("eu")  # the index class for that partition
 ```
 
-`sift.Partitions` takes a tuple of values, or a function that returns them. Pass a tuple rather than a list, because anything else is called as a function. With a function, the partitions can come from a database, and the function is called each time sift needs the partitions:
+`sift.Partitions` takes a list or tuple of values, or a function that returns them. A single string is refused, so write `["eu"]` for one partition. With a function, the partitions can come from a database, and the function is called each time sift needs the partitions:
 
 ```python
 partitions = sift.Partitions(load_customer_codes)
@@ -107,7 +107,7 @@ Each object is prepared once for every partition. `prepare_<field>()` methods ca
 
 A search on a partitioned index must pick a partition with `partition(value)`. A search that doesn't is refused with `InvalidSearch`, so a search can't read another customer's data by accident.
 
-To let searches without a partition read one, give the partitions a default: `sift.Partitions(("eu", "us", "asia"), default="eu")`.
+To let searches without a partition read one, give the partitions a default: `sift.Partitions(["eu", "us", "asia"], default="eu")`.
 
 When the partitions are languages, a search picks its language's partition by default.
 

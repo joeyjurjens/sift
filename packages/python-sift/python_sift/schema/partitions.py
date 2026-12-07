@@ -23,12 +23,12 @@ Several languages in one document instead: ``python_sift.schema.translations``. 
 use which: the Languages docs.
 """
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
-from python_sift.exceptions import InvalidSearch
+from python_sift.exceptions import ConfigurationError, InvalidSearch
 from python_sift.schema.names import INDEX_NAME_PART
 
 activate: Callable[[str], AbstractContextManager[Any]] | None = None
@@ -38,10 +38,10 @@ are prepared: integrations set it (django-sift: ``translation.override``)."""
 
 @dataclass(frozen=True)
 class Partitions:
-    values: tuple[str, ...] | Callable[[], Iterable[str]]
-    """The partitions, or a function giving them (e.g. the customers with
-    a catalog of their own); each is part of an index name, so letters,
-    digits, ``-`` and ``_``."""
+    values: Sequence[str] | Callable[[], Iterable[str]]
+    """The partitions (a list or tuple), or a function giving them (e.g.
+    the customers with a catalog of their own); each is part of an index
+    name, so letters, digits, ``-`` and ``_``."""
     language: bool = False
     """Each value is a language: text is analysed in it, documents are
     prepared with it active, and searches pick the search's language."""
@@ -49,11 +49,17 @@ class Partitions:
     """The partition searches read when they don't pick one; ``None``:
     language partitions read the first, others must pick."""
 
+    def __post_init__(self) -> None:
+        # Kept as a tuple so equal partitions compare equal and the
+        # dataclass stays hashable, whether a list or a tuple was given.
+        if isinstance(self.values, Sequence):
+            object.__setattr__(self, "values", _sequence(self.values))
+
     def all(self) -> tuple[str, ...]:
         """The partitions now. A function giving them runs on every call, so
         an operation over all partitions asks once and keeps the answer."""
         values = self.values
-        found = values if isinstance(values, tuple) else tuple(values())
+        found = _sequence(values if isinstance(values, Sequence) else values())
         for value in found:
             INDEX_NAME_PART.check(value, "partition")
         return found
@@ -87,3 +93,14 @@ class Partitions:
                 yield
         else:
             yield
+
+
+def _sequence(values: Iterable[str]) -> tuple[str, ...]:
+    # A string is a sequence of strings too; taking it as one partition
+    # per letter would be a silent mistake.
+    if isinstance(values, str):
+        raise ConfigurationError(
+            f"Partitions take a list of values, not the string {values!r}: "
+            f"write Partitions([{values!r}])."
+        )
+    return tuple(values)
