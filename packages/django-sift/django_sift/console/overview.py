@@ -8,6 +8,7 @@ from django.http import HttpRequest, HttpResponse
 from django_sift.console import access
 from django_sift.console.base import IndexPage
 from django_sift.forms.managed import forms_for
+from django_sift.indexing.jobs import runs_in_background
 from django_sift.models import IndexJob
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.handler import backends
@@ -89,6 +90,7 @@ class Overview(IndexPage):
                 ),
             ],
             can_run=access.has_perm(request, access.RUN),
+            in_background=runs_in_background(),
             links={
                 "search": self.host.url("search", name),
                 "fields": self.host.url("fields", name),

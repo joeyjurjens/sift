@@ -35,7 +35,14 @@ from python_sift.schema.index import Index
 from python_sift.text.words import words
 
 PAGE_SIZE = 20
-OWN = ("sift_form", "sift_backend", "sift_partition", "sift_facet", "sift_facet_q")
+OWN = (
+    "sift_form",
+    "sift_backend",
+    "sift_partition",
+    "sift_facet",
+    "sift_facet_q",
+    "sift_page",
+)
 """The preview's own controls, kept apart from the form's fields."""
 
 
@@ -44,7 +51,9 @@ class ResultCard:
     id: str
     title: str
     score: float | None
+    """None for a pinned result: pinning puts it first, whatever it scored."""
     position: int
+    """Its place among all results, counting earlier pages."""
     title_html: str
     """The title with its matches marked, when it matched."""
     highlights: dict[str, list[str]]
@@ -73,6 +82,34 @@ def _shown(value: Any) -> str:
     if isinstance(value, dict):
         return ", ".join(f"{k}: {v}" for k, v in list(value.items())[:3])
     return "" if value is None else str(value)
+
+
+def page_number(request: HttpRequest) -> int:
+    try:
+        return max(1, int(request.GET.get("sift_page", "1")))
+    except ValueError:
+        return 1
+
+
+def pager(request: HttpRequest, number: int, total: int) -> dict[str, Any]:
+    """Page ``number`` of the preview's results, and the addresses of the
+    pages before and after it (empty at either end). Page 1's address
+    leaves the page out."""
+
+    def address(wanted: int) -> str:
+        query = request.GET.copy()
+        query.pop("sift_page", None)
+        if wanted > 1:
+            query["sift_page"] = str(wanted)
+        return f"{request.path}?{query.urlencode()}"
+
+    pages = max(1, -(-total // PAGE_SIZE))
+    return {
+        "number": number,
+        "pages": pages,
+        "previous": address(min(number, pages + 1) - 1) if number > 1 else "",
+        "next": address(number + 1) if number < pages else "",
+    }
 
 
 def with_highlights(index: type[Index], search: Any, text: str) -> Any:
@@ -124,6 +161,7 @@ class Preview(IndexPage):
                     clean.setlist(key, request.GET.getlist(key))
             return HttpResponseRedirect(f"{request.path}?{clean.urlencode()}")
         text = str(data.get("q", "")).strip()
+        number = page_number(request)
         results, error, request_json, raw = None, "", "", ""
         try:
             search = (
@@ -131,7 +169,9 @@ class Preview(IndexPage):
                 .using(backend)
                 .cache(False)
             )
-            search = with_highlights(self.index, search, text).page(1, size=PAGE_SIZE)
+            search = with_highlights(self.index, search, text).page(
+                number, size=PAGE_SIZE
+            )
             results = search.execute()
             form.update_from(results)
             build = getattr(backends[backend], "request", None)
@@ -148,7 +188,8 @@ class Preview(IndexPage):
             else {"curations": [], "synonyms": [], "stopwords": []}
         )
         pinned = {doc for rule in rules["curations"] for doc in rule.pinned}
-        cards = self._cards(results, pinned) if results is not None else []
+        first = (number - 1) * PAGE_SIZE + 1
+        cards = self._cards(results, pinned, first) if results is not None else []
         suggestion = None
         if results is not None and not results.total and text:
             try:
@@ -174,6 +215,7 @@ class Preview(IndexPage):
             text=text,
             results=results,
             cards=cards,
+            pager=pager(request, number, results.total if results else 0),
             error=error,
             rules=rules,
             suggestion=suggestion,
@@ -207,12 +249,12 @@ class Preview(IndexPage):
             return JsonResponse({"error": str(exc)}, status=400)
         return JsonResponse(facet_values_json(form, name, field, buckets))
 
-    def _cards(self, results: Any, pinned: set[str]) -> list[ResultCard]:
+    def _cards(self, results: Any, pinned: set[str], first: int) -> list[ResultCard]:
         title_name = title_field(self.index)
         fields = self.index.get_fields()
         public = self.index.public_fields()
         cards = []
-        for position, hit in enumerate(results.hits, start=1):
+        for position, hit in enumerate(results.hits, start=first):
             data = hit.doc._data
             title = _shown(data.get(title_name)) if title_name else ""
             # The fields visitors could see: not the index's internals (ids,
@@ -248,7 +290,7 @@ class Preview(IndexPage):
                     title_html=" … ".join(hit.highlights.get(title_name, ()))
                     if title_name
                     else "",
-                    score=hit.score,
+                    score=None if hit.id in pinned else hit.score,
                     position=position,
                     highlights={
                         name: list(parts)

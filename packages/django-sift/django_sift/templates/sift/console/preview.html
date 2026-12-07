@@ -67,7 +67,7 @@
       <div class="sift-empty-state">
         <p><strong>{% translate "Nothing found." %}</strong></p>
         {% if suggestion %}<p>{% translate "Did you mean" %} <a href="?q={{ suggestion|urlencode }}&sift_form={{ chosen.key|urlencode }}">{{ suggestion }}</a>?</p>{% endif %}
-        {% if text %}<p class="sift-sub">{% translate "If visitors search this, a synonym can lead them to what you have: e.g. “couch” also finding “sofa”." %}</p>{% endif %}
+        {% if text %}<p class="sift-sub">{% translate "If visitors search this, a synonym can lead them to what you have: e.g. “film” also finding “movie”." %}</p>{% endif %}
       </div>
       {% endif %}
 
@@ -83,7 +83,7 @@
             <details class="sift-result-more">
               <summary>{% blocktranslate with position=card.position %}Why it ranks #{{ position }}, and the full document{% endblocktranslate %}</summary>
               <ul>
-                {% if card.score is not None %}<li>{% blocktranslate with score=card.score|floatformat:3 %}Relevance score {{ score }}: how well the text matched, after boosts.{% endblocktranslate %}</li>{% else %}<li>{% translate "No relevance score: the order comes from sorting." %}</li>{% endif %}
+                {% if card.pinned %}{% elif card.score is not None %}<li>{% blocktranslate with score=card.score|floatformat:3 %}Relevance score {{ score }}: how well the text matched, after boosts.{% endblocktranslate %}</li>{% else %}<li>{% translate "No relevance score: the order comes from sorting." %}</li>{% endif %}
                 {% for reason in card.why %}<li>{{ reason }}</li>{% endfor %}
                 <li>{% translate "Document id" %} <code>{{ card.id }}</code></li>
               </ul>
@@ -97,18 +97,25 @@
             {% else %}
               <button type="submit" form="sift-curate" name="target" value="pin:{{ card.id }}" class="sift-btn" title="{% translate 'Show it first whenever someone searches exactly this' %}">{% translate "Pin to top" %}</button>
             {% endif %}
-            <button type="submit" form="sift-curate" name="target" value="hide:{{ card.id }}" class="sift-btn sift-btn-quiet" title="{% translate 'Leave it out whenever someone searches exactly this' %}">{% translate "Hide" %}</button>
+            <button type="submit" form="sift-curate" name="target" value="hide:{{ card.id }}" class="sift-btn" title="{% translate 'Leave it out whenever someone searches exactly this' %}">{% translate "Hide" %}</button>
           </div>
           {% endif %}
         </li>
         {% endfor %}
       </ol>
+      {% if pager.pages > 1 %}
+      <nav class="sift-pager" aria-label="{% translate 'Result pages' %}">
+        {% if pager.previous %}<a class="sift-btn" href="{{ pager.previous }}">{% translate "Previous" %}</a>{% endif %}
+        <span class="sift-sub">{% blocktranslate with number=pager.number pages=pager.pages %}Page {{ number }} of {{ pages }}{% endblocktranslate %}</span>
+        {% if pager.next %}<a class="sift-btn" href="{{ pager.next }}">{% translate "Next" %}</a>{% endif %}
+      </nav>
+      {% endif %}
 
       {% if curation_inactive %}<p class="sift-sub" role="note">{{ curation_inactive }} {% translate "Pins and hides for this search do nothing until it's turned on under Merchandising." %}</p>{% endif %}
       {% if curation.hidden %}
       <div class="sift-hidden-list">
         <p class="sift-sub">{% blocktranslate with q=text %}Hidden for “{{ q }}”:{% endblocktranslate %}</p>
-        <ul>{% for doc in curation.hidden %}<li><code>{{ doc }}</code>{% if can_curate %} <button type="submit" form="sift-curate" name="target" value="unhide:{{ doc }}" class="sift-btn sift-btn-quiet">{% translate "Show again" %}</button>{% endif %}</li>{% endfor %}</ul>
+        <ul>{% for doc in curation.hidden %}<li><code>{{ doc }}</code>{% if can_curate %} <button type="submit" form="sift-curate" name="target" value="unhide:{{ doc }}" class="sift-btn">{% translate "Show again" %}</button>{% endif %}</li>{% endfor %}</ul>
       </div>
       {% endif %}
 

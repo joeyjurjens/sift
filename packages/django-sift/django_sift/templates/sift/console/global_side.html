@@ -1,0 +1,15 @@
+{% load i18n %}{% comment %}The sidebar of the pages about search as a whole (the home page,
+analyzers): every index, then the sections for every index.{% endcomment %}
+<nav aria-label="{% translate 'Search indexes' %}">
+  <ul class="sift-sections">
+    {% for item in indexes %}<li><a href="{{ item.url }}">{% include "sift/console/icon.html" with name="index" %}<span>{{ item.name }}</span></a></li>{% endfor %}
+  </ul>
+</nav>
+{% if sections %}
+<nav aria-label="{% translate 'Search settings' %}">
+  <p class="sift-eyebrow">{% translate "For every index" %}</p>
+  <ul class="sift-sections">
+    {% for item in sections %}<li><a href="{{ item.url }}"{% if item.key == section %} aria-current="page"{% endif %}>{% include "sift/console/icon.html" with name=item.key %}<span>{{ item.label }}</span></a></li>{% endfor %}
+  </ul>
+</nav>
+{% endif %}

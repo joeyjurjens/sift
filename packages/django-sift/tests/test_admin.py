@@ -136,6 +136,35 @@ def test_rebuild_job_runs_and_is_recorded(
     assert "Succeeded" in follow
 
 
+def test_a_job_that_just_ran_says_just_now(admin_client):
+    IndexJob.objects.create(
+        index_name="testapp.article", backend="default", action="update"
+    )
+    home = admin_client.get("/admin/django_sift/searchindex/").content.decode()
+    assert "Last job: Update, Pending, just now" in home
+    overview = admin_client.get(DETAIL).content.decode()
+    assert "just now" in overview and "0 minutes" not in overview
+
+
+def test_a_rebuild_asks_first_and_the_page_says_when_jobs_run_inline(
+    admin_client, settings
+):
+    overview = admin_client.get(DETAIL).content.decode()
+    assert 'data-confirm="Rebuild testapp.article on default?' in overview
+    assert "while the page loads" in overview, "no task worker: jobs run inline"
+    assert "the assistant tools" not in overview
+    try:
+        import django.tasks  # noqa: F401
+    except ImportError:  # Django < 6.0: the backport, where installed
+        tasks = pytest.importorskip("django_tasks").__name__
+    else:
+        tasks = "django.tasks"
+    # A backend that queues for a worker, as a real one would.
+    settings.TASKS = {"default": {"BACKEND": f"{tasks}.backends.dummy.DummyBackend"}}
+    queued = admin_client.get(DETAIL).content.decode()
+    assert "while the page loads" not in queued
+
+
 def test_failed_job_records_the_error(
     admin_client, settings, django_capture_on_commit_callbacks
 ):
@@ -184,6 +213,37 @@ def test_pinning_and_hiding_from_the_preview(admin_client):
     admin_client.post(curate, {"q": "search", "target": "unpin:2", "next": SEARCH})
     admin_client.post(curate, {"q": "search", "target": "unhide:3", "next": SEARCH})
     assert not Curation.objects.exists(), "nothing left to curate"
+
+
+def test_a_pinned_result_says_pinned_instead_of_a_score(admin_client):
+    from django_sift.models import Curation
+
+    indexing.update(ArticleIndex)
+    Curation.objects.create(index_name="testapp.article", query="search", pinned=["3"])
+    page = admin_client.get(SEARCH, {"q": "search"})
+    pinned, *others = page.context["cards"]
+    assert pinned.id == "3" and pinned.pinned and pinned.score is None
+    assert all(card.score is not None for card in others)
+    assert "1000000000" not in page.content.decode()
+
+
+def test_the_preview_pages_through_results(admin_client, monkeypatch):
+    from django_sift.console import search_preview
+
+    indexing.update(ArticleIndex)
+    monkeypatch.setattr(search_preview, "PAGE_SIZE", 2)
+    first = admin_client.get(SEARCH, {"sort": "-views"})
+    assert [card.position for card in first.context["cards"]] == [1, 2]
+    assert first.context["pager"]["previous"] == ""
+    assert "sift_page=2" in first.context["pager"]["next"]
+    assert "Page 1 of 2" in first.content.decode()
+    second = admin_client.get(first.context["pager"]["next"])
+    assert [(card.position, card.title) for card in second.context["cards"]] == [
+        (3, "Gardening")
+    ]
+    assert "sift_page" not in second.context["pager"]["previous"], "page 1's address"
+    assert second.context["pager"]["next"] == ""
+    assert admin_client.get(SEARCH, {"sift_page": "x"}).status_code == 200
 
 
 def test_unpinning_keeps_a_curation_that_holds_more(admin_client):
