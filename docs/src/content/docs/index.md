@@ -59,7 +59,7 @@ Search code usually ends up tied to one engine. Its query language leaks into vi
 | Package | Import | Use it for |
 |---|---|---|
 | `py-sift` | `sift` | Any Python project |
-| `django-sift` | `django_sift` | Django projects. `import django_sift as sift` gives you everything in `sift` plus `ModelIndex`. |
+| `django-sift` | `django_sift` | Django projects. `import django_sift as sift` gives you everything in `sift` plus `ModelIndex` and `in_queryset`, and sift's modules (`sift.schema.translations`, `sift.query.cursor`). `backends`, `checks`, `configuration` and `indexing` are django-sift's own modules there; import sift's with `from sift import indexing`. |
 | `django-sift-modelsearch` | `django_sift_modelsearch` | Running django-modelsearch (and so Wagtail's search) on sift |
 | `django-sift-wagtail` | `django_sift_wagtail` | The search console in Wagtail's admin, and Wagtail locales |
 

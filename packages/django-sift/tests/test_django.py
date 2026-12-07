@@ -1,3 +1,5 @@
+import importlib
+
 from django.core import checks
 
 import pytest
@@ -78,3 +80,21 @@ def test_search_backends_handler_is_not_shadowed_by_the_backends_package():
     from sift.backends.base.handler import BackendHandler
 
     assert isinstance(sift.search_backends, BackendHandler)
+
+
+def test_the_alias_reaches_sift_modules_django_sift_does_not_have():
+    core = importlib.import_module("sift")
+    assert sift.schema is core.schema
+    assert sift.query is core.query
+    assert sift.text is core.text
+    assert sift.exceptions is core.exceptions
+
+
+def test_the_alias_gives_django_sifts_own_module_where_names_collide():
+    assert sift.indexing is importlib.import_module("django_sift.indexing")
+    assert sift.configuration is importlib.import_module("django_sift.configuration")
+
+
+def test_the_alias_raises_attribute_error_for_unknown_names():
+    with pytest.raises(AttributeError):
+        sift.nothing_here  # noqa: B018
