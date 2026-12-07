@@ -1,36 +1,81 @@
 ---
 title: Autocomplete and suggestions
-description: Search as you type, an autocomplete endpoint, "did you mean" and suggested searches.
+description: Search as you type, an autocomplete endpoint for Django, "did you mean" and suggested searches.
 ---
 
-Mark the fields people type into, then search them with `sift.Autocomplete`:
+This page covers searching while people type, spelling suggestions ("did you mean"), and the autocomplete endpoint and suggested searches that django-sift adds.
+
+## Searching as you type
+
+Mark the fields people type into with `autocomplete=True`, then search them with `sift.Autocomplete`:
 
 ```python
-class RecipeIndex(sift.ModelIndex):
+import python_sift as sift
+
+
+class RecipeIndex(sift.Index):
     title = sift.TextField(boost=3, autocomplete=True)
     ingredients = sift.TextField()
 
     class Meta:
-        model = Recipe
+        name = "recipes"
 
 
 RecipeIndex.search(sift.Autocomplete("lemon ta"))  # finds "Lemon tart"
 ```
 
-`Autocomplete` requires every word and treats the last one as a prefix. It reads the fields declared `autocomplete=True`, or every searchable field if there are none. To control exactly which fields and how, define an `autocomplete` [search profile](relevance.md#search-profiles).
+An autocomplete query requires every word. The last word is matched as a prefix, because the visitor may still be typing it.
 
-How each engine runs it:
+`Autocomplete` searches the fields declared with `autocomplete=True`. If an index has none, it searches every searchable field. To choose the fields and how each one matches, define an `autocomplete` [search profile](relevance.md#search-profiles).
+
+Each backend runs autocomplete queries its own way:
 
 | Backend | How |
 |---|---|
-| Elasticsearch, OpenSearch | `search_as_you_type` fields, `bool_prefix` query |
+| Elasticsearch, OpenSearch | `search_as_you_type` fields and a `bool_prefix` query |
 | Meilisearch | Its built-in prefix matching on the last word |
 | Typesense | `prefix: true` on the searched fields |
-| Solr | Every word required, the last as a prefix |
+| Solr | Every word required, the last one as a prefix |
 | PostgreSQL | `to_tsquery` with the last word as a prefix |
-| SQLite | FTS5 prefix query |
+| SQLite | An FTS5 prefix query |
+
+## "Did you mean"
+
+When a search finds little or nothing, a spelling suggestion can help. `results.suggest()` suggests a correction for the text that was searched:
+
+```python
+results = RecipeIndex.search("lemon tatr").execute()
+if not results.total:
+    suggestion = results.suggest()
+    # Suggestion(text="lemon tart", corrections={"tatr": "tart"})
+```
+
+To get a suggestion without running the search first, call `suggest()` on a search:
+
+```python
+RecipeIndex.search().suggest("lemon tatr")
+```
+
+Each word that isn't in the index is replaced by the closest word that is. Words of up to four letters may be one typo away. Longer words may be two typos away. When several words are equally close, the one found in most documents wins.
+
+`suggest()` returns `None` when nothing needs correcting, or when no indexed word is close enough.
+
+A suggestion costs one extra request, so only ask for one when a search found little. Django's search views and `sift.SearchParams.to_json()` add a suggestion themselves when a search finds nothing. Django templates get it as `suggestion`.
+
+The backends find candidate words in different places:
+
+| Backend | Where candidate words come from |
+|---|---|
+| Elasticsearch, OpenSearch | The term suggester |
+| Solr | The terms component. Only words with the same first letter are considered. |
+| SQLite | FTS5's vocabulary table. Only words with the same first letter are considered. |
+| PostgreSQL | Trigram similarity. This needs the `fuzzy` option. It reads documents, so only use it for searches that found little. |
+| Meilisearch, Typesense | Emulated with a typo-tolerant search per word, which shows which words matched |
+| Memory | The documents |
 
 ## An autocomplete endpoint (Django)
+
+django-sift has a view that returns suggestions as JSON for a search box:
 
 ```python
 # views.py
@@ -45,10 +90,12 @@ class RecipeAutocomplete(AutocompleteView):
 
 ```python
 # urls.py
-(path("autocomplete/", RecipeAutocomplete.as_view(), name="recipe-autocomplete"),)
+urlpatterns = [
+    path("autocomplete/", RecipeAutocomplete.as_view(), name="recipe-autocomplete"),
+]
 ```
 
-`GET /autocomplete/?q=lemon ta` returns:
+A request to `/autocomplete/?q=lemon ta` returns:
 
 ```json
 {
@@ -65,50 +112,28 @@ class RecipeAutocomplete(AutocompleteView):
 |---|---|---|
 | `index` | | The index to search |
 | `label_field` | | The field shown as each suggestion's label |
-| `document_fields` | `()` | Extra document fields per suggestion |
+| `document_fields` | `()` | Extra document fields to include with each suggestion |
 | `min_length` | `2` | Shorter queries return no suggestions |
-| `max_length` | `100` | Longer queries are a 400 |
+| `max_length` | `100` | Longer queries get a 400 response |
 | `limit` | `10` | The most suggestions returned |
-| `searches` | `5` | How many suggested searches to add; `0` leaves them out |
-| `searches_timeout` | `60` | Seconds suggested searches are cached |
+| `searches` | `5` | How many suggested searches to add. `0` leaves them out. |
+| `searches_timeout` | `60` | How many seconds suggested searches are cached |
 | `query_param` | `"q"` | The query parameter |
 
-Scope suggestions per user the same way as the search page, in `get_base_search()`. See [Security](security.md#scope-searches-per-user).
+Limit what each user can see in `get_base_search()`, the same way as on the search page. See [Security](security.md#scope-searches-per-user).
 
-To render the dropdown, use [`sift.js`'s `autocomplete()`](sift-js.md#autocomplete). `QueryField(autocomplete_url=reverse_lazy("recipe-autocomplete"))` puts the URL on the search box as `data-autocomplete-url`.
+To render the dropdown, use the [`autocomplete()` function of sift.js](sift-js.md#autocomplete). `QueryField(autocomplete_url=reverse_lazy("recipe-autocomplete"))` adds the endpoint's URL to the search box as `data-autocomplete-url`.
 
 ## Suggested searches
 
-With [analytics](analytics.md) on, the autocomplete also offers searches other visitors made (`searches` in the JSON). A search is only offered once it's been made at least `suggest_min_searches` times (5) and mostly found something, since search text can be personal. In the search console, **Insights** lists them: hide one, or add your own, such as a campaign name.
+With django-sift's [analytics](analytics.md) turned on, the autocomplete endpoint also suggests searches other visitors made. These appear under `searches` in the JSON.
 
-## "Did you mean"
+Search text can be personal. A search is therefore only suggested after it has been made at least `suggest_min_searches` times (5 by default), and only if it mostly found something.
 
-When a search finds little, ask for a spelling suggestion:
+The **Insights** section of the search console lists the suggested searches. You can hide one there, or add your own, such as the name of a campaign.
 
-```python
-results = RecipeIndex.search("lemon tatr").execute()
-if not results.total:
-    suggestion = results.suggest()
-    # Suggestion(text="lemon tart", corrections={"tatr": "tart"})
+## See also
 
-RecipeIndex.search().suggest("lemon tatr")  # without searching first
-```
-
-Each word that isn't in the index becomes the closest indexed word: at most 1 typo for words up to 4 letters, 2 for longer ones. Ties go to the word found in most documents. `None` means nothing needs correcting, or nothing is close enough.
-
-A suggestion is one extra request, so ask only when a search found little. Django's search views and `sift.SearchParams.to_json()` add it by themselves when nothing is found; templates get it as `suggestion`.
-
-| Backend | Where candidate words come from |
-|---|---|
-| Elasticsearch, OpenSearch | The term suggester |
-| Solr | The terms component; only words with the same first letter |
-| SQLite | FTS5's vocabulary table; only words with the same first letter |
-| PostgreSQL | Trigram similarity. Needs the `fuzzy` option. It reads documents, so keep it for searches that found little. |
-| Meilisearch, Typesense | Emulated: a typo-tolerant search per word, reading which words matched |
-| Memory | The documents |
-
-## Next
-
-- [sift.js](sift-js.md): the autocomplete dropdown
-- [Relevance](relevance.md): search profiles
-- [Facets](facets.md#searching-within-a-facets-values): searching within a facet's values
+- [sift.js](sift-js.md), for the autocomplete dropdown
+- [Relevance](relevance.md), for search profiles
+- [Searching within a facet's values](facets.md#searching-within-a-facets-values)

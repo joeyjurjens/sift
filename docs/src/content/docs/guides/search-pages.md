@@ -257,7 +257,7 @@ The view attributes are:
 | `max_results` | `10_000` | How deep paging may go (page × page size) |
 | `load_objects` | `False` | Load the model instances into `object_list` |
 | `using` | `None` | A backend alias to use instead of the index's first |
-| `follow_redirects` | `True` | Follow redirects set by [curations](relevance.md#curations-pinned-and-hidden-results) |
+| `follow_redirects` | `True` | Follow redirects set by [curations](relevance.md#curations) |
 | `filterset_class` | `None` | A [django-filter](apis.md#django-filter) filterset, applied after the form |
 | `form_context` | `{}` | What every page of the view is about. See [Category pages](#category-pages). |
 | `noindex_filtered` | `True` | Send `X-Robots-Tag: noindex` on filtered pages |

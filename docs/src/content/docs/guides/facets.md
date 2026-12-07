@@ -1,28 +1,55 @@
 ---
 title: Facets
-description: Count values for a filter sidebar - terms, multi-select, ranges, histograms, stats, buckets and value groups.
+description: Count the values of a field among the matches, for filter sidebars, price sliders and date histograms.
 ---
 
-Facets count how many matches have each value of a field. Use them for filter sidebars: "Cottage (12), Cabin (8)".
+A facet counts how many matches have each value of a field. Filter sidebars use facets to show options such as "Cottage (12)" and "Cabin (8)".
+
+This page covers the kinds of facet, selecting values, named ranges, searching within a facet's values and value groups.
+
+## Faceting a field
+
+Declare the field with `facetable=True`, then ask for a facet with `facet()`:
 
 ```python
+import python_sift as sift
+
+
+class RentalIndex(sift.Index):
+    title = sift.TextField()
+    kind = sift.KeywordField(filterable=True, facetable=True)
+    price = sift.IntegerField(filterable=True, facetable=True, sortable=True)
+    listed_at = sift.DateField(filterable=True, facetable=True)
+
+    class Meta:
+        name = "rentals"
+
+
 results = RentalIndex.search("sea view").facet(RentalIndex.kind.terms()).execute()
 
 for bucket in results.facets[RentalIndex.kind].buckets:
     print(bucket.value, bucket.count, bucket.selected)
 ```
 
-A field needs `facetable=True` to be faceted.
+Each facet result has a tuple of buckets. A bucket has a `value`, a `count` and a `selected` flag.
 
 ## Kinds of facet
 
 | Facet | Gives | Fields |
 |---|---|---|
-| `field.terms(size=10)` | The `size` most common values, with counts, most common first | keyword, number, boolean, list |
-| `field.ranges([(None, 100), (100, 200), (200, None)])` | Counts per range: lower bound included, upper excluded, `None` open | number, date |
-| `field.histogram(interval=50)` | Counts per fixed-width bucket. Empty buckets are left out. | number |
-| `field.histogram(interval=sift.CalendarInterval.MONTH)` | Counts per day, week (starting Monday), month or year | date |
-| `field.stats()` | `Stats(min, max)` over the matches, for a price slider | number, date |
+| `field.terms(size=10)` | The `size` most common values with their counts, most common first | Keyword, number, boolean, list |
+| `field.ranges([(None, 100), (100, 200), (200, None)])` | A count per range | Number, date |
+| `field.histogram(interval=50)` | A count per bucket of a fixed width | Number |
+| `field.histogram(interval=sift.CalendarInterval.MONTH)` | A count per day, week, month or year | Date |
+| `field.stats()` | The smallest and largest value among the matches, as `Stats(min, max)` | Number, date |
+
+A range includes its lower bound and excludes its upper bound. `None` leaves an end open.
+
+Histograms leave out empty buckets. Calendar weeks start on Monday.
+
+Stats are useful for a price slider, to know where the slider starts and ends.
+
+Several facets can be requested at once:
 
 ```python
 search = RentalIndex.search("sea view").facet(
@@ -36,11 +63,19 @@ results.facets[RentalIndex.price].buckets  # Bucket(value=(None, 100), count=4, 
 results.facets[RentalIndex.price].stats  # Stats(min=45, max=380)
 ```
 
-A search holds one facet per field. Asking for the same kind again replaces it. Ranges and stats on one field join into one result, so `.facet(price.ranges(...), price.stats())` is the same as `price.ranges(..., stats=True)`. Other kinds on one field (terms and a histogram) raise `InvalidSearch`; facet a [variant](fields.md#variants-one-value-stored-several-ways) of the field for the second.
+For a range facet, each bucket's `value` is the `(lower, upper)` pair.
+
+### One facet per field
+
+A search holds one facet per field. Asking for the same kind of facet again replaces the earlier one.
+
+Ranges and stats on the same field are joined into one result. `.facet(price.ranges(...), price.stats())` is the same as `price.ranges(..., stats=True)`.
+
+Other combinations on one field, such as terms and a histogram, raise `InvalidSearch`. To facet the same value in a second way, facet a [variant](fields.md#variants-one-value-stored-several-ways) of the field.
 
 ## Selecting values
 
-A facet selection narrows the results, as when a visitor ticks a checkbox.
+When a visitor ticks a value in a filter sidebar, the results should narrow to that value. Use `select()` on the facet:
 
 ```python
 RentalIndex.search().facet(
@@ -48,18 +83,52 @@ RentalIndex.search().facet(
 )
 ```
 
-| Selection | Narrows the hits | This facet's own counts |
+A selection always narrows the hits and the other facets' counts. What happens to the facet's own counts depends on `multi`:
+
+| Selection | Hits | The facet's own counts |
 |---|---|---|
-| `terms().select(...)` | Yes | Narrowed too: only the selected values remain |
-| `terms(multi=True).select(...)` | Yes, to any of the selected values | Not narrowed, so visitors can tick more values |
+| `terms().select(...)` | Narrowed to the selected values | Narrowed too, so only the selected values remain |
+| `terms(multi=True).select(...)` | Narrowed to any of the selected values | Not narrowed |
 
-Multi-select is what filter sidebars usually want. Selecting "cottage" still shows "cabin (8)", so the visitor can add it. Other facets are narrowed by the selection.
+Filter sidebars usually want multi-select. When a visitor selects "cottage", the sidebar still shows "cabin (8)", so they can select it as well.
 
-Ranges work the same way: `price.ranges([...], multi=True).select((None, 100))`.
+Range facets work the same way:
+
+```python
+RentalIndex.price.ranges([(None, 100), (100, 200)], multi=True).select((None, 100))
+```
 
 ## Buckets: named ranges
 
-Buckets show number and date ranges as checkboxes with names: "Under €100 (12)", "4★ & up (136)". In Django forms and in `sift.SearchParams`, declare them per field:
+Buckets show number and date ranges as checkboxes with a label, such as "Under €100 (12)" or "4 stars and up (136)". You declare them on [search parameters](apis.md#any-framework-searchparams) or a Django search form, not on the search itself.
+
+Each bucket is a `(label, from, to)` tuple. The "from" value is included and the "to" value is excluded. `None` leaves an end open.
+
+```python
+class RentalParams(sift.SearchParams):
+    q = sift.params.Query()
+    price = sift.params.Buckets(
+        RentalIndex.price,
+        [
+            ("Under €100", None, 100),
+            ("€100 to €200", 100, 200),
+            ("€200 and up", 200, None),
+        ],
+    )
+
+    class Meta:
+        index = RentalIndex
+```
+
+`SearchParams.for_index()` takes the same declarations as a `buckets` argument, keyed by field name.
+
+Visitors can tick several buckets, and hits fall in any of them. The field must be facetable.
+
+In URLs a bucket is written as its bounds, for example `?price=..100&price=200..`. Links keep working when you change a label.
+
+### Buckets in Django
+
+In Django forms, pass `buckets` to `searchform_factory()`:
 
 ```python
 from django_sift.forms import searchform_factory
@@ -69,21 +138,21 @@ RentalSearchForm = searchform_factory(
     buckets={
         "price": [
             ("Under €100", None, 100),
-            ("€100 – 200", 100, 200),
-            ("€200 & up", 200, None),
+            ("€100 to €200", 100, 200),
+            ("€200 and up", 200, None),
         ],
-        "rating": [("4★ & up", 4, None), ("3★ & up", 3, None)],
+        "rating": [("4 stars and up", 4, None), ("3 stars and up", 3, None)],
     },
 )
 ```
 
-Each bucket is `(label, from, to)`: "from" included, "to" excluded, `None` for an open end. Visitors can tick several; hits fall in any of them. In URLs a bucket is its bounds (`?price=..100&price=200..`), so links survive relabelling. The field must be facetable.
+In a form you write yourself, use `FacetField(param=sift.params.Buckets(RentalIndex.price, [...]))`.
 
-In a hand-written form, use `FacetField(param=sift.params.Buckets(RentalIndex.price, [...]))`. In the search console, an admin can add buckets to a search page and see live counts.
+In the search console, an admin can add buckets to a search page and see their counts while editing.
 
 ## Searching within a facet's values
 
-When a facet has too many values to list (brands, authors, tags), give it a search box:
+Some facets have too many values to list, such as brands, authors or tags. `facet_values()` finds the values that match what a visitor types, so you can give the facet its own search box:
 
 ```python
 search = ProductIndex.search("running shoes").facet(
@@ -93,20 +162,23 @@ search.facet_values(ProductIndex.brand, "ad")
 # [Bucket("Adidas", 31), Bucket("New Balance Advanced", 4)]
 ```
 
-- It matches values with a word starting with the typed text, ignoring case: "bal" finds "New Balance". Values are matched as indexed, so index the text people see.
-- Counts are over the search's matches. The field's own selection is ignored, so every value stays pickable.
-- `size` defaults to 10, at most 100.
-- **Cost:** one request. Native on Elasticsearch, OpenSearch, Meilisearch and Typesense for text and keyword fields. Elsewhere sift reads the field's 1,000 most common values among the matches and filters them, which is exact unless there are more distinct values than that.
+A value matches when one of its words starts with the typed text. Case is ignored, so "bal" finds "New Balance". Values are matched as they were indexed, so index the text that people see.
 
-Django search pages get this box automatically; see [sift.js](sift-js.md#facet-search-boxes).
+The counts are over the search's matches. The field's own selection is ignored, so every value can still be picked.
+
+`size` sets how many values are returned. It defaults to 10 and can be at most 100.
+
+Each call is one request. Elasticsearch, OpenSearch, Meilisearch and Typesense support this natively for text and keyword fields. On other backends, sift reads the field's 1,000 most common values among the matches and filters them. The result is exact unless the field has more distinct values than that.
+
+Django search pages add this search box automatically. See [sift.js](sift-js.md#facet-search-boxes).
 
 ## Value groups
 
-Value groups show several raw values as one: "navy", "marine blue" and "sky blue" as one **Blue** checkbox. They're stored with the documents in a `<field>_grouped` field, so counts are exact.
+A value group shows several raw values as one. For example, "navy", "marine blue" and "sky blue" can all appear as one **Blue** checkbox.
 
-In Django, edit them in the search console: each keyword field has a **Value groups** editor that shows every raw value, its count, and the group it lands in. See [Search console](search-console.md#value-groups).
+Groups are applied when documents are indexed. Each document stores the grouped value in a separate `<field>_grouped` field, so counts are exact. Because groups change what's stored, changing them needs a rebuild.
 
-In code:
+Define groups with a `Grouping` and supply them through index settings:
 
 ```python
 from python_sift import configuration
@@ -130,22 +202,24 @@ ProductIndex.search().facet(
 )
 ```
 
-A value goes to the group that lists it in `values`, or else to the first group with one of its `contains` words as a whole word ("blue" catches "navy blue", not "blueberry"). Case and spacing don't matter. Values in no group stay as they are. Groups change what's stored, so they need a rebuild.
+A value goes to the group that lists it in `values`. Otherwise it goes to the first group that has one of its `contains` words as a whole word. "blue" catches "navy blue" but not "blueberry". Case and spacing don't matter. Values that fall in no group are kept as they are.
+
+In Django, you can edit value groups in the search console. Each keyword field has a value groups editor that lists every raw value, its count and the group it falls in. See [Search console](search-console.md#value-groups).
 
 ## How backends count
 
 | Backend | Terms | Multi-select, ranges, stats | Histograms |
 |---|---|---|---|
 | Elasticsearch, OpenSearch | Native aggregations | Native | Native |
-| Solr | Native JSON facets | Native | Emulated: two requests (min and max, then ranges); numeric ones up to 100 buckets |
+| Solr | Native JSON facets | Native | Emulated with two requests, one for the minimum and maximum and one for the ranges. Number histograms have at most 100 buckets. |
 | PostgreSQL, SQLite, memory | One `GROUP BY` query per facet | Native | Native |
-| Meilisearch | Native | Emulated: extra queries in the same multi-search request | Emulated: a second request; up to 100 buckets |
-| Typesense | Native | Emulated: extra queries in the same multi-search request | Emulated: a second request; up to 100 buckets |
+| Meilisearch | Native | Emulated with extra queries in the same multi-search request | Emulated with a second request, at most 100 buckets |
+| Typesense | Native | Emulated with extra queries in the same multi-search request | Emulated with a second request, at most 100 buckets |
 
-A multi-select range facet with a selection always takes one extra count-only query for its own counts.
+A multi-select range facet with a selection always needs one extra count-only query for its own counts.
 
-## Next
+## See also
 
-- [Search pages](search-pages.md): facets in Django forms
-- [Object and nested fields](nested-fields.md#facets-that-pick-within-one-element): facets that pick within one element
+- [Search pages](search-pages.md), for facets in Django forms
+- [Object and nested fields](nested-fields.md#facets-that-pick-within-one-element), for facets that pick within one element
 - [Searching](searching.md)

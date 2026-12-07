@@ -118,7 +118,7 @@ searchForm(form, {
 }).start();
 ```
 
-When a [curation](relevance.md#curations-pinned-and-hidden-results) redirects a search, the response is `{"redirect": url}` and sift.js goes to that URL.
+When a [curation](relevance.md#curations) redirects a search, the response is `{"redirect": url}` and sift.js goes to that URL.
 
 ## Facet search boxes
 

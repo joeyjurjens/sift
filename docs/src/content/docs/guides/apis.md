@@ -172,7 +172,7 @@ Like the HTML views, the view is scoped with `get_base_search()`. See [Security]
 
 `SearchAPIView` adds `SearchRateThrottle` to DRF's default throttles. It uses the `search` rate from `SEARCH_THROTTLE`, and does nothing until that's set. See [Rate limiting](security.md#rate-limiting).
 
-A search that a [curation](relevance.md#curations-pinned-and-hidden-results) redirects answers `{"redirect": url}`. Set `follow_redirects = False` to return results instead.
+A search that a [curation](relevance.md#curations) redirects answers `{"redirect": url}`. Set `follow_redirects = False` to return results instead.
 
 The view also takes `filterset_class`, `using` (a backend alias) and `search_throttle_scope`.
 

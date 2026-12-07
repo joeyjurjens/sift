@@ -240,7 +240,7 @@ Without Django, configure sift by calling these functions at startup:
 | Call | Does |
 |---|---|
 | `sift.search_backends.configure({...})` | Sets the backends. Takes a dictionary shaped like `SEARCH_BACKENDS`, or a function that returns one. |
-| `sift.search_backends.cache_factory = ...` | Sets the function that builds a `ResultCache` from a backend's `CACHE`. See [Caching](../guides/caching.md#without-django). |
+| `sift.search_backends.cache_factory = ...` | Sets the function that builds a `ResultCache` from a backend's `CACHE`. See [Caching](../guides/caching.md#caching-without-django). |
 | `python_sift.query.cursor.set_secret(key)` | Sets the key that signs cursors. |
 | `python_sift.query.synonyms.rules.use(...)` | Sets where synonym rules come from. See [Relevance](../guides/relevance.md). |
 | `python_sift.query.stopwords.rules.use(...)` | Sets where stopwords come from. |

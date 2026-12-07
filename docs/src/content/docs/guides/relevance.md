@@ -1,31 +1,39 @@
 ---
 title: Relevance
-description: Decide what ranks first - field weights, search profiles, popularity and recency boosts, synonyms, stopwords and pinned results.
+description: Control what ranks first with field boosts, search profiles, ranking boosts, synonyms, stopwords and curations.
 ---
 
-sift gives you these tools, from simplest to most specific:
+This page covers the ways to influence which results rank first. They range from simple to specific:
 
-| Tool | Does | Example |
+| Tool | What it does | Example |
 |---|---|---|
-| Field boosts | A match in one field counts more | Title matches beat body matches |
-| Search profiles | Each kind of search reads its own fields, weights and matching | Search page by words, codes exactly |
-| Ranking boosts | A number or date lifts the score | Popular and recent articles rank higher |
-| Synonyms | Searching one term also finds others | "tv" finds "television" |
-| Stopwords | Common words are left out of queries | "the cabin" searches "cabin" |
-| Curations | For one query, chosen documents come first or are hidden | "summer sale" shows the campaign page first |
+| Field boosts | Make a match in one field count more than in another | A match in the title beats a match in the body |
+| Search profiles | Give each kind of search its own fields, weights and matching | The search page matches words, a code lookup matches exactly |
+| Ranking boosts | Raise the score by a number or a date | Popular and recent articles rank higher |
+| Synonyms | Make one term also find others | "tv" finds "television" |
+| Stopwords | Leave common words out of queries | "the cabin" searches for "cabin" |
+| Curations | Put chosen documents first for a query, or hide them | "summer sale" shows the campaign page first |
 
-In Django, the search console edits profiles, synonyms, stopwords and curations without a deploy. See [Search console](search-console.md#relevance).
+The examples on this page work without Django. In Django, the search console can edit profiles, synonyms, stopwords and curations without a deploy. See [Search console](search-console.md#relevance).
 
 ## Field boosts
 
+A field's `boost` multiplies the weight of a match in that field:
+
 ```python
-class ArticleIndex(sift.ModelIndex):
+import python_sift as sift
+
+
+class ArticleIndex(sift.Index):
     title = sift.TextField(boost=3)  # a match here counts three times
     summary = sift.TextField(boost=2)
     body = sift.TextField()
+
+    class Meta:
+        name = "articles"
 ```
 
-For one search, weigh fields differently with `fields=`:
+To weigh fields differently for one search, pass `fields`:
 
 ```python
 ArticleIndex.search(
@@ -35,7 +43,9 @@ ArticleIndex.search(
 
 ## Search profiles
 
-One value can be searched several ways: a product title by words on the search page, as you type in a suggestion box, and exactly for codes. A profile says what one kind of search reads: which fields, how much a match in each counts, and how each matches.
+The same field is often searched in more than one way. A product title is matched by words on the search page and as a prefix in a suggestion box, while product codes are matched exactly.
+
+A search profile describes one kind of search. It lists the fields to search, how much a match in each counts, and how each field matches.
 
 ```python
 class ProductIndex(sift.Index):
@@ -55,20 +65,40 @@ class ProductIndex(sift.Index):
         name = "products"
 
 
-ProductIndex.search("copper ket")  # reads "main"
+ProductIndex.search("copper ket")  # uses the "main" profile
 ProductIndex.search().query("AB-123", profile="codes")
 ```
 
-- **`main`** is what plain text searches read. **`autocomplete`** is what `sift.Autocomplete` reads. An index without its own gets them from its fields: the searchable ones with their boosts, and the `autocomplete=True` ones.
-- **Matching:** `WORDS` (the default, any order), `PREFIX` (as you type), `FUZZY` (despite typos), `PHRASE` (together, in order). A profile that mixes them searches each way and adds up the scores.
-- **Search boxes** read `main`. `QueryField(profile="codes")` or `python_sift.params.Query(profile="codes")` picks another.
-- **Meilisearch and Typesense** take one query per search, so a profile becomes one query over all its fields. Typesense matches each field as a prefix or not as the profile says. Meilisearch always tolerates typos and matches the last word as a prefix in all fields when any field is `PREFIX`. Phrase entries are matched as words on both.
+Two profile names have a special meaning. Plain text searches use `main`, and `sift.Autocomplete` queries use `autocomplete`. If an index doesn't define them, sift builds them from the fields. `main` then searches the searchable fields with their boosts, and `autocomplete` searches the fields declared with `autocomplete=True`.
 
-A profile set in the search console replaces the code's profile of the same name, or adds a new one.
+Each entry in a profile matches in one of these ways:
 
-## Ranking boosts: popularity and recency
+| `sift.Matching` | Matches |
+|---|---|
+| `WORDS` | The words in any order. This is the default. |
+| `PREFIX` | As you type, with the last word as a prefix |
+| `FUZZY` | Despite typos |
+| `PHRASE` | The words together, in order |
 
-Let a number (sales, rating, views) or a date (recency) lift the relevance score:
+A profile that mixes kinds of matching searches each way and adds up the scores.
+
+Search boxes use `main`. To use another profile, pass `profile` to `python_sift.params.Query`, or to `QueryField` in a Django form.
+
+### Profiles on Meilisearch and Typesense
+
+Meilisearch and Typesense take a single query per search. On these engines a profile becomes one query over all its fields.
+
+Typesense matches each field as a prefix or not, as the profile says.
+
+Meilisearch always tolerates typos. If any field in the profile is `PREFIX`, Meilisearch matches the last word as a prefix in every field.
+
+On both engines, `PHRASE` entries are matched as words.
+
+In Django, a profile set in the search console replaces the profile of the same name from code, or adds a new one.
+
+## Ranking boosts
+
+`boost()` lets a number or a date raise the relevance score. Use a number such as sales, rating or views for popularity, and a date for recency.
 
 ```python
 import datetime as dt
@@ -77,48 +107,60 @@ ProductIndex.search("tent").boost(ProductIndex.sales)
 ArticleIndex.search("election").boost(
     ArticleIndex.published_at, half_life=dt.timedelta(days=30)
 )
-ProductIndex.search().boost(
-    ProductIndex.sales, weight=0.5
-)  # no text: boosts order the results
 ```
 
-| Boost by | The score is multiplied by |
+Without text there is no relevance score, so boosts decide the order on their own:
+
+```python
+ProductIndex.search().boost(ProductIndex.sales, weight=0.5)
+```
+
+The score is multiplied by a factor that depends on the value:
+
+| Boost by | Score multiplied by |
 |---|---|
-| A number | `1 + weight × ln(1 + value)`: the lift grows ever more slowly |
-| A date | `1 + weight × 0.5^(age / half_life)`: the lift halves every `half_life` |
+| A number | `1 + weight × ln(1 + value)`. Each extra unit adds less than the one before. |
+| A date | `1 + weight × 0.5^(age / half_life)`. The lift halves every `half_life`. |
 
 Several boosts add up. Documents without a value aren't lifted. The field must be `filterable` or `sortable`.
 
-Elasticsearch and OpenSearch use `function_score`, Solr a function query, and PostgreSQL, SQLite and memory compute the same formula in SQL or Python. Meilisearch and Typesense have no per-query numeric scoring, so `boost()` raises `UnsupportedFeature` there. Use their own ranking settings instead; see [Meilisearch](../reference/backends/meilisearch.md#ranking) and [Typesense](../reference/backends/typesense.md#ranking).
+Elasticsearch and OpenSearch use `function_score`, and Solr uses a function query. PostgreSQL, SQLite and the memory backend compute the same formula in SQL or Python.
+
+Meilisearch and Typesense have no numeric scoring per query, so `boost()` raises `UnsupportedFeature` there. Use their own ranking settings instead. See [Meilisearch](../reference/backends/meilisearch.md#ranking) and [Typesense](../reference/backends/typesense.md#ranking).
 
 ## Synonyms
 
-Rules use the Solr and Elasticsearch format, one rule per line:
+Synonym rules use the format of Solr and Elasticsearch, with one rule per line:
 
 | Rule | Kind | Effect |
 |---|---|---|
-| `tv, television, telly` | Equivalent | Searching any of them finds all of them |
-| `i-pod, ipod touch => ipod` | One way | The terms on the left are searched as the term on the right |
+| `tv, television, telly` | Equivalent | Searching any of the terms finds all of them |
+| `i-pod, ipod touch => ipod` | One-way | The terms on the left are searched as the term on the right |
 
-- A term can have up to four words (`new york, nyc`). Longer terms are matched first.
-- Case and punctuation are ignored.
-- Only `Match` text is expanded. Phrases, fuzzy and autocomplete queries are searched as typed.
-- With `Operator.AND`, every term is still required, through any of its synonyms.
+A term can have up to four words, as in `new york, nyc`. Longer terms are matched first. Case and punctuation are ignored.
 
-In Django, manage them in the search console, per index or for every index. Without Django, supply them in code:
+Only `Match` text is expanded. Phrase, fuzzy and autocomplete queries are searched as typed.
+
+With `Operator.AND`, every term is still required. A term can be satisfied by any of its synonyms.
+
+Without Django, supply the rules in code:
 
 ```python
 from python_sift.query import synonyms
 
 rules = synonyms.parse(["tv, television, telly", "i-pod => ipod"])
-synonyms.rules.use(lambda index: rules)  # or rules per index
+synonyms.rules.use(lambda index: rules)
 ```
 
-Calling `use()` again replaces the rules. On Meilisearch, Typesense and Solr, which apply synonyms themselves, push changed rules with `backend.set_synonyms(index, rules)`. The admin does this for you.
+The function receives the index, so you can return different rules per index. Calling `use()` again replaces the rules.
+
+Meilisearch, Typesense and Solr apply synonyms themselves. sift gives them the rules when it sets an index up. After you change the rules, push them with `backend.set_synonyms(index, rules)`.
+
+In Django, you manage synonyms in the search console, per index or for every index. The console pushes changes to the engines for you.
 
 ## Stopwords
 
-Stopwords are words left out of searches ("the", "a", "of"), so they don't match nearly everything.
+Stopwords are common words such as "the", "a" and "of". Left in a query, they match nearly every document. sift removes them from queries:
 
 ```python
 from python_sift.query import stopwords
@@ -126,11 +168,15 @@ from python_sift.query import stopwords
 stopwords.rules.use(lambda index: stopwords.parse("the, a, of, and"))
 ```
 
-Phrase searches keep every word. A search made only of stopwords is kept as typed. PostgreSQL already drops its language's stopwords through its `config` option; your list adds to that.
+Only `Match` text loses its stopwords. Phrase, fuzzy and autocomplete queries keep every word. A query made only of stopwords is searched as typed.
 
-## Curations: pinned and hidden results
+Meilisearch, Typesense and Solr remove stopwords themselves. sift gives them the list when it sets an index up, and `backend.set_stopwords()` pushes changes.
 
-A curation changes the results for one query. Pinned documents come first, in the order given, as long as they pass the search's filters. Hidden documents are left out.
+PostgreSQL already drops its language's stopwords through its `config` option. Your list adds to those.
+
+## Curations
+
+A curation changes the results of one query. It can pin documents to the top and hide others.
 
 ```python
 from python_sift.query import curation
@@ -145,41 +191,53 @@ curation.rules.use(
 )
 ```
 
+Pinned documents come first, in the order given, as long as they pass the search's filters. They appear even if they don't match the text. Pinning puts them first when results are ordered by relevance, which is the default for searches with text. Hidden documents are left out.
+
 | Option | Meaning |
 |---|---|
-| `query` | The words it's for. Empty: searches without text, such as a category page. |
-| `match` | `MatchType.EXACT`: the query is exactly these words. `MatchType.CONTAINS`: it contains them, in order. |
+| `query` | The words the curation is for. An empty query applies to searches without text, such as a category page. |
+| `match` | `MatchType.EXACT` (the default) when the query must be exactly these words. `MatchType.CONTAINS` when it must contain them, in order. |
 | `pinned` | Document ids to put first, in this order |
 | `hidden` | Document ids to leave out |
-| `when` | `(field, value)`: only where the search is narrowed to that value, by a filter or a ticked facet. A curation with `when` wins over one without. |
+| `when` | A `(field, value)` pair. The curation then only applies where the search is narrowed to that value, by a filter or a selected facet value. A curation with `when` wins over one without. |
 
-Curations match the words as typed, before synonyms, so a curation for "tv" doesn't also fire for "television".
+Curations match the words as they were typed, before synonyms are applied. A curation for "tv" doesn't fire for "television".
 
-Curations apply to text searches however the profile reads the text, also when it mixes kinds of matching (for example words and `PREFIX`). They're skipped for queries built from nodes that aren't one typed text, such as `Phrase("a") | Match("b")`.
+Curations apply to text searches whichever profile reads the text, including profiles that mix kinds of matching. They don't apply to queries built from several nodes, such as `Phrase("a") | Match("b")`, because there is no single typed text to match.
 
-In Django, the console's **Merchandising** section edits curations with a document finder, drag-to-order pins, a preview and a schedule. A curation can also redirect a search to a page (`/help/returns/` for "returns"). Search views then answer with a redirect, and JSON views with `{"redirect": url}`. Set `follow_redirects = False` on a view to turn that off.
+Pinning works on every backend. OpenSearch and Solr emulate it with constant scores that outrank every other hit. Meilisearch emulates it with one extra request before the search.
 
-Pinning works on every backend. OpenSearch and Solr emulate it with constant scores that outrank everything else. Meilisearch emulates it with one extra request before the search.
+### Curations in Django
 
-## How the rules apply
+The **Merchandising** section of the search console edits curations. It has a document finder, drag-and-drop ordering of pinned documents, a preview and a schedule.
 
-Before a search reaches its backend, sift passes it through rewriters, in this order:
+A curation made in the console can also redirect a search to a page, for example "returns" to `/help/returns/`. Search views then answer with a redirect, and JSON views answer with `{"redirect": url}`. Set `follow_redirects = False` on a view to turn redirects off.
 
-1. Curations, on the words as typed
+## The order in which rules apply
+
+Before a search reaches its backend, sift passes it through rewriters. Curations need the words as typed, so they must run before stopwords and synonyms.
+
+django-sift applies its rules in this order:
+
+1. Curations
 2. Stopwords
 3. Synonyms
 
+Without Django, rewriters run in the order they were first registered, and `rules.use()` registers them. Call `curation.rules.use()` before `stopwords.rules.use()` and `synonyms.rules.use()` to get the same order.
+
+Some engines handle synonyms and stopwords themselves:
+
 | | Meilisearch, Typesense, Solr | Other backends |
 |---|---|---|
-| Synonyms | Pushed into the engine's settings | Query expansion |
+| Synonyms | Pushed into the engine's settings | Expanded in the query |
 | Stopwords | Pushed into the engine's settings | Removed from the query |
 | Curations | Rewritten into the query | Rewritten into the query |
 
-`search.rewritten()` shows the search the backend will receive. `.without_rewrites()` skips rewriting for one search.
+`search.rewritten()` returns the search as the backend will receive it. `search.without_rewrites()` skips the rewriters for one search.
 
-### Your own rewriter
+### Writing a rewriter
 
-A rewriter receives the index, the search spec and the backend, and returns a spec:
+A rewriter is a function that receives the index, the search spec and the backend, and returns a spec. Register it with `sift.register_rewriter`:
 
 ```python
 import dataclasses
@@ -196,10 +254,10 @@ def hide_embargoed(index, spec, backend):
     return spec
 ```
 
-For rules that depend on the request (the user, the tenant), filter in the view instead. See [Security](security.md#scope-searches-per-user).
+Rewriters apply to every search, so they can't see who is searching. For rules that depend on the request, such as the user or the tenant, add a filter in the view instead. See [Security](security.md#scope-searches-per-user).
 
-## Next
+## See also
 
-- [Search console](search-console.md#relevance): edit all of this in the admin
+- [Search console](search-console.md#relevance), to edit these settings in the Django admin
 - [Languages](languages.md)
-- [Analytics](analytics.md): find searches that need a synonym or a curation
+- [Analytics](analytics.md), to find searches that need a synonym or a curation

@@ -110,7 +110,7 @@ Changes apply at once. On Meilisearch, Typesense and Solr, new synonyms and stop
 
 ## Merchandising
 
-Each index's **Merchandising** section lists its [curations](relevance.md#curations-pinned-and-hidden-results). For each curation it shows the search it's for, what it pins and hides, its schedule, and whether it's active.
+Each index's **Merchandising** section lists its [curations](relevance.md#curations). For each curation it shows the search it's for, what it pins and hides, its schedule, and whether it's active.
 
 A curation's page is in four parts:
 
