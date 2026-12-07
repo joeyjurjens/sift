@@ -3,117 +3,156 @@ title: Search console
 description: Manage indexes, fields, search pages, relevance and curations from the Django admin.
 ---
 
-After `python manage.py migrate`, the Django admin has a **Sift** section: the search console. It's for the people who run the site, so most search tuning doesn't need a deploy.
+The search console is a set of pages in the Django admin for the people who run the site. Most search tuning happens there, without a code change or a deploy. This page describes each part of the console and the permissions it uses.
 
-From its home you see every index, its health per backend, what waits for a rebuild, and what fails to sync. Each index has these sections:
+## Opening the console
+
+The console comes with `django_sift`. After `python manage.py migrate`, the Django admin has a **Sift** section. Its home page lists every index, with its health on each backend, the changes waiting for a rebuild, and anything that failed to sync.
+
+On a Wagtail site, the same console is in Wagtail's admin. See [Wagtail](wagtail.md#the-console-in-wagtails-admin).
+
+To try it, run the demo and log in at `/admin/` (or at `/cms/sift/` for the Wagtail journal). See `demo/README.md`.
+
+Each index has these sections:
 
 | Section | What you do there |
 |---|---|
-| **Overview** | See documents and capabilities per backend. Set up, update, rebuild or clear. See recent jobs. |
-| **Search preview** | Search as visitors do, on any search page, and see why each result ranks where it does |
-| **Fields** | Change what's stored and how, and add fields without code |
-| **Search pages** | Adjust the forms visitors search with, with a live preview |
-| **Relevance** | Edit search profiles, synonyms and stopwords, and try a search |
-| **Merchandising** | Pin and hide results for chosen searches |
-| **Insights** | See what visitors search for and what finds nothing ([analytics](analytics.md)) |
+| Overview | See the documents and capabilities on each backend. Set up, update, rebuild or clear the index, and see recent jobs. |
+| Search preview | Search as visitors do, on any search page, and see why each result ranks where it does |
+| Fields | Change what is stored and how, and add fields without code |
+| Search pages | Adjust the forms visitors search with, with a live preview |
+| Relevance | Edit search profiles, synonyms and stopwords, and try a search |
+| Merchandising | Pin and hide results for chosen searches |
+| Insights | See what visitors search for and what finds nothing. See [Analytics](analytics.md). |
 
-A banner on every page says when changes wait for a rebuild, with a **Rebuild** button per backend. Warnings show where admin settings and the code have drifted apart.
-
-With Wagtail, the same console is in Wagtail's admin; see [Wagtail](wagtail.md#the-console-in-wagtails-admin).
+When changes are waiting for a rebuild, a banner on every page says so. It has a **Rebuild** button for each backend. Warnings also appear where the admin's settings and the code have drifted apart.
 
 ## Jobs
 
-Set up, update, rebuild and clear run as jobs. **Index jobs** lists every run with its status, documents written, duration, errors and who started it.
+Setting up, updating, rebuilding and clearing an index run as jobs. **Index jobs** lists every run with its status, the number of documents written, its duration, its errors and who started it.
 
-Jobs run as Django tasks when the tasks framework is available (Django 6+, or the `django-tasks` backport), so a worker runs long rebuilds in the background. Otherwise they run during the request. From code, `django_sift.indexing.jobs.start_job(index, alias, "rebuild")` records and runs a job the same way.
+When Django's tasks framework is available, jobs run as Django tasks, so a worker runs long rebuilds in the background. The framework is part of Django 6.0, and the `django-tasks` package backports it to earlier versions. Without it, jobs run during the request.
+
+To start a job from code, call `django_sift.indexing.jobs.start_job(index, alias, "rebuild")`. It records and runs the job the same way the console does.
 
 ## Fields
 
-Code defines an index. The **Fields** section adjusts it without changing code. Code stays the default.
+An index is defined in code. The **Fields** section adjusts it without changing the code. Whatever you don't change here follows the code.
 
 For each field you can set:
 
-- **Searched, Filter, Facet, Sort.** "Default" keeps what the code says; "Yes" or "No" overrides it.
-- **Label**, **Boost**, **Language** and **Analyzer**.
-- **Value groups** and **How values look**, for keyword fields (below).
-- **Variants**: the same value stored another way for another kind of search. Pick a recipe: exact value, as you type, without accents, product codes, its words, in another language. Each shows what it would store for some of the field's values.
+| Setting | Meaning |
+|---|---|
+| Searched, Filter, Facet, Sort | "Default" keeps what the code says. "Yes" or "No" overrides it. |
+| Label, Boost, Language, Analyzer | How the field is shown, weighted and analyzed |
+| Value groups, How values look | For keyword fields. See below. |
+| Variants | The same value stored another way, for another kind of search |
 
-**Add a field** lists the keys your [attribute sources](fields.md#fields-added-without-code) have in the first 100 documents, with counts, example values and a guessed type. Tick the ones to add.
+A variant starts from a recipe: exact value, as you type, without accents, product codes, its words, or in another language. Each recipe shows what it would store for some of the field's values.
 
-Boosts, labels and which fields are searched apply at once. Changes to what's stored (an added field, a language, a new flag) apply after a rebuild, which the index page offers.
+**Add a field** adds fields that aren't in the code. It lists the keys that your [attribute sources](fields.md#fields-added-without-code) produce in the first 100 documents, with how often each appears, example values and a guessed type. Tick the ones to add.
 
-The page warns when the code changed a value a setting overrides, when a setting is for a field the code no longer has, and when an added field no longer fits. Settings reload in every process within a second of a change.
+Some changes apply at once: boosts, labels, and which fields are searched. Changes to what is stored need a rebuild. That includes adding a field, changing a language and turning on a flag such as Filter. The index page offers the rebuild.
+
+The page warns you when the code has changed a value that a setting overrides. It also warns when a setting is for a field the code no longer has, and when an added field no longer fits. Every process reloads the settings within a second of a change.
 
 ### Value groups
 
-A keyword field's **Value groups** editor shows several raw values as one: "navy", "marine blue" and "sky blue" as one **Blue** checkbox.
+A keyword field's **Value groups** show several raw values as one. For example, "navy", "marine blue" and "sky blue" can show as a single **Blue** checkbox.
 
-- Each group has a label, an optional swatch colour, exact values and words. A value goes to the group that lists it, or else to the first whose words it contains as a whole word.
-- Every raw value is listed with its count and the group it lands in. Ungrouped values stand out, with an **Add to…** menu.
-- **Suggest groups** proposes colour families for colour values, and merges spelling variants ("XL", "xl", "X-L") for any field.
-- Groups are stored with the documents, so they need a rebuild.
+Each group has a label, an optional swatch colour, a list of exact values and a list of words. A value goes to the group that lists it exactly. Otherwise it goes to the first group whose words it contains as a whole word.
+
+The editor lists every raw value with its count and the group it lands in. Values without a group are highlighted, with an **Add to…** menu.
+
+**Suggest groups** proposes groups. For colour values it proposes colour families. For any field it merges spelling variants, such as "XL", "xl" and "X-L".
+
+Groups are stored with the documents, so changing them needs a rebuild.
 
 ### How values look
 
-A keyword field's values can show with a label, a colour, an image or a symbol, on every search page, without a rebuild. Rules can fill them for every value: **Colours from colour names**, **Flags from country codes** and **Flags from language codes**. A value set by hand wins. In code: `sift.Symbols({...})`, `sift.Flags()`, `sift.Flags(languages=True)`.
+A keyword field's values can show with a label, a colour, an image or a symbol on every search page. These changes don't need a rebuild.
+
+Rules can fill in the looks for every value: **Colours from colour names**, **Flags from country codes** and **Flags from language codes**. A look you set by hand for one value wins over a rule. In code, the same rules are `sift.Symbols({...})`, `sift.Flags()` and `sift.Flags(languages=True)`.
 
 ## Search pages
 
-**Search pages** lists the forms visitors search with: each index's default form, and forms written in code that are [manageable](search-pages.md#let-admins-adjust-a-form). Open one for its builder: the entries in order, with a live preview of the filters with real counts.
+**Search pages** lists the forms visitors search with. These are each index's default form, plus the forms written in code that are [manageable](search-pages.md#let-admins-adjust-a-form). Opening a form shows its builder, with the entries in order and a live preview of the filters with real counts.
 
-- Drag entries to reorder them, or use their arrows.
-- Per entry: label, shown or hidden, how many values, value groups, buckets, and the widget (checkboxes, a dropdown, stars for ratings).
-- **Add a filter** adds a facet or a range on another field.
-- **Buckets** turn a number or date entry into named ranges, with live counts per bucket and suggestions from the data ("4★ & up", a bucket per year, round price bands).
-- **Where the page changes** adds rules for some pages only: "when category is shoes, show size first and hide wattage".
-- Entries the code locks show a lock and can't be edited.
+In the builder you can:
 
-Changes apply on save, without a rebuild. Settings left empty follow the code.
+- drag entries to reorder them, or use their arrow buttons
+- set an entry's label, hide it, and change how many values it shows
+- use value groups or buckets
+- pick the widget: checkboxes, one checkbox for yes/no fields, a dropdown, or stars for ratings
+- add a facet or a range on another field with **Add a filter**
+
+**Buckets** turn a number or date entry into named ranges. The builder shows live counts for each bucket and suggests buckets from the data, such as "4★ & up", one bucket per year, or round price bands.
+
+**Where the page changes** adds rules that apply on some pages only. For example, "when category is shoes, show size first and hide wattage". The rules read the page's [context](search-pages.md#category-pages) and what the visitor picked.
+
+Entries that the code locks show a lock and can't be edited.
+
+Changes apply when you save, without a rebuild. Settings you leave empty follow the code.
 
 ## Relevance
 
-- **Try a search**: see what a search becomes before the engine gets it: synonyms added, stopwords removed, curations triggered.
-- **What searches read**: each [search profile](relevance.md#search-profiles), its fields, weights and matching. Edit one and compare results before and after, side by side. A profile set here replaces the code's of the same name.
-- **Synonyms**: the rules for this index and for every index, each with what it does. Add, edit, turn off or delete in place.
-- **Stopwords**: this index's own, and those for every index.
+The **Relevance** section has four parts.
 
-Changes apply at once. Meilisearch, Typesense and Solr get new synonyms and stopwords pushed to them.
+**Try a search** shows what a search becomes before the engine receives it: synonyms added, stopwords removed, and curations triggered.
+
+**What searches read** lists each [search profile](relevance.md#search-profiles) with its fields, weights and matching. You can edit a profile and compare the results before and after, side by side. A profile saved here replaces the code's profile of the same name.
+
+**Synonyms** lists the rules for this index and the rules for every index, each with a description of what it does. You can add, edit, turn off or delete rules in place.
+
+**Stopwords** lists this index's own stopwords and those for every index.
+
+Changes apply at once. On Meilisearch, Typesense and Solr, new synonyms and stopwords are pushed to the engine.
 
 ## Merchandising
 
-Each index's **Merchandising** lists its [curations](relevance.md#curations-pinned-and-hidden-results): the search each is for, what it pins and hides, its schedule and whether it's active.
+Each index's **Merchandising** section lists its [curations](relevance.md#curations-pinned-and-hidden-results). For each curation it shows the search it's for, what it pins and hides, its schedule, and whether it's active.
 
-A curation's page has:
+A curation's page is in four parts:
 
-- **Where it applies**: the search, exact or contained; empty for pages without a search. **Where** limits it to one value of a field, such as a category's pages. **Redirect to** sends the search to a page instead.
-- **Pinned and hidden**: find documents by searching the index, then pin or hide them. Drag pinned ones into order.
-- **When**: on or off, a start and an end, and a note.
-- **What visitors see**: a preview with unsaved changes, as if it were active now.
+| Part | What you set |
+|---|---|
+| Where it applies | The search, matched exactly or contained in what visitors type. Leave it empty for pages without a search. **Where** limits the curation to one value of a field, such as a category's pages. **Redirect to** sends the search to a page instead of showing results. |
+| Pinned and hidden | Find documents by searching the index, then pin or hide them. Drag pinned documents into order. |
+| When | Whether it's on, a start and an end date, and a note |
+| What visitors see | A preview that includes unsaved changes, as if the curation were active now |
 
-The search preview and Insights also pin or hide a result for a search in one click.
+The search preview and Insights can also pin or hide a result for a search in one click.
 
 ## Analyzers
 
-The **Analyzers** section, from the console's home, shows how text becomes searchable words:
+The **Analyzers** section is on the console's home page. It shows how text becomes searchable words.
 
-- **Try them**: type some stored text and a search, and see the words after every step, for up to three analyzers side by side, on a real engine.
-- **Presets**: standard, names, language, search as you type, exact value, product codes. Each says what it's good for.
-- **Yours**: copy a preset and change its steps: lowercase, ignore accents, stopwords, stemming, prefixes for search as you type, word parts ("40W", "40 W" and "40-w" meet), length limits.
+**Try them** takes some stored text and a search, and shows the words after every step. You can compare up to three analyzers side by side, on a real engine.
 
-Pick an analyzer per text field on the Fields tab; that needs a rebuild. Elasticsearch, OpenSearch and Solr apply analyzers. Other engines ignore them; use a field's [language](fields.md#text-fields) there.
+**Presets** are ready-made analyzers: standard, names, language, search as you type, exact value, and product codes. Each says what it's good for.
+
+**Yours** are analyzers you make by copying a preset and changing its steps. The steps are lowercasing, ignoring accents, stopwords, stemming, prefixes for search as you type, word parts, and length limits. The word parts step makes "40W", "40 W" and "40-w" match each other.
+
+Pick an analyzer for a text field on the **Fields** tab. Changing it needs a rebuild.
+
+Only Elasticsearch, OpenSearch and Solr apply analyzers. Other engines ignore them. On those engines, set the field's [language](fields.md#text-fields) instead.
 
 ## Permissions
 
+The console uses Django's permissions:
+
 | Permission | Allows |
 |---|---|
-| `django_sift.view_indexjob` | The index pages and job history |
+| `django_sift.view_indexjob` | Viewing the console: the index pages and the job history |
 | `django_sift.add_indexjob` | Running set up, update, rebuild and clear |
 | `django_sift.use_search_preview` | The **Search preview**, which shows every stored field of every document |
-| The models' own add, change and delete permissions | Editing fields, search pages, analyzers, profiles, synonyms, stopwords and curations |
+| `django_sift.view_searchquery` | **Insights**. What people type can be personal, so this permission is separate. |
+| `django_sift.view_analyzer` | The **Analyzers** section, together with `view_indexjob` |
+| The add, change and delete permissions of each model | Editing fields, search pages, analyzers, profiles, synonyms, stopwords and curations |
 
-Viewing **Insights** needs the permission to view search queries, since what people type can be personal. Superusers have everything. Everyone else sees pages they can view but not change as read-only.
+Superusers have every permission. Other users see the pages they can view but not change as read-only.
 
-## Next
+## See also
 
 - [Relevance](relevance.md)
 - [Analytics](analytics.md)

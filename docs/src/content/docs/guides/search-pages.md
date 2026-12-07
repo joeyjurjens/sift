@@ -1,9 +1,15 @@
 ---
 title: Search pages
-description: Build Django search pages with search forms and views - facets, ranges, sorting, pagination and templates.
+description: Build search pages in Django with search forms and views, including facets, ranges, sorting and pagination.
 ---
 
-A search page is a `SearchForm` and a `SearchView`. The form turns query parameters into a search. The view runs it and renders a template.
+A search page in django-sift is a `SearchForm` and a `SearchView`. The form reads the query string and turns it into a search. The view runs the search and renders a template. This page covers both, plus the JSON view and the options for letting admins change a form.
+
+The demo shop in `demo/shop/` is a complete example. See `demo/README.md` for how to run it.
+
+## A first search page
+
+Declare a form with a field for each thing visitors can set. Each field points at a field of your index:
 
 ```python
 # events/forms.py
@@ -17,7 +23,7 @@ class EventSearchForm(SearchForm):
     q = QueryField()
     venue = FacetField(EventIndex.venue)
     genre = FacetField(EventIndex.genres, size=20, labels={"jazz": "Jazz & blues"})
-    price = RangeField(EventIndex.price)  # inputs price_min and price_max
+    price = RangeField(EventIndex.price)
     sort = SortField(
         {
             "relevance": ("Relevance", sift.score.desc()),
@@ -28,6 +34,10 @@ class EventSearchForm(SearchForm):
     class Meta:
         index = EventIndex
 ```
+
+The `price` field reads two query parameters, `price_min` and `price_max`.
+
+The view needs the form class and a template:
 
 ```python
 # events/views.py
@@ -42,6 +52,19 @@ class EventSearchView(SearchView):
     paginate_by = 20
 ```
 
+Route it like any class-based view:
+
+```python
+# events/urls.py
+from django.urls import path
+
+from .views import EventSearchView
+
+urlpatterns = [path("events/", EventSearchView.as_view(), name="event-search")]
+```
+
+The template renders the form and the hits. The form uses `method="get"`, because a search belongs in the URL:
+
 ```jinja
 {# events/templates/events/search.html #}
 <form method="get" id="search">
@@ -52,7 +75,10 @@ class EventSearchView(SearchView):
   <button>Search</button>
 </form>
 
-{% if suggestion %}<p>Did you mean <a href="?q={{ suggestion.text|urlencode }}">{{ suggestion }}</a>?</p>{% endif %}
+{% if suggestion %}
+  <p>Did you mean <a href="?q={{ suggestion.text|urlencode }}">{{ suggestion }}</a>?</p>
+{% endif %}
+
 <p>{{ results.total }} events</p>
 {% for hit in hits %}
   <h2>{{ hit.doc.title }}</h2>
@@ -60,58 +86,110 @@ class EventSearchView(SearchView):
   <p>No events match. Try fewer filters.</p>
 {% endfor %}
 
-{% if is_paginated %}{# page_obj and paginator are Django's own #}
-  {% if page_obj.has_next %}<a href="?{{ request.GET.urlencode }}&page={{ page_obj.next_page_number }}">Next</a>{% endif %}
+{% if is_paginated and page_obj.has_next %}
+  <a href="?{{ request.GET.urlencode }}&page={{ page_obj.next_page_number }}">Next</a>
 {% endif %}
 ```
 
-`sift/selected.html` shows the active filters as buttons that remove them, with a "Clear all".
+`page_obj`, `paginator` and `is_paginated` are Django's own pagination objects, as in a `ListView`.
 
-Facet fields fill their choices, with counts, from the results. Invalid fields are left out of the search and show their errors; one bad parameter never breaks the page.
+Facet fields get their choices and counts from the results, after the search runs. `form.facet_fields` lists the facets. `form.other_fields` lists everything that isn't a facet, the search box or the sort, such as ranges and fields you wrote yourself. Rendering the form through these two lists means fields that an admin adds also appear on the page.
 
-## Generate the form
+When a field is invalid, the form leaves it out of the search and shows its error. The rest of the search still runs, so one bad parameter doesn't break the page.
 
-`searchform_factory()` builds a form from the index's fields, like `modelform_factory`:
+### Removing filters
+
+`sift/selected.html` renders the active filters, each as a button that removes it. When more than one filter is active, it also renders a "Clear all" button.
+
+The buttons are submit buttons named `sift_remove`, not links. Crawlers follow links but don't submit forms, so they never reach the filtered pages. The view answers a `sift_remove` request with a redirect to the URL of the filters that are left. It works without JavaScript.
+
+Include the template inside the form. To place it elsewhere on the page, pass the form's id:
+
+```jinja
+{% include "sift/selected.html" with form_id="search" %}
+```
+
+### Filtered pages and search engines
+
+`SearchView` and `SearchJsonView` add an `X-Robots-Tag: noindex` header to any page with an active filter. There are endless combinations of filters, and crawlers shouldn't spend your search capacity on them. Set `noindex_filtered = False` on the view to turn this off.
+
+## Generating a form from the index
+
+`searchform_factory()` builds a form from the index's fields, much like `modelform_factory()` builds one from a model:
 
 ```python
 from django_sift.forms import searchform_factory
 
 EventSearchForm = searchform_factory(EventIndex)
+```
+
+The generated form has a text field named `q`, a facet for each facetable field, a range for each filterable number or date field, and a sort over the sortable fields. Pass `facets=`, `ranges=` and `sorts=` to limit each to the fields you name:
+
+```python
 EventSearchForm = searchform_factory(
     EventIndex, facets=["venue"], ranges=["price"], sorts=["starts_at"]
 )
 ```
 
-It includes a text box `q`, a facet per facetable field, a range per filterable number or date field, and a sort over the sortable fields. `facets=`, `ranges=` and `sorts=` limit them. `buckets=` shows a field as [named ranges](facets.md#buckets-named-ranges).
+`buckets=` shows a number or date field as checkboxes of [named ranges](facets.md#buckets-named-ranges):
 
-A view with `index = EventIndex` and no `form_class` uses the index's default form, which admins can adjust in the search console.
+```python
+ProductSearchForm = searchform_factory(
+    ProductIndex,
+    buckets={"rating": [("4 stars & up", 4, None), ("3 stars & up", 3, None)]},
+)
+```
+
+You can also skip the form class altogether. A view with `index = EventIndex` and no `form_class` uses the index's default form. Admins can change the default form in the [search console](search-console.md#search-pages).
 
 ## Form fields
 
-| Field | Renders | Applies |
+| Field | Renders | Applies to the search |
 |---|---|---|
 | `QueryField(fields=..., profile=..., syntax=False, autocomplete_url=...)` | A search input | A text search |
-| `FacetField(field, multi=True, size=10, labels=..., show_counts=True)` | Checkboxes with counts | A terms facet with the ticked values selected |
+| `FacetField(field, multi=True, size=10, labels=..., show_counts=True)` | Checkboxes with counts | A terms facet, with the ticked values selected |
 | `FacetField(param=sift.params.Buckets(field, [...]))` | Checkboxes of named ranges | The ticked ranges |
-| `RangeField(field)` | `<name>_min` and `<name>_max` inputs | `field.range(min, max)` |
-| `PeriodField(field, relation="covers")` | `<name>_from` and `<name>_to` date inputs | A [period](nested-fields.md#periods-availability-and-date-spans) filter: `covers`, `overlaps` or `within` |
-| `SortField({key: (label, sort)})` | A select. The first option is the default. | `order_by(...)` |
+| `RangeField(field)` | Inputs named `<name>_min` and `<name>_max` | `field.range(min, max)` |
+| `PeriodField(field, relation="covers")` | Date inputs named `<name>_from` and `<name>_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter. `relation` is `"covers"`, `"overlaps"` or `"within"`. |
+| `SortField({key: (label, sort)})` | A select | `order_by(...)`. The first option is the default. |
 
-Each field wraps the `python_sift.params` parameter of the same name: `QueryField` a `Query`, `FacetField` a `Facet` (or `Buckets`), `RangeField` a `Range`, `PeriodField` a `Period`, `SortField` a `Sort`. Pass one as `param=` to share a definition with other frameworks.
+`QueryField` limits the text to 200 characters by default. Pass `max_length=` to change that. `fields=` limits and weights the fields the text is matched against. `profile=` names the [search profile](relevance.md#search-profiles) to use instead. `autocomplete_url=` renders the URL as a `data-autocomplete-url` attribute for [sift.js](sift-js.md#autocomplete).
 
-`FacetField` only accepts facetable fields, and `RangeField` only numbers and dates, so a type checker catches a facet on a text field. Values are converted to the field's type: an integer facet gets integers.
+`FacetField` only accepts facetable fields, and `RangeField` only accepts number and date fields. A type checker reports a facet on a text field before you run the code. Submitted values are converted to the field's type, so an integer facet gives you integers.
 
-More `FacetField` options:
+Each form field wraps the parameter of the same name from `python_sift.params`. `QueryField` wraps `Query`, `FacetField` wraps `Facet` or `Buckets`, `RangeField` wraps `Range`, `PeriodField` wraps `Period`, and `SortField` wraps `Sort`. You can pass a parameter as `param=` to share one definition with code outside Django. See [Search APIs](apis.md#any-framework-searchparams).
+
+### Facet options
+
+`FacetField` takes these options as well:
 
 | Option | Default | Meaning |
 |---|---|---|
 | `max_selected` | `20` | The most values one request may tick |
-| `hide_empty` | `True` | Leave the facet off the page when it has no values and nothing ticked |
-| `widget_options` | `{}` | The widget's own settings. Checkboxes take `visible` (values before "Show more") and `search` (`"auto"`, `"always"`, `"never"`: a box to search the values). |
+| `hide_empty` | `True` | Leave the facet off the page when it has no values and nothing is ticked |
+| `widget` | `"checkboxes"` | How the values are shown, by name or as a widget instance (see below) |
+| `widget_options` | `{}` | Settings for the widget |
 
-### Your own fields
+The built-in widgets are:
 
-Mix `SearchInput` into a Django field and implement `apply()`:
+| Widget | For | Options |
+|---|---|---|
+| `"checkboxes"` | Any facet. The default. | `visible`: how many values show before "Show more". `search`: when to show a box for searching the values, `"auto"` (the default), `"always"` or `"never"`. |
+| `"toggle"` | Yes/no fields. The default for them. | None |
+| `"dropdown"` | Any facet | None |
+| `"stars"` | Number fields shown as buckets, such as ratings | `out_of`: how many stars a rating is out of. The default is 5. |
+
+```python
+brand = FacetField(ProductIndex.brand, widget_options={"visible": 5, "search": "always"})
+```
+
+`"auto"` shows the search box when the facet lists as many values as its `size` allows. The box needs sift.js. See [Facet search boxes](sift-js.md#facet-search-boxes).
+
+Each widget renders the whole facet, heading included, with `{{ field.as_field_group }}`. After the search, the field's `buckets` attribute holds the raw buckets if you want to render a facet by hand.
+
+### Writing your own field
+
+Any Django form field can take part in a search. Mix in `SearchInput` and implement `apply()`, which receives the search and the field's cleaned value and returns a new search:
 
 ```python
 from django import forms
@@ -121,47 +199,73 @@ from django_sift.forms import SearchInput
 class OnSaleField(SearchInput, forms.BooleanField):
     def apply(self, search, value):
         return search.filter(ProductIndex.discount > 0) if value else search
+
+
+class ProductSearchForm(SearchForm):
+    q = QueryField()
+    on_sale = OnSaleField(required=False, label="On sale")
+
+    class Meta:
+        index = ProductIndex
 ```
 
-Implement `update_from(results)` too if the field shows something from the results.
+If the field displays something from the results, also implement `update_from(results, value)`. The view calls it after the search runs.
 
-### Form `Meta` options
+### `Meta` options
 
 | Option | Meaning |
 |---|---|
 | `index` | The index to search. Required. |
-| `max_filters` | The most filter values one request may set. Default 30. |
-| `pick_within` | Nested fields whose facets pick within one element; `[]` for none. See [Object and nested fields](nested-fields.md#facets-that-pick-within-one-element). |
-| `manageable`, `key`, `title`, `locked` | Let admins adjust the form. See [below](#let-admins-adjust-a-form). |
+| `max_filters` | The most filter values one request may set. The default is 30. |
+| `pick_within` | Nested fields whose facets pick within one element. Use `[]` for none. See [Object and nested fields](nested-fields.md#facets-that-pick-within-one-element). |
+| `manageable`, `key`, `title`, `locked` | Let admins adjust the form. See [Let admins adjust a form](#let-admins-adjust-a-form). |
 
 ## Views
+
+django-sift has a sync and an async version of each view:
 
 | View | Responds with |
 |---|---|
 | `SearchView`, `AsyncSearchView` | A rendered template |
-| `SearchJsonView`, `AsyncSearchJsonView` | JSON: hits, totals, paging, facets with labels, errors, and the form's description |
-| `AutocompleteView`, `AsyncAutocompleteView` | Suggestions; see [Autocomplete](autocomplete.md#an-autocomplete-endpoint-django) |
-| `FacetValuesView`, `AsyncFacetValuesView` | One facet's values matching typed text |
+| `SearchJsonView`, `AsyncSearchJsonView` | JSON. See [A JSON endpoint](#a-json-endpoint). |
+| `AutocompleteView`, `AsyncAutocompleteView` | Suggestions as you type. See [Autocomplete](autocomplete.md#an-autocomplete-endpoint-django). |
+| `FacetValuesView`, `AsyncFacetValuesView` | The values of one facet that match some typed text. See [Facet search boxes](sift-js.md#facet-search-boxes). |
 
-The template gets `form`, `results`, `hits`, `page_obj`, `paginator`, `is_paginated` and `suggestion` (a "did you mean" when nothing was found). With `load_objects = True`, also `object_list`: the model instances in hit order. Invalid or out-of-range page numbers are a 404.
+`SearchView` passes these variables to the template:
 
-The views build on Django's `FormMixin` and pagination, so `get_form_class()`, `get_form_kwargs()`, `get_initial()`, `prefix`, `paginate_by`, `get_paginate_by()`, `paginator_class` and `page_kwarg` work as usual.
+| Variable | Contents |
+|---|---|
+| `form` | The bound search form |
+| `results` | The `Results` of the search |
+| `hits` | The hits on this page |
+| `page_obj`, `paginator`, `is_paginated` | Django's pagination objects |
+| `suggestion` | A "did you mean" suggestion, or `None`. It's only looked up when the search found nothing. |
+| `object_list` | The model instances, in hit order. Only with `load_objects = True`. |
+| `filterset` | The django-filter filterset, when the view has a `filterset_class` |
+
+An invalid page number, or one past the last page, is a 404.
+
+The views build on Django's `FormMixin` and pagination. `get_form_class()`, `get_form_kwargs()`, `get_initial()`, `prefix`, `paginate_by`, `get_paginate_by()`, `paginator_class` and `page_kwarg` work as they do on Django's generic views.
+
+The view attributes are:
 
 | Attribute | Default | Meaning |
 |---|---|---|
 | `form_class` | | The search form |
-| `index` | | Without a `form_class`: use this index's default form |
+| `index` | | Used without a `form_class`. The view then uses this index's default form. |
 | `paginate_by` | `20` | Hits per page |
-| `max_results` | `10_000` | How deep paging may go |
-| `load_objects` | `False` | Put the model instances in the context |
-| `using` | `None` | A backend alias other than the index's first |
+| `max_results` | `10_000` | How deep paging may go (page × page size) |
+| `load_objects` | `False` | Load the model instances into `object_list` |
+| `using` | `None` | A backend alias to use instead of the index's first |
 | `follow_redirects` | `True` | Follow redirects set by [curations](relevance.md#curations-pinned-and-hidden-results) |
 | `filterset_class` | `None` | A [django-filter](apis.md#django-filter) filterset, applied after the form |
-| `search_throttle_scope` | `"search"` | The [rate limit](security.md#rate-limiting) to use; `None` exempts the view |
+| `form_context` | `{}` | What every page of the view is about. See [Category pages](#category-pages). |
+| `noindex_filtered` | `True` | Send `X-Robots-Tag: noindex` on filtered pages |
+| `search_throttle_scope` | `"search"` | The [rate limit](security.md#rate-limiting) to use. `None` exempts the view. |
 
-### Scope and adjust the search
+### Scoping the search
 
-Override `get_base_search()` to scope what the page can find. It runs before the form applies:
+Override `get_base_search()` to limit what the page can find. It returns the search before the form applies its fields:
 
 ```python
 class EventSearchView(SearchView):
@@ -171,26 +275,41 @@ class EventSearchView(SearchView):
         return super().get_base_search().filter(EventIndex.site == self.request.site.pk)
 ```
 
-Override `get_search(form)` to add to the search after the form applied, for example highlighting:
+`get_base_search()` takes no arguments on every view, including the JSON, autocomplete and DRF views. One mixin can therefore scope all of a site's search endpoints. See [Security](security.md#scope-searches-per-user).
+
+### Adding to the search
+
+Override `get_search(form)` to change the search after the form has applied its fields. This example highlights matches in two fields:
 
 ```python
-def get_search(self, form):
-    return super().get_search(form).highlight(EventIndex.title, EventIndex.description)
+class EventSearchView(SearchView):
+    form_class = EventSearchForm
+
+    def get_search(self, form):
+        return super().get_search(form).highlight(EventIndex.title, EventIndex.description)
 ```
 
-`get_base_search()` takes no arguments on every view: search pages, JSON, autocomplete and the DRF view. So one mixin can scope them all. See [Security](security.md#scope-searches-per-user).
+### Category pages
 
-### Pages about one value
-
-Category pages often share a search form: `/events/c/jazz/`. The view passes its URL's values to the form as `context`, so admin rules and curations know what the page is about:
+Category pages often share one search form, at URLs such as `/events/c/jazz/`. The view passes the URL's keyword arguments to the form as its `context`. Admin rules and curations read the context to know what the page is about.
 
 ```python
-path("events/c/<slug:genre>/", EventSearchView.as_view())
+path("events/c/<slug:genre>/", GenreSearchView.as_view())
 ```
 
-Filter the search yourself in `get_base_search()` using `self.kwargs["genre"]`. Add more context with `form_context` or `get_form_context()`.
+The context doesn't filter the search. Filter it yourself in `get_base_search()`:
+
+```python
+class GenreSearchView(EventSearchView):
+    def get_base_search(self):
+        return super().get_base_search().filter(EventIndex.genres == self.kwargs["genre"])
+```
+
+Set `form_context` on the view, or override `get_form_context()`, to add context the URL doesn't hold.
 
 ## A JSON endpoint
+
+`SearchJsonView` runs the same form and answers with JSON:
 
 ```python
 from django_sift.views import SearchJsonView
@@ -198,14 +317,41 @@ from django_sift.views import SearchJsonView
 
 class EventSearchJson(SearchJsonView):
     form_class = EventSearchForm
-    document_fields = ["title", "venue", "starts_at"]  # or "__all__"
+    document_fields = ["title", "venue", "starts_at"]
 ```
 
-`document_fields` is required, so internal fields are never published by accident. With a list, only those fields are fetched from the engine. The response includes `form`: every field's label, kind, value and choices, so JavaScript can build the whole form. [sift.js](sift-js.md) uses it in JSON mode.
+`document_fields` is required. It lists the document fields to publish, or is `"__all__"` for every field. With a list, only those fields are fetched from the engine. Requiring it means internal fields are never published by accident.
 
-## Reuse search parameters
+The response holds:
 
-Django forms are built on [`sift.SearchParams`](apis.md#any-framework-searchparams). If you already have a `SearchParams` class for another framework, make a form from it:
+| Key | Contents |
+|---|---|
+| `hits` | Each hit's `id`, `score`, `highlights` and `document` |
+| `total`, `total_is_exact` | The number of matches, and whether the engine counted them exactly |
+| `page`, `page_size`, `num_pages` | Paging |
+| `next_cursor` | A cursor for the next page. Pass it back as `?cursor=` for keyset paging. |
+| `facets` | Each facet's values, with labels, counts and whether they're ticked |
+| `stats` | The minimum and maximum of fields that have them |
+| `suggestion` | A "did you mean" text, or `null` |
+| `errors` | The form's errors |
+| `selected`, `clear` | The active filters, each with the parameters that remove it, and the parameters that clear them all |
+| `form` | A description of every form field, for rendering the form in JavaScript |
+
+A search that a curation redirects answers `{"redirect": url}`. [sift.js](sift-js.md#rendering-from-json) uses this view in JSON mode.
+
+## Using a form outside a view
+
+A form works without a view. Bind it to the query string, apply it to a search, and fill in the facet choices from the results:
+
+```python
+form = EventSearchForm(data=request.GET)
+results = form.apply_to(EventIndex.search()).execute()
+form.update_from(results)
+```
+
+Pass a scoped search to `apply_to()` to narrow it first.
+
+Django forms are built on [`sift.SearchParams`](apis.md#any-framework-searchparams). If you already have a `SearchParams` class for another framework, `form_for()` makes a form from it:
 
 ```python
 from django_sift.forms import form_for
@@ -213,17 +359,13 @@ from django_sift.forms import form_for
 EventSearchForm = form_for(EventSearch)
 ```
 
-Outside a view, use the form directly:
-
-```python
-form = EventSearchForm(data=request.GET)
-results = form.apply_to(EventIndex.search()).execute()  # or a scoped search
-form.update_from(results)  # fill facet choices
-```
+Going the other way, `EventSearchForm.params()` returns the form's fields as a `SearchParams` class.
 
 ## Let admins adjust a form
 
-A form written in code can let admins adjust it in the search console: hide, relabel and reorder entries, resize facets, add facets for other fields, use buckets or value groups, pick widgets. Changes apply on save, without a deploy.
+A form written in code can let admins adjust it in the search console. Admins can hide, relabel and reorder entries, change how many values a facet shows, add facets for other fields, use buckets or value groups, and pick widgets. Their changes apply when they save, without a deploy.
+
+Set `manageable = True` and a `key` in the form's `Meta`:
 
 ```python
 class ProductSearchForm(SearchForm):
@@ -234,30 +376,41 @@ class ProductSearchForm(SearchForm):
     class Meta:
         index = ProductIndex
         manageable = True
-        key = "shop.products"  # stable: the admin's settings are stored under it
+        key = "shop.products"
         title = "Shop search"
-        locked = ["q"]  # entries admins can't change
+        locked = ["q"]
 ```
 
-- Whatever the admin leaves alone follows the code, so code changes still arrive.
-- A subclass that keeps the `key` keeps the admin's settings.
-- Forms without `manageable` are never touched.
-- Render the form generically (`form.facet_fields`, `form.other_fields`) so entries the admin adds show up.
+`key` is required. The admin's settings are stored under it, so keep it stable. `title` is the name the console shows. `locked` lists entries admins can't change.
 
-Admins can also add rules per page: "when genre is jazz, show venue first". See [Search console](search-console.md#search-pages).
+The code stays the default. Anything the admin leaves alone follows the code, so later changes to the form still reach the page. A subclass that keeps the same `key` keeps the admin's settings. Forms without `manageable` are never changed by the admin.
 
-### Swatches
+Render the form through `form.facet_fields` and `form.other_fields`, as in the template above, so entries the admin adds show up.
 
-A value with a colour (from value groups or value looks) renders its checkbox with `data-swatch` and a `--sift-swatch` CSS variable. To show it as a dot:
+Admins can also add rules that apply on some pages only, such as "when genre is jazz, show venue first". See [Search console](search-console.md#search-pages).
+
+### Showing colour swatches
+
+A value can have a colour, from value groups or from how values look in the console. Its checkbox then has a `data-swatch` attribute and a `--sift-swatch` CSS variable. This CSS shows such checkboxes as coloured dots:
 
 ```css
-input[data-swatch] { appearance: none; width: 1.1em; height: 1.1em; border-radius: 50%; background: var(--sift-swatch); border: 1px solid #0003; }
-input[data-swatch]:checked { outline: 2px solid currentColor; outline-offset: 2px; }
+input[data-swatch] {
+  appearance: none;
+  width: 1.1em;
+  height: 1.1em;
+  border-radius: 50%;
+  background: var(--sift-swatch);
+  border: 1px solid #0003;
+}
+input[data-swatch]:checked {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 ```
 
-## Next
+## See also
 
-- [sift.js](sift-js.md): live search without page reloads
+- [sift.js](sift-js.md) for live search without page reloads
 - [Autocomplete](autocomplete.md)
-- [Search APIs](apis.md): DRF and django-filter
+- [Search APIs](apis.md) for Django REST Framework and django-filter
 - [Security](security.md)

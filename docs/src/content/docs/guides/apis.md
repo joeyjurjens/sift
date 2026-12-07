@@ -1,11 +1,15 @@
 ---
 title: Search APIs
-description: Turn request parameters into a safe search in any framework, and serve search with Django REST Framework and django-filter.
+description: Turn request parameters into a search in any Python framework, and serve search with Django REST Framework and django-filter.
 ---
+
+This page covers search endpoints that answer with data rather than HTML. `SearchParams` works in any Python web framework. Django projects can also use django-sift's integrations with Django REST Framework and django-filter.
 
 ## Any framework: `SearchParams`
 
-`sift.SearchParams` declares what a search endpoint accepts. It reads only those parameters, converts each value to its field's type, and enforces limits. It works with Flask, FastAPI, Starlette, Django, or a plain dict:
+`sift.SearchParams` declares the parameters a search endpoint accepts. It reads only those parameters from the request, converts each value to its field's type, and enforces limits on length and count. It works with any object that has a `getlist()` method, such as the query parameters of Django, Flask or Starlette, and with a plain dict.
+
+Declare the parameters as a class:
 
 ```python
 import python_sift as sift
@@ -14,9 +18,7 @@ import python_sift as sift
 class ArticleSearch(sift.SearchParams):
     q = sift.params.Query()
     section = sift.params.Facet(ArticleIndex.section, labels={"tech": "Technology"})
-    published = sift.params.Range(
-        ArticleIndex.published_at
-    )  # published_min, published_max
+    published = sift.params.Range(ArticleIndex.published_at)
     sort = sift.params.Sort(
         {
             "relevance": ("Relevance", sift.score.desc()),
@@ -27,47 +29,95 @@ class ArticleSearch(sift.SearchParams):
 
     class Meta:
         index = ArticleIndex
+```
+
+The `published` range reads `published_min` and `published_max`.
+
+In a view, parse the request, run the search, and return the JSON. This example uses FastAPI:
+
+```python
+from fastapi import FastAPI, Request
+
+app = FastAPI()
 
 
-@app.get("/search")  # FastAPI, Flask, ...
-def search(request):
+@app.get("/search")
+def search(request: Request):
     parsed = ArticleSearch.parse(request.query_params)
     results = parsed.search().execute()
     return parsed.to_json(results, fields=["title", "section"])
 ```
 
-`to_json()` returns the hits, total, paging, labelled facets, errors, and a "did you mean" when nothing was found. Name the document fields to publish; nothing else is sent.
+`to_json()` returns the hits, the total, paging, the facets with their labels, the errors, and a "did you mean" suggestion when nothing was found. You must name the document fields to publish in `fields`. Nothing else from the documents is sent.
 
-Pass a scoped search to narrow it for the user first: `parsed.search(scoped_for(request))`. See [Security](security.md#scope-searches-per-user).
+To narrow the search for the current user, pass a scoped search to `parsed.search()`. The parameters then narrow it further:
+
+```python
+results = parsed.search(scoped_for(request)).execute()
+```
+
+See [Security](security.md#scope-searches-per-user).
 
 ### Parameters
 
 | Parameter | Query keys | Applies |
 |---|---|---|
 | `Query(fields=..., max_length=200, syntax=False, profile=None)` | `name` | A text search |
-| `Facet(field, multi=True, size=10, max_selected=20, labels=...)` | `name`, repeated | A terms facet with those values selected |
+| `Facet(field, multi=True, size=10, max_selected=20, labels=...)` | `name`, repeated | A terms facet, with those values selected |
 | `Range(field)` | `name_min`, `name_max` | `field.range(min, max)` |
-| `Buckets(field, [("Under 50", None, 50), ...], multi=True)` | `name`, repeated, as bounds: `..50`, `50..100`, `4..` | A range facet with the named ranges picked |
+| `Buckets(field, [("Under 50", None, 50), ...], multi=True)` | `name`, repeated | A range facet with the picked ranges selected |
 | `Period(field, relation="covers")` | `name_from`, `name_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter |
 | `Sort({key: (label, sort)})` | `name` | `order_by(...)`. The first option is the default. |
 | `Page(size=20, size_param=None, max_size=100, max_results=10_000)` | `name`, and `size_param` if set | `page(number, size=...)` |
-| `Cursor(size=20, snapshot=None)` | `name` | Cursor paging. `snapshot=60` pages over a [snapshot](searching.md#snapshots) kept open 60 seconds. |
+| `Cursor(size=20, snapshot=None)` | `name` | Cursor paging |
 
-Each has a Django form field named after it: `QueryField`, `FacetField`, `RangeField`, `PeriodField`, `SortField`; see [Search pages](search-pages.md#form-fields).
+A `Buckets` value is the range's bounds, such as `..50`, `50..100` or `4..`. Dates are written the same way, as in `2026-01-01..`. The URLs stay readable, and they keep working when you rename a bucket.
+
+`Page` stops at `max_results` (page × page size), so a request can't make the backend scan arbitrarily deep. Use `Cursor` for deep paging. `Cursor(snapshot=60)` pages over a [snapshot](searching.md#snapshots) kept open for 60 seconds between pages. Each first page opens a snapshot, so rate-limit an endpoint that uses one.
+
+The Django form fields wrap these parameters and share their names: `QueryField`, `FacetField`, `RangeField`, `PeriodField` and `SortField`. See [Search pages](search-pages.md#form-fields).
 
 ### Invalid input
 
-Invalid parameters land in `parsed.errors`, as `ParamError`s with a `code`, and are left out of the search. One bad filter never breaks the page. For a 400 response instead, use `parse(data, strict=True)`, which raises `InvalidParams`.
+An invalid parameter is left out of the search. The others still apply, so one bad filter doesn't break the page. The problems are in `parsed.errors`, a dict of `ParamError` lists keyed by parameter name. Each error has a `code` and a message.
 
-### More
+To answer with a 400 response instead, parse with `strict=True`. It raises `python_sift.exceptions.InvalidParams` when any parameter is invalid:
 
-- `sift.SearchParams.for_index(ArticleIndex)` generates parameters from the index's fields.
-- `ArticleSearch.openapi()` returns OpenAPI parameter objects for every parameter.
-- `Facet.describe_buckets(search.facet_values(field, text))` gives labelled JSON for a [facet search box](facets.md#searching-within-a-facets-values).
+```python
+from python_sift.exceptions import InvalidParams
 
-Django search forms are built on the same parameters, so a Django page and, say, a FastAPI endpoint can share one definition: `django_sift.forms.form_for(ArticleSearch)`.
+try:
+    parsed = ArticleSearch.parse(request.query_params, strict=True)
+except InvalidParams as error:
+    ...  # return a 400 with str(error)
+```
+
+### Generating parameters and documentation
+
+`sift.SearchParams.for_index(ArticleIndex)` generates parameters from the index's fields. You get a text search, a facet for each facetable field, a range for each filterable number or date field, and a sort over the sortable fields. Pass `facets=`, `ranges=`, `sorts=` or `buckets=` to choose which.
+
+`ArticleSearch.openapi()` returns an OpenAPI parameter object for each query key.
+
+To add a [search box for a facet's values](facets.md#searching-within-a-facets-values), pass the matching values to the facet parameter's `describe_buckets()`. It returns them as labelled JSON:
+
+```python
+section = ArticleSearch.params["section"]
+values = section.describe_buckets(search.facet_values(ArticleIndex.section, "te"))
+```
+
+### Sharing parameters with Django
+
+Django search forms are built on the same parameters. A Django page and, for example, a FastAPI endpoint can share one definition:
+
+```python
+from django_sift.forms import form_for
+
+ArticleSearchForm = form_for(ArticleSearch)
+```
 
 ## Django REST Framework
+
+Install the extra:
 
 ```bash
 pip install "django-sift[drf]"
@@ -75,45 +125,76 @@ pip install "django-sift[drf]"
 
 ### A search endpoint
 
-`SearchAPIView` serves a search form as an API, with DRF's pagination, throttling and schema:
+`SearchAPIView` serves a search form as an API endpoint. It's a DRF `GenericAPIView`, so it uses DRF's pagination, throttling, schema generation and browsable API.
 
 ```python
 from django_sift.contrib.drf import SearchAPIView, SearchPagination
 
 
-class ArticleSearchPagination(SearchPagination):  # a PageNumberPagination
+class ArticleSearchPagination(SearchPagination):
     page_size = 20
     page_size_query_param = "size"
     max_page_size = 100
 
 
 class ArticleSearchAPI(SearchAPIView):
-    form_class = ArticleSearchForm  # the same form as the HTML page
+    form_class = ArticleSearchForm
     pagination_class = ArticleSearchPagination
-    document_fields = ["title", "section"]  # or serializer_class = ArticleSerializer
+    document_fields = ["title", "section"]
 ```
+
+`form_class` can be the same form your HTML search page uses. `SearchPagination` is a DRF `PageNumberPagination`, configured the same way. Its `max_results` attribute limits paging depth to 10,000 results by default.
+
+The response follows DRF's page-number format, with the facets and a suggestion added:
 
 ```json
 {
   "count": 42,
   "next": "https://example.com/api/search/?page=3",
   "previous": "https://example.com/api/search/?page=1",
-  "results": [{"id": "7", "score": 3.2, "highlights": {}, "document": {"title": "...", "section": "tech"}}],
-  "facets": {"section": [{"value": "tech", "label": "Technology", "count": 12, "selected": true}]},
+  "results": [
+    {"id": "7", "score": 3.2, "highlights": {}, "document": {"title": "...", "section": "tech"}}
+  ],
+  "facets": {
+    "section": [{"value": "tech", "label": "Technology", "count": 12, "selected": true}]
+  },
   "suggestion": null
 }
 ```
 
-- Results need `serializer_class` (model instances through your serializer) or `document_fields` (a list, or `"__all__"`). Nothing is published by default.
-- Invalid parameters are a 400 with the form's errors. Invalid or too-deep pages are a 404.
-- The form's fields are documented as OpenAPI query parameters, and the browsable API shows the form in its filter panel.
-- `get_base_search()` scopes it, like the HTML views.
-- `SearchRateThrottle` is added to DRF's own throttles; see [Rate limiting](security.md#rate-limiting).
-- A search a curation redirects answers `{"redirect": url}`.
+Each result is a hit limited to `document_fields`. Set `document_fields` to a list of field names or to `"__all__"`. To serialize the model instances instead, set `serializer_class`. You must set one of the two, so nothing is published by default.
 
-### Search an existing viewset
+Invalid parameters are a 400 response with the form's errors. An invalid page number, or a page past the last one or past `max_results`, is a 404.
 
-`SearchFilter` adds `?q=` to a model viewset. It narrows the queryset to the search's hits, in relevance order:
+The view documents the form's fields as OpenAPI query parameters, and the browsable API shows the form in its filter panel.
+
+Like the HTML views, the view is scoped with `get_base_search()`. See [Security](security.md#scope-searches-per-user).
+
+`SearchAPIView` adds `SearchRateThrottle` to DRF's default throttles. It uses the `search` rate from `SEARCH_THROTTLE`, and does nothing until that's set. See [Rate limiting](security.md#rate-limiting).
+
+A search that a [curation](relevance.md#curations-pinned-and-hidden-results) redirects answers `{"redirect": url}`. Set `follow_redirects = False` to return results instead.
+
+The view also takes `filterset_class`, `using` (a backend alias) and `search_throttle_scope`.
+
+### Cursor pagination
+
+`SearchCursorPagination` pages with cursors instead of page numbers. The cost is the same at any depth, but it only goes forward:
+
+```python
+from django_sift.contrib.drf import SearchCursorPagination
+
+
+class ArticleFeedAPI(SearchAPIView):
+    form_class = ArticleSearchForm
+    pagination_class = SearchCursorPagination
+    document_fields = ["title", "section"]
+```
+
+The response has `count`, `next` (a link with a `cursor` parameter), `previous` (always `null`), `results` and `facets`. It takes `page_size`, `page_size_query_param`, `max_page_size` and `cursor_query_param` (default `"cursor"`).
+
+### Adding search to a model viewset
+
+`SearchFilter` is a DRF filter backend that adds a `?q=` search to an existing model viewset. It narrows the queryset to the search's hits, in relevance order:
 
 ```python
 from rest_framework import viewsets
@@ -128,15 +209,19 @@ class ArticleViewSet(viewsets.ReadOnlyModelViewSet):
     search_index = ArticleIndex
 ```
 
-`SearchFilter` considers at most `search_max_results` (1,000) hits (250 on Typesense, its largest page), and rejects queries over 200 characters. The viewset's `get_queryset()` still scopes the results.
+`search_index` is the `ModelIndex` to search. `search_param` changes the parameter name from `q`.
+
+`SearchFilter` looks at most at `search_max_results` hits, 1,000 by default. On Typesense the limit is 250, its largest page. A query longer than 200 characters is a 400 response. The viewset's `get_queryset()` still applies, so hits outside it are dropped.
 
 ## django-filter
+
+Install the extra and add `"django_filters"` to `INSTALLED_APPS`:
 
 ```bash
 pip install "django-sift[filters]"
 ```
 
-Add `"django_filters"` to `INSTALLED_APPS`. A `SearchFilterSet` is a django-filter `FilterSet` that filters a search instead of a queryset:
+A `SearchFilterSet` is a django-filter `FilterSet` that filters a search instead of a queryset. Its filters name index fields:
 
 ```python
 from django_filters import filters
@@ -152,18 +237,24 @@ class ProductFilterSet(SearchFilterSet):
     class Meta:
         index = ProductIndex
         fields = {"brand": ["exact", "in"], "in_stock": ["exact"]}
+```
 
+`Meta.fields` generates filters from index fields, the same way `Meta.model` does for model fields.
 
+The filterset's `search` attribute is the filtered search. Pass `search=` to start from a scoped search:
+
+```python
 search = ProductFilterSet(request.GET).search
 search = ProductFilterSet(request.GET, search=scoped_search).search
 ```
 
-- `field_name` names index fields. Lookups are the search's own: `exact`, `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull`, `startswith`. Others, such as `icontains`, raise `FieldError`.
-- Filters that build `Q` objects, such as `MultipleChoiceFilter`, are converted.
-- Invalid values are form errors and are left out, as with any `FilterSet`.
-- `SearchView` and `SearchAPIView` take a `filterset_class`, applied after the search form. In DRF, invalid filters are a 400.
+Filters can use the search's own lookups: `exact`, `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull` and `startswith`. Other lookups, such as `icontains`, raise `FieldError`. Filters that build `Q` objects, such as `MultipleChoiceFilter`, are converted to search filters.
 
-## Next
+Invalid values become form errors and are left out, as with any `FilterSet`.
+
+`SearchView`, `SearchJsonView` and `SearchAPIView` take a `filterset_class`, which is applied after the search form. In `SearchAPIView`, invalid filters are a 400 response. The demo shop's `/api/search/` endpoint combines a search form with a filterset (`demo/shop/filters.py`).
+
+## See also
 
 - [Search pages](search-pages.md)
 - [Security and limits](security.md)
