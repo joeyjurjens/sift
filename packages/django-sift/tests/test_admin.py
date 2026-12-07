@@ -235,3 +235,12 @@ def test_permissions():
     response = viewer.post(DETAIL + "run/", {"action": "rebuild", "backend": "default"})
     assert response.status_code == 403
     assert not IndexJob.objects.exists()
+
+
+def test_every_feature_group_has_a_heading_in_the_overview():
+    """A new feature group must not break the overview of backends that offer it."""
+    from django_sift.console.overview import GROUPS
+    from python_sift.backends.base.features import Feature
+
+    groups = {feature.value.partition(".")[0] for feature in Feature}
+    assert groups <= GROUPS.keys()

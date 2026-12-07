@@ -22,6 +22,7 @@ GROUPS = {
     "pagination": "Paging",
     "indexing": "Indexing",
     "vector": "Vectors",
+    "request": "Engine requests",
 }
 
 
