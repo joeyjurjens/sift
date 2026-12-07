@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Any, ClassVar, Self
 
 from sift.backends.base.features import Feature
+from sift.exceptions import InvalidSearch
 from sift.query.nodes import And, AnyOf, Compare, Comparison, Exists, Node, Or
 
 FACET_SCAN = 1000
@@ -147,3 +148,26 @@ class StatsFacet(Facet):
     e.g. for a range slider."""
 
     requires = Feature.FACET_STATS
+
+
+def one_per_field(earlier: Facet | None, later: Facet) -> Facet:
+    """The one facet a field keeps when ``later`` is asked for after
+    ``earlier``: results hold one per field. Another of the same kind
+    replaces it, ranges and stats join into ranges with stats, and other
+    kinds can't share a field."""
+    if earlier is None or type(earlier) is type(later):
+        return later
+    pair = {type(earlier), type(later)}
+    if pair == {RangeFacet, StatsFacet}:
+        ranges = earlier if isinstance(earlier, RangeFacet) else later
+        assert isinstance(ranges, RangeFacet)
+        return replace(ranges, stats=True)
+    raise InvalidSearch(
+        f"{later.field!r} already has a {_kind(earlier)} facet; a search counts "
+        f"one facet per field, so it can't add a {_kind(later)} facet too. "
+        "Facet the field once, or facet a variant of it."
+    )
+
+
+def _kind(facet: Facet) -> str:
+    return type(facet).__name__.removesuffix("Facet").lower()

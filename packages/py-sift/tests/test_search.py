@@ -124,6 +124,30 @@ class TestValidation:
         with pytest.raises(sift.UnsupportedFeature, match="only works on esfamily"):
             PlaceIndex.search(es.RawQuery({"match_all": {}})).execute()
 
+    def test_ranges_and_stats_on_one_field_both_come_back(self):
+        indexing.update(PlaceIndex, PLACES)
+        bands = [(None, 100), (100, None)]
+        for facets in (
+            (PlaceIndex.price.ranges(bands), PlaceIndex.price.stats()),
+            (PlaceIndex.price.stats(), PlaceIndex.price.ranges(bands)),
+        ):
+            search = PlaceIndex.search().facet(*facets)
+            assert search.spec.facets == (PlaceIndex.price.ranges(bands, stats=True),)
+            price = search.execute().facets[PlaceIndex.price]
+            assert len(price.buckets) == 2
+            assert price.stats is not None and price.stats.min is not None
+
+    def test_the_same_kind_of_facet_again_replaces_it(self):
+        search = PlaceIndex.search().facet(PlaceIndex.kind.terms(size=5))
+        again = search.facet(PlaceIndex.kind.terms(size=20))
+        assert again.spec.facets == (PlaceIndex.kind.terms(size=20),)
+
+    def test_other_kinds_of_facet_on_one_field_are_refused(self):
+        with pytest.raises(sift.InvalidSearch, match="already has a terms facet"):
+            PlaceIndex.search().facet(
+                PlaceIndex.price.terms(), PlaceIndex.price.histogram(interval=50)
+            )
+
     def test_unknown_backend_alias(self):
         with pytest.raises(sift.InvalidBackend, match="not configured"):
             PlaceIndex.search().using("nope").execute()

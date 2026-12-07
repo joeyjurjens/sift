@@ -9,7 +9,7 @@ from sift.display.highlight import Snippets
 from sift.exceptions import FieldError
 from sift.query import cursor as cursor_tokens
 from sift.query import localize, matching, picking, profiles
-from sift.query.facets import Facet
+from sift.query.facets import Facet, one_per_field
 from sift.query.hybrid import check_hybrid
 from sift.query.lookups import Q
 from sift.query.nodes import (
@@ -186,10 +186,14 @@ class Search[I: "Index"]:
         return self._with(filters=self.spec.filters + (Not(node),))
 
     def facet(self, *facets: Facet) -> Self:
+        """Count ``facets`` alongside the hits, one per field: asking again
+        for a field's kind of facet replaces it, ranges and stats on one
+        field join (``ranges(..., stats=True)``), and other kinds on one
+        field raise ``InvalidSearch``."""
         by_field = {facet.field: facet for facet in self.spec.facets}
         for facet in facets:
             self._require_flag(facet.field, "facetable")
-            by_field[facet.field] = facet
+            by_field[facet.field] = one_per_field(by_field.get(facet.field), facet)
         return self._with(facets=tuple(by_field.values()))
 
     def order_by(self, *sorts: Sort) -> Self:

@@ -36,7 +36,7 @@ results.facets[RentalIndex.price].buckets  # Bucket(value=(None, 100), count=4, 
 results.facets[RentalIndex.price].stats  # Stats(min=45, max=380)
 ```
 
-A search holds one facet per field. A later `.facet()` on the same field replaces the earlier one, so ask for ranges and stats together with `ranges(..., stats=True)`.
+A search holds one facet per field. Asking for the same kind again replaces it. Ranges and stats on one field join into one result, so `.facet(price.ranges(...), price.stats())` is the same as `price.ranges(..., stats=True)`. Other kinds on one field (terms and a histogram) raise `InvalidSearch`; facet a [variant](fields.md#variants-one-value-stored-several-ways) of the field for the second.
 
 ## Selecting values
 
