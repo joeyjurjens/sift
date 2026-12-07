@@ -6,13 +6,15 @@ from typing import TYPE_CHECKING, Any
 
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.hosted.numbers import NUMERIC_SHADOW, number
-from sift.backends.hosted.text import profile_parts
+from sift.backends.hosted.text import plain_text, profile_parts
 from sift.backends.typesense.schema import VECTOR_DISTANCES, elements_name
 from sift.backends.typesense.values import (
     GEO_PREFIX,
     PRESENT_FIELD,
     Json,
     attribute,
+    id_literal,
+    listable,
     literal,
 )
 from sift.exceptions import FieldError, UnsupportedFeature
@@ -68,8 +70,9 @@ _SYMBOLS = {
     Comparison.LT: ":<",
     Comparison.LTE: ":<=",
 }
-_NOTHING = f"{PRESENT_FIELD}:=`\x00`"
-_EVERYTHING = f"{PRESENT_FIELD}:!=`\x00`"
+# Typesense reads the id "*" as every document.
+NOTHING = "id:!=*"
+_EVERYTHING = "id:*"
 
 
 def negate(node: Node, alias: str) -> Node:
@@ -148,7 +151,7 @@ class FilterCompiler(Compiler[str]):
         if isinstance(child, DocumentIds):
             if not child.ids:
                 return _EVERYTHING
-            return f"id:!=[{', '.join(literal(i) for i in child.ids)}]"
+            return f"id:!=[{', '.join(id_literal(i) for i in child.ids)}]"
         return self.compile(negate(child, self.alias))
 
     @handles(Within)
@@ -163,8 +166,15 @@ class FilterCompiler(Compiler[str]):
 
     @handles(AnyOf)
     def any_of(self, node: AnyOf) -> str:
-        values = ", ".join(self._value(node.field, value) for value in node.values)
-        return f"{self.name_of(node.field)}:=[{values}]"
+        name = self.name_of(node.field)
+        listed = [self._value(node.field, value) for value in node.values]
+        apart = [value for value in listed if not listable(value)]
+        listed = [value for value in listed if listable(value)]
+        # Values a list would misread are compared one by one.
+        clauses = [f"{name}:={value}" for value in apart]
+        if listed or not clauses:
+            clauses.insert(0, f"{name}:=[{', '.join(listed)}]")
+        return " || ".join(f"({clause})" for clause in clauses)
 
     @handles(Range)
     def range(self, node: Range) -> str:
@@ -217,8 +227,8 @@ class FilterCompiler(Compiler[str]):
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> str:
         if not node.ids:
-            return _NOTHING
-        return f"id:=[{', '.join(literal(i) for i in node.ids)}]"
+            return NOTHING
+        return f"id:=[{', '.join(id_literal(i) for i in node.ids)}]"
 
     @handles(TextNode)
     def text(self, node: TextNode) -> str:
@@ -240,6 +250,14 @@ class ElementFilterCompiler(FilterCompiler):
         if not self.index.get_field(field).filterable:
             raise FieldError(f"{field!r} isn't filterable.")
         return field.removeprefix(self.prefix)
+
+    def _value(self, name: str, value: Any) -> str:
+        compiled = super()._value(name, value)
+        if "{" in compiled or "}" in compiled:
+            # Typesense finds the end of a nested filter by its first "}",
+            # inside backticks or not.
+            raise self.refuse("values containing braces")
+        return compiled
 
     def refuse(self, what: str) -> UnsupportedFeature:
         return UnsupportedFeature(
@@ -272,11 +290,14 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
     if node is None or isinstance(node, Everything):
         return {"q": "*", "query_by": _query_by(index.searchable_fields())}
     if isinstance(node, Pinned):
-        if any("," in doc_id or ":" in doc_id for doc_id in node.ids):
+        if any(
+            not doc_id or "," in doc_id or doc_id.strip(" ") != doc_id
+            for doc_id in node.ids
+        ):
             raise UnsupportedFeature(
-                "pinning ids containing ',' or ':'",
+                "pinning ids that are empty, contain ',' or start or end with a space",
                 backend=alias,
-                hint="Typesense's pinned_hits can't express them.",
+                hint="Typesense's pinned_hits splits on commas and trims spaces.",
             )
         pins = ",".join(f"{doc_id}:{n}" for n, doc_id in enumerate(node.ids, 1))
         return {
@@ -334,7 +355,7 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         if isinstance(node, Autocomplete)
         else index.searchable_fields()
     )
-    params: Json = {"q": node.text, **_weighted(fields)}
+    params: Json = {"q": plain_text(node.text), **_weighted(fields)}
     if isinstance(node, UserQuery):
         parsed = syntax.parse(node.text)
         # Typesense reads quotes and -exclusions itself; "or" it can't, so
@@ -375,7 +396,11 @@ def _profile_params(node: Node) -> Json | None:
             prefix.append("true" if isinstance(part, Autocomplete) else "false")
     if not fields:
         return None
-    return {"q": parts[0].text, **_weighted(tuple(fields)), "prefix": ",".join(prefix)}
+    return {
+        "q": plain_text(parts[0].text),
+        **_weighted(tuple(fields)),
+        "prefix": ",".join(prefix),
+    }
 
 
 def _query_by(fields: Iterable[FieldBoost]) -> str:

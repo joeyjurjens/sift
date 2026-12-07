@@ -8,7 +8,12 @@ from sift.backends.hosted.numbers import (
     number,
     numbers,
 )
-from sift.backends.typesense.values import GEO_PREFIX, PRESENT_FIELD, Json
+from sift.backends.typesense.values import (
+    GEO_PREFIX,
+    KEYWORD_SYMBOLS,
+    PRESENT_FIELD,
+    Json,
+)
 from sift.query.nodes import Similarity
 from sift.schema.fields import Field, GeoPointField, ListField, VectorField
 from sift.schema.index import Document
@@ -143,6 +148,8 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         }
         if declared.sortable and inner.type_name in ("text", "keyword") and not many:
             spec["sort"] = True
+        if inner.type_name == "keyword":
+            spec["symbols_to_index"] = KEYWORD_SYMBOLS
         if inner.type_name == "text" and inner.language:
             # Tokenized and stemmed (Snowball) in the field's language.
             spec.update(locale=inner.language, stem=True)
@@ -163,13 +170,14 @@ def schema_fields(index: type["Index"]) -> list[Json]:
                 if inner.type_name in NUMERIC_SHADOW
                 else _SCHEMA_TYPES[inner.type_name]
             )
-            fields.append(
-                {
-                    "name": f"{elements_name(name)}.{attr}",
-                    "type": kind + "[]",
-                    "optional": True,
-                }
-            )
+            element: Json = {
+                "name": f"{elements_name(name)}.{attr}",
+                "type": kind + "[]",
+                "optional": True,
+            }
+            if inner.type_name == "keyword":
+                element["symbols_to_index"] = KEYWORD_SYMBOLS
+            fields.append(element)
     return fields
 
 

@@ -2,7 +2,7 @@ import re
 import uuid
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import typesense
 from typesense.exceptions import ObjectNotFound
@@ -29,7 +29,7 @@ from sift.backends.typesense.schema import (
     schema_fields,
     to_typesense,
 )
-from sift.backends.typesense.values import Json
+from sift.backends.typesense.values import Json, filterable_id
 from sift.exceptions import BackendError, ConfigurationError
 from sift.query import stopwords, synonyms
 from sift.query.nodes import DocumentIds, Hybrid, NearestText, TextNode
@@ -291,13 +291,25 @@ class TypesenseBackend(BaseBackend):
     def _delete_in(
         self, collection: str, index: type["Index"], ids: list[str]
     ) -> WriteResult:
-        if not ids:
-            return WriteResult(self.alias, 0)
-        compiled = FilterCompiler(index, self.alias).compile(DocumentIds(tuple(ids)))
-        response = self.client.collections[collection].documents.delete(
-            {"filter_by": compiled}
-        )
-        return WriteResult(self.alias, response.get("num_deleted", 0))
+        filtered = [doc_id for doc_id in ids if filterable_id(doc_id)]
+        documents = self.client.collections[collection].documents
+        deleted = 0
+        if filtered:
+            compiled = FilterCompiler(index, self.alias).compile(
+                DocumentIds(tuple(filtered))
+            )
+            deleted = documents.delete({"filter_by": compiled}).get("num_deleted", 0)
+        # Ids an id filter can't express (``*`` would delete every document)
+        # are deleted one by one, by their URL.
+        for doc_id in ids:
+            if filterable_id(doc_id):
+                continue
+            try:
+                documents[quote(doc_id, safe="")].delete()
+                deleted += 1
+            except ObjectNotFound:
+                pass
+        return WriteResult(self.alias, deleted)
 
     def drop_collection(self, name: str) -> None:
         try:

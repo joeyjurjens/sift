@@ -28,6 +28,8 @@ Only fields that are searched, filtered, faceted or sorted go into the schema; e
 - **Geo points** get `sift_geo_<field>`.
 - **`sift_present`** lists the fields that have a value, which is how `exists` filters.
 
+**Keyword fields** index ASCII punctuation as part of their words (`symbols_to_index`), so `C++` and `C#` stay apart. Typesense still compares string filters by their words, ignoring case, spaces between words and backticks; facet values come back cut to 255 characters.
+
 **Per field**, `options={"typesense": {...}}` is merged into the schema entry: `locale`, `stem`, `infix`, `token_separators` and so on.
 
 ```python
@@ -65,7 +67,7 @@ Typesense ranks by its text match score.
 | | |
 |---|---|
 | **Emulated** | multi-select facets, range facets and stats (extra searches in the search's multi-search), histograms (stats with the search, then range facets in a second request; ≤ 100 buckets), "did you mean" (from the words typo-tolerant searches matched) |
-| **Unsupported** | combined text queries (`a \| b`); `boost()`; cursors (Typesense filters can't compare text values, which keyset paging needs); excluding by `startswith` or geo (filters have no NOT, so sift rewrites negations into the opposite comparisons, and these have none); negations inside `match()` and excluding by `match()` (Typesense evaluates `!=` within an element over the whole document); pinning ids that contain `,` or `:` (`pinned_hits` can't express them) |
+| **Unsupported** | combined text queries (`a \| b`); `boost()`; cursors (Typesense filters can't compare text values, which keyset paging needs); excluding by `startswith` or geo (filters have no NOT, so sift rewrites negations into the opposite comparisons, and these have none); negations inside `match()` and excluding by `match()` (Typesense evaluates `!=` within an element over the whole document); pinning ids that are empty, contain `,` or start or end with a space (`pinned_hits` splits on commas and trims); filtering by ids that are empty or `*`, contain a backtick, start or end with a space or end with a backslash (the id filter can't express them; deleting such documents still works, one request per id); filtering by a blank string |
 | **Limits** | at most 250 hits per page; no limit on paging depth |
 | **Vectors** | cosine or inner product (`vec_dist`) |
 | **Native** | everything else, including pinning, range facets, stats, collapse (`group_by`) |

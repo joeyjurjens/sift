@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 from sift.backends.hosted import facets
 from sift.backends.hosted.numbers import Span
-from sift.backends.typesense.compiler import FilterCompiler, text_params
+from sift.backends.hosted.text import finds_nothing
+from sift.backends.typesense.compiler import NOTHING, FilterCompiler, text_params
 from sift.backends.typesense.values import GEO_PREFIX, Json, attribute, joined
 from sift.display import highlight
 from sift.query.sorting import SCORE
@@ -63,6 +64,8 @@ def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) 
     filters = FilterCompiler(index, alias)
     text = text_params(index, spec.query, alias)
     base = [filters.compile(node) for node in spec.filters]
+    if finds_nothing(spec.query):
+        base.append(NOTHING)
     chosen = facets.selections(spec, filters.compile)
     narrowed = joined([*base, *chosen.values()])
     common: Json = {"collection": collection, **text}

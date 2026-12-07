@@ -54,7 +54,7 @@ class TestTypesenseBackend(BackendConformance):
         ] == ["3"]
 
     def test_pinned_ids_typesense_cant_express_are_refused(self, search) -> None:
-        for doc_id in ("a,b", "a:b"):
+        for doc_id in ("a,b", " a", ""):  # colons are fine: the last one counts
             pinned = search.query(sift.Pinned((doc_id,), sift.Match("sea")))
             with pytest.raises(UnsupportedFeature):
                 pinned.execute()
