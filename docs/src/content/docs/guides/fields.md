@@ -1,12 +1,15 @@
 ---
 title: Fields and flags
-description: Pick field types, say what each field is used for, and tune how text is analysed.
+description: Choose field types, declare what each field is used for, and configure how text is analysed.
 ---
 
-Each field has a type and flags. The type decides which operations the field offers. The flags decide what it may be used for.
+Every field of an index has a type and a set of flags. The type decides which operations the field offers, such as range filters on numbers. The flags decide which of those operations you may use. This page covers both, along with the options for text and keyword fields.
 
 ```python
-class ProductIndex(sift.ModelIndex):
+import python_sift as sift
+
+
+class ProductIndex(sift.Index):
     name = sift.TextField(boost=3, autocomplete=True)
     description = sift.TextField()
     brand = sift.KeywordField(filterable=True, facetable=True)
@@ -18,58 +21,62 @@ class ProductIndex(sift.ModelIndex):
     store = sift.GeoPointField(null=True, filterable=True)
 
     class Meta:
-        model = Product
+        name = "products"
 ```
 
 ## Field types
 
 | Field | Value | Use it for |
 |---|---|---|
-| `TextField` | `str` | Text people search in: titles, bodies, descriptions. Searchable by default. Not filterable. |
-| `KeywordField` | `str` | Exact values: categories, tags, codes, slugs |
+| `TextField` | `str` | Text that people search in, such as titles, bodies and descriptions. Searchable by default. Not filterable. |
+| `KeywordField` | `str` | Exact values, such as categories, tags, codes and slugs |
 | `IntegerField`, `FloatField`, `DecimalField` | numbers | Prices, counts, ratings |
 | `DateField`, `DateTimeField` | `date`, `datetime` | Publication dates, availability |
-| `BooleanField` | `bool` | Yes/no flags |
-| `GeoPointField` | `sift.GeoPoint(lat, lon)` | Locations, for radius filters and distance sorting |
+| `BooleanField` | `bool` | Yes/no values |
+| `GeoPointField` | `sift.GeoPoint(lat, lon)` | Locations, for radius filters and sorting by distance |
 | `VectorField` | a tuple of floats | Embeddings, for [vector search](vectors.md) |
 | `ListField(inner)` | a list | Several values of the inner type, such as tags. A filter matches when any element matches. |
-| `ObjectField`, `NestedField` | structured values | See [Object and nested fields](nested-fields.md) |
+| `ObjectField`, `NestedField` | structured values | See [Object and nested fields](nested-fields.md). |
 
-The operations each type offers are listed in the [field types reference](../reference/field-types.md).
+The [field types reference](../reference/field-types.md) lists the operations each type offers.
 
-Fields only offer what makes sense for them. A type checker rejects `ProductIndex.name > 3` or `ProductIndex.brand.histogram(interval=10)` before anything runs.
+A field only has the methods that make sense for its type. A type checker rejects `ProductIndex.name > 3` and `ProductIndex.brand.histogram(interval=10)` before the code runs.
 
-Use aware datetimes (Django's `USE_TZ = True`). Aware datetimes are stored in UTC. Naive ones are stored as given, and engines that need a time zone read them as UTC.
+Use timezone-aware datetimes. In Django, that means `USE_TZ = True`. Aware datetimes are stored in UTC. Naive datetimes are stored as given, and engines that need a time zone read them as UTC.
 
-## Flags: what a field is used for
+## Flags
+
+The flags declare what a field is used for:
 
 | Flag | Allows | Default |
 |---|---|---|
-| `searchable` | Text queries | `True` for `TextField`, else `False` |
+| `searchable` | Text queries | `True` for `TextField`, `False` for other types |
 | `filterable` | `filter()`, `exclude()`, `boost()` | `False` |
 | `facetable` | `facet()`, `collapse()` | `False` |
 | `sortable` | `order_by()`, `boost()` | `False` |
 
-Using a field for something it isn't declared for fails at once:
+Using a field for something it isn't declared for raises an error straight away:
 
 ```
 FieldError: 'category' is not sortable on blog.article; declare it with sortable=True.
 ```
 
-Declare only what you use. Each flag costs index space, and on Meilisearch and Typesense also write time. You can change flags later: run `python manage.py sift setup`, and `sift rebuild` where the engine says it can't change a field in place.
+Only declare the flags you use. Each flag takes index space, and on Meilisearch and Typesense it also adds write time.
+
+You can change flags later. Apply the change with `python manage.py sift setup`, or `python_sift.indexing.setup()` outside Django. When the engine can't change a field in place, it tells you to rebuild the index.
 
 ## Options for every field
 
 | Option | Default | Meaning |
 |---|---|---|
-| `null` | `False` | The field may be empty. Its type becomes `V \| None`. Indexing `None` into a non-null field raises `DocumentError`. |
+| `null` | `False` | The field may be empty, and its type becomes `V \| None`. Indexing `None` into a field without `null=True` raises `DocumentError`. |
 | `source` | the field's name | A dotted path to read the value from, such as `"author.name"`. Callables on the path are called. |
-| `label` | made from the name | The name people see: facet headings, generated forms, the admin. `in_stock` becomes "In stock". |
+| `label` | made from the name | The name people see in facet headings, generated forms and the admin. `in_stock` becomes "In stock". |
 | `description` | `""` | Shown in the admin |
-| `options` | `{}` | Engine settings, keyed by engine: `{"elasticsearch": {...}}`. See [Engine features](engine-features.md#engine-settings-per-field). |
-| `variant_of` | `None` | Store another field's value another way. See [Variants](#variants-one-value-stored-several-ways). |
-| `translate` | `None` | Store the field per language. See [Languages](languages.md). |
-| `per` | `None` | Store the field per customer group, warehouse or other key. See [Customer data](customer-data.md#values-per-customer-group-or-warehouse). |
+| `options` | `{}` | Engine settings, keyed by engine, such as `{"elasticsearch": {...}}`. See [Engine features](engine-features.md#engine-settings-per-field). |
+| `variant_of` | `None` | Store another field's value in a different way. See [Variants](#variants-one-value-stored-several-ways). |
+| `translate` | `None` | Store the field once per language. See [Languages](languages.md). |
+| `per` | `None` | Store the field once per customer group, warehouse or other key. See [Customer data](customer-data.md#values-per-customer-group-or-warehouse). |
 
 ## Text fields
 
@@ -81,25 +88,25 @@ title = sift.TextField(boost=3, autocomplete=True, language="nl")
 |---|---|---|
 | `boost` | `1.0` | How much a match in this field counts, relative to other fields |
 | `autocomplete` | `False` | Search-as-you-type queries read this field. See [Autocomplete](autocomplete.md). |
-| `language` | the backend's | Analyse the text in this language: stemming and stopwords, so "fietsen" finds "fiets" |
-| `analyzer` | `None` | A custom analysis recipe, on Elasticsearch, OpenSearch and Solr |
+| `language` | the backend's | The language to analyse the text in. This controls stemming and stopwords, so that "fietsen" finds "fiets". |
+| `analyzer` | `None` | A custom analyzer, on Elasticsearch, OpenSearch and Solr |
 
-Languages are two-letter codes. `python_sift.text.languages.LANGUAGES` lists them: `ar`, `da`, `de`, `en`, `es`, `fi`, `fr`, `hu`, `it`, `nl`, `no`, `pt`, `ro`, `ru`, `sv`, `tr`. Changing a field's language needs a rebuild.
+Languages are two-letter codes. sift supports `ar`, `da`, `de`, `en`, `es`, `fi`, `fr`, `hu`, `it`, `nl`, `no`, `pt`, `ro`, `ru`, `sv` and `tr`, which are listed in `python_sift.text.languages.LANGUAGES`. Changing a field's language requires a rebuild.
 
-How each engine applies `language`:
+Each engine applies `language` in its own way:
 
 | Backend | Per-field language |
 |---|---|
 | Elasticsearch, OpenSearch | The language's built-in analyzer |
-| Solr | The configset's `text_<language>` field type. These types don't use sift's managed synonyms and stopwords. |
+| Solr | The configset's `text_<language>` field type. These field types don't use sift's managed synonyms and stopwords. |
 | Typesense | `locale` and `stem` |
 | PostgreSQL | The language's text search configuration, per field |
-| Meilisearch | Tokenization only (`localizedAttributes`); Meilisearch doesn't stem |
+| Meilisearch | Tokenization only, through `localizedAttributes`. Meilisearch doesn't stem. |
 | SQLite, memory | Not available |
 
 ### Analyzers
 
-An analyzer is the recipe that turns text into searchable words: split, lowercase, remove accents, stem. On Elasticsearch, OpenSearch and Solr, a text field can have its own:
+An analyzer turns text into the words that are searched. It splits the text, and can lowercase it, remove accents and stem words. On Elasticsearch, OpenSearch and Solr, a text field can have its own analyzer:
 
 ```python
 from python_sift.text.analysis import PRESETS
@@ -107,13 +114,13 @@ from python_sift.text.analysis import PRESETS
 sku_words = sift.TextField(analyzer=PRESETS["product_codes"])
 ```
 
-The presets are `standard`, `names`, `language`, `search_as_you_type`, `exact_insensitive` and `product_codes`. You can also build your own `python_sift.text.analysis.Analyzer`. `backend.explain(analyzer, text)` shows the words after each step.
+The presets are `standard`, `names`, `language`, `search_as_you_type`, `exact_insensitive` and `product_codes`. You can also build your own `python_sift.text.analysis.Analyzer`. To see the words an analyzer produces at each step, call `backend.explain(analyzer, text)`.
 
-In Django, the search console has an **Analyzers** section where you try, copy and edit analyzers, and pick one per field. See [Search console](search-console.md#analyzers).
+In Django, the search console has an **Analyzers** section. There you can try, copy and edit analyzers, and choose one per field. See [Search console](search-console.md#analyzers).
 
 ## Keyword fields
 
-Keyword fields match whole values exactly: "Copper Kettle" isn't "copper kettle". A normalizer makes matching ignore case, accents or spacing:
+A keyword field matches whole values exactly, so "Copper Kettle" doesn't match "copper kettle". A normalizer makes matching ignore differences in case, accents or spacing:
 
 ```python
 brand_exact = sift.KeywordField(
@@ -124,7 +131,9 @@ brand_exact = sift.KeywordField(
 )
 ```
 
-The steps are `lowercase`, `asciifolding`, `trim` and `collapse_spaces`. Values are normalized when indexed, and so is every value a search compares with them. Facets then show normalized values, so normalize a variant used for matching and sorting, not the field people see.
+The available steps are `lowercase`, `asciifolding`, `trim` and `collapse_spaces`. Values are normalized when they are indexed, and so is every value a search compares them with.
+
+Facets show the normalized values. For that reason, normalize a variant that is used for matching and sorting, and leave the field that people see as it is.
 
 ## Variants: one value stored several ways
 
@@ -144,13 +153,13 @@ class ProductIndex(sift.Index):
         name = "products"
 ```
 
-Here `title` is searched by whole words, `title_typed` as you type, and `title_sorted` sorts A to Z without caring about case or accents.
+In this example, `title` is searched by whole words and `title_typed` as you type. `title_sorted` sorts from A to Z, ignoring case and accents.
 
-Elasticsearch, OpenSearch and Solr store text variants as engine sub-fields, so each document carries the title once. Elsewhere, sift copies the value when indexing. A [search profile](relevance.md#search-profiles) decides which searches read which variant.
+Elasticsearch, OpenSearch and Solr store text variants as sub-fields in the engine, so each document carries the title only once. On other backends, sift copies the value when indexing. A [search profile](relevance.md#search-profiles) decides which searches read which variant.
 
 ## Fields added without code
 
-Sites differ in what they filter on: one shop needs colour and size, another wattage. Declare where such values come from once with `sift.Attributes`. Which keys become fields is then configuration, usually set in the [search console](search-console.md#fields):
+Different sites filter on different attributes. One shop needs colour and size, another needs wattage. With `sift.Attributes`, you declare once where such values come from. Which keys become fields is then configuration, usually set in the [search console](search-console.md#fields):
 
 ```python
 class ProductIndex(sift.ModelIndex):
@@ -164,9 +173,11 @@ class ProductIndex(sift.ModelIndex):
         model = Product
 ```
 
-A source returns a mapping of keys to values for each object, with lists for several values. Attributes aren't stored themselves. Fields added from them are, with values converted to the field's type: `"40"` becomes `40`. A value that doesn't fit is left out of that document.
+A source returns a mapping of keys to values for each object. Use a list for a key with several values.
 
-Added fields have no class attribute. Reach them by name:
+The attributes themselves aren't stored. The fields added from them are, and their values are converted to the field's type, so `"40"` becomes `40`. A value that can't be converted is left out of that document.
+
+Added fields have no class attribute, so you refer to them by name:
 
 ```python
 ProductIndex.search().filter(color="red").facet(ProductIndex.field("color").terms())
@@ -174,8 +185,7 @@ ProductIndex.search().filter(color="red").facet(ProductIndex.field("color").term
 
 Without Django, `python_sift.configuration.use(provider)` sets where this configuration comes from. `provider(index)` returns an `IndexSettings` with field overrides (`FieldSettings`) and added fields (`AddedField`).
 
-## Next
+## See also
 
 - [Object and nested fields](nested-fields.md)
-- [Searching](searching.md)
 - [Field types reference](../reference/field-types.md)

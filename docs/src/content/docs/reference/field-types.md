@@ -3,32 +3,32 @@ title: Field types
 description: Every field type, its options, and the operations it offers.
 ---
 
-All fields take the [common options](#common-options). The type decides which operations a field offers; the flags decide which of them you may use.
+This page lists every field type with its options and operations. The type decides which operations a field offers. The flags decide which of those operations you may use. For an introduction, see [Fields and flags](../guides/fields.md).
 
 ## Operations per type
 
 | Field | Value | Filters | Facets | Sort |
 |---|---|---|---|---|
-| `TextField` | `str` | none (use a `KeywordField` variant) | none | none |
+| `TextField` | `str` | None. Filter on a `KeywordField` variant instead. | none | none |
 | `KeywordField` | `str` | `==`, `!=`, `any_of()`, `startswith()`, `exists()` | `terms()` | `asc()`, `desc()` |
 | `IntegerField`, `FloatField`, `DecimalField` | `int`, `float`, `Decimal` | `==`, `!=`, `<`, `<=`, `>`, `>=`, `range()`, `any_of()`, `exists()` | `terms()`, `ranges()`, `histogram(interval=)`, `stats()` | `asc()`, `desc()` |
 | `DateField`, `DateTimeField` | `date`, `datetime` | as numbers | `terms()`, `ranges()`, `histogram(interval=CalendarInterval.X)`, `stats()` | `asc()`, `desc()` |
 | `BooleanField` | `bool` | `==`, `!=`, `any_of()`, `exists()` | `terms()` | `asc()`, `desc()` |
 | `GeoPointField` | `sift.GeoPoint(lat, lon)` | `within(point, km=)`, `within_box()`, `within_polygon()`, `exists()` | none | `by_distance(point)` |
-| `VectorField` | `tuple[float, ...]` | `exists()` | none | none; search with `nearest()`, `nearest_text()` |
-| `ListField(inner)` | `list` | the inner type's; matches when any element does | `terms()` | `min()`, `max()` on numbers and dates |
+| `VectorField` | `tuple[float, ...]` | `exists()` | none | none. Search with `nearest()` or `nearest_text()`. |
+| `ListField(inner)` | `list` | The inner type's. A filter matches when any element does. | `terms()` | `min()`, `max()` on numbers and dates |
 | `ObjectField(Object)` | an `Object` | through its sub-fields | through its sub-fields | through its sub-fields |
 | `NestedField(Object)` | a list of `Object` | through its sub-fields, plus `match()` | through its sub-fields | sub-field `min()`, `max()` |
 
-Every field has `.boosted(n)`, for weighting it in one query's `fields=`.
+Every field also has `.boosted(n)`, which weights the field in a single query's `fields=`.
 
 ## Common options
 
-All keyword-only:
+Every field takes these options. They are all keyword-only.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `null` | `False` | Allow empty values; the type becomes `V \| None` |
+| `null` | `False` | Allow empty values. The type becomes `V \| None`. |
 | `searchable` | `False` (`True` for `TextField`) | Text queries |
 | `filterable` | `False` | `filter()`, `exclude()`, `boost()` |
 | `facetable` | `False` | `facet()`, `collapse()` |
@@ -54,8 +54,8 @@ All keyword-only:
 | | `similarity` | `Similarity.COSINE` | `COSINE`, `DOT_PRODUCT` or `L2` |
 | | `embedder` | `None` | Embeds text in Python |
 | | `embed_from` | `()` | Fields whose text is embedded |
-| `ListField` | `inner` | | The element field, positional: `ListField(sift.KeywordField())` |
-| `ObjectField`, `NestedField` | the `Object` class | | Positional: `NestedField(Variant)` |
+| `ListField` | `inner` | | The element field. Positional, as in `ListField(sift.KeywordField())`. |
+| `ObjectField`, `NestedField` | the `Object` class | | Positional, as in `NestedField(Variant)`. |
 
 ## How engines store each type
 
@@ -64,20 +64,19 @@ All keyword-only:
 | `TextField` | `text`, or `search_as_you_type` with `autocomplete=True` | `sift_text` | searchable attribute / `string` field | Full-text index (`tsvector`, FTS5) |
 | `KeywordField` | `keyword` | `string` | attribute / `string` | JSON |
 | `IntegerField` | `long` | `plong` | number | JSON, cast for ranges and sorting |
-| `FloatField`, `DecimalField` | `double` | `pdouble`; exact decimal kept in the stored source | number; dates and decimals also as hidden numeric fields | JSON |
+| `FloatField`, `DecimalField` | `double` | `pdouble`, with the exact decimal kept in the stored source | number; dates and decimals also as hidden numeric fields | JSON |
 | `DateField`, `DateTimeField` | `date` | `pdate` | hidden numeric field | JSON |
 | `BooleanField` | `boolean` | `boolean` | boolean | JSON |
-| `GeoPointField` | `geo_point` | `location` | `_geo` (Meilisearch: one per document) / geopoint | JSON; distance computed in SQL |
+| `GeoPointField` | `geo_point` | `location` | `_geo` (Meilisearch: one per document) / geopoint | JSON, with distance computed in SQL |
 | `VectorField` | `dense_vector` / `knn_vector` | `DenseVectorField` | embedder / `float[]` | `pgvector` / scored in Python |
 
-Decimals are stored as doubles in engines that filter and sort them, so very precise decimals filter with double precision.
+Engines that filter and sort decimals store them as doubles. Very precise decimals are therefore filtered with double precision.
 
 ## Datetimes
 
-Use aware datetimes. They're stored in UTC. Naive datetimes are stored as given, and engines that need a zone read them as UTC.
+Use timezone-aware datetimes, which are stored in UTC. Naive datetimes are stored as given, and engines that need a time zone read them as UTC.
 
-## Next
+## See also
 
-- [Fields and flags](../guides/fields.md)
 - [Object and nested fields](../guides/nested-fields.md)
 - [Search API](search-api.md)

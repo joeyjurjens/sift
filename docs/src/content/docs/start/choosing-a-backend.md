@@ -1,38 +1,43 @@
 ---
 title: Choosing a backend
-description: Which search engine or database to run sift on.
+description: How to pick the search engine or database that sift runs on.
 ---
 
-Start with the database you have. Move to a search engine when you need what it adds. Your indexes and searches don't change when you switch; only `SEARCH_BACKENDS` does.
+A backend is the engine or database that stores an index and runs its searches. This page helps you pick one, and shows how to use several.
+
+A good default is to start with the database you already have and move to a search engine when you need what it adds. Your indexes and searches don't change when you switch. Only the backend configuration does.
 
 | If you need | Use |
 |---|---|
-| Search in a Django site on PostgreSQL, without another service | **PostgreSQL** |
-| A small site, a prototype, or development on SQLite | **SQLite** |
-| Typo-tolerant search-as-you-type with little tuning | **Meilisearch** or **Typesense** |
-| Large indexes, custom text analysis, the richest query language | **Elasticsearch** or **OpenSearch** |
-| You already run Solr | **Solr** |
-| Unit tests | **Memory** |
+| Search in a site on PostgreSQL, without running another service | PostgreSQL |
+| A small site, a prototype, or development on SQLite | SQLite |
+| Typo-tolerant search-as-you-type with little tuning | Meilisearch or Typesense |
+| Large indexes, custom text analysis, or the richest query language | Elasticsearch or OpenSearch |
+| Search on a Solr installation you already run | Solr |
+| Unit tests | Memory |
 
 ## Trade-offs
 
 | Backend | Good at | Watch out for |
 |---|---|---|
-| PostgreSQL | No extra service. Writes join your transactions. Stemming for many languages. | Ranking is simpler than BM25. Facets and geo are SQL scans, fine into the hundreds of thousands of documents. Typo tolerance needs `pg_trgm`. |
+| PostgreSQL | No extra service. Writes join your transactions. Stemming for many languages. | Ranking is simpler than BM25. Facets and geo filters are SQL scans, which are fine up to hundreds of thousands of documents. Typo tolerance needs `pg_trgm`. |
 | SQLite | Real full-text search (FTS5) in a file | No typo tolerance. Filters scan rows. |
-| Elasticsearch, OpenSearch | Scale, analyzers per field, everything native | A cluster to run. Writes are visible after a refresh (about a second). |
-| Meilisearch | Fast, typo-tolerant, little tuning | One query string per search, so no `a \| b` text queries and no `boost()`. Paging stops at 1,000 hits by default. Writes are asynchronous tasks. |
+| Elasticsearch, OpenSearch | Scale, analyzers per field, every feature native | You run a cluster. Writes become visible after a refresh, about a second later. |
+| Meilisearch | Fast and typo-tolerant with little tuning | One query string per search, so there are no `a \| b` text queries and no `boost()`. Paging stops at 1,000 hits by default. Writes are asynchronous tasks. |
 | Typesense | Like Meilisearch, with native pinning and grouping | No cursors. At most 250 hits per page. No `boost()`. |
-| Solr | Mature, native multi-select facets, boosts, vectors | Needs SolrCloud. Writes are visible after a commit (1 second by default). |
-| Memory | Predictable, no setup | One process, no persistence |
+| Solr | Mature, with native multi-select facets, boosts and vectors | Needs SolrCloud. Writes become visible after a commit, 1 second by default. |
+| Memory | Predictable, no setup | Works in one process only and keeps nothing after it exits. |
 
-The full list of what each backend does natively, emulates, or can't do is in [Features per backend](../reference/backends/index.md).
+[Features per backend](../reference/backends/index.md) lists what each backend does natively, what it emulates and what it can't do.
 
-## Use more than one
+## Using more than one backend
 
-An index can live on several backends. Writes go to all of them; searches use the first unless you pick another with `.using()`:
+An index can live on several backends. Writes go to all of them. Searches use the first one, unless you pick another with `.using()`.
+
+Configure each backend under its own alias:
 
 ```python
+# settings.py
 SEARCH_BACKENDS = {
     "default": {
         "BACKEND": "django_sift.backends.postgres.PostgresBackend",
@@ -44,6 +49,10 @@ SEARCH_BACKENDS = {
     },
 }
 ```
+
+Outside Django, pass the same dictionary to `sift.search_backends.configure()`, with `python_sift.backends.postgres.PostgresBackend` as the PostgreSQL backend.
+
+Then list the aliases in the index's `Meta.backends`:
 
 ```python
 class ArticleIndex(sift.ModelIndex):
@@ -58,9 +67,9 @@ ArticleIndex.search("climate")  # on Meilisearch
 ArticleIndex.search("climate").using("default")  # on PostgreSQL
 ```
 
-## Develop on one, run on another
+## Developing on one backend and running on another
 
-If production runs Meilisearch but you develop on SQLite, tell the SQLite backend to refuse what Meilisearch can't do. Mistakes then show up in development and tests:
+Production might run Meilisearch while you develop on SQLite. In that case, set `behave_like` on the SQLite backend. It then refuses every search that Meilisearch can't run, so these mistakes show up in development and tests:
 
 ```python
 SEARCH_BACKENDS = {
@@ -74,10 +83,15 @@ SEARCH_BACKENDS = {
 }
 ```
 
-`python manage.py sift check --like sift.backends.meilisearch.MeilisearchBackend` checks the searches your project runs against an engine without connecting to it. See [Testing your search](../guides/testing.md).
+The `sift check` command checks the searches your project runs against an engine, without connecting to it:
 
-## Next
+```bash
+python manage.py sift check --like python_sift.backends.meilisearch.MeilisearchBackend
+```
+
+See [Testing your search](../guides/testing.md) for more.
+
+## See also
 
 - [Features per backend](../reference/backends/index.md)
-- [Defining an index](../guides/defining-an-index.md)
 - [Settings reference](../reference/settings.md)

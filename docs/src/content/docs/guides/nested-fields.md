@@ -3,7 +3,9 @@ title: Object and nested fields
 description: Index structured values such as an author or a product's variants, filter within one element, and search date periods.
 ---
 
-Use `ObjectField` for one structured value (an article's author) and `NestedField` for a list of them (a product's variants, a rental's free periods).
+This page covers fields that hold structured values. Use `ObjectField` for a single structured value, such as an article's author. Use `NestedField` for a list of them, such as a product's variants or the periods when a rental is free.
+
+The structure is declared as a subclass of `sift.Object`:
 
 ```python
 import python_sift as sift
@@ -33,22 +35,29 @@ ProductIndex.search("shirt").filter(ProductIndex.variants.color == "red")
 ProductIndex.search().filter(ProductIndex.designer.country == "it")
 ```
 
-Sub-fields are fields of the index, named by their path: `ProductIndex.designer.country` is the field `designer.country`. You search, filter, facet and sort on them like any other field, on every backend. They keep their types, so `ProductIndex.variants.stock > 0` type-checks and `ProductIndex.designer.nmae` doesn't.
+The sub-fields are fields of the index, named by their path. `ProductIndex.designer.country` is the field `designer.country`. You can search, filter, facet and sort on sub-fields like on any other field, on every backend.
+
+Sub-fields keep their types. A type checker accepts `ProductIndex.variants.stock > 0` and rejects the misspelled `ProductIndex.designer.nmae`.
 
 ## Values and documents
 
-- **Where values come from.** The attribute with the field's name (`obj.designer`), or `source=`. Each sub-field reads from the object by its own name or `source`. A callable at the end of a path is called, so `NestedField(Variant, source="variants.all")` reads a Django related manager. A `prepare_<field>()` method can return the value instead, as a dict or any object.
-- **Missing values.** An empty object needs `ObjectField(..., null=True)`. An empty nested value becomes `[]`.
-- **On hits.** `hit.doc.designer` is an `Author` or `None`, and `hit.doc.variants` a list of `Variant`, with typed attributes. In JSON they're nested: `{"designer": {"name": ...}, "variants": [{...}]}`.
-- **Limits.** Objects hold plain fields, not other objects. Sub-fields can't have their own `prepare_<field>()`; prepare the whole object instead.
+An object field reads its value like any other field: from the attribute with the field's name, such as `obj.designer`, or from `source=`. Each sub-field then reads from that object, by its own name or its own `source`.
 
-With Django, add the related models to `Meta.related` so changes to them re-index the document, and prefetch them in `get_queryset()`.
+A callable at the end of a path is called. That means `NestedField(Variant, source="variants.all")` reads a Django related manager. Instead of a source, a `prepare_<field>()` method can return the value, as a dict or any object.
+
+An empty object needs `ObjectField(..., null=True)`. An empty nested value becomes `[]`.
+
+On hits, `hit.doc.designer` is an `Author` or `None`, and `hit.doc.variants` is a list of `Variant`. Both have typed attributes. In JSON they are nested, as in `{"designer": {"name": ...}, "variants": [{...}]}`.
+
+There are two limits. Objects hold plain fields, not other objects. Sub-fields can't have their own `prepare_<field>()` method, so prepare the whole object instead.
+
+With Django, add the related models to `Meta.related` so that changes to them re-index the document. Prefetch them in `get_queryset()`.
 
 ## Filters across elements
 
-A filter on a nested sub-field matches when any element matches, like a `ListField`. `ProductIndex.variants.color == "red"` finds products with a red variant, and the `variants.color` facet counts products per colour.
+A filter on a nested sub-field matches when any element matches, just like a filter on a `ListField`. `ProductIndex.variants.color == "red"` finds products that have a red variant. The facet on `variants.color` counts products per colour.
 
-Two separate filters can be met by different elements. This finds a product with a red small variant and a blue medium one:
+Two separate filters can be met by different elements. This filter also finds a product with a small red variant and a medium blue one:
 
 ```python
 .filter(ProductIndex.variants.color == "red", ProductIndex.variants.size == "M")
@@ -56,7 +65,7 @@ Two separate filters can be met by different elements. This finds a product with
 
 ## Filters within one element: `match()`
 
-To require one variant that is both red and medium, use `match()`:
+To require a single variant that is both red and medium, use `match()`:
 
 ```python
 variants = ProductIndex.variants
@@ -71,11 +80,13 @@ for hit in results:
     hit.matched["variants"]  # the Variant objects that matched
 ```
 
-`match()` takes filters on that field's own sub-fields, combined with `&`, `|` and `~`.
+`match()` takes filters on that field's own sub-fields. You can combine them with `&`, `|` and `~`.
 
-`hit.matched["variants"]` lists the matching elements, so a result can show the red M variant's image and price. `hit.matched_positions["variants"]` has their positions. A `match()` only counts for `hit.matched` when every hit must meet it: at the top level or inside `&`, not under `|` or `~`.
+`hit.matched["variants"]` lists the elements that matched, so a result can show the image and price of the red M variant. `hit.matched_positions["variants"]` holds their positions in the list.
 
-Support differs per backend:
+A `match()` only fills `hit.matched` when every hit must meet it. That is the case at the top level of the filters or inside `&`. It is not the case under `|` or `~`.
+
+Support for `match()` differs per backend:
 
 | Backend | `match()` |
 |---|---|
@@ -83,25 +94,25 @@ Support differs per backend:
 | Solr | Native block join |
 | PostgreSQL, SQLite | `EXISTS` over the JSON array |
 | Typesense | Native, except negation inside `match()` and excluding a `match()` |
-| Meilisearch | Not supported: Meilisearch can't filter within one array element |
+| Meilisearch | Not supported, because Meilisearch can't filter within one array element |
 | Memory | Supported |
 
-Turning a field into a `NestedField` on an existing Elasticsearch index, or adding the first one to a Typesense collection, needs a rebuild.
+Turning a field into a `NestedField` on an existing Elasticsearch index requires a rebuild. So does adding the first `NestedField` to a Typesense collection.
 
 ## Smallest and largest values
 
-A sortable number or date on a nested field's object also stores each document's smallest and largest value. Sort and filter by them with `min()` and `max()`:
+For a sortable number or date inside a nested field, sift also stores each document's smallest and largest value. Sort and filter on them with `min()` and `max()`:
 
 ```python
 .order_by(ProductIndex.variants.stock.max().desc())  # most stock in one variant first
 .filter(ProductIndex.variants.stock.min() > 0)  # every variant in stock
 ```
 
-They work on every backend. Adding `sortable=True` later needs a rebuild to fill them.
+This works on every backend. If you add `sortable=True` to an existing field, rebuild the index to fill these values.
 
 ## Facets that pick within one element
 
-A shop's colour and size facets should find a red M variant, not a red S next to a blue M. `pick_within()` makes the selections on a nested field's facets hold within one element:
+In a shop, the colour and size facets should find a red M variant. They shouldn't match a product with a red S variant and a blue M variant. `pick_within()` makes the selections in a nested field's facets apply to one element:
 
 ```python
 ProductIndex.search("shirt").pick_within(ProductIndex.variants).facet(
@@ -110,15 +121,15 @@ ProductIndex.search("shirt").pick_within(ProductIndex.variants).facet(
 )
 ```
 
-Each facet then counts only elements that fit the other facets' selections. With "M" ticked, the colour facet counts products that have an M variant in that colour.
+Each facet then counts only elements that fit the selections in the other facets. With "M" selected, the colour facet counts the products that have an M variant in each colour.
 
-Search forms and `sift.SearchParams` do this by default when they have facets on two or more sub-fields of one nested field. Where elements aren't one thing to pick (the rooms of a house: a sea view from one room, a balcony on another), turn it off with `pick_within = []` in the form's or params' `Meta`, or list the nested field names that should pick.
+Search forms and `sift.SearchParams` do this by default when they have facets on two or more sub-fields of the same nested field. Sometimes the elements aren't one thing to pick. The rooms of a house are an example: one room can have a sea view and another a balcony. To turn the behaviour off, set `pick_within = []` in the form's or params' `Meta`. You can also list the names of the nested fields that should pick within one element.
 
-**Cost:** each facet on the field with a selection takes one extra request. Its counts are exact over the first 1,000 matches.
+Each facet on the field that has a selection costs one extra request. Its counts are exact over the first 1,000 matches.
 
 ## Periods: availability and date spans
 
-`sift.Period` is a ready-made object with a `start` and an `end` date, both inclusive. Use it for when a cottage is free, an event runs, or an offer holds:
+`sift.Period` is a ready-made object with a `start` and an `end` date. Both dates are inclusive. Use it for the dates a cottage is free, an event runs or an offer is valid:
 
 ```python
 import datetime as dt
@@ -138,13 +149,15 @@ RentalIndex.search("sea view").filter(stay)
 
 | Filter | Finds documents with a period that |
 |---|---|
-| `covers(start, end)` | Holds every day from start to end. Two periods with a gap don't add up. For nights, pass the last night, the day before departure. |
-| `overlaps(start, end)` | Has at least one day in the range |
+| `covers(start, end)` | Includes every day from start to end. Two periods with a gap between them don't count. For overnight stays, pass the last night, which is the day before departure. |
+| `overlaps(start, end)` | Includes at least one day in the range |
 | `within(start, end)` | Starts and ends inside the range |
 
-As a `NestedField`, a document has any number of periods, and each filter is a `match()`, so it needs a backend that supports `match()`. As an `ObjectField` it's one span and works everywhere.
+The `end` of `covers()` and `overlaps()` is optional. Without it, the filter checks the single day `start`.
 
-Subclass `sift.Period` to add fields per period, such as a price per night, or to use times instead of dates:
+In a `NestedField`, a document can have any number of periods. Each filter is then a `match()`, so it needs a backend that supports `match()`. In an `ObjectField`, a document has one period and the filters work on every backend.
+
+Subclass `sift.Period` to add fields to each period, such as a price per night, or to use datetimes instead of dates:
 
 ```python
 class Slot(sift.Period):
@@ -153,10 +166,9 @@ class Slot(sift.Period):
     price = sift.DecimalField(filterable=True)
 ```
 
-Forms take periods with `PeriodField` (Django) or `python_sift.params.Period`. See [Search pages](search-pages.md#form-fields).
+Forms accept periods through `PeriodField` in Django, or `python_sift.params.Period` elsewhere. See [Search pages](search-pages.md#form-fields).
 
-## Next
+## See also
 
 - [Facets](facets.md)
-- [Searching](searching.md)
 - [Search pages](search-pages.md)

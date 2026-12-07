@@ -1,23 +1,67 @@
 ---
 title: Installation
-description: Install sift with or without Django, and the client for your search engine.
+description: Install sift for plain Python, Django or Wagtail, along with the client for your search engine.
 ---
 
-sift needs Python 3.12 or later. Django projects need Django 5.2 or later.
+This page covers installing sift and configuring a backend. sift needs Python 3.12 or later.
 
-## With Django
+## Python
+
+Install `python-sift` with the extra for your search engine:
+
+```bash
+pip install "python-sift[meilisearch]"
+```
+
+The core package has no dependencies of its own. Each engine's client comes with an extra:
+
+| Extra | Adds |
+|---|---|
+| `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `solr` | The engine's client |
+| `sql` | SQLAlchemy, for the PostgreSQL and SQLite backends. Install your database driver as well, such as `psycopg`. |
+| `sentence-transformers`, `openai` | Embedders for [vector search](../guides/vectors.md) |
+| `testing` | The [conformance suite](../reference/conformance-suite.md) and service fixtures |
+
+Configure the backends once when your application starts:
+
+```python
+import python_sift as sift
+
+sift.search_backends.configure(
+    {
+        "default": {
+            "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
+            "OPTIONS": {"url": "http://localhost:7700", "api_key": "..."},
+        },
+    }
+)
+```
+
+Each key is an alias for a backend. Indexes use the `default` alias unless they name another one. `configure()` also accepts a function that returns this dictionary.
+
+The PostgreSQL and SQLite backends take a SQLAlchemy URL, such as `{"url": "postgresql+psycopg://localhost/app"}`, or an `engine` you created yourself.
+
+## Django
+
+Django projects need Django 5.2 or later. Install `django-sift`:
 
 ```bash
 pip install django-sift
 ```
 
-This includes the PostgreSQL and SQLite backends, which run on your Django database. For a search engine, add its extra:
+This includes the PostgreSQL and SQLite backends, which run on your Django database. To use a search engine, add its extra:
 
 ```bash
-pip install "django-sift[elasticsearch]"   # or opensearch, meilisearch, typesense, solr
+pip install "django-sift[elasticsearch]"
 ```
 
-Add the app and a backend to your settings:
+| Extra | Adds |
+|---|---|
+| `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `solr` | The engine's client |
+| `drf` | Django REST Framework views |
+| `filters` | django-filter support |
+
+Add the app and a backend to your settings. `SEARCH_BACKENDS` has the same shape as the dictionary passed to `configure()` above:
 
 ```python
 # settings.py
@@ -34,49 +78,39 @@ SEARCH_BACKENDS = {
 }
 ```
 
-On SQLite, use `django_sift.backends.sqlite.SQLiteBackend`. Then create sift's own tables (job history, synonyms, curations, analytics):
+The `database` option names one of your `DATABASES`. On SQLite, use `django_sift.backends.sqlite.SQLiteBackend`. For a search engine, use the backend from `python_sift.backends`, for example `python_sift.backends.meilisearch.MeilisearchBackend`.
+
+django-sift has its own tables for job history, synonyms, curations and analytics. Create them with:
 
 ```bash
 python manage.py migrate
 ```
 
-### Optional extras
+All settings are listed in the [settings reference](../reference/settings.md).
 
-| Extra | Adds |
-|---|---|
-| `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `solr` | The engine's client |
-| `drf` | Django REST Framework views |
-| `filters` | django-filter support |
+## Wagtail
 
-## Without Django
+Wagtail sites need Wagtail 7.4 or later. Install `django-sift-wagtail`, which also installs `django-sift` and `django-sift-modelsearch`:
 
 ```bash
-pip install "python-sift[meilisearch]"
+pip install django-sift-wagtail
 ```
 
-| Extra | Adds |
-|---|---|
-| `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `solr` | The engine's client |
-| `sql` | SQLAlchemy, for the PostgreSQL and SQLite backends. Install your database driver too, such as `psycopg`. |
-| `sentence-transformers`, `openai` | Embedders for [vector search](../guides/vectors.md) |
-| `testing` | The [conformance suite](../reference/conformance-suite.md) and service fixtures |
-
-Configure the backends once at startup:
+Then follow the Django steps above, and add the Wagtail apps and backend:
 
 ```python
-import python_sift as sift
+# settings.py
+INSTALLED_APPS = [
+    # ...
+    "django_sift",
+    "django_sift_modelsearch",  # after django_sift
+    "django_sift_wagtail",
+]
 
-sift.search_backends.configure(
-    {
-        "default": {
-            "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
-            "OPTIONS": {"url": "http://localhost:7700", "api_key": "..."},
-        },
-    }
-)
+WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
 ```
 
-`configure()` takes the same shape as Django's `SEARCH_BACKENDS`. It also accepts a function that returns it.
+For django-modelsearch without Wagtail, install `django-sift-modelsearch` instead. [Wagtail and django-modelsearch](../guides/wagtail.md) covers both setups.
 
 ## Engine versions
 
@@ -87,11 +121,5 @@ sift.search_backends.configure(
 | Meilisearch | 1.x |
 | Typesense | 30 and later |
 | Solr | 9, in SolrCloud mode |
-| PostgreSQL | any supported version; `pg_trgm` for typo tolerance, `pgvector` for vectors |
-| SQLite | a build with FTS5 (most have it) |
-
-## Next
-
-- [Quick start](quick-start.md)
-- [Choosing a backend](choosing-a-backend.md)
-- [Settings reference](../reference/settings.md)
+| PostgreSQL | Any supported version. Typo tolerance needs `pg_trgm`, and vectors need `pgvector`. |
+| SQLite | A build with FTS5, which most builds include |
