@@ -1,0 +1,50 @@
+---
+title: Conformance suite
+description: The shared test suite every backend must pass.
+---
+
+`sift.testing.BackendConformance` is a pytest suite of the behaviour every backend must share. sift runs it against each of its backends. Run it against your own:
+
+```python
+# tests/test_my_backend.py
+import pytest
+import sift
+from sift.testing import BackendConformance
+
+
+@pytest.fixture(autouse=True, scope="module")
+def configured():
+    sift.search_backends.configure(
+        {"my_backend": {"BACKEND": "myproject.search.MyEngineBackend", "OPTIONS": {}}}
+    )
+    yield
+    sift.search_backends.close_all()
+
+
+class TestMyBackend(BackendConformance):
+    @pytest.fixture
+    def alias(self):
+        return "my_backend"
+```
+
+Install it with `py-sift[testing]`.
+
+- **Optional features** are skipped when the backend doesn't declare them. `test_undeclared_features_raise` checks that the backend then refuses them with `UnsupportedFeature`.
+- **Assertions** stick to what users can rely on everywhere: membership, order and counts, never exact scores.
+- **Fixtures:** `backend` is the configured backend, and `search` a search over the suite's sample index of holiday rentals.
+
+## Running sift's own suite
+
+The suite runs against real engines, started in containers by testcontainers (Docker or Podman). See [Contributing](../contributing.md#development).
+
+```bash
+cd packages/py-sift
+uv run pytest
+```
+
+To use services you already run, set `SIFT_TEST_<SERVICE>_URL` for `POSTGRES`, `ELASTICSEARCH`, `OPENSEARCH`, `MEILISEARCH`, `TYPESENSE` or `SOLR`. `SIFT_TEST_ENGINE_EMBEDDING=1` also runs the engine-embedding tests on Meilisearch, Typesense and OpenSearch; they download small models, so they're off by default.
+
+## Next
+
+- [Writing a backend](../guides/writing-a-backend.md)
+- [Testing your search](../guides/testing.md)
