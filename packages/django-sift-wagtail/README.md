@@ -4,8 +4,8 @@ django-sift-wagtail makes [sift](https://joeyjurjens.github.io/sift/) the search
 
 The package also adds:
 
-- sift's search console to Wagtail's admin, for synonyms, pinned results, relevance and analytics,
-- admin listings that search with sift for models that have a sift index but no `search_fields`,
+- sift's search console to Wagtail's admin, for synonyms, pinned results and relevance, and analytics of the searches made through sift's own views,
+- viewsets whose admin listings and snippet choosers search with sift, for models that have a sift index but no `search_fields`,
 - Wagtail's locales as a translation source, so indexes of translated pages and snippets find each visitor's language.
 
 It requires Wagtail 7.4 or later.

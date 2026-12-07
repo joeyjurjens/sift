@@ -84,8 +84,8 @@ relevance after other fields, not before them.
 | `/journal/autocomplete/?q=sour` | the suggestions, scoped the same way |
 | `/cms/` | Wagtail's admin. Log in with the superuser |
 | `/cms/pages/search/?q=train` | Wagtail's page search on sift; it finds drafts too, which the site's search leaves out |
-| `/cms/snippets/journal/author/?q=hen` | a snippet listing without `search_fields`, searched with its own sift index (`SnippetIndexView`) as you type |
-| `/cms/categories/?q=sci` | a `ModelViewSet` listing, likewise (`ModelIndexView`) |
+| `/cms/snippets/journal/author/?q=hen` | a snippet listing without `search_fields`, searched with its own sift index as you type (`django_sift_wagtail.viewsets.SnippetViewSet`, whose chooser searches too) |
+| `/cms/categories/?q=sci` | a listing of `django_sift_wagtail.viewsets.ModelViewSet`, likewise |
 | `/cms/sift/` | the search console in Wagtail's admin (**Search console** in its menu): the page index made from `search_fields` (`wagtailcore.page`), its fields, the journal's search form, the search preview, synonyms, curations and insights |
 
 Where it's wired:
