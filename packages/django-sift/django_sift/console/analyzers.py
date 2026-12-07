@@ -37,6 +37,8 @@ MAX_TEXT = 500
 MAX_COMPARED = 3
 DEFAULT_COMPARED = ("standard", "language")
 EXTRA_STEPS = 1
+EXAMPLE = ("Running shoes for the winter", "run shoe")
+"""The try-out's text and search until others are typed."""
 
 
 SPLITTING = {
@@ -160,14 +162,17 @@ def _choices() -> list[tuple[str, str]]:
     ]
 
 
-def _try_state(data: Any) -> dict[str, Any]:
-    """The try-out's inputs from a query string or form, within limits."""
+def _try_state(data: Any, *, example: bool = False) -> dict[str, Any]:
+    """The try-out's inputs from a query string or form, within limits.
+    With ``example``, a page opened without any starts from an example, so
+    it shows what analyzers do before anything is typed."""
     aliases = backends.supporting(Feature.TEXT_ANALYZERS)
     alias = data.get("backend", "")
     chosen = [n for n in data.getlist("analyzer") if n][:MAX_COMPARED]
+    text, query = EXAMPLE if example and "text" not in data else ("", "")
     return {
-        "text": data.get("text", "")[:MAX_TEXT],
-        "query": data.get("q", "")[:MAX_TEXT],
+        "text": data.get("text", text)[:MAX_TEXT],
+        "query": data.get("q", query)[:MAX_TEXT],
         "backend": alias if alias in aliases else (aliases[0] if aliases else ""),
         "backends": aliases,
         "chosen": chosen or list(DEFAULT_COMPARED),
@@ -182,7 +187,7 @@ class Analyzers(ConsolePage):
     def get(self, request: HttpRequest) -> HttpResponse:
         context = self.context(request, _("Analyzers"))
         used = uses(self.host)
-        state = _try_state(request.GET)
+        state = _try_state(request.GET, example=True)
         specs = [spec for name in state["chosen"] if (spec := spec_of(name))]
         mine = []
         for analyzer in Analyzer.objects.prefetch_related("steps"):
@@ -312,6 +317,18 @@ class AnalyzerEditor:
         return self.steps_valid() and valid
 
     def steps(self) -> list[dict[str, Any]]:
+        if not self.form.is_bound:
+            # The page as it opens: the saved steps, or the preset's.
+            return [
+                {
+                    "kind": row.initial["kind"],
+                    "language": row.initial.get("language") or "",
+                    "min": row.initial.get("minimum"),
+                    "max": row.initial.get("maximum"),
+                }
+                for row in self.rows
+                if row.initial and row.initial.get("kind")
+            ]
         return [step for row in self.rows if (step := row.step()) is not None]
 
     def tokenizer(self) -> str:
@@ -413,7 +430,7 @@ class AnalyzerPage(ConsolePage):
             else _("New analyzer")
         )
         context = self.context(request, title)
-        state = _try_state(request.GET)
+        state = _try_state(request.GET, example=True)
         chosen = editor.tokenizer()
         context.update(
             editor=editor,
@@ -442,7 +459,7 @@ class AnalyzerPage(ConsolePage):
 
     @staticmethod
     def _trials(editor: AnalyzerEditor, state: dict[str, Any]) -> list[Trial]:
-        if not state["backend"] or not editor.steps_valid():
+        if not state["backend"] or (editor.form.is_bound and not editor.steps_valid()):
             return []
         try:
             draft = editor.draft(editor.tokenizer(), editor.analyzer.label)

@@ -18,9 +18,9 @@
     <form method="get" class="sift-analyzer-try" data-sift-try-form>{% csrf_token %}
       <div class="sift-analyzer-try-inputs">
         <label for="sift-try-text">{% translate "Text" %}<small>{% translate "e.g. a title" %}</small></label>
-        <input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" placeholder="{% translate 'Running shoes for the winter' %}">
+        <input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" >
         <label for="sift-try-q">{% translate "Search" %}<small>{% translate "what a visitor types" %}</small></label>
-        <input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" placeholder="{% translate 'run shoe' %}">
+        <input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" >
       </div>
       <fieldset class="sift-analyzer-pick">
         <legend>{% translate "Compare up to three" %}</legend>
@@ -53,7 +53,7 @@
           </td>
           <td>{% if item.spec.example %}{% blocktranslate with text=item.spec.example.0 search=item.spec.example.1 %}“{{ search }}” finds “{{ text }}”{% endblocktranslate %}{% endif %}</td>
           <td>{% for use in item.used %}<a href="{{ use.url }}">{{ use.label }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="sift-sub">{% translate "No field yet" %}</span>{% endfor %}</td>
-          <td class="sift-row-actions">{% if can_edit %}<a class="sift-btn" href="{{ item.copy_url }}" aria-label="{% blocktranslate with label=item.spec.label %}Copy {{ label }} to change it{% endblocktranslate %}">{% translate "Copy to change" %}</a>{% endif %}</td>
+          <td class="sift-row-actions">{% if can_edit %}<a class="sift-btn" href="{{ item.copy_url }}">{% translate "Copy to change" %}<span class="sift-visually-hidden">: {{ item.spec.label }}</span></a>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>

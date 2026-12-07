@@ -138,3 +138,9 @@ def test_editing_needs_its_permissions(explaining, client: Client):
     )
     assert "changing it needs permission" in client.get(BASE + "mine/").content.decode()
     assert client.post(BASE + "mine/", {"action": "delete"}).status_code == 403
+
+
+def test_the_try_out_starts_from_an_example(explaining, admin_client: Client):
+    page = admin_client.get(BASE).content.decode()
+    assert 'value="Running shoes for the winter"' in page
+    assert page.count('class="sift-trial"') == 2, "tried before anything is typed"
