@@ -167,11 +167,9 @@ def load() -> Loaded:
             options=row.options or {},
         )
     for row in ValueLookSource.objects.all():
-        loaded.sources.setdefault((row.index_name, row.field_name), []).append(
-            row.source
-        )
+        loaded.sources.setdefault((row.index_name, row.field), []).append(row.source)
     for look in ValueLook.objects.all():
-        loaded.looks.setdefault((look.index_name, look.field_name), {}).setdefault(
+        loaded.looks.setdefault((look.index_name, look.field), {}).setdefault(
             look.kind, {}
         )[look.value] = look.data
     for row in FormSetting.objects.all():

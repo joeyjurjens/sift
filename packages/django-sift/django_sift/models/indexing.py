@@ -1,14 +1,9 @@
 """The index registry's admin entry, recorded index jobs, pending changes
 and the schema each backend was last given."""
 
-from typing import TYPE_CHECKING
-
 from django.conf import settings
 from django.db import models
 from django.utils.translation import gettext_lazy as _
-
-if TYPE_CHECKING:
-    pass
 
 
 class SearchIndex(models.Model):
@@ -210,15 +205,31 @@ class PendingChange(models.Model):
 class AppliedSchema(models.Model):
     """The field configuration a backend's documents were last built with."""
 
-    index_name = models.CharField(_("index"), max_length=200)
-    backend = models.CharField(_("backend"), max_length=100)
-    signature = models.JSONField(_("signature"), default=dict)
-    applied_at = models.DateTimeField(_("applied"), auto_now=True)
+    index_name = models.CharField(
+        _("index"), max_length=200, help_text=_("The search index.")
+    )
+    backend = models.CharField(
+        _("backend"),
+        max_length=100,
+        help_text=_("The backend's alias in SEARCH_BACKENDS."),
+    )
+    signature = models.JSONField(
+        _("signature"),
+        default=dict,
+        help_text=_(
+            "The fields' settings the documents were built with, compared with "
+            "the current ones to tell when a rebuild is needed."
+        ),
+    )
+    applied_at = models.DateTimeField(
+        _("applied"), auto_now=True, help_text=_("When the last rebuild applied it.")
+    )
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["index_name", "backend"], name="sift_applied_schema_unique"
+                fields=["index_name", "backend"],
+                name="django_sift_applied_schema_unique",
             )
         ]
         verbose_name = _("applied schema")

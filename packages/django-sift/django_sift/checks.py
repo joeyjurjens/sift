@@ -243,3 +243,55 @@ def find_issues(
 
 def check_searches(app_configs: Any = None, **kwargs: Any) -> list[checks.CheckMessage]:
     return [_to_message(issue) for issue in find_issues()]
+
+
+def check_caches(app_configs: Any = None, **kwargs: Any) -> list[checks.CheckMessage]:
+    """The caches processes share: the coordination cache, outside DEBUG,
+    and the throttle's when ``SEARCH_THROTTLE`` is set."""
+    from django.conf import settings
+
+    from django_sift import throttling
+    from django_sift.coordination import cache_alias, shared
+
+    messages: list[checks.CheckMessage] = []
+    alias = cache_alias()
+    if not settings.DEBUG and not shared(alias):
+        messages.append(
+            checks.Warning(
+                f"The coordination cache {alias!r} isn't shared between processes: "
+                "with several workers, changes made in the search console reach "
+                "only the worker that saved them.",
+                hint="Point SEARCH_COORDINATION_CACHE (or CACHES['default']) at a "
+                "cache all processes share, such as Redis, Memcached or the "
+                "database cache.",
+                id="django_sift.W030",
+            )
+        )
+    if not throttling.config():
+        return messages
+    throttle_alias = throttling.throttle_cache_alias()
+    found = shared(throttle_alias)
+    hint = (
+        "Set SEARCH_THROTTLE['cache'] or SEARCH_COORDINATION_CACHE to a cache "
+        "all processes share, such as Redis or Memcached."
+    )
+    if found is None:
+        messages.append(
+            checks.Error(
+                f"SEARCH_THROTTLE counts requests in the dummy cache "
+                f"{throttle_alias!r}, which keeps nothing: nothing is throttled.",
+                hint=hint,
+                id="django_sift.E031",
+            )
+        )
+    elif not found:
+        messages.append(
+            checks.Warning(
+                f"SEARCH_THROTTLE counts requests in the local-memory cache "
+                f"{throttle_alias!r}: each process counts on its own, so a client "
+                "gets the rate once per worker.",
+                hint=hint,
+                id="django_sift.W031",
+            )
+        )
+    return messages

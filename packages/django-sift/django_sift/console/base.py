@@ -3,6 +3,7 @@ an index, finding it and its header, navigation and "apply changes" banner."""
 
 from typing import Any, ClassVar
 
+from django.apps import apps
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest
 from django.template.response import TemplateResponse
@@ -25,6 +26,14 @@ NAV = (
     ("insights", "insights", "Insights"),
 )
 """The sections of an index: key, URL name and label, in sidebar order."""
+ANALYTICS = "django_sift.contrib.analytics"
+"""The app whose recorded searches Insights shows."""
+
+
+def index_sections() -> list[tuple[str, str, str]]:
+    """``NAV``, with Insights only when analytics is installed."""
+    with_insights = apps.is_installed(ANALYTICS)
+    return [section for section in NAV if with_insights or section[0] != "insights"]
 
 
 def find_index(name: str) -> type[Index]:
@@ -60,7 +69,7 @@ def index_header(
         "tab": tab,
         "nav": [
             {"key": key, "label": label, "url": host.url(page, name)}
-            for key, page, label in NAV
+            for key, page, label in index_sections()
         ],
         "backends": statuses,
         "notices": drift.notices(index),

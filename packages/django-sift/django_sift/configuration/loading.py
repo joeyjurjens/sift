@@ -1,8 +1,10 @@
 """Admin rows cached per process, reloaded when another process changes them.
 
-Saving or deleting a row bumps a version key in Django's cache; every
-process checks that key at most every ``CHECK_INTERVAL`` seconds and
-reloads when it moved. The process that saved reloads at once.
+Saving or deleting a row bumps a version key in the coordination cache
+(``django_sift.coordination``); every process checks that key at most
+every ``CHECK_INTERVAL`` seconds and reloads when it moved. The process
+that saved reloads at once. Other processes only see the change when that
+cache is shared between them.
 """
 
 import asyncio
@@ -11,9 +13,10 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
-from django.core.cache import cache
 from django.core.exceptions import SynchronousOnlyOperation
 from django.db import DatabaseError, close_old_connections
+
+from django_sift.coordination import coordination_cache
 
 CHECK_INTERVAL = 1.0
 """Seconds between checks of a loader's version key."""
@@ -42,7 +45,7 @@ class VersionedLoader[T]:
 
     def invalidate(self) -> None:
         """Tell every process to reload; call it once the change is committed."""
-        cache.set(self.version_key, time.time_ns(), None)
+        coordination_cache().set(self.version_key, time.time_ns(), None)
         self.forget()
 
     def forget(self) -> None:
@@ -53,7 +56,7 @@ class VersionedLoader[T]:
         now = time.monotonic()
         if self._loaded is not None and now - self._checked_at < CHECK_INTERVAL:
             return self._loaded
-        version = cache.get(self.version_key)
+        version = coordination_cache().get(self.version_key)
         with self._lock:
             if self._loaded is None or version != self._version:
                 loaded = self._load_safely()

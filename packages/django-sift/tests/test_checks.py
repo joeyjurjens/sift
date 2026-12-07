@@ -180,3 +180,36 @@ def _article_index():
     from tests.testapp.sift import ArticleIndex
 
     return ArticleIndex
+
+
+SHARED = {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "c"}
+LOCAL = {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+DUMMY = {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}
+
+
+def _cache_ids(settings, caches, *, debug=False, throttle=None):
+    settings.CACHES = caches
+    settings.DEBUG = debug
+    settings.SEARCH_THROTTLE = throttle or {}
+    return [message.id for message in django_checks.check_caches()]
+
+
+def test_a_coordination_cache_processes_dont_share_is_reported_outside_debug(
+    settings,
+):
+    assert _cache_ids(settings, {"default": LOCAL}) == ["django_sift.W030"]
+    assert _cache_ids(settings, {"default": DUMMY}) == ["django_sift.W030"]
+    assert _cache_ids(settings, {"default": LOCAL}, debug=True) == []
+    assert _cache_ids(settings, {"default": SHARED}) == []
+    settings.SEARCH_COORDINATION_CACHE = "shared"
+    assert _cache_ids(settings, {"default": LOCAL, "shared": SHARED}) == []
+
+
+def test_a_throttle_counting_in_a_dummy_or_local_cache_is_reported(settings):
+    throttle = {"search": "10/min"}
+    caches = {"default": SHARED, "dummy": DUMMY, "local": LOCAL}
+    assert _cache_ids(settings, caches, throttle=throttle) == []
+    found = _cache_ids(settings, caches, throttle={**throttle, "cache": "dummy"})
+    assert found == ["django_sift.E031"]
+    found = _cache_ids(settings, caches, throttle={**throttle, "cache": "local"})
+    assert found == ["django_sift.W031"]

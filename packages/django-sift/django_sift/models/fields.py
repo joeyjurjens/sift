@@ -1,7 +1,5 @@
 """The admin's settings per index field."""
 
-from typing import TYPE_CHECKING
-
 from django.db import models
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
@@ -9,10 +7,6 @@ from django.utils.translation import gettext_lazy as _
 from django_sift.models.analysis import Analyzer
 from django_sift.models.choices import _language_choices, _preset_choices
 from django_sift.models.validators import validate_groups
-
-if TYPE_CHECKING:
-    pass
-
 
 FLAG_HELP = _(
     "Leave empty to keep what the code says (shown as the default). Changing it "
@@ -261,8 +255,23 @@ class FieldConfig(models.Model):
         ordering = ["index_name", "name"]
         constraints = [
             models.UniqueConstraint(
-                fields=["index_name", "name"], name="sift_field_config_unique"
-            )
+                fields=["index_name", "name"], name="django_sift_field_config_unique"
+            ),
+            # What each origin needs, and what only added fields have.
+            models.CheckConstraint(
+                condition=~models.Q(origin="code")
+                | models.Q(source="", key="", variant_of=""),
+                name="django_sift_field_config_code",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(origin="attribute")
+                | (~models.Q(source="") & ~models.Q(key="") & ~models.Q(type="")),
+                name="django_sift_field_config_attribute",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(origin="variant") | ~models.Q(variant_of=""),
+                name="django_sift_field_config_variant",
+            ),
         ]
         verbose_name = _("field configuration")
         verbose_name_plural = _("field configurations")

@@ -18,12 +18,14 @@ from django_sift.models import IndexJob, PendingChange
 from python_sift.registry import registry
 
 ELSEWHERE = (
-    ("searchquery", gettext_lazy("Recorded searches")),
-    ("indexjob", gettext_lazy("Indexing jobs")),
-    ("pendingchange", gettext_lazy("Changes waiting to sync")),
+    ("django_sift_analytics", "searchqueryday", gettext_lazy("Recorded searches")),
+    ("django_sift", "suggestedsearch", gettext_lazy("Suggested searches")),
+    ("django_sift", "indexjob", gettext_lazy("Indexing jobs")),
+    ("django_sift", "pendingchange", gettext_lazy("Changes waiting to sync")),
 )
 """Search settings still kept as admin lists, until the console has a
-section for them: model name and label."""
+section for them: app label, model name and label. Lists of apps that
+aren't installed are left out."""
 
 
 def _source(index: Any) -> str:
@@ -99,11 +101,11 @@ class Home(ConsoleBase):
 
     def _elsewhere(self, request: HttpRequest) -> list[dict[str, Any]]:
         links = []
-        for model, label in ELSEWHERE:
-            if not access.has_perm(request, f"django_sift.view_{model}"):
+        for app_label, model, label in ELSEWHERE:
+            if not access.has_perm(request, f"{app_label}.view_{model}"):
                 continue
             try:
-                url = reverse(f"admin:django_sift_{model}_changelist")
+                url = reverse(f"admin:{app_label}_{model}_changelist")
             except NoReverseMatch:
                 continue
             links.append({"label": label, "url": url})

@@ -16,6 +16,12 @@ pytestmark = pytest.mark.browser
 
 
 @pytest.fixture
+def browser_context_args(browser_context_args):
+    # Headless Chromium says so in its User-Agent; analytics skips those.
+    return {**browser_context_args, "user_agent": "Mozilla/5.0 Chrome/140.0"}
+
+
+@pytest.fixture
 def site(live_server, transactional_db, settings) -> str:
     settings.SEARCH_INDEXING = {"mode": "off"}
     Article.objects.create(title="Django search", category="dev", views=500)
@@ -118,11 +124,20 @@ def test_json_mode_starts_from_the_url_and_back_restores(page: Page, site: str) 
 def test_searches_settle_suggest_and_count_what_came_before(
     page: Page, site: str, settings
 ) -> None:
-    from django_sift.models import SearchQuery, SearchReformulation
+    from django.utils import timezone
 
-    settings.SEARCH_ANALYTICS = {"enabled": True, "suggest_min_searches": 2}
-    SearchQuery.objects.create(
-        index_name="testapp.article", query="search tips", searches=4
+    from django_sift.contrib.analytics.models import (
+        SearchQueryDay,
+        SearchReformulation,
+    )
+
+    settings.SEARCH_ANALYTICS = {"suggest_min_visitors": 2}
+    SearchQueryDay.objects.create(
+        index_name="testapp.article",
+        query="search tips",
+        day=timezone.localdate(),
+        searches=4,
+        visitors=2,
     )
     page.goto(f"{site}/live/")
     # Popular searches come first in the suggestions, as searches.
@@ -138,7 +153,9 @@ def test_searches_settle_suggest_and_count_what_came_before(
     expect(page.locator("#total")).to_have_text("1 results")
     page.wait_for_timeout(2000)
     assert list(
-        SearchQuery.objects.exclude(query="search tips").values_list("query", flat=True)
+        SearchQueryDay.objects.exclude(query="search tips").values_list(
+            "query", flat=True
+        )
     ) == ["gardening"]
     # The next search, settled too, sends the one before.
     page.locator("[name=q]").fill("food")

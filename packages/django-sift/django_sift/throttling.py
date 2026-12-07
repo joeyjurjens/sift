@@ -1,30 +1,35 @@
-"""Rate limits for search endpoints, on Django's cache.
+"""Rate limits for search endpoints, counted in Django's cache.
 
-Search requests cost more than most pages, and autocomplete fires on every
-keystroke, so limit them per client::
+Search requests cost more than most pages, and autocomplete sends one on
+every keystroke, so limit them per client::
 
     SEARCH_THROTTLE = {
-        "search": "120/min",        # SearchView, SearchJsonView, SearchAPIView
-        "autocomplete": "600/min",  # AutocompleteView
-        "cache": "default",         # an entry in CACHES shared by all processes
-        "client": None,             # dotted path to a function(request) -> str
+        "search": "120/min",  # SearchView, SearchJsonView, settled beacons
+        "autocomplete": "600/min",  # AutocompleteView, facet value searches
+        "click": "120/min",  # click and conversion beacons
+        "cache": "default",  # optional: an entry in CACHES all processes share
     }
 
-Clients are told apart by user id when logged in, else by ``REMOTE_ADDR``.
-Behind a proxy or load balancer, ``REMOTE_ADDR`` is the proxy's address for
-every visitor; set ``client`` to a function reading the address your proxy
-sets (and only trust headers your proxy controls). That is why throttling is
-off until configured: on by default, it would throttle whole sites behind a
-proxy as a single client.
+Each rate is a number of requests per ``s``, ``min``, ``h`` or ``day``. A
+scope without a rate isn't limited. Clients are told apart as
+``django_sift.clients`` says: the user id when logged in, else the IP
+address. Behind a proxy, set ``SEARCH_CLIENT``, or every visitor counts as
+the proxy; that's why throttling is off until configured.
 
 Over the limit, views answer 429 with ``Retry-After``. Set
-``search_throttle_scope`` on a view to use another rate key, or to ``None``
-to exempt it. DRF views use ``SearchRateThrottle``, which ``SearchAPIView``
-includes.
+``search_throttle_scope`` on a view to use another rate, or to ``None`` to
+exempt it. Requests are counted in fixed windows (a minute starting on the
+minute), so up to twice the rate can get through around the start of a
+window. The counts are kept in ``"cache"``, by default the coordination
+cache (``django_sift.coordination``). It must be shared by all processes:
+a local-memory cache counts per process and a dummy cache counts nothing.
+``manage.py check`` reports both.
+
+DRF's ``SearchAPIView`` uses DRF's own throttling instead
+(``throttle_scope`` and ``DEFAULT_THROTTLE_RATES``).
 """
 
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,7 +37,9 @@ from django.conf import settings
 from django.core.cache import caches
 from django.core.cache.backends.base import BaseCache
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.utils.module_loading import import_string
+
+from django_sift.clients import client_key
+from django_sift.coordination import cache_alias
 
 _UNITS = {
     "s": 1,
@@ -54,18 +61,12 @@ def parse_rate(rate: str) -> tuple[int, int]:
     return int(count), _UNITS[unit]
 
 
-def client_key(request: Any) -> str:
-    user = getattr(request, "user", None)
-    if user is not None and getattr(user, "is_authenticated", False):
-        return f"user:{user.pk}"
-    meta = getattr(request, "META", None) or getattr(
-        getattr(request, "_request", None), "META", {}
-    )
-    return f"ip:{meta.get('REMOTE_ADDR', '')}"
-
-
-def _config() -> dict[str, Any]:
+def config() -> dict[str, Any]:
     return dict(getattr(settings, "SEARCH_THROTTLE", None) or {})
+
+
+def throttle_cache_alias() -> str:
+    return config().get("cache") or cache_alias()
 
 
 @dataclass(frozen=True)
@@ -85,22 +86,14 @@ class _Counter:
 
 
 def _counter(scope: str | None, request: Any) -> _Counter | None:
-    config = _config()
-    rate = config.get(scope) if scope else None
+    rate = config().get(scope) if scope else None
     if not rate:
         return None
     limit, period = parse_rate(rate)
-    client: Callable[[Any], str] = client_key
-    if config.get("client"):
-        client = (
-            import_string(config["client"])
-            if isinstance(config["client"], str)
-            else config["client"]
-        )
     window = int(time.time() // period)
     return _Counter(
-        cache=caches[config.get("cache", "default")],
-        key=f"sift:throttle:{scope}:{client(request)}:{window}",
+        cache=caches[throttle_cache_alias()],
+        key=f"sift:throttle:{scope}:{client_key(request)}:{window}",
         limit=limit,
         period=period,
         window=window,
@@ -178,24 +171,3 @@ class ThrottleMixin:
         if wait is not None:
             return too_many(wait, json=self.throttle_json)
         return await super().dispatch(request, *args, **kwargs)  # ty: ignore[missing-attribute]
-
-
-try:
-    from rest_framework.throttling import BaseThrottle
-except ImportError:  # DRF is optional
-    pass
-else:
-
-    class SearchRateThrottle(BaseThrottle):
-        """DRF throttle for ``SEARCH_THROTTLE[view.search_throttle_scope]``."""
-
-        def __init__(self) -> None:
-            self.wait_seconds: int | None = None
-
-        def allow_request(self, request: Any, view: Any) -> bool:
-            scope = getattr(view, "search_throttle_scope", "search")
-            self.wait_seconds = check(scope, request)
-            return self.wait_seconds is None
-
-        def wait(self) -> float | None:
-            return self.wait_seconds

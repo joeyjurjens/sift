@@ -40,8 +40,7 @@ from django.views.generic.edit import FormMixin
 
 from asgiref.sync import sync_to_async
 
-from django_sift import analytics
-from django_sift.analytics import conversions
+from django_sift import suggestions
 from django_sift.forms import CLEAR, FacetField, SearchForm
 from django_sift.forms.managed import default_form
 from django_sift.searching import (
@@ -50,6 +49,7 @@ from django_sift.searching import (
     facet_values_json,
     suggestion_for,
 )
+from django_sift.signals import conversion_recorded, result_clicked, search_performed
 from django_sift.throttling import ThrottleMixin
 from python_sift.exceptions import InvalidCursor
 from python_sift.query.nodes import Autocomplete
@@ -71,6 +71,8 @@ HIT = "sift_hit"
 CONVERT = "sift_convert"
 """A beacon's field: a conversion kind counted at once, from a button on a result."""
 CLICK_SCOPE = "click"
+MAX_POSITION = 1000
+MAX_DOCUMENT_ID = 200
 
 
 class SearchMixin(FormMixin):
@@ -145,7 +147,7 @@ class SearchMixin(FormMixin):
     def search_request(self, form: SearchForm) -> SearchRequest:
         """What every search endpoint does with ``form`` and this request
         (``django_sift.searching``)."""
-        return SearchRequest(form, self.request.GET, self.request.path)
+        return SearchRequest(form, self.request)
 
     def search_redirect(self, form: SearchForm) -> str:
         """Where the admin sends this search instead of showing results; ""
@@ -262,15 +264,16 @@ class SearchMixin(FormMixin):
     def after_search(
         self, form: SearchForm, results: Results[Any]
     ) -> Suggestion | None:
-        """Record the search (``SEARCH_ANALYTICS``) and, when it found nothing,
-        look up a "did you mean" suggestion (it's an extra query)."""
-        self.search_request(form).record(results)
+        """Send ``search_performed`` (``django_sift.signals``) and, when it
+        found nothing, look up a "did you mean" suggestion (an extra query)."""
+        self.search_request(form).performed(results)
         return suggestion_for(results)
 
     async def aafter_search(
         self, form: SearchForm, results: Results[Any]
     ) -> Suggestion | None:
-        await sync_to_async(self.search_request(form).record)(results)
+        # Receivers may use the database.
+        await sync_to_async(self.search_request(form).performed)(results)
         return await asuggestion_for(results)
 
     def get_search_context(
@@ -387,21 +390,30 @@ class FacetValuesMixin(ThrottleMixin, SearchMixin):
 
 
 class ClickMixin(ThrottleMixin, SearchMixin):
-    """Counts clicks on results (``analytics.record_click``): sift.js posts
-    ``sift_click`` (the result's position) and ``sift_hit`` (its id) to the
-    search view itself, with the page's search as the query string, so
-    there's no URL to add. The click is remembered in the visitor's session,
-    for a later conversion (``django_sift.analytics.conversions``); ``sift_convert``
-    instead counts one at once, from a button on the result (an "add to
-    cart" in the result card).
+    """Beacons from sift.js about a page's results, posted to the search view
+    itself with the page's search as the query string, so there's no URL to
+    add. Each sends a signal (``django_sift.signals``):
 
-    Only these beacons are exempt from CSRF: a beacon carries no token, and
-    all it can do is add a click to a query already searched for. Any other
-    POST, to a ``post()`` a subclass adds, is checked as usual.
-    ``SEARCH_THROTTLE["click"]`` limits beacons apart from searches.
+    - ``sift_click`` (the result's position) and ``sift_hit`` (its id): a
+      click on a result, ``result_clicked``.
+    - ``sift_convert`` as well: a button on the result (an "add to cart"),
+      ``conversion_recorded``, for the kinds in ``conversion_kinds`` only.
+    - ``sift_settled``: a search typed into a live search box that stayed
+      put. Searches made while typing don't send ``search_performed``;
+      this one does, with the total kept from when it was typed, or from
+      searching again.
+
+    Only these beacons are exempt from CSRF: a beacon carries no token.
+    Any other POST, to a ``post()`` a subclass adds, is checked as usual.
+    ``SEARCH_THROTTLE["click"]`` limits click beacons apart from searches;
+    settled beacons count as searches.
     """
 
     beacon_fields: tuple[str, ...] = (CLICK, SETTLED)
+    conversion_kinds: Collection[str] = ("add_to_cart",)
+    """The conversion kinds a ``data-sift-convert`` button may report.
+    Anyone can send a beacon, so report the conversions you need to trust
+    from your own code instead."""
 
     def is_beacon(self, request: HttpRequest) -> bool:
         return request.method == "POST" and any(
@@ -428,7 +440,7 @@ class ClickMixin(ThrottleMixin, SearchMixin):
         return await super().dispatch(request, *args, **kwargs)
 
     def get_throttle_scope(self) -> str | None:
-        if self.request.method == "POST":
+        if self.request.method == "POST" and SETTLED not in self.request.POST:
             return CLICK_SCOPE
         return super().get_throttle_scope()
 
@@ -442,26 +454,47 @@ class ClickMixin(ThrottleMixin, SearchMixin):
             position = int(request.POST[CLICK])
         except ValueError:
             return HttpResponse(status=400)
+        document_id = request.POST.get(HIT, "")
+        if not 1 <= position <= MAX_POSITION or len(document_id) > MAX_DOCUMENT_ID:
+            return HttpResponse(status=204)
         form = self.get_form()
         text = form.typed()
-        index_name = form.index._meta.name
-        kind = request.POST.get(CONVERT, "")
-        if kind:
-            if kind in conversions.beacon_kinds():
-                conversions.count(index_name, analytics.normalise(text), kind)
+        if not text:
             return HttpResponse(status=204)
-        if analytics.record_click(index_name, text, position):
-            conversions.remember(request, index_name, text, request.POST.get(HIT, ""))
+        if kind := request.POST.get(CONVERT, ""):
+            if kind in self.conversion_kinds:
+                conversion_recorded.send(
+                    sender=form.index,
+                    request=request,
+                    query=text,
+                    document_id=document_id,
+                    kind=kind,
+                    value=None,
+                )
+            return HttpResponse(status=204)
+        result_clicked.send(
+            sender=form.index,
+            request=request,
+            query=text,
+            document_id=document_id,
+            position=position,
+        )
         return HttpResponse(status=204)
 
     def settled(self) -> HttpResponse:
         """A search typed into a live search box that stayed put (sift.js
-        sends this after a pause): recorded once, as if submitted, where
-        each keystroke's search wasn't."""
+        sends this after a pause): sent as performed once, as if submitted,
+        where each keystroke's search wasn't."""
+        if not search_performed.has_listeners():
+            return HttpResponse(status=204)
         form = self.get_form()
-        if analytics.enabled() and form.is_valid():
-            search = self.build_search(form).page(1, size=1)
-            self.search_request(form).record(search.execute())
+        if not form.is_valid() or not form.typed():
+            return HttpResponse(status=204)
+        handled = self.search_request(form)
+        total = handled.settled_total()
+        if total is None:
+            total = self.build_search(form).page(1, size=1).execute().total
+        handled.send_performed(total)
         return HttpResponse(status=204)
 
 
@@ -672,8 +705,8 @@ class AutocompleteView(ThrottleMixin, View):
     max_length: int = 100
     limit: int = 10
     searches: int = 5
-    """How many searches people made to suggest as well (``searches`` in the
-    JSON; see ``analytics.popular_searches``); 0 for none."""
+    """How many searches to suggest as well (``searches`` in the JSON; see
+    ``django_sift.suggestions``); 0 for none."""
     searches_timeout: int = 60
     """Seconds the searches suggested for a start are kept in the cache."""
     using: str | None = None
@@ -737,26 +770,26 @@ class AutocompleteView(ThrottleMixin, View):
 
     def _searches_key(self, typed: str) -> str:
         digest = hashlib.blake2b(typed.encode(), digest_size=16).hexdigest()
-        return f"sift:popular:{self.index._meta.name}:{self.searches}:{digest}"
+        return f"sift:suggested:{self.index._meta.name}:{self.searches}:{digest}"
 
-    def popular_searches(self, typed: str) -> list[str]:
-        """``analytics.popular_searches`` for ``typed``, kept in Django's cache
+    def suggested_searches(self, typed: str) -> list[str]:
+        """``suggestions.suggested_searches`` for ``typed``, kept in Django's cache
         for ``searches_timeout`` seconds: each keystroke asks again, and
         everyone typing the same start gets the same answer."""
         key = self._searches_key(typed)
         found = cache.get(key)
         if found is None:
-            found = analytics.popular_searches(
+            found = suggestions.suggested_searches(
                 self.index._meta.name, typed, self.searches
             )
             cache.set(key, found, self.searches_timeout)
         return found
 
-    async def apopular_searches(self, typed: str) -> list[str]:
+    async def asuggested_searches(self, typed: str) -> list[str]:
         key = self._searches_key(typed)
         found = await cache.aget(key)
         if found is None:
-            found = await sync_to_async(analytics.popular_searches)(
+            found = await sync_to_async(suggestions.suggested_searches)(
                 self.index._meta.name, typed, self.searches
             )
             await cache.aset(key, found, self.searches_timeout)
@@ -765,16 +798,16 @@ class AutocompleteView(ThrottleMixin, View):
     def searches_for(self, text: str) -> list[dict[str, str]]:
         """Searches people made that start like ``text``, each with
         ``highlighted``: safe HTML, the typed start in ``<mark>``."""
-        typed = analytics.normalise(text)
+        typed = suggestions.normalise(text)
         if not typed or not self.searches:
             return []
-        return self.searches_json(typed, self.popular_searches(typed))
+        return self.searches_json(typed, self.suggested_searches(typed))
 
     async def asearches_for(self, text: str) -> list[dict[str, str]]:
-        typed = analytics.normalise(text)
+        typed = suggestions.normalise(text)
         if not typed or not self.searches:
             return []
-        return self.searches_json(typed, await self.apopular_searches(typed))
+        return self.searches_json(typed, await self.asuggested_searches(typed))
 
     def searches_json(self, typed: str, queries: list[str]) -> list[dict[str, str]]:
         found = []

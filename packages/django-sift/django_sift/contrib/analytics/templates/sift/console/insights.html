@@ -13,12 +13,9 @@
 {% if not_allowed %}
 <div class="sift-empty-state">
   <p><strong>{% translate "Insights show what visitors typed, which can be personal." %}</strong></p>
-  <p class="sift-sub">{% translate "They need the permission “Can view search query”; ask whoever manages accounts." %}</p>
+  <p class="sift-sub">{% translate "They need the permission “Can view recorded search”; ask whoever manages accounts." %}</p>
 </div>
 {% else %}
-{% if not enabled %}
-<section class="sift-banner sift-banner-warn"><p>{% blocktranslate %}<strong>Searches aren't being recorded.</strong> Turn on <code>SEARCH_ANALYTICS = {"enabled": True}</code> to see what visitors search for. Only the search text is kept, nothing about who searched; rows go after <code>retention_days</code> (90).{% endblocktranslate %}</p></section>
-{% endif %}
 
 <div class="sift-tiles">
   <div class="sift-tile"><span class="sift-tile-value">{{ totals.searches }}</span><span class="sift-tile-label">{% translate "searches" %}{% if change is not None %} · {% if change >= 0 %}+{% endif %}{{ change }}% {% translate "on the period before" %}{% endif %}</span></div>
@@ -127,12 +124,12 @@
 <section class="sift-card" aria-labelledby="sift-suggested-title" id="suggested">
   <header>
     <h2 id="sift-suggested-title">{% translate "Suggested as people type" %}</h2>
-    <p>{% blocktranslate with n=suggested.min_searches %}The autocomplete suggests searches people made, at least {{ n }} times and mostly finding something (search text can be personal: a search made once never reaches others). Hide one that shouldn't be suggested, or add your own.{% endblocktranslate %}</p>
+    <p>{% blocktranslate with n=suggested.min_visitors %}The autocomplete suggests searches that at least {{ n }} visitors made in the retention period and that mostly found something. Search text can be personal, so a search few people made never reaches others. Hide one that shouldn't be suggested, or add your own.{% endblocktranslate %}</p>
   </header>
   <div class="sift-card-body">
     <ul class="sift-doc-list">
       {% for item in suggested.added %}<li><span class="sift-doc-title">{{ item.query }}<span class="sift-sub">{% translate "added here" %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ item.query }}"><button class="sift-btn" name="action" value="reset">{% translate "Remove" %}</button></form>{% endif %}</li>{% endfor %}
-      {% for row in suggested.popular %}<li><span class="sift-doc-title">{{ row.query }}<span class="sift-sub">{% blocktranslate count count=row.searches %}{{ count }} search{% plural %}{{ count }} searches{% endblocktranslate %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ row.query }}"><button class="sift-btn" name="action" value="hide">{% translate "Hide" %}</button></form>{% endif %}</li>{% endfor %}
+      {% for row in suggested.popular %}<li><span class="sift-doc-title">{{ row.query }}<span class="sift-sub">{% blocktranslate count count=row.visitors %}{{ count }} visitor{% plural %}{{ count }} visitors{% endblocktranslate %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ row.query }}"><button class="sift-btn" name="action" value="hide">{% translate "Hide" %}</button></form>{% endif %}</li>{% endfor %}
       {% if not suggested.added and not suggested.popular %}<li class="sift-sub">{% translate "Nothing is searched often enough to suggest yet." %}</li>{% endif %}
     </ul>
     {% if suggested.hidden %}
@@ -213,7 +210,7 @@
           <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a></td>
         </tr>
       {% empty %}
-        <tr><td colspan="6" class="sift-empty">{% blocktranslate %}No conversions recorded in this period. Mark results with <code>data-sift-hit</code> so clicks are remembered, then call <code>django_sift.analytics.conversions.record(request, obj, "purchase")</code> when a visitor buys, books or signs up; a button on a result marked <code>data-sift-convert="add_to_cart"</code> counts at once.{% endblocktranslate %}</td></tr>
+        <tr><td colspan="6" class="sift-empty">{% blocktranslate %}No conversions recorded in this period. Mark results with <code>data-sift-hit</code> so clicks are remembered, then call <code>django_sift.contrib.analytics.conversions.record(request, obj, "purchase")</code> when a visitor buys, books or signs up; a button on a result marked <code>data-sift-convert="add_to_cart"</code> counts at once.{% endblocktranslate %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

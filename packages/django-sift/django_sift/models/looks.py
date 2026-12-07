@@ -1,12 +1,7 @@
 """How values look on search pages."""
 
-from typing import TYPE_CHECKING
-
 from django.db import models
 from django.utils.translation import gettext_lazy as _
-
-if TYPE_CHECKING:
-    pass
 
 
 class ValueLook(models.Model):
@@ -15,10 +10,14 @@ class ValueLook(models.Model):
     A row per value and kind, so kinds come and go without new columns.
     Presentation only: changes apply at once, without a rebuild."""
 
-    index_name = models.CharField(_("index"), max_length=200)
-    field_name = models.CharField(
+    index_name = models.CharField(
+        _("index"),
+        max_length=200,
+        help_text=_("The search index whose field's value this is."),
+    )
+    field = models.CharField(
         _("field"),
-        max_length=100,
+        max_length=200,
         help_text=_("The field whose value this is, e.g. “color”."),
     )
     kind = models.CharField(
@@ -45,13 +44,18 @@ class ValueLook(models.Model):
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
-        ordering = ["index_name", "field_name", "kind", "value"]
-        unique_together = [("index_name", "field_name", "kind", "value")]
+        ordering = ["index_name", "field", "kind", "value"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "field", "kind", "value"],
+                name="django_sift_value_look_unique",
+            )
+        ]
         verbose_name = _("value look")
         verbose_name_plural = _("value looks")
 
     def __str__(self) -> str:
-        return f"{self.index_name}.{self.field_name} {self.kind}: {self.value}"
+        return f"{self.index_name}.{self.field} {self.kind}: {self.value}"
 
 
 class ValueLookSource(models.Model):
@@ -59,9 +63,13 @@ class ValueLookSource(models.Model):
     colour names (``django_sift.configuration.looks.SOURCES``). Values with a look set by
     hand keep theirs."""
 
-    index_name = models.CharField(_("index"), max_length=200)
-    field_name = models.CharField(
-        _("field"), max_length=100, help_text=_("The field, e.g. “color”.")
+    index_name = models.CharField(
+        _("index"),
+        max_length=200,
+        help_text=_("The search index whose field uses the source."),
+    )
+    field = models.CharField(
+        _("field"), max_length=200, help_text=_("The field, e.g. “color”.")
     )
     source = models.CharField(
         _("source"),
@@ -71,10 +79,15 @@ class ValueLookSource(models.Model):
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
-        ordering = ["index_name", "field_name", "source"]
-        unique_together = [("index_name", "field_name", "source")]
+        ordering = ["index_name", "field", "source"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "field", "source"],
+                name="django_sift_value_look_source_unique",
+            )
+        ]
         verbose_name = _("value look source")
         verbose_name_plural = _("value look sources")
 
     def __str__(self) -> str:
-        return f"{self.index_name}.{self.field_name}: {self.source}"
+        return f"{self.index_name}.{self.field}: {self.source}"

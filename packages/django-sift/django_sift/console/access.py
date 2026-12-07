@@ -34,8 +34,9 @@ EDIT_STOPWORDS = _manage("stopwordlist")
 EDIT_PROFILES = _manage("searchprofile")
 VIEW_CURATIONS = (VIEW, "django_sift.view_curation")
 CURATE = _manage("curation")
-VIEW_QUERIES = "django_sift.view_searchquery"
-"""What people type can be personal: a permission of its own."""
+VIEW_QUERIES = "django_sift_analytics.view_searchqueryday"
+"""Insights, with analytics installed. What people type can be personal:
+a permission of its own."""
 SUGGEST = _manage("suggestedsearch")
 
 

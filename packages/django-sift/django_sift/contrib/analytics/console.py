@@ -1,8 +1,7 @@
 """Insights: what visitors search for, and where search lets them down.
 
-Built from the per-day counts ``SEARCH_ANALYTICS`` records
-(``models.SearchQueryDay``), over a chosen period and against the one
-before it. Searches that found nothing come first, each searched again now
+Built from the per-day counts analytics records (``SearchQueryDay``),
+over a chosen period and against the one before it. Searches that found nothing come first, each searched again now
 so the page says whether a synonym or a new product fixed it since, with
 what the admin's rules already do to it and a way to act: try it in the
 search preview (to pin results there) or add synonyms.
@@ -15,23 +14,22 @@ from typing import Any
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.db.models import F, Max, Sum
+from django.db.models import Max, Sum
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
-from django_sift import analytics
 from django_sift.configuration import changes, rewrites
 from django_sift.console import access, charts
 from django_sift.console.base import IndexPage, console_search
-from django_sift.models import (
-    Curation,
+from django_sift.contrib.analytics import recording
+from django_sift.contrib.analytics.models import (
     SearchConversion,
-    SearchQuery,
     SearchQueryDay,
     SearchReformulation,
-    SuggestedSearch,
 )
+from django_sift.models import Curation, SuggestedSearch
+from django_sift.suggestions import normalise
 from python_sift.exceptions import SiftError
 from python_sift.text.words import words
 
@@ -72,7 +70,7 @@ class QueryRow:
     curate_url: str = ""
     """Its curation's page, or a new curation for it."""
     conversions: dict[str, int] = field(default_factory=dict)
-    """What it led to in the period, per kind (``django_sift.analytics.conversions``)."""
+    """What it led to in the period, per kind (``conversions``)."""
     value: Decimal = Decimal(0)
     """What those were worth, as the project reported them."""
     below_average: bool = False
@@ -180,7 +178,7 @@ class Insights(IndexPage):
         daily = _days(current, start, days)
         top = self._rows(current, previous, "-total", SHOWN)
         empty = self._rows(current.filter(zero_results__gt=0), previous, "-zero", SHOWN)
-        self._check_fixes(empty[:FIXES_CHECKED])
+        self._check_fixes(empty[:FIXES_CHECKED], start)
         self._curations = {
             tuple(words(query)): pk
             for pk, query in Curation.objects.filter(
@@ -202,7 +200,6 @@ class Insights(IndexPage):
         self._conversions(conversions, top, overall)
         leading = self._leading(conversions, current)
         context.update(
-            enabled=analytics.enabled(),
             days=days,
             periods=[
                 {"days": period, "url": f"?days={period}", "current": period == days}
@@ -231,7 +228,7 @@ class Insights(IndexPage):
             leading=leading,
             empty=empty,
             recorded=rows.exists(),
-            reformulations=self._reformulations(),
+            reformulations=self._reformulations(current, start),
             suggested=self._suggested(),
             can_suggest=access.has_perm(request, *access.SUGGEST),
         )
@@ -239,7 +236,7 @@ class Insights(IndexPage):
 
     def post(self, request: HttpRequest, name: str) -> HttpResponse:
         """Hide, show again or add a suggested search."""
-        query = analytics.normalise(request.POST.get("query", ""))
+        query = normalise(request.POST.get("query", ""))
         action = request.POST.get("action", "")
         if query and action in ("hide", "add"):
             changes.decide_suggestion(name, query, hidden=action == "hide")
@@ -307,20 +304,23 @@ class Insights(IndexPage):
             self._links(row)
         return rows
 
-    def _reformulations(self) -> list[dict[str, Any]]:
-        """What people searched next, most often first, with what the first
-        search found: where it found nothing, a synonym is the likely fix."""
+    def _reformulations(self, current: Any, start: dt.date) -> list[dict[str, Any]]:
+        """What people searched next in the period, most often first, with
+        how often the first search found nothing: where it did, a synonym is
+        the likely fix."""
         name = self.index._meta.name
         pairs = list(
-            SearchReformulation.objects.filter(
-                index_name=name, count__gte=REFORMULATIONS_MIN
-            ).order_by("-count", "from_query")[:SHOWN]
+            SearchReformulation.objects.filter(index_name=name, day__gte=start)
+            .values("from_query", "to_query")
+            .annotate(count=Sum("count"))
+            .filter(count__gte=REFORMULATIONS_MIN)
+            .order_by("-count", "from_query")[:SHOWN]
         )
         stats = {
-            row.query: row
-            for row in SearchQuery.objects.filter(
-                index_name=name, query__in=[pair.from_query for pair in pairs]
-            )
+            item["query"]: item
+            for item in current.filter(query__in=[pair["from_query"] for pair in pairs])
+            .values("query")
+            .annotate(searches=Sum("searches"), zero=Sum("zero_results"))
         }
         relevance = (
             self.host.url("relevance", name)
@@ -329,15 +329,15 @@ class Insights(IndexPage):
         )
         found = []
         for pair in pairs:
-            first = stats.get(pair.from_query)
+            first = stats.get(pair["from_query"])
+            rule = f"{pair['from_query']} => {pair['to_query']}"
             found.append(
                 {
                     "pair": pair,
-                    "zero_share": round(first.zero_results * 100 / first.searches)
-                    if first and first.searches
+                    "zero_share": round(first["zero"] * 100 / first["searches"])
+                    if first and first["searches"]
                     else None,
-                    "synonym_url": f"{relevance}?"
-                    + urlencode({"rule": f"{pair.from_query} => {pair.to_query}"})
+                    "synonym_url": f"{relevance}?{urlencode({'rule': rule})}"
                     if relevance
                     else "",
                 }
@@ -349,21 +349,14 @@ class Insights(IndexPage):
         admin's own decisions."""
         name = self.index._meta.name
         decided = SuggestedSearch.objects.filter(index_name=name)
-        hidden = set(decided.filter(hidden=True).values_list("query", flat=True))
-        popular = (
-            SearchQuery.objects.filter(
-                index_name=name,
-                searches__gte=analytics.suggest_min_searches(),
-                zero_results__lte=F("searches") / 2,
-            )
-            .exclude(query__in=hidden)
-            .order_by("-searches", "query")[:SHOWN]
-        )
+        hidden = [row for row in decided if row.hidden]
         return {
-            "popular": list(popular),
-            "added": list(decided.filter(hidden=False)),
-            "hidden": list(decided.filter(hidden=True)),
-            "min_searches": analytics.suggest_min_searches(),
+            "popular": list(
+                recording.popular(name, hidden=[row.query for row in hidden])[:SHOWN]
+            ),
+            "added": [row for row in decided if not row.hidden],
+            "hidden": hidden,
+            "min_visitors": recording.suggest_min_visitors(),
         }
 
     def _rows(
@@ -403,7 +396,7 @@ class Insights(IndexPage):
             row.previous = before.get(row.query, 0)
         return found
 
-    def _check_fixes(self, rows: list[QueryRow]) -> None:
+    def _check_fixes(self, rows: list[QueryRow], start: dt.date) -> None:
         """Search again for what found nothing: synonyms or new documents
         may have fixed it since."""
         for row in rows:
@@ -435,12 +428,21 @@ class Insights(IndexPage):
                         )
             except (SiftError, ValueError, TypeError):
                 row.finds_now = None
-            nexts = SearchReformulation.objects.filter(
-                index_name=self.index._meta.name, from_query=row.query
-            ).order_by("-count")
-            first = nexts.first()
-            if first is not None:
-                row.then_searched = first.to_query
+        nexts = (
+            SearchReformulation.objects.filter(
+                index_name=self.index._meta.name,
+                from_query__in=[row.query for row in rows],
+                day__gte=start,
+            )
+            .values("from_query", "to_query")
+            .annotate(count=Sum("count"))
+            .order_by("-count", "to_query")
+        )
+        then: dict[str, str] = {}
+        for item in nexts:
+            then.setdefault(item["from_query"], item["to_query"])
+        for row in rows:
+            row.then_searched = then.get(row.query, "")
 
     def _links(self, row: QueryRow) -> None:
         name = self.index._meta.name

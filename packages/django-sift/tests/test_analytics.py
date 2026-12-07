@@ -2,18 +2,23 @@ import datetime as dt
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import Client
 from django.utils import timezone
 
 import pytest
 
-from django_sift import analytics
-from django_sift.models import SearchQuery, SearchQueryDay
+from django_sift.contrib.analytics import recording
+from django_sift.contrib.analytics.models import SearchQueryDay, SearchReformulation
+from django_sift.models import SuggestedSearch
+from django_sift.signals import result_clicked, search_performed
 from python_sift import indexing
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.django_db
+
+BROWSER = "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"
 
 
 @pytest.fixture(autouse=True)
@@ -22,81 +27,118 @@ def articles(settings):
     for n in range(3):
         Article.objects.create(title=f"Search tips {n}", category="dev")
     indexing.update(ArticleIndex)
+    cache.clear()
 
 
-@pytest.fixture
-def enabled(settings):
-    settings.SEARCH_ANALYTICS = {"enabled": True, "retention_days": 30}
-
-
-def test_off_until_enabled():
-    Client().get("/search.json", {"q": "search"})
-    assert not SearchQuery.objects.exists()
+def visitor(address: str = "203.0.113.7", agent: str = BROWSER) -> Client:
+    return Client(HTTP_USER_AGENT=agent, REMOTE_ADDR=address)
 
 
 @pytest.mark.parametrize(
     "url",
     ["/search/", "/search.json", "/async/search.json", "/api/search/"],
 )
-def test_searches_are_counted(enabled, url):
-    client = Client()
+def test_searches_are_counted_per_day(url):
+    client = visitor()
     client.get(url, {"q": "Search!"})
     client.get(url, {"q": "search"})
     client.get(url, {"q": "nothing here"})
-    rows = {row.query: row for row in SearchQuery.objects.all()}
+    rows = {row.query: row for row in SearchQueryDay.objects.all()}
     assert rows["search"].searches == 2 and rows["search"].zero_results == 0
+    assert rows["search"].day == timezone.localdate()
     assert rows["nothing here"].zero_results == 1
-    days = {row.query: row for row in SearchQueryDay.objects.all()}
-    assert days["search"].searches == 2 and days["search"].day == timezone.localdate()
-    assert days["nothing here"].zero_results == 1
 
 
-def test_paging_and_autocomplete_arent_counted(enabled, settings):
-    client = Client()
+def test_each_visitor_counts_once_a_day_per_search():
+    visitor("203.0.113.7").get("/search.json", {"q": "search"})
+    visitor("203.0.113.7").get("/search.json", {"q": "search"})
+    visitor("203.0.113.8").get("/search.json", {"q": "search"})
+    visitor("2001:db8::1").get("/search.json", {"q": "search"})
+    visitor("2001:db8::2").get("/search.json", {"q": "search"})
+    row = SearchQueryDay.objects.get()
+    assert (row.searches, row.visitors) == (5, 3), "an IPv6 /64 is one visitor"
+
+
+def test_bots_arent_counted():
+    visitor(agent="Googlebot/2.1 (+http://www.google.com/bot.html)").get(
+        "/search.json", {"q": "search"}
+    )
+    visitor(agent="python-requests/2.32").get("/search.json", {"q": "search"})
+    visitor(agent="").get("/search.json", {"q": "search"})
+    assert not SearchQueryDay.objects.exists()
+
+
+def test_paging_and_autocomplete_arent_counted():
+    client = visitor()
     client.get("/search.json", {"q": "search", "page": "2"})
     client.get("/autocomplete/", {"q": "sea"})
-    assert not SearchQuery.objects.exists()
+    assert not SearchQueryDay.objects.exists()
 
 
-def test_prune_keeps_recent_queries(enabled):
-    Client().get("/search.json", {"q": "search"})
-    old = SearchQuery.objects.create(index_name="testapp.article", query="old")
-    SearchQuery.objects.filter(pk=old.pk).update(
-        last_seen=timezone.now() - dt.timedelta(days=31)
-    )
-    SearchQueryDay.objects.create(
+def test_receivers_get_what_was_searched():
+    sent = []
+
+    def receiver(sender, request, query, total, previous, **kwargs):
+        sent.append((sender, query, total, previous))
+
+    search_performed.connect(receiver)
+    try:
+        visitor().get("/search/", {"q": "Search tips", "sift_previous": "tipz"})
+    finally:
+        search_performed.disconnect(receiver)
+    assert sent == [(ArticleIndex, "Search tips", 3, "tipz")]
+
+
+def test_prune_removes_days_past_the_retention(settings):
+    settings.SEARCH_ANALYTICS = {"retention_days": 30}
+    today = timezone.localdate()
+    day("kept", 29, 1)
+    day("old", 30, 1)
+    SearchReformulation.objects.create(
         index_name="testapp.article",
-        query="old",
-        day=timezone.localdate() - dt.timedelta(days=31),
+        from_query="a",
+        to_query="b",
+        day=today - dt.timedelta(days=31),
+        count=4,
     )
-    assert analytics.prune() == 1
-    assert list(SearchQuery.objects.values_list("query", flat=True)) == ["search"]
-    assert list(SearchQueryDay.objects.values_list("query", flat=True)) == ["search"]
+    assert recording.prune() == 1
+    assert list(SearchQueryDay.objects.values_list("query", flat=True)) == ["kept"]
+    assert not SearchReformulation.objects.exists()
 
 
-def test_admin_links_to_synonyms_and_curations(enabled):
-    Client().get("/search.json", {"q": "nothing here"})
+def test_the_prune_command_reports_what_it_removed(capsys):
+    day("old", 400, 1)
+    call_command("prune_search_analytics")
+    assert "Removed 1 rows" in capsys.readouterr().out
+
+
+def test_the_admin_lists_recorded_searches_with_links_to_improve_them():
+    visitor().get("/search.json", {"q": "nothing here"})
     client = Client()
     client.force_login(User.objects.create_superuser("admin", "a@example.com", "x"))
-    page = client.get("/admin/django_sift/searchquery/?results=none").content.decode()
+    page = client.get(
+        "/admin/django_sift_analytics/searchqueryday/?results=none"
+    ).content.decode()
     assert "nothing here" in page
-    assert "/admin/django_sift/curation/add/?query=nothing+here" in page
+    assert "merchandising/new/?q=nothing+here" in page
+    assert "relevance/?rule=nothing+here" in page
 
 
-def day(query: str, back: int, searches: int, zero: int = 0) -> None:
+def day(query: str, back: int, searches: int, zero: int = 0, visitors: int = 1) -> None:
     SearchQueryDay.objects.create(
         index_name="testapp.article",
         query=query,
         day=timezone.localdate() - dt.timedelta(days=back),
         searches=searches,
         zero_results=zero,
+        visitors=visitors,
     )
 
 
 INSIGHTS = "/admin/django_sift/searchindex/testapp.article/insights/"
 
 
-def test_insights_compare_periods_and_check_what_found_nothing(enabled, admin_client):
+def test_insights_compare_periods_and_check_what_found_nothing(admin_client):
     day("search", 1, 10)
     day("search", 40, 5)  # the period before: up 100%
     day("tips", 2, 3, zero=3)  # found nothing then, finds the articles now
@@ -121,10 +163,8 @@ def test_insights_read_an_odd_period_as_the_usual_one(admin_client):
         assert response.context["days"] == 30
 
 
-def test_insights_say_when_nothing_is_recorded(admin_client, settings):
-    settings.SEARCH_ANALYTICS = {}
+def test_insights_say_when_nothing_is_recorded(admin_client):
     page = admin_client.get(INSIGHTS).content.decode()
-    assert "Searches aren't being recorded" in page
     assert "No searches recorded yet." in page
 
 
@@ -135,33 +175,60 @@ def test_insights_need_permission_to_see_queries(client):
     viewer.user_permissions.add(Permission.objects.get(codename="view_indexjob"))
     client.force_login(viewer)
     page = client.get(INSIGHTS).content.decode()
-    assert "Can view search query" in page and "zzz" not in page
+    assert "Can view recorded search" in page and "zzz" not in page
+
+
+def test_insights_and_its_section_need_analytics_installed(admin_client, settings):
+    page = admin_client.get(
+        "/admin/django_sift/searchindex/testapp.article/"
+    ).content.decode()
+    assert "/insights/" in page
+    from django.apps import apps
+
+    from django_sift.console.base import index_sections
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(apps, "is_installed", lambda name: False)
+        assert "insights" not in [key for key, _, _ in index_sections()]
 
 
 @pytest.mark.parametrize(
     "url", ["/search/", "/search.json", "/async/search/", "/async/search.json"]
 )
-def test_clicks_on_results_are_counted(enabled, url):
-    client = Client(enforce_csrf_checks=True)
+def test_clicks_on_results_are_counted(url):
+    client = Client(enforce_csrf_checks=True, HTTP_USER_AGENT=BROWSER)
     client.get("/search.json", {"q": "Search tips"})
     answer = client.post(f"{url}?q=search+tips", {"sift_click": "3"})
     assert answer.status_code == 204, "a beacon carries no CSRF token"
     client.post(f"{url}?q=search+tips", {"sift_click": "1"})
-    row = SearchQuery.objects.get(query="search tips")
+    row = SearchQueryDay.objects.get(query="search tips")
     assert (row.clicks, row.click_positions) == (2, 4)
-    day = SearchQueryDay.objects.get(query="search tips")
-    assert (day.clicks, day.click_positions) == (2, 4)
 
 
-def test_clicks_only_count_for_searched_queries(enabled):
-    client = Client()
+def test_clicks_only_count_for_searched_queries():
+    client = visitor()
     client.post("/search/?q=never+searched", {"sift_click": "1"})
-    assert not SearchQuery.objects.exists(), "made-up requests add no rows"
+    assert not SearchQueryDay.objects.exists(), "made-up requests add no rows"
     assert client.post("/search/?q=x", {"sift_click": "first"}).status_code == 400
     assert client.post("/search/?q=x", {}).status_code == 405
 
 
-def test_insights_chart_searches_per_day_and_clicks(enabled, admin_client):
+def test_click_receivers_get_the_result_and_its_position():
+    sent = []
+
+    def receiver(sender, query, document_id, position, **kwargs):
+        sent.append((query, document_id, position))
+
+    result_clicked.connect(receiver)
+    try:
+        visitor().post("/search/?q=tips", {"sift_click": "2", "sift_hit": "7"})
+        visitor().post("/search/?q=tips", {"sift_click": "0", "sift_hit": "7"})
+    finally:
+        result_clicked.disconnect(receiver)
+    assert sent == [("tips", "7", 2)], "positions start at 1"
+
+
+def test_insights_chart_searches_per_day_and_clicks(admin_client):
     day("search", 1, 10, zero=2)
     SearchQueryDay.objects.filter(query="search").update(clicks=5, click_positions=10)
     day("tips", 2, 4)
@@ -188,21 +255,16 @@ def test_chart_columns_stack_to_the_days_searches():
     assert [tick.label for tick in chart.ticks] == ["0", "5", "10"]
 
 
-def query(text: str, searches: int, zero: int = 0) -> None:
-    SearchQuery.objects.create(
-        index_name="testapp.article", query=text, searches=searches, zero_results=zero
-    )
-
-
-def test_the_autocomplete_suggests_searches_people_made(enabled):
-    from django_sift.models import SuggestedSearch
-
-    query("search tips", 9)
-    query("search engines", 6)
-    query("search for my email address", 1)  # made once: never suggested
-    query("searching nothing", 8, zero=8)  # found nothing: not suggested
-    query("deep search", 5)  # a word starts with it
-    data = Client().get("/autocomplete/", {"q": "sea"}).json()
+def test_the_autocomplete_suggests_searches_enough_visitors_made(settings):
+    settings.SEARCH_ANALYTICS = {"suggest_min_visitors": 3}
+    day("search tips", 1, 9, visitors=2)
+    day("search tips", 2, 3, visitors=2)  # 4 visitors over the period
+    day("search engines", 1, 6, visitors=3)
+    day("search for my email address", 1, 20, visitors=1)  # one visitor
+    day("searching nothing", 1, 8, zero=8, visitors=5)  # found nothing
+    day("deep search", 1, 5, visitors=3)  # a word starts with it
+    day("search old", 200, 50, visitors=50)  # before the retention period
+    data = visitor().get("/autocomplete/", {"q": "sea"}).json()
     assert [s["query"] for s in data["searches"]] == [
         "search tips",
         "search engines",
@@ -214,10 +276,10 @@ def test_the_autocomplete_suggests_searches_people_made(enabled):
         index_name="testapp.article", query="search engines", hidden=True
     )
     SuggestedSearch.objects.create(index_name="testapp.article", query="seasonal")
-    cached = Client().get("/async/autocomplete/", {"q": "sea"}).json()
+    cached = visitor().get("/async/autocomplete/", {"q": "sea"}).json()
     assert cached["searches"] == data["searches"], "kept briefly, for every keystroke"
     cache.clear()
-    data = Client().get("/async/autocomplete/", {"q": "sea"}).json()
+    data = visitor().get("/async/autocomplete/", {"q": "sea"}).json()
     assert [s["query"] for s in data["searches"]] == [
         "seasonal",
         "search tips",
@@ -225,45 +287,64 @@ def test_the_autocomplete_suggests_searches_people_made(enabled):
     ], "the admin's own first; hidden ones never"
 
 
-def test_searches_made_while_typing_count_once_they_settle(enabled):
-    client = Client()
-    client.get("/search/", {"q": "searc", "sift_typing": "1"})
-    assert not SearchQuery.objects.exists(), "a keystroke's search"
+def test_a_phrase_from_one_visitor_never_becomes_a_suggestion(settings):
+    settings.SEARCH_ANALYTICS = {"suggest_min_visitors": 2}
+    client = visitor()
+    for _ in range(20):
+        client.get("/search.json", {"q": "search tips"})
+        client.post("/search/?q=search+tips", {"sift_settled": "1"})
+    assert SearchQueryDay.objects.get().visitors == 1
+    assert visitor().get("/autocomplete/", {"q": "sea"}).json()["searches"] == []
+
+
+def test_searches_made_while_typing_count_once_they_settle(monkeypatch):
+    client = visitor()
+    client.get("/search/", {"q": "search tips", "sift_typing": "1"})
+    assert not SearchQueryDay.objects.exists(), "a keystroke's search"
+    ran = []
+    monkeypatch.setattr(
+        "django_sift.views.SearchMixin.build_search",
+        lambda self, form: ran.append(form) or None,
+    )
     client.post("/search/?q=search+tips", {"sift_settled": "1"})
-    assert SearchQuery.objects.get().query == "search tips"
+    row = SearchQueryDay.objects.get()
+    assert (row.query, row.zero_results) == ("search tips", 0)
+    assert ran == [], "counted from the search made while typing"
 
 
-def test_what_people_search_next_is_counted(enabled):
-    from django_sift.models import SearchReformulation
+def test_a_settled_search_without_one_typed_is_searched_again():
+    visitor().post("/search/?q=search+tips", {"sift_settled": "1"})
+    assert SearchQueryDay.objects.get().zero_results == 0
 
-    client = Client()
+
+def test_settled_beacons_count_as_searches_for_the_throttle(settings):
+    settings.SEARCH_THROTTLE = {"search": "1/min", "click": "100/min"}
+    client = visitor()
+    assert client.post("/search/?q=a", {"sift_settled": "1"}).status_code == 204
+    assert client.post("/search/?q=a", {"sift_settled": "1"}).status_code == 429
+    assert client.post("/search/?q=a", {"sift_click": "1"}).status_code == 204
+
+
+def test_what_people_search_next_is_counted():
+    client = visitor()
     client.get("/search/", {"q": "lamp", "sift_previous": "lantern"})
     client.get("/search.json", {"q": "lamp", "sift_previous": "lantern"})
     client.get("/search/", {"q": "lantern oil", "sift_previous": "lantern"})
     pair = SearchReformulation.objects.get()
     assert (pair.from_query, pair.to_query, pair.count) == ("lantern", "lamp", 2)
+    assert pair.day == timezone.localdate()
 
 
-def test_counting_a_reformulation_again_keeps_it_from_being_pruned(enabled):
-    from django_sift.models import SearchReformulation
-
-    analytics.record_reformulation("testapp.article", "lantern", "lamp")
-    long_ago = timezone.now() - dt.timedelta(days=200)
-    SearchReformulation.objects.update(last_seen=long_ago)
-    analytics.record_reformulation("testapp.article", "lantern", "lamp")
-    analytics.prune()
-    assert SearchReformulation.objects.get().count == 2
-
-
-def test_insights_offer_fixes_for_searches_that_found_nothing(enabled, admin_client):
-    from django_sift.models import SearchReformulation
-
+def test_insights_offer_fixes_for_searches_that_found_nothing(admin_client):
     day("serch", 1, 4, zero=4)
     day("tipz", 1, 3, zero=3)
     SearchReformulation.objects.create(
-        index_name="testapp.article", from_query="tipz", to_query="search tips", count=3
+        index_name="testapp.article",
+        from_query="tipz",
+        to_query="search tips",
+        day=timezone.localdate(),
+        count=3,
     )
-    query("tipz", 3, zero=3)
     page = admin_client.get(INSIGHTS).content.decode()
     assert "Did you mean “search”? Finds 3." in page
     assert "relevance/?rule=serch+%3D%3E+search" in page, "a one-way synonym"
@@ -271,15 +352,26 @@ def test_insights_offer_fixes_for_searches_that_found_nothing(enabled, admin_cli
     assert "What people search next" in page and "Make a synonym" in page
 
 
-def test_admins_hide_and_add_suggestions(enabled, admin_client):
-    from django_sift.models import SuggestedSearch
+def test_insights_show_reformulations_of_the_period_only(admin_client):
+    SearchReformulation.objects.create(
+        index_name="testapp.article",
+        from_query="lanternx",
+        to_query="torchx",
+        day=timezone.localdate() - dt.timedelta(days=60),
+        count=9,
+    )
+    assert "lanternx" not in admin_client.get(INSIGHTS).content.decode()
+    assert "lanternx" in admin_client.get(INSIGHTS, {"days": 90}).content.decode()
 
-    query("search tips", 9)
+
+def test_admins_hide_and_add_suggestions(admin_client, settings):
+    settings.SEARCH_ANALYTICS = {"suggest_min_visitors": 1}
+    day("search tips", 1, 9)
     page = admin_client.get(INSIGHTS).content.decode()
     assert "Suggested as people type" in page and "search tips" in page
     admin_client.post(INSIGHTS, {"query": "Search tips", "action": "hide"})
     assert SuggestedSearch.objects.get().hidden, "normalised, then hidden"
-    admin_client.post(INSIGHTS, {"query": "summer sale", "action": "add"})
-    assert SuggestedSearch.objects.filter(query="summer sale", hidden=False).exists()
+    admin_client.post(INSIGHTS, {"query": "opening hours", "action": "add"})
+    assert SuggestedSearch.objects.filter(query="opening hours", hidden=False).exists()
     admin_client.post(INSIGHTS, {"query": "search tips", "action": "reset"})
     assert not SuggestedSearch.objects.filter(query="search tips").exists()
