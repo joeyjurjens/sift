@@ -9,6 +9,7 @@ from django.utils import timezone
 
 import pytest
 
+from django_sift.console import base
 from django_sift.models import Curation
 from python_sift import indexing
 from tests.testapp.models import Article
@@ -186,3 +187,21 @@ def test_the_page_edits_where_a_curation_applies_and_redirects(admin_client):
     assert "go to <code>/help/returns/</code>" in shown
     bad = admin_client.post(BASE + "new/", form(query="", redirect="/x/")).content
     assert "A redirect needs the search" in bad.decode()
+
+
+@pytest.mark.django_db
+def test_empty_lists_point_to_insights_only_when_analytics_is_installed(
+    admin_client, monkeypatch
+):
+
+    relevance = "/admin/django_sift/searchindex/testapp.article/relevance/"
+    assert "Insights" in admin_client.get(BASE).content.decode()
+    assert "Insights shows" in admin_client.get(relevance).content.decode()
+    installed = base.apps.is_installed
+    monkeypatch.setattr(
+        base.apps,
+        "is_installed",
+        lambda name: name != base.ANALYTICS and installed(name),
+    )
+    assert "from Insights" not in admin_client.get(BASE).content.decode()
+    assert "Insights shows" not in admin_client.get(relevance).content.decode()

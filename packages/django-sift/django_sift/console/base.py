@@ -81,6 +81,7 @@ def index_header(
             for key, page, label in index_sections(can)
         ],
         "can": can,
+        "with_insights": apps.is_installed(ANALYTICS),
         "backends": statuses,
         "notices": drift.notices(index),
         "run_url": host.url("run", name),

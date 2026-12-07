@@ -24,7 +24,7 @@
           <td>{% include "sift/console/merchandising/status.html" with status=row.status %}</td>
         </tr>
       {% endwith %}{% empty %}
-        <tr><td colspan="4" class="sift-empty">{% translate "No curations yet. Pin results straight from the search preview, from Insights, or start a new one here." %}</td></tr>
+        <tr><td colspan="4" class="sift-empty">{% if with_insights %}{% translate "No curations yet. Pin results straight from the search preview, from Insights, or start a new one here." %}{% else %}{% translate "No curations yet. Pin results straight from the search preview, or start a new one here." %}{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

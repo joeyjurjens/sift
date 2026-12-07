@@ -78,7 +78,7 @@
         </td></tr>
         {% endif %}
       {% endwith %}{% empty %}
-        <tr><td colspan="4" class="sift-empty">{% translate "No synonyms yet. Insights shows searches that found nothing: often other words for what you have." %}</td></tr>
+        <tr><td colspan="4" class="sift-empty">{% if with_insights %}{% translate "No synonyms yet. Insights shows searches that found nothing: often other words for what you have." %}{% else %}{% translate "No synonyms yet." %}{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
