@@ -165,6 +165,34 @@ class TestSolrBackend(BackendConformance):
         with pytest.raises(sift.DocumentError, match="NUL"):
             backend.upsert(index, [index.prepare({**PLACES[0], "id": "a\x00b"})])
 
+    def test_fields_named_like_solrs_own_are_fields_of_their_own(self, backend) -> None:
+        """``id`` is Solr's unique key, ``score`` its relevance; an index (a
+        Wagtail page's ``search_fields``) may still declare them."""
+
+        class PageIndex(sift.Index):
+            id = sift.IntegerField(filterable=True, sortable=True)
+            score = sift.FloatField(filterable=True, sortable=True)
+            title = sift.TextField()
+
+            class Meta:
+                name = "solr_own_names"
+                backends = (backend.alias,)
+
+        pages = [
+            {"id": 7, "score": 0.5, "title": "Night trains"},
+            {"id": 8, "score": 0.9, "title": "Day trains"},
+        ]
+        backend.setup(PageIndex)
+        try:
+            backend.upsert(PageIndex, PageIndex.prepare_many(pages)).wait()
+            search = PageIndex.search().query("trains")
+            seven = search.filter(PageIndex.id == 7).execute()
+            assert [hit.id for hit in seven] == ["7"]
+            by_score = search.order_by(PageIndex.score.desc()).execute()
+            assert [hit.doc.id for hit in by_score] == [8, 7]
+        finally:
+            backend.clear(PageIndex).wait()
+
     def test_analyzer_previews_leave_no_field_types_behind(self, backend) -> None:
         collection = backend.analysis_collection()
 

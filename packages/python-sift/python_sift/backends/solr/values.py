@@ -13,8 +13,16 @@ _SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 _OPERATOR = re.compile(r"(?<!\S)(AND|OR|NOT)(?!\S)")
 
 
+SOLRS_OWN = frozenset({"id", "score", "_version_", "_root_", "_nest_path_", "_text_"})
+"""Names Solr gives meaning: the unique key, relevance, and the fields of
+the ``_default`` configset. A sift field so named (a Wagtail page's ``id``)
+is the Solr field ``sift_f_<name>``."""
+
+
 def solr_name(name: str) -> str:
     """The Solr field for a sift field: sub-fields' dots become ``__``."""
+    if name in SOLRS_OWN:
+        return f"sift_f_{name}"
     return name.replace(".", "__")
 
 

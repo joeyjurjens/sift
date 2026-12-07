@@ -35,7 +35,7 @@ Each sift index is an alias (`<prefix><name>`) pointing at a collection (`<alias
 - Documents are indexed as sent. The `_default` configset's update chain guesses a field for any unknown value and drops empty strings, and `update.autoCreateFields` doesn't turn that off on Solr 9.8. So on a new collection, sift redefines its `remove-blank` and `add-schema-fields` processors as no-ops (Config API). Empty strings can be filtered and faceted by, and a field the schema lacks is an error.
 - Documents are also kept whole as JSON in a stored-only `sift_source` field, so values come back exactly as indexed.
 - A text variant gets a `copyField` from its source, so the value is sent once.
-- Sub-fields of object and nested fields are named with `__`: `author.name` is the Solr field `author__name`.
+- Sub-fields of object and nested fields are named with `__`: `author.name` is the Solr field `author__name`. Fields named like Solr's own (`id`, `score`, `_version_`, `_root_`, `_nest_path_`, `_text_`) are `sift_f_<name>`: `sift_f_id`.
 - Nested fields are indexed twice: flat on the document, and as one child document per element, for `match()` (a block join). A child's id is its document's id, the field and the element's place, joined by NUL characters, so it can't be any document's id.
 - Document ids can't contain the NUL character: it raises `DocumentError`.
 - A keyword value over 32766 bytes (UTF-8) is kept in `sift_source` but left out of its field, as Lucene refuses longer terms (and the document with them). It can't be filtered, faceted or sorted by.
