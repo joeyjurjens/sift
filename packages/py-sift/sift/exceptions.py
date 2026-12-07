@@ -48,13 +48,28 @@ class BackendError(SiftError):
 
 
 class UnsupportedFeature(SiftError):
-    """Raised before a query is sent, so unsupported features never degrade silently."""
+    """Raised before a query is sent, so unsupported features never degrade silently.
 
-    def __init__(self, feature: str, *, backend: str, hint: str = "") -> None:
+    ``like`` names the engine a stand-in backend imitates
+    (``OPTIONS["behave_like"]``) when the refusal is that engine's, not
+    the backend's own.
+    """
+
+    def __init__(
+        self, feature: str, *, backend: str, hint: str = "", like: str = ""
+    ) -> None:
         self.feature = feature
         self.backend = backend
         self.hint = hint
-        message = f"{feature!r} is not supported by search backend {backend!r}."
+        self.like = like
+        if like:
+            message = (
+                f"{feature!r} is not supported by {like}, which search backend "
+                f"{backend!r} stands in for (OPTIONS['behave_like']): the "
+                f"backend itself could, but refuses what {like} can't do."
+            )
+        else:
+            message = f"{feature!r} is not supported by search backend {backend!r}."
         if hint:
             message = f"{message} {hint}"
         super().__init__(message)

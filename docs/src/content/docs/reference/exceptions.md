@@ -16,7 +16,7 @@ except sift.UnsupportedFeature as error:
 
 | Exception | Raised when | What to do |
 |---|---|---|
-| `UnsupportedFeature` | The backend can't do what the search asks. Raised before anything is sent. `feature`, `backend` and `hint` say what and why. | Drop the feature for that backend, or pick another backend. See [Features per backend](backends/index.md). |
+| `UnsupportedFeature` | The backend can't do what the search asks. Raised before anything is sent. `feature`, `backend` and `hint` say what and why; `like` names the engine a `behave_like` backend imitates when the refusal is that engine's. | Drop the feature for that backend, or pick another backend. See [Features per backend](backends/index.md). |
 | `FieldError` | An unknown field, a field used for something it isn't declared for (`sortable`, `facetable`, …), or an unknown lookup | Fix the name, or add the flag to the field |
 | `DocumentError` | A document can't be built, such as `None` for a non-null field | Return a value, or declare the field `null=True` |
 | `ConfigurationError` | Something declared or configured can't work: an index, field options, value groups. Also raised by `setup` when storage can't change in place. | Read the message: it says what to change, or to rebuild |

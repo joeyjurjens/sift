@@ -65,7 +65,7 @@ SEARCH_BACKENDS = {
 }
 ```
 
-The backend then offers only what both engines offer. A feature either emulates counts as emulated, and limits are the stricter of the two. The engine named is never connected to. When options change what the engine can do, pass them too: `{"BACKEND": "...PostgresBackend", "OPTIONS": {"fuzzy": True}}`.
+The backend then offers only what both engines offer. A feature either emulates counts as emulated, and limits are the stricter of the two. A refusal that's only the imitated engine's says so: `'ranking.boost' is not supported by MeilisearchBackend, which search backend 'default' stands in for`, and the exception's `like` names that engine. The engine named is never connected to. When options change what the engine can do, pass them too: `{"BACKEND": "...PostgresBackend", "OPTIONS": {"fuzzy": True}}`.
 
 ## Check every search the project runs
 

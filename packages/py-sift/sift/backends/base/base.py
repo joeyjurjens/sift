@@ -63,6 +63,9 @@ class BaseBackend:
         self.cache: ResultCache | None = None
         self.like: BaseBackend | None = None
         """The engine this one behaves like (``OPTIONS["behave_like"]``), if any."""
+        self._own_features = self.features
+        """What this backend can do itself; ``behave_like`` takes it again,
+        once a subclass's ``__init__`` has settled its features."""
         self._rebuild_checks: dict[str, tuple[float, str | None]] = {}
 
     def behave_like(self, other: "BaseBackend") -> None:
@@ -72,6 +75,7 @@ class BaseBackend:
         ``other`` is never connected to; only its features, the queries it
         accepts and how it builds requests are used."""
         self.like = other
+        self._own_features = self.features
         self.features = self.features.within(other.features)
 
     def __repr__(self) -> str:
@@ -83,7 +87,17 @@ class BaseBackend:
 
     def require(self, feature: Feature, hint: str = "") -> None:
         if not self.features.has(feature):
-            raise UnsupportedFeature(feature.value, backend=self.alias, hint=hint)
+            raise UnsupportedFeature(
+                feature.value,
+                backend=self.alias,
+                hint=hint,
+                like=self._imitated(self._own_features.has(feature)),
+            )
+
+    def _imitated(self, own: bool) -> str:
+        """The imitated engine's name when a refusal is only its doing:
+        this backend could (``own``), the engine it behaves like can't."""
+        return type(self.like).__name__ if own and self.like is not None else ""
 
     def validate(self, spec: "SearchSpec", index: type["Index"] | None = None) -> None:
         roots = [spec.query] if spec.query is not None else []
@@ -94,6 +108,10 @@ class BaseBackend:
                         type(node).__qualname__,
                         backend=self.alias,
                         hint=f"It only works on {node.family} backends.",
+                        like=self._imitated(
+                            node.family == self.family
+                            or node.family in self.node_families
+                        ),
                     )
                 if node.requires is not None:
                     self.require(node.requires)

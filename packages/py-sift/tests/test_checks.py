@@ -60,8 +60,11 @@ def test_a_backend_behaving_like_another_refuses_what_that_one_cant_do():
     like = handler(behave_like=MEILISEARCH)["dev"]
     assert plain.features.has(Feature.RANKING_BOOST)
     assert not like.features.has(Feature.RANKING_BOOST)
-    with pytest.raises(UnsupportedFeature, match="ranking.boost"):
+    with pytest.raises(UnsupportedFeature, match="ranking.boost") as refused:
         like.validate(Titled.search().boost(Titled.views).spec, Titled)
+    assert refused.value.like == "MeilisearchBackend"
+    assert "not supported by MeilisearchBackend" in str(refused.value)
+    assert "'dev' stands in for" in str(refused.value)
     # Options that change what the engine can do: a mapping like a backend's.
     configured = handler(behave_like={"BACKEND": MEILISEARCH, "OPTIONS": {}})["dev"]
     assert configured.like is not None
@@ -101,3 +104,11 @@ def test_checks_take_more_searches():
     assert [issue.id for issue in found if "results page" in issue.message] == [
         "sift.E101"
     ]
+
+
+def test_a_stand_in_names_itself_for_what_it_cant_do_on_its_own():
+    like = handler(behave_like=MEILISEARCH)["dev"]
+    with pytest.raises(UnsupportedFeature) as refused:
+        like.require(Feature.PAGINATION_SNAPSHOT)
+    assert refused.value.like == ""
+    assert "search backend 'dev'" in str(refused.value)
