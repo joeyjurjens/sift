@@ -27,3 +27,8 @@ htmlcov/
 
 # Agent worktrees
 .claude/worktrees/
+
+# Docs site (docs/)
+node_modules/
+dist/
+.astro/

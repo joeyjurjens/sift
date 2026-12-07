@@ -1,0 +1,169 @@
+---
+title: Search API
+description: Every method of a search, its results, and the query nodes.
+---
+
+```python
+results = (
+    ArticleIndex.search("climate").filter(ArticleIndex.section == "news").execute()
+)
+```
+
+## Starting a search
+
+| Call | Returns |
+|---|---|
+| `Index.search(query=None, *, fields=None)` | A `Search`. `query` is text or a query node. `fields` limits and weights the searched fields. |
+| `sift.MultiSearch(searches, *, weights=None)` | Several searches merged into one ranked list. See [Multiple indexes](../guides/multiple-indexes.md). |
+
+## `Search`
+
+Every method returns a new `Search`. Nothing runs until `execute()`.
+
+### Building
+
+| Method | Does |
+|---|---|
+| `query(query, *, fields=None, profile=None)` | Set the text or query node. `profile` names a [search profile](../guides/relevance.md#search-profiles). |
+| `hybrid(text, vector, *, semantic_ratio=0.5)` | Text and vector relevance together |
+| `filter(*nodes, **lookups)` | Add filters; all must hold |
+| `exclude(*nodes, **lookups)` | Leave out what matches |
+| `facet(*facets)` | Count values. One facet per field; a later one replaces an earlier one. |
+| `pick_within(*nested_fields)` | Facet selections on these nested fields hold within one element |
+| `order_by(*sorts)` | Sort. `sift.score.desc()` is relevance. |
+| `boost(field, *, weight=1.0, half_life=None)` | Lift scores by a number, or a date with `half_life` |
+| `collapse(field)` | One hit per value of `field`; `None` turns it off |
+| `highlight(*fields, snippets=False)` | Mark matches; `snippets=True` or `sift.Snippets(size=, count=)` cuts fragments |
+| `only(*fields)` | Return only these document fields |
+| `similar_to(*ids, fields=None, terms=12)` | Documents with text like these documents |
+| `page(number, size=None)` | Page number (from 1) and size (default 20) |
+| `after(cursor)` | Continue after a cursor from `results.next_cursor` |
+| `snapshot(*, keep_alive=60)` | Page over a point-in-time view (Elasticsearch, OpenSearch) |
+| `language(code)` | Read translated fields in this language |
+| `for_keys(**keys)` | Read per-key fields for these keys, such as `customer_group="wholesale"` |
+| `partition(value)` | Read one partition of a partitioned index |
+| `using(alias)` | Run on another backend the index lives on |
+| `cache(enabled=True, *, timeout=None)` | Skip the result cache, or change its timeout |
+| `native(hook)` | Edit the engine's request; see [Engine features](../guides/engine-features.md#native-hooks) |
+| `without_rewrites()` | Skip synonyms, stopwords, curations and custom rewriters |
+
+### Running
+
+| Method | Returns |
+|---|---|
+| `execute()`, `aexecute()` | `Results` |
+| `scan(*, size=500)`, `ascan(*, size=500)` | An iterator over every hit, paged by cursor |
+| `suggest(text, *, fields=None)`, `asuggest(...)` | A "did you mean" `Suggestion`, or `None` |
+| `facet_values(field, prefix, *, size=10)`, `afacet_values(...)` | `Bucket`s of a facet whose values have a word starting with `prefix` |
+| `rewritten()` | The `SearchSpec` the backend will receive |
+| `get_backend()` | The backend the search runs on |
+
+## Results
+
+| Attribute | Meaning |
+|---|---|
+| `hits` | A tuple of `Hit`. Iterating `results` iterates the hits. |
+| `total` | Matches (groups, when collapsed) |
+| `total_is_exact` | `False` where the engine estimates |
+| `page`, `page_size`, `num_pages` | Paging |
+| `has_next`, `has_previous` | Paging |
+| `next_cursor` | For `after()`; `None` after the last page |
+| `facets` | Facet results, keyed by field or field name |
+| `raw` | The engine's own response |
+| `from_cache` | Whether the results came from the result cache |
+| `alias` | The backend that ran the search |
+| `objects()`, `aobjects()` | Model indexes: the instances, in hit order |
+| `suggest()`, `asuggest()` | "Did you mean", for the text searched |
+| `to_json(fields=None)` | JSON-ready data. Pass `fields` so only those document fields are published. |
+
+### `Hit`
+
+| Attribute | Meaning |
+|---|---|
+| `id` | The document id (the primary key for model indexes) |
+| `doc` | The document, typed as the index: `hit.doc.title` |
+| `score` | Relevance, or `None` without text. Not comparable across backends. |
+| `highlights` | `{"field": ("safe <mark>html</mark>", ...)}` |
+| `matched` | Nested elements a `match()` filter matched, by field |
+| `matched_positions` | Their positions in the field's list |
+| `to_json(fields=None)` | The hit as JSON |
+
+### Facet results
+
+`results.facets[ArticleIndex.section]` is a `FacetResult`:
+
+| Attribute | Meaning |
+|---|---|
+| `buckets` | `Bucket(value, count, selected)` tuples. For ranges, `value` is the `(lower, upper)` pair. |
+| `stats` | `Stats(min, max)`, for `stats()` and `ranges(..., stats=True)` |
+
+## Facets
+
+| Method | Fields |
+|---|---|
+| `terms(*, size=10, multi=False)` | keyword, number, boolean, list |
+| `ranges(ranges, *, stats=False, multi=False)` | number, date |
+| `histogram(*, interval)` | number (a width), date (a `sift.CalendarInterval`: `DAY`, `WEEK`, `MONTH`, `YEAR`) |
+| `stats()` | number, date |
+
+Add `.select(*values)` to a terms or ranges facet to select values.
+
+## Query nodes
+
+| Node | Matches |
+|---|---|
+| `sift.Match(text, operator=sift.Operator.OR, fields=())` | Any (or all) of the words |
+| `sift.Phrase(text, fields=())` | The words together, in order |
+| `sift.Fuzzy(text, fields=(), distance=None)` | Words despite typos; `distance` is the most edits |
+| `sift.Autocomplete(text, fields=())` | Every word, the last as a prefix |
+| `sift.UserQuery(text)` | Search box syntax: quotes, `-`, `or` |
+| `sift.Everything()` | Every document |
+| `sift.Pinned(ids, query)` | `query`'s results with `ids` first |
+| `sift.DocumentIds(ids)` | Filter: these document ids |
+| `field.nearest(vector, *, k=10)`, `field.nearest_text(text, *, k=10)` | The `k` closest vectors |
+
+Text nodes combine with `&`, `|` and `~`. So do filters.
+
+## Filters on fields
+
+See the [field types reference](field-types.md) for which field offers which filter.
+
+| Expression | Lookup |
+|---|---|
+| `field == v`, `field != v` | `field=v` |
+| `field < v`, `<=`, `>`, `>=` | `field__lt=v`, `__lte`, `__gt`, `__gte` |
+| `field.range(lo, hi)` | `field__range=(lo, hi)` |
+| `field.any_of(values)` | `field__in=values` |
+| `field.startswith(prefix)` | `field__startswith=prefix` |
+| `field.exists()` | `field__isnull=False` |
+| `geo.within(point, km=)`, `geo.within_box(tl, br)`, `geo.within_polygon(points)` | |
+| `nested.match(condition)` | |
+| `period.covers(start, end)`, `overlaps`, `within` | |
+
+`sift.Q(**lookups)` combines lookups with `&`, `|` and `~`.
+
+## Sorting
+
+| Sort | Meaning |
+|---|---|
+| `field.asc()`, `field.desc()` | By a sortable field |
+| `sift.score.desc()` | By relevance |
+| `geo.by_distance(point, *, descending=False)` | Nearest first |
+| `nested.sub_field.min()`, `.max()` | By a nested field's smallest or largest value |
+
+## Checking support
+
+```python
+backend = sift.search_backends["default"]
+backend.features.has(sift.Feature.TEXT_FUZZY)  # True or False
+backend.features.support(
+    sift.Feature.RANKING_PINNED
+)  # Support.NATIVE, Support.EMULATED or None
+backend.features.as_dict()  # everything, grouped
+```
+
+## Next
+
+- [Searching](../guides/searching.md)
+- [Field types](field-types.md)
+- [Exceptions](exceptions.md)
