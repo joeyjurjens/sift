@@ -119,19 +119,43 @@ def test_facets_come_back_labelled():
     assert data["errors"] == {}
 
 
-def test_cursor_pages():
-    class Feed(sift.SearchParams):
-        sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
-        cursor = Cursor(size=3)
+@pytest.fixture
+def signed():
+    from python_sift.query import cursor
 
-        class Meta:
-            index = PlaceIndex
+    cursor.set_secret("test-secret")
+    yield
+    cursor.set_secret(None)
 
+
+class Feed(sift.SearchParams):
+    sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
+    cursor = Cursor(size=3)
+
+    class Meta:
+        index = PlaceIndex
+
+
+def test_cursor_pages(signed):
     first = Feed.parse({}).search().execute()
     following = Feed.parse({"cursor": first.next_cursor}).search().execute()
     assert [hit.id for hit in following] == ["2"]
-    with pytest.raises(sift.ParamError):
-        Feed.parse({"cursor": "garbage"}).search()
+
+
+def test_a_malformed_cursor_is_an_invalid_param_not_a_failing_search(signed):
+    with pytest.raises(sift.InvalidParams) as raised:
+        Feed.parse({"cursor": "garbage"}, strict=True)
+    assert raised.value.errors["cursor"][0].code == "invalid_cursor"
+    lenient = Feed.parse({"cursor": "garbage"})
+    assert "cursor" in lenient.errors
+    assert [hit.id for hit in lenient.search().execute()] == ["3", "1", "4"]
+
+
+def test_cursor_params_refuse_to_work_without_a_secret():
+    with pytest.raises(ConfigurationError, match="set_secret"):
+        Feed.parse({}).search()
+    with pytest.raises(ConfigurationError, match="set_secret"):
+        Feed.parse({"cursor": "anything"})
 
 
 def test_openapi_parameters():
@@ -227,8 +251,7 @@ class TestSignedCursors:
         payload = json.loads(cursor._unpacked(issued))
         for key in ([{"a": 1}, "x"], ["not a number", "3"], [10**6, "3"]):
             forged = cursor._packed(json.dumps({**payload, "k": key}).encode())
-            with pytest.raises(sift.ParamError):
-                feed.parse({"cursor": forged}).search()
+            assert "cursor" in feed.parse({"cursor": forged}).errors
 
 
 def test_unsigned_cursors_with_wrong_types_are_refused():
@@ -236,21 +259,15 @@ def test_unsigned_cursors_with_wrong_types_are_refused():
 
     from python_sift.query import cursor
 
-    class Feed(sift.SearchParams):
-        sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
-        cursor = Cursor(size=3)
-
-        class Meta:
-            index = PlaceIndex
-
-    issued = Feed.parse({}).search().execute().next_cursor
+    ordered = PlaceIndex.search().order_by(PlaceIndex.price.asc()).page(1, size=3)
+    issued = ordered.execute().next_cursor
     assert issued is not None
     payload = json.loads(cursor._unpacked(issued))
     forged = cursor._packed(
         json.dumps({**payload, "k": ["not a number", "3"]}).encode()
     )
-    with pytest.raises(sift.ParamError, match="Malformed cursor"):
-        Feed.parse({"cursor": forged}).search().execute()
+    with pytest.raises(sift.InvalidCursor, match="Malformed cursor"):
+        ordered.after(forged).execute()
 
 
 def test_highlight_markers_are_stripped_from_indexed_text():
@@ -279,7 +296,7 @@ def test_text_with_search_syntax():
     assert sorted(hit.id for hit in found) == ["1", "2"]
 
 
-def test_cursor_param_can_start_a_snapshot():
+def test_cursor_param_can_start_a_snapshot(signed):
     from python_sift.query.cursor import Snapshot
     from python_sift.testing import ConformancePlaceIndex
 

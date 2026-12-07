@@ -214,7 +214,7 @@ class ParsedParams:
         pass the search your code scoped for the request (published only, the
         user's own), and the parameters narrow it further. Raises
         ``ParamError`` only for values that can't be checked before applying,
-        like a forged cursor.
+        like a cursor made for another sort.
         """
         index = self.definition.index()
         search = search if search is not None else index.search()
@@ -233,8 +233,10 @@ class ParsedParams:
             key=lambda item: isinstance(item[1], Page | Cursor),
         )
         for name, param in ordered:
-            if name not in self.errors:
-                search = param.apply(search, self.values.get(name))
+            # An invalid value is dropped: the parameter applies as if it
+            # wasn't given (the first page, the default sort).
+            value = None if name in self.errors else self.values.get(name)
+            search = param.apply(search, value)
         return search
 
     def facets(self, results: "Results[Any]") -> dict[str, list[dict[str, Any]]]:

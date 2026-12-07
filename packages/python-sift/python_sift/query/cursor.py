@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from python_sift.exceptions import InvalidCursor
+from python_sift.exceptions import ConfigurationError, InvalidCursor
 from python_sift.query.sorting import Sort
 
 MAX_CURSOR = 32768
@@ -50,6 +50,17 @@ def set_secret(secret: str | bytes | None) -> None:
         return
     raw = secret.encode() if isinstance(secret, str) else secret
     _secret = hashlib.sha256(b"sift.cursor:" + raw).digest()
+
+
+def require_secret() -> None:
+    """Refuse to take cursors from requests while they can't be signed:
+    unsigned, a visitor could put any sort values in them."""
+    if _secret is None:
+        raise ConfigurationError(
+            "Cursor parameters need a secret to sign cursors with. Call "
+            "python_sift.query.cursor.set_secret(key) at startup with a "
+            "private key; django-sift sets it from SECRET_KEY."
+        )
 
 
 MAX_KEEP_ALIVE = 3600

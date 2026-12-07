@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from python_sift.exceptions import InvalidCursor, ParamError
 from python_sift.params.base import Param, QueryData, last_value
+from python_sift.query import cursor as cursor_tokens
 from python_sift.query import sorting
 
 if TYPE_CHECKING:
@@ -137,6 +138,11 @@ class Page(Param[PageRequest]):
 class Cursor(Param[str]):
     """Keyset pagination: ``cursor`` is the previous page's ``next_cursor``.
 
+    Cursors are checked when parsed: a malformed or forged one is an
+    ``invalid_cursor`` error. One made for another sort is only found when
+    the search is built (``ParamError``). Needs a signing secret
+    (``python_sift.query.cursor.set_secret()``).
+
     ``snapshot=60`` pages over a point-in-time view kept open that many
     seconds between pages (``Search.snapshot()``; Elasticsearch and
     OpenSearch). Each first page opens one, so rate-limit the endpoint.
@@ -150,9 +156,16 @@ class Cursor(Param[str]):
         self.name = name
 
     def convert(self, raw: Any) -> str:
-        return str(raw)
+        cursor_tokens.require_secret()
+        token = str(raw)
+        try:
+            cursor_tokens.decode(token)
+        except InvalidCursor as exc:
+            raise ParamError("invalid_cursor", str(exc)) from exc
+        return token
 
     def apply(self, search: "Search[Any]", value: str | None) -> "Search[Any]":
+        cursor_tokens.require_secret()
         if self.snapshot is not None and not value:
             search = search.snapshot(keep_alive=self.snapshot)
         try:
