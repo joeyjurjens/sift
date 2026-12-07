@@ -412,3 +412,64 @@ def test_many_to_many_changes_no_index_reads_cost_no_queries(settings, mode):
         user.groups.add(group)
     tables = " ".join(query["sql"] for query in queries)
     assert '"auth_group"' not in tables and '"auth_user"' not in tables
+
+
+@pytest.mark.parametrize("mode", ["on_commit", "inline"])
+def test_paused_indexing_records_no_change(
+    settings, mode, django_capture_on_commit_callbacks
+):
+    settings.SEARCH_INDEXING = {"mode": mode, "batch_window": 0}
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        with sift.indexing.paused():
+            article = Article.objects.create(title="Alpha", category="dev")
+            article.topics.add(Topic.objects.create(name="search"))
+            Article.objects.create(title="Beta", category="dev").delete()
+    assert callbacks == []
+    assert indexed_titles() == []
+    with django_capture_on_commit_callbacks(execute=True):
+        Article.objects.create(title="Gamma", category="dev")
+    assert indexed_titles() == ["Gamma"], "tracking resumes after the pause"
+
+
+def test_pausing_some_indexes_leaves_the_others_tracked(
+    topics_and_authors, synced, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        with sift.indexing.paused(TopicIndex):
+            topic = Topic.objects.create(name="search")
+            Article.objects.create(title="Alpha", category="dev").topics.add(topic)
+    assert "tracking_topics" not in synced
+    assert indexed_titles() == ["Alpha"]
+
+
+def test_pauses_nest(django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        with sift.indexing.paused(ArticleIndex):
+            with sift.indexing.paused():
+                Article.objects.create(title="Alpha", category="dev")
+            Article.objects.create(title="Beta", category="dev")
+        Article.objects.create(title="Gamma", category="dev")
+    assert indexed_titles() == ["Gamma"]
+
+
+def test_a_pause_holds_in_async_code(django_capture_on_commit_callbacks):
+    from asgiref.sync import async_to_sync, sync_to_async
+
+    async def import_articles():
+        with sift.indexing.paused():
+            await sync_to_async(Article.objects.create)(title="Alpha", category="dev")
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        async_to_sync(import_articles)()
+    assert callbacks == []
+    assert indexed_titles() == []
+
+
+def test_a_pause_holds_only_in_its_own_thread():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django_sift.indexing import pausing
+
+    with sift.indexing.paused(), ThreadPoolExecutor(max_workers=1) as pool:
+        assert pausing.is_paused(ArticleIndex)
+        assert not pool.submit(pausing.is_paused, ArticleIndex).result()

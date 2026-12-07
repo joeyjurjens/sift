@@ -1,6 +1,6 @@
 import asyncio
 import copy
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
@@ -370,8 +370,17 @@ class Index(Record):
 
     @classmethod
     def get_documents(cls) -> Iterable[Any]:
-        """Source objects to index on a full rebuild."""
+        """Source objects to index on a full rebuild, read through
+        ``iterate_objects()``."""
         raise NotImplementedError(f"{cls.__qualname__} must implement get_documents().")
+
+    @classmethod
+    def iterate_objects(cls, objs: Iterable[Any], *, batch_size: int) -> Iterator[Any]:
+        """How ``indexing.update()`` and ``rebuild()`` read ``objs``, which
+        they prepare ``batch_size`` at a time. Override it for a source that
+        would otherwise load everything at once, such as a lazy query that
+        caches its rows; ``ModelIndex`` streams a QuerySet in chunks."""
+        return iter(objs)
 
     @classmethod
     def get_document_id(cls, obj: Any) -> str:

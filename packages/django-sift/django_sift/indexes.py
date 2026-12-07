@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from python_sift.exceptions import ConfigurationError
@@ -77,7 +77,18 @@ class ModelIndex(Index, abstract=True):
 
     @classmethod
     def get_documents(cls) -> Iterable[Any]:
-        return cls.get_queryset().iterator(chunk_size=500)
+        return cls.get_queryset()
+
+    @classmethod
+    def iterate_objects(cls, objs: Iterable[Any], *, batch_size: int) -> Iterator[Any]:
+        """A QuerySet not yet evaluated is read in chunks of ``batch_size``
+        (``QuerySet.iterator()``, which keeps its ``prefetch_related()`` per
+        chunk), so indexing a large table never holds all of its rows."""
+        from django.db.models import QuerySet
+
+        if isinstance(objs, QuerySet) and objs._result_cache is None:
+            return objs.iterator(chunk_size=batch_size)
+        return super().iterate_objects(objs, batch_size=batch_size)
 
     @classmethod
     def get_document_id(cls, obj: Any) -> str:

@@ -261,6 +261,7 @@ Search handling shared by the HTML and JSON views. It builds on Django's `FormMi
 | `follow_redirects` | `True` | Follow redirects set by [curations](../../guides/relevance.md#curations). Only searches with text and no filters are redirected. |
 | `form_context` | `{}` | Context added to every form of the view |
 | `noindex_filtered` | `True` | Send `X-Robots-Tag: noindex` on pages with an active filter |
+| `send_search_signals` | `True` | Send the [signals](../../django/analytics.md#signals) for the view's searches and beacons. With `False`, the view sends no `search_performed`, `result_clicked` or `conversion_recorded`, and answers beacons without acting on them. |
 | `filterset_class` | `None` | A [django-filter](../../django/drf-and-django-filter.md#django-filter) filterset class, applied after the form |
 | `filterset` | `None` | The filterset of the current request, once the search is built |
 | `search_throttle_scope` | `"search"` | The [rate limit](../../django/security.md#rate-limiting) to count against. `None` exempts the view. |
@@ -281,7 +282,7 @@ Search handling shared by the HTML and JSON views. It builds on Django's `FormMi
 | `get_filterset(search)` | The `filterset_class` over `search`, or `None` |
 | `get_paginator(count, per_page)` | A paginator over the total |
 | `check_page(results)` | Raises 404 for a page past the last one |
-| `after_search(form, results)` | Sends `search_performed` and returns a "did you mean" suggestion when nothing was found. `aafter_search()` is the async version. |
+| `after_search(form, results)` | Sends `search_performed`, unless `send_search_signals` is `False`, and returns a "did you mean" suggestion when nothing was found. `aafter_search()` is the async version. |
 | `get_search_context(form, results, objects, suggestion=None)` | The template context. It calls `get_context_data()`. |
 | `early_response(form)` | A response that isn't a page of results, such as a redirect, or `None`. `aearly_response()` is the async version. |
 | `redirect_to(url)` | The response for a search a curation redirects |
@@ -320,7 +321,7 @@ Accepts the click and settled beacons that [sift.js](../../django/sift-js.md#cli
 | `sift_convert` (kind) as well | `conversion_recorded`, for kinds in `conversion_kinds` |
 | `sift_settled` | `search_performed`, for a search typed into a live search box |
 
-Click beacons count against the `click` rate limit. Settled beacons count as searches.
+Click beacons count against the `click` rate limit. Settled beacons count as searches. A view with `send_search_signals = False` answers every beacon with 204 and sends no signal.
 
 ### `SearchView`
 

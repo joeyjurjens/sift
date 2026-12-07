@@ -100,6 +100,12 @@ class SearchMixin(FormMixin):
     index: type[Index] | None = None
     """Without a ``form_class``: search this index with its default form."""
     load_objects: bool = False
+    send_search_signals: bool = True
+    """Send ``search_performed``, and ``result_clicked`` and
+    ``conversion_recorded`` for this view's beacons
+    (``django_sift.signals``). False for searches that aren't a visitor's,
+    such as an editors' tool or a page a monitor polls, so analytics never
+    record them; the beacons are then answered and ignored."""
     filterset_class: type[Any] | None = None
     filterset: Any = None
     request: HttpRequest
@@ -147,7 +153,7 @@ class SearchMixin(FormMixin):
     def search_request(self, form: SearchForm) -> SearchRequest:
         """What every search endpoint does with ``form`` and this request
         (``django_sift.searching``)."""
-        return SearchRequest(form, self.request)
+        return SearchRequest(form, self.request, send_signals=self.send_search_signals)
 
     def search_redirect(self, form: SearchForm) -> str:
         """Where the admin sends this search instead of showing results; ""
@@ -448,6 +454,8 @@ class ClickMixin(ThrottleMixin, SearchMixin):
         """Beacons only: anything else isn't allowed, as on any GET view."""
         if not self.is_beacon(request):
             return HttpResponseNotAllowed(["GET"])
+        if not self.send_search_signals:
+            return HttpResponse(status=204)
         if SETTLED in request.POST:
             return self.settled()
         try:

@@ -56,6 +56,23 @@ Queries are stored lowercased and without punctuation. Each query has a row for 
 
 Requests whose User-Agent belongs to a crawler, a monitoring service or an HTTP library aren't counted, and neither are requests without a User-Agent.
 
+### Leaving a view out
+
+Some searches aren't a visitor's, for example a search page for editors, or an API endpoint that a partner's feed calls every few minutes. Set `send_search_signals = False` on the view to leave its searches out:
+
+```python
+from django_sift.views import SearchView
+
+
+class EditorSearchView(SearchView):
+    form_class = ArticleSearchForm
+    send_search_signals = False
+```
+
+The view then sends none of the [signals](#signals): no `search_performed` for its searches, and no `result_clicked` or `conversion_recorded` for the click and conversion beacons sift.js posts to it. It still answers the beacons, so the page needs no changes. The attribute works the same on `SearchJsonView`, the async views and DRF's `SearchAPIView`.
+
+Conversions you report with `conversions.record()` are still sent. They belong to a search made on another view.
+
 ## Clicks
 
 To record clicks, the page must run sift.js's `searchForm()`. Mark each result with its id and its position on the page:
@@ -128,7 +145,7 @@ Insights shows the conversion rate, what each search led to, and frequent search
 
 ## Signals
 
-The search views send three signals from `django_sift.signals`. The analytics app is one receiver of them. They are sent whether or not the app is installed.
+The search views send three signals from `django_sift.signals`. The analytics app is one receiver of them. They are sent whether or not the app is installed, by every view that doesn't set [`send_search_signals = False`](#leaving-a-view-out).
 
 | Signal | Sent when | Arguments |
 |---|---|---|

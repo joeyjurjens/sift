@@ -292,6 +292,10 @@ class SearchAPIView(GenericAPIView):
     follow_redirects: bool = True
     """Answer searches the admin redirects (a curation's "redirect to")
     with ``{"redirect": url}`` instead of results, as the JSON views do."""
+    send_search_signals: bool = True
+    """Send ``search_performed`` (``django_sift.signals``) for this
+    endpoint's searches. False for searches that aren't a visitor's, such
+    as a partner's feed or a script, so analytics never record them."""
 
     def get_form(self) -> SearchForm:
         return self.form_class(
@@ -315,7 +319,9 @@ class SearchAPIView(GenericAPIView):
     def search_request(self, form: SearchForm) -> SearchRequest:
         """What every search endpoint does with ``form`` and this request
         (``django_sift.searching``)."""
-        return SearchRequest(form, self.request._request)
+        return SearchRequest(
+            form, self.request._request, send_signals=self.send_search_signals
+        )
 
     def get_base_search(self) -> Search[Any]:
         """The search before form fields apply: override to scope it for the

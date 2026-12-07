@@ -3,13 +3,7 @@ title: Automatic updates
 description: How django-sift updates model indexes when objects change, when it writes the changes, and how to hand them to a background worker.
 ---
 
-Model indexes update themselves. When you save or delete an object, its document follows. This page covers what triggers an update, when changes are written, task mode and background workers, and changes that Django doesn't signal. Writing documents by hand works as described in [Writing documents](../guides/writing-documents.md).
-
-```python
-article.title = "Climate policy, explained"
-article.save()  # ArticleIndex is updated after the transaction commits
-```
-
+Model indexes update themselves. When you save or delete an object, its document follows. This page covers what triggers an update, when changes are written, task mode and background workers, changes that Django doesn't signal, and pausing updates during a bulk import. Writing documents by hand works as described in [Writing documents](../guides/writing-documents.md).
 
 ```python
 article.title = "Climate policy, explained"
@@ -47,7 +41,7 @@ In `on_commit` and `inline` mode, a search outage never breaks a save. The error
 
 ## Batching bursts of changes
 
-Saving many objects one by one, as an import or a loop does, would send one write per save. `batch_window` groups these writes. The first change is written at once and opens a window of `batch_window` seconds, 0.5 by default. Changes made during the window are written together when it ends. A loop of 1,000 saves becomes a handful of writes. Set `batch_window` to `0` to write every change on its own.
+Saving many objects one by one, as an import or a loop does, would send one write per save. `batch_window` groups these writes. The first change is written at once and opens a window of `batch_window` seconds, 0.5 by default. Changes made during the window are written together when it ends. A loop of 1,000 saves becomes a handful of writes. Set `batch_window` to `0` to write every change on its own. For a large import, [pausing automatic updates](#pausing-automatic-updates) and indexing once at the end is cheaper still.
 
 Batching applies to `on_commit` and `inline` mode. A timer thread writes each batch. A management command waits for pending batches before it exits.
 
@@ -118,6 +112,81 @@ indexing.refresh(ArticleIndex, [str(pk) for pk in changed_ids])
 ```
 
 [`refresh()`](../guides/writing-documents.md#writing-documents) reads the objects again through the index's queryset. Objects that no longer belong in it, such as unpublished articles, are removed from the index. `indexing.update()` with a queryset would only add or replace documents.
+
+## Pausing automatic updates
+
+A bulk import or a data migration can save thousands of objects, and each save records a change. To index the objects once at the end instead, pause automatic updates with `indexing.paused()`:
+
+```python
+from django.utils import timezone
+
+from django_sift import indexing
+
+started = timezone.now()
+with indexing.paused():
+    import_listings(csv_file)  # creates and saves Listing objects
+
+indexing.update(
+    ListingIndex,
+    ListingIndex.get_queryset().filter(updated_at__gte=started),
+    batch_size=1000,
+    progress=lambda count: print(f"indexed {count} more"),
+)
+```
+
+`update()` reads the queryset in chunks of `batch_size`. See [Indexing many objects](#indexing-many-objects).
+
+Inside the block, saves, deletes and many-to-many changes aren't recorded, whatever the mode. In task mode nothing goes to the outbox. Changes recorded before the block are written as usual, and tracking resumes when the block ends.
+
+To pause only some indexes, pass their classes. The other indexes keep following changes:
+
+```python
+with indexing.paused(ListingIndex, HostIndex):
+    ...
+```
+
+The pause holds in the thread or async task that entered it, and in code that task calls through `sync_to_async`. Other requests and workers keep updating the index while it lasts. Pauses can be nested.
+
+`update()` only adds or replaces documents. If the import also deleted or unpublished objects, pass their ids to `refresh()`, which removes the documents of objects that are gone or no longer in the queryset:
+
+```python
+indexing.refresh(ListingIndex, [str(pk) for pk in changed_ids], batch_size=1000)
+```
+
+When too much changed to list, index the whole index from the command line instead:
+
+```bash
+python manage.py sift update --index rentals.listing --batch-size 1000
+python manage.py sift rebuild --index rentals.listing --batch-size 1000
+```
+
+`sift update` adds or replaces every document. `sift rebuild` also drops the documents of objects that are gone. See [Management commands](../reference/django/management-commands.md#update).
+
+## Indexing many objects
+
+`indexing.update()` and `indexing.rebuild()` work through their objects in batches of `batch_size`, 500 by default. For each batch they prepare the documents and write them, then move on to the next.
+
+When you pass a queryset, it is read with `QuerySet.iterator(chunk_size=batch_size)`. Only one batch of rows is in memory at a time, so indexing 100,000 articles doesn't load 100,000 model instances. The queryset's `prefetch_related()` still works, with one prefetch query per batch:
+
+```python
+from django_sift import indexing
+
+articles = Article.objects.filter(published=True).prefetch_related("topics")
+indexing.update(
+    ArticleIndex,
+    articles,
+    batch_size=2000,
+    progress=lambda count: print(f"indexed {count} more"),
+)
+```
+
+A queryset that has already been evaluated, for example by `list(articles)`, is indexed from its cached rows instead. The same applies to a list of objects. On PostgreSQL, `iterator()` uses a server-side cursor. If you connect through a pooler in transaction mode, such as PgBouncer, see Django's notes on `DISABLE_SERVER_SIDE_CURSORS`.
+
+Without objects, `update()` and `rebuild()` read the index's whole `get_queryset()` the same way. That's what `manage.py sift update` and `sift rebuild` do, and their `--batch-size` option sets the batch size.
+
+A larger batch means fewer queries and fewer requests to the engine, but more memory per batch. A few thousand is a good size for most models. Lower it when each document is large or when preparing an object reads a lot of related data.
+
+The streaming comes from `ModelIndex.iterate_objects()`, the hook described in [Writing documents](../guides/writing-documents.md#indexing-many-objects).
 
 ## Rebuilding
 

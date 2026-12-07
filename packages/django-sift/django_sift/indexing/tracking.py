@@ -33,6 +33,8 @@ the router's read database: a replica may not have the change yet.
 
 ``QuerySet.update()``, ``bulk_create()`` and raw SQL send no signals, so
 re-index those objects explicitly, e.g. ``indexing.update(Index, queryset)``.
+Inside ``indexing.paused()`` nothing is recorded for the paused indexes
+(``django_sift.indexing.pausing``).
 
 Delete signals are connected only for the models indexes read (their own,
 ``Meta.related``'s and explicit ``through`` models), so deleting other models
@@ -53,7 +55,7 @@ from django.db.models.signals import m2m_changed, post_delete, post_save, pre_de
 from asgiref.local import Local
 
 from django_sift.indexes import ModelIndex
-from django_sift.indexing import outbox
+from django_sift.indexing import outbox, pausing
 from django_sift.indexing.batching import Throttle
 from django_sift.indexing.settings import (
     Changes,
@@ -75,6 +77,10 @@ def _model_indexes() -> list[type[ModelIndex]]:
     return [index for index in registry if issubclass(index, ModelIndex)]
 
 
+def _unpaused_indexes() -> list[type[ModelIndex]]:
+    return [index for index in _model_indexes() if not pausing.is_paused(index)]
+
+
 def indexes_for(model: type[models.Model]) -> list[type[ModelIndex]]:
     """Registered model indexes fed by ``model``, including via inheritance."""
     concrete = model._meta.concrete_model or model
@@ -84,8 +90,9 @@ def indexes_for(model: type[models.Model]) -> list[type[ModelIndex]]:
 
 
 def dependents_of(instance: models.Model) -> Iterable[tuple[type[ModelIndex], Any]]:
-    """(index, object) pairs whose documents include data from ``instance``."""
-    for index in _model_indexes():
+    """(index, object) pairs whose documents include data from
+    ``instance``, for the indexes not paused."""
+    for index in _unpaused_indexes():
         for obj in index.get_related_objects(instance):
             yield index, obj
 
@@ -105,7 +112,7 @@ def record(instance: models.Model, using: str, *, itself: bool = True) -> None:
     ``itself=False`` records only the dependents, for pre_delete: the object's
     own removal is recorded by post_delete.
     """
-    if indexing_mode() is IndexingMode.OFF:
+    if indexing_mode() is IndexingMode.OFF or pausing.everything_paused():
         return
     affected = list(dependents_of(instance))
     if itself:
@@ -115,6 +122,7 @@ def record(instance: models.Model, using: str, *, itself: bool = True) -> None:
 
 def _record(affected: list[tuple[type[ModelIndex], Any]], using: str) -> None:
     """Record ``affected`` (index, object) pairs and schedule their flush."""
+    affected = [pair for pair in affected if not pausing.is_paused(pair[0])]
     if not affected:
         return
     mode = indexing_mode()
@@ -175,7 +183,11 @@ def drain() -> None:
 
 
 def discard() -> None:
-    """Drop every batch the throttle is still holding, unwritten."""
+    """Drop every batch the throttle is still holding, unwritten, and the
+    changes this thread recorded for a commit that never came (a test's
+    rolled-back transaction drops the on_commit flush, not the changes)."""
+    _state.pending = {}
+    _state.cleared = {}
     for throttle in list(_throttles.values()):
         throttle.discard()
     _throttles.clear()
@@ -227,11 +239,11 @@ def _on_m2m_changed(
     the topic."""
     if action not in ("pre_clear", "post_add", "post_remove", "post_clear"):
         return
-    if indexing_mode() is IndexingMode.OFF:
+    if indexing_mode() is IndexingMode.OFF or pausing.everything_paused():
         return
     crossings = {
         index: found
-        for index in _model_indexes()
+        for index in _unpaused_indexes()
         if (found := _crossings(index, sender))
     }
     if not crossings and not (indexes_for(type(instance)) or indexes_for(model)):

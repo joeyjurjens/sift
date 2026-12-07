@@ -781,7 +781,10 @@ class AddFieldPage(IndexPage):
         found, errors = [], []
         for source_name, source in self.index._attributes.items():
             try:
-                entries = sample(source, self.index.get_documents(), limit=100)
+                documents = self.index.iterate_objects(
+                    self.index.get_documents(), batch_size=100
+                )
+                entries = sample(source, documents, limit=100)
             except Exception as exc:  # noqa: BLE001 - shown on the page
                 errors.append(f"{source_name}: {type(exc).__name__}: {exc}")
                 continue

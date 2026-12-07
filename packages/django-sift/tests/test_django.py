@@ -116,3 +116,41 @@ def test_the_alias_reaches_the_engines_through_backends():
 def test_the_alias_raises_attribute_error_for_unknown_names():
     with pytest.raises(AttributeError):
         sift.nothing_here  # noqa: B018
+
+
+@pytest.mark.django_db
+def test_indexing_a_queryset_streams_it_in_batches(settings):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from tests.testapp.models import Topic
+
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    topic = Topic.objects.create(name="search")
+    for number in range(25):
+        Article.objects.create(title=f"Article {number}", category="dev")
+    topic.article_set.set(Article.objects.all())  # ty: ignore[missing-attribute] - Django's reverse accessor
+    queryset = ArticleIndex.get_queryset()
+    sizes: list[int] = []
+    with CaptureQueriesContext(connection) as queries:
+        indexing.update(ArticleIndex, queryset, batch_size=10, progress=sizes.append)
+    assert queryset._result_cache is None, "the queryset isn't loaded whole"
+    assert sizes == [10, 10, 5]
+    prefetches = [q for q in queries if "testapp_article_topics" in q["sql"]]
+    assert len(prefetches) == 3, "topics are prefetched per batch"
+    found = ArticleIndex.search().filter(topics="search").execute().total
+    assert found == 25
+
+
+@pytest.mark.django_db
+def test_an_evaluated_queryset_is_indexed_without_querying_again(settings):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Alpha", category="dev")
+    queryset = Article.objects.all()
+    list(queryset)
+    with CaptureQueriesContext(connection) as queries:
+        indexing.update(ArticleIndex, queryset)
+    assert [q for q in queries if 'FROM "testapp_article" ' in q["sql"]] == []

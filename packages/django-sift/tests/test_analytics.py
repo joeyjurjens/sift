@@ -11,7 +11,11 @@ import pytest
 from django_sift.contrib.analytics import recording
 from django_sift.contrib.analytics.models import SearchQueryDay, SearchReformulation
 from django_sift.models import SuggestedSearch
-from django_sift.signals import result_clicked, search_performed
+from django_sift.signals import (
+    conversion_recorded,
+    result_clicked,
+    search_performed,
+)
 from python_sift import indexing
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
@@ -72,6 +76,45 @@ def test_paging_and_autocomplete_arent_counted():
     client = visitor()
     client.get("/search.json", {"q": "search", "page": "2"})
     client.get("/autocomplete/", {"q": "sea"})
+    assert not SearchQueryDay.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("url", "view"),
+    [
+        ("/search/", "tests.testapp.views.ArticleSearchView"),
+        ("/async/search/", "tests.testapp.views.AsyncArticleSearchView"),
+        ("/search.json", "tests.testapp.views.ArticleSearchJsonView"),
+        ("/async/search.json", "tests.testapp.views.AsyncArticleSearchJsonView"),
+        ("/api/search/", "tests.testapp.api.ArticleSearchAPI"),
+    ],
+)
+def test_a_view_that_sends_no_search_signals_reports_nothing(url, view, monkeypatch):
+    monkeypatch.setattr(f"{view}.send_search_signals", False)
+    sent = []
+
+    def receiver(signal, **kwargs):
+        sent.append(signal)
+
+    for signal in (search_performed, result_clicked, conversion_recorded):
+        signal.connect(receiver)
+    try:
+        client = visitor()
+        client.get(url, {"q": "search tips"})
+        client.get(url, {"q": "search tips", "sift_typing": "1"})
+        if not url.startswith("/api/"):
+            beacons = [
+                {"sift_settled": "1"},
+                {"sift_click": "1", "sift_hit": "1"},
+                {"sift_click": "1", "sift_hit": "1", "sift_convert": "add_to_cart"},
+            ]
+            for beacon in beacons:
+                answer = client.post(f"{url}?q=search+tips", beacon)
+                assert answer.status_code == 204
+    finally:
+        for signal in (search_performed, result_clicked, conversion_recorded):
+            signal.disconnect(receiver)
+    assert sent == []
     assert not SearchQueryDay.objects.exists()
 
 

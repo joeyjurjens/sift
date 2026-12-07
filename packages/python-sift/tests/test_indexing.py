@@ -122,3 +122,39 @@ def test_async_writes_set_an_index_up_only_once_too(search_backends):
 
     asyncio.run(write())
     assert CountingSetups.setups == 1
+
+
+class StreamedIndex(Index):
+    """Reads its objects through iterate_objects(), noting each call."""
+
+    title = TextField()
+    calls: list[tuple[Any, int]] = []  # noqa: RUF012 - reset by the test
+
+    class Meta:
+        name = "test_indexing_streamed"
+
+    @classmethod
+    def get_documents(cls) -> list[dict[str, Any]]:
+        return list(ROWS.values())
+
+    @classmethod
+    def iterate_objects(cls, objs: Any, *, batch_size: int) -> Any:
+        cls.calls.append((objs, batch_size))
+        return super().iterate_objects(objs, batch_size=batch_size)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_update_and_rebuild_read_objects_through_iterate_objects(rows, asynchronous):
+    StreamedIndex.calls = []
+    given = list(rows.values())
+    if asynchronous:
+        asyncio.run(indexing.aupdate(StreamedIndex, given, batch_size=7))
+        asyncio.run(indexing.arebuild(StreamedIndex, batch_size=3))
+    else:
+        indexing.update(StreamedIndex, given, batch_size=7)
+        indexing.rebuild(StreamedIndex, batch_size=3)
+    assert [size for _, size in StreamedIndex.calls] == [7, 3]
+    assert StreamedIndex.calls[0][0] is given
+    memory = backends["default"]
+    assert isinstance(memory, MemoryBackend)
+    assert sorted(memory.documents(StreamedIndex)) == ["1", "2"]

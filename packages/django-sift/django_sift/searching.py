@@ -37,6 +37,9 @@ class SearchRequest:
 
     form: SearchForm
     request: HttpRequest
+    send_signals: bool = True
+    """False for an endpoint whose searches aren't reported: ``performed()``
+    and ``send_performed()`` then send nothing."""
 
     @property
     def params(self) -> QueryDict:
@@ -76,7 +79,8 @@ class SearchRequest:
         A search made while typing isn't sent: its total is kept for the
         "settled" beacon that reports it once the visitor stops typing."""
         if (
-            results.page != 1
+            not self.send_signals
+            or results.page != 1
             or results.spec.after
             or not search_performed.has_listeners()
             or not self.form.typed()
@@ -92,6 +96,8 @@ class SearchRequest:
         return coordination_cache().get(self._typed_key())
 
     def send_performed(self, total: int) -> None:
+        if not self.send_signals:
+            return
         search_performed.send(
             sender=self.form.index,
             request=self.request,

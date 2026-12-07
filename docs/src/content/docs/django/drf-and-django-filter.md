@@ -64,6 +64,8 @@ Like the HTML views, the view is scoped with `get_base_search()`. See [Security 
 
 A search that a [curation](../guides/relevance.md#curations) redirects answers `{"redirect": url}`. Set `follow_redirects = False` to return results instead.
 
+The view sends the `search_performed` [signal](analytics.md#signals) for each search, as the other search views do. Set `send_search_signals = False` to leave the endpoint out of analytics, for example when a partner's feed or a script calls it.
+
 The view also takes `filterset_class` and `using` (a backend alias).
 
 ### Schema and browsable API
