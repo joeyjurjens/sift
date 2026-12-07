@@ -114,6 +114,12 @@ class SortKey:
     bind: Callable[[Any], Expr]
 
 
+def no_rank() -> Expr:
+    """A rank of zero. An expression, not a bare constant: rendered inline
+    (Django's connection), PostgreSQL refuses ORDER BY 0.0."""
+    return sa.cast(sa.literal(0.0), sa.Float)
+
+
 def order_clause(keys: Sequence[SortKey]) -> list[Any]:
     return [
         (key.expr.desc() if key.descending else key.expr.asc()).nulls_last()
@@ -351,7 +357,7 @@ class SqlTextCompiler[B: "SqlBackend"](Compiler[TextPart]):
     @staticmethod
     def empty() -> TextPart:
         """Matches nothing: a query without words, or without fields."""
-        return TextPart(sa.false(), sa.literal(0.0))
+        return TextPart(sa.false(), no_rank())
 
     @staticmethod
     def combine(parts: Sequence[TextPart], logic: Callable[..., Condition]) -> TextPart:
@@ -381,9 +387,7 @@ class SqlTextCompiler[B: "SqlBackend"](Compiler[TextPart]):
 
     @handles(Everything)
     def everything(self, node: Everything) -> TextPart:
-        # An expression, not a bare constant: rendered inline (Django's
-        # connection), PostgreSQL refuses ORDER BY 0.0.
-        return TextPart(sa.true(), sa.cast(sa.literal(0.0), sa.Float))
+        return TextPart(sa.true(), no_rank())
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> TextPart:
@@ -412,7 +416,7 @@ class SqlTextCompiler[B: "SqlBackend"](Compiler[TextPart]):
     @handles(Not)
     def not_(self, node: Not) -> TextPart:
         inner = self.compile(node.child)
-        return TextPart(sa.not_(inner.condition), sa.literal(0.0))
+        return TextPart(sa.not_(inner.condition), no_rank())
 
 
 REBUILDING = "__sift_rebuilding__"
