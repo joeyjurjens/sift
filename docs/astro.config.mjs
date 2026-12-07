@@ -16,7 +16,7 @@ export default defineConfig({
     starlight({
       title: "sift",
       description:
-        "Faceted search for Django, Wagtail and Python: one typed API on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL and SQLite.",
+        "A search library for Python with one API for Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL and SQLite.",
       social: [
         {
           icon: "github",
