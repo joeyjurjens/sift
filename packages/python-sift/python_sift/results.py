@@ -228,6 +228,7 @@ class Results[I: "Index"]:
             "page": self.page,
             "page_size": self.page_size,
             "num_pages": self.num_pages,
+            "next_cursor": self.next_cursor,
             "hits": [hit.to_json(fields) for hit in self.hits],
             "facets": {name: self._facet_json(name) for name in self.facets},
             "stats": {

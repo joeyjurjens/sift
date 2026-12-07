@@ -594,7 +594,6 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, View):
         suggestion: Suggestion | None = None,
     ) -> dict[str, Any]:
         data = results.to_json(self.get_document_fields())
-        data["next_cursor"] = results.next_cursor
         data["suggestion"] = suggestion.text if suggestion else None
         data["facets"] = self.search_request(form).facets_json(results, data["facets"])
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}

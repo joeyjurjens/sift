@@ -79,6 +79,7 @@ Each generated parameter's `help` is the field's display label.
 |---|---|
 | `total`, `total_is_exact` | The number of matches, and whether the engine counted them exactly |
 | `page`, `page_size`, `num_pages` | Paging |
+| `next_cursor` | The cursor for the next page, to send back to a `Cursor` parameter. `None` after the last page. |
 | `hits` | Each hit's `id`, `score`, `highlights` and `document`, plus `matched` when the backend reports matched positions |
 | `facets` | Each facet parameter's values, each with `value`, `label`, `count` and `selected`, plus any looks such as `colour` or `image` |
 | `stats` | The minimum and maximum of fields that have them |

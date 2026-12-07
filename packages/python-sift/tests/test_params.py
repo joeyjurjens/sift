@@ -152,6 +152,13 @@ def test_cursor_pages(signed):
     assert [hit.id for hit in following] == ["2"]
 
 
+def test_json_carries_the_cursor_for_the_next_page(signed):
+    parsed = Feed.parse({})
+    data = parsed.to_json(parsed.search().execute(), fields=None)
+    following = Feed.parse({"cursor": data["next_cursor"]}).search().execute()
+    assert [hit.id for hit in following] == ["2"]
+
+
 def test_a_malformed_cursor_is_an_invalid_param_not_a_failing_search(signed):
     with pytest.raises(sift.InvalidParams) as raised:
         Feed.parse({"cursor": "garbage"}, strict=True)
