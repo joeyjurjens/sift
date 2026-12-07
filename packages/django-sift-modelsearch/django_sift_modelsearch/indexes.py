@@ -12,7 +12,8 @@ to sift rewrites nothing:
   model field (numbers, dates, yes/no, else keywords); one also searched
   as text gets a keyword variant, ``<name>_filter``;
 - ``RelatedFields(name, [...])`` its sub-fields over the related objects,
-  ``<name>_<sub>``.
+  ``<name>_<sub>`` (and ``<name>_<sub>_filter`` for one both searched and
+  filtered, as tags often are).
 
 Like modelsearch, a model and every indexed model inheriting from it share
 one index (a Wagtail site's pages are one index), each document holding
@@ -266,15 +267,29 @@ class Spec:
             self.filters[name] = target
             self.filters[entry.get_attname(model)] = target
         for name, (model, entry) in related.items():
+            searched_subs = {
+                sub.field_name
+                for sub in entry.fields
+                if isinstance(sub, ms.SearchField | ms.AutocompleteField)
+            }
             for sub in entry.fields:
                 target = f"{name}_{sub.field_name}"
                 searchable = isinstance(sub, ms.SearchField | ms.AutocompleteField)
                 if searchable:
+                    # Searched and found as you type: one field for both.
+                    earlier = self.fields.get(target)
                     options = {"null": True, "searchable": True}
-                    if isinstance(sub, ms.AutocompleteField):
+                    if isinstance(sub, ms.AutocompleteField) or getattr(
+                        earlier, "autocomplete", False
+                    ):
                         options["autocomplete"] = True
                     self._declare(target, "TextField", options)
+                    self.text[f"{name}__{sub.field_name}"] = target
                 else:
+                    # Also searched (tags, an author's name): a keyword copy,
+                    # as for the model's own fields.
+                    if sub.field_name in searched_subs:
+                        target = f"{target}_filter"
                     self._declare(
                         target, "ListField", {"filterable": True, "facetable": True}
                     )
@@ -283,8 +298,6 @@ class Spec:
                         entry, sub, obj, text
                     )
                 )
-                if searchable:
-                    self.text[f"{name}__{sub.field_name}"] = target
         self._declare(TYPES, "ListField", {"filterable": True})
         self.readers[TYPES] = lambda obj: types_of(obj, root)
 

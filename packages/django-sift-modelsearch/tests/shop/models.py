@@ -30,7 +30,10 @@ class Product(index.Indexed, models.Model):
         index.FilterField("price"),
         index.FilterField("available"),
         index.FilterField("brand"),
-        index.RelatedFields("brand", [index.SearchField("name")]),
+        # Searched and filtered by the same name, as tags usually are.
+        index.RelatedFields(
+            "brand", [index.SearchField("name"), index.FilterField("name")]
+        ),
     ]
 
     def __str__(self) -> str:

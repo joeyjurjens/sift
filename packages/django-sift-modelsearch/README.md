@@ -34,7 +34,7 @@ Each model modelsearch searches gets a sift index made from its `search_fields`:
 | `SearchField(name, boost=)` | searchable `TextField` with that boost |
 | `AutocompleteField(name)` | the same field, found as you type |
 | `FilterField(name)` | a field filtered and sorted on, typed after the model field (`<name>_filter` when it's also searched) |
-| `RelatedFields(name, [...])` | `<name>_<sub>`, over the related objects |
+| `RelatedFields(name, [...])` | `<name>_<sub>`, over the related objects; a sub-field both searched and filtered also gets `<name>_<sub>_filter`, a facetable keyword copy |
 
 A model and the indexed models inheriting from it share one index, as in modelsearch (a Wagtail site's page types are one index): a search of a subclass finds only its own. Values are read as modelsearch reads them (`get_searchable_content()`, tags), from each object's most specific instance. The console shows these indexes like any other, so fields can be added, variants made and relevance tuned there.
 

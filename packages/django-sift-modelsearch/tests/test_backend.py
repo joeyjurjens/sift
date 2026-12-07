@@ -80,6 +80,19 @@ def test_an_index_is_made_from_search_fields():
     assert "price" in index.public_fields()
 
 
+def test_a_related_field_both_searched_and_filtered_gets_a_keyword_copy(products):
+    index = made(Product)
+    fields = index.get_fields()
+    assert fields["brand_name"].searchable, "still searched"
+    copy = fields["brand_name_filter"]
+    assert copy.filterable and copy.facetable
+    assert "brand_name_filter" in index.public_fields(), "a facet worth offering"
+    indexing.rebuild(index)
+    acme = index.search().filter(index.brand_name_filter == "Acme").execute()
+    assert [hit.doc.title for hit in acme] == ["Copper kettle"]
+    assert titles(q(Product.objects).search("acme")) == ["Copper kettle"]
+
+
 def test_objects_are_found_with_their_types(products):
     assert titles(q(Product.objects).search("copper")) == [
         "Copper kettle",
