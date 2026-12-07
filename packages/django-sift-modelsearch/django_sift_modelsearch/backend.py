@@ -126,7 +126,7 @@ class Plan:
                 search = search.order_by(*sorts)
         self.search: Search[Any] = search
 
-    def _field_name(self, target: models.Field[Any, Any]) -> str:
+    def _field_name(self, target: filters.ModelField) -> str:
         return indexes.queryset_field(self.index, target)
 
     def _sorts(self) -> tuple[Sort, ...] | None:

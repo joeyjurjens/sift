@@ -40,6 +40,10 @@ from python_sift.query.nodes import (
     StartsWith,
 )
 
+type ModelField = models.Field[Any, Any]
+type FieldName = Callable[[ModelField], str]
+"""How the backend names a model field in the index."""
+
 
 class Untranslatable(Exception):
     """A filter sift can't apply exactly; the database applies it instead."""
@@ -79,7 +83,7 @@ def plain_value(value: Any, *, strict: bool = True) -> Any:
 
 
 def translate(
-    queryset: models.QuerySet[Any], field_name: Callable[[models.Field[Any, Any]], str]
+    queryset: models.QuerySet[Any], field_name: FieldName
 ) -> tuple[Node, ...]:
     """``queryset``'s filters as sift filters. ``field_name`` gives the
     index field for a model field, or raises ``Untranslatable``."""
@@ -92,7 +96,7 @@ def translate(
 def _node(
     node: Any,
     model: type[models.Model],
-    field_name: Callable[[models.Field[Any, Any]], str],
+    field_name: FieldName,
 ) -> Node:
     if isinstance(node, NothingNode):
         return DocumentIds(())  # .none(): nothing matches
@@ -110,9 +114,9 @@ def _node(
 
 
 def _lookup(
-    lookup: Lookup[Any],
+    lookup: "Lookup[Any]",
     model: type[models.Model],
-    field_name: Callable[[models.Field[Any, Any]], str],
+    field_name: FieldName,
 ) -> Node:
     lhs = lookup.lhs
     if not isinstance(lhs, Col):
