@@ -170,11 +170,11 @@ The view documents the form's fields as OpenAPI query parameters, and the browsa
 
 Like the HTML views, the view is scoped with `get_base_search()`. See [Security](security.md#scope-searches-per-user).
 
-`SearchAPIView` adds `SearchRateThrottle` to DRF's default throttles. It uses the `search` rate from `SEARCH_THROTTLE`, and does nothing until that's set. See [Rate limiting](security.md#rate-limiting).
+`SearchAPIView` uses DRF's own throttling, with `throttle_scope` and `DEFAULT_THROTTLE_RATES`. See [Django REST Framework](security.md#django-rest-framework) under rate limiting.
 
 A search that a [curation](relevance.md#curations) redirects answers `{"redirect": url}`. Set `follow_redirects = False` to return results instead.
 
-The view also takes `filterset_class`, `using` (a backend alias) and `search_throttle_scope`.
+The view also takes `filterset_class` and `using` (a backend alias).
 
 ### Cursor pagination
 

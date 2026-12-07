@@ -134,37 +134,60 @@ A rate is a number of requests per unit. The units are `s`, `min`, `h` and `day`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `search` | None | The rate for `SearchView`, `SearchJsonView` and `SearchAPIView` |
+| `search` | None | The rate for `SearchView` and `SearchJsonView`, and for the beacon sift.js sends when a live search settles |
 | `autocomplete` | None | The rate for the autocomplete views, `FacetValuesView` and facet search boxes |
-| `click` | None | The rate for click beacons. See [Analytics](analytics.md#clicks). |
-| `cache` | `"default"` | The entry in `CACHES` that keeps the counts |
-| `client` | The user id, or `REMOTE_ADDR` | Dotted path to a `function(request) -> str` that identifies the client |
+| `click` | None | The rate for click and conversion beacons. See [Analytics](analytics.md#clicks). |
+| `cache` | The [coordination cache](../reference/settings.md#search_coordination_cache) | The entry in `CACHES` that keeps the counts |
 
 Rate limiting is off until you configure it. A request over the limit gets a 429 response with a `Retry-After` header.
 
-Set `search_throttle_scope` on a view to use another key of `SEARCH_THROTTLE`, or set it to `None` to exempt the view. `SearchAPIView` adds `SearchRateThrottle` to DRF's own throttle classes, and it reads the same setting.
+Set `search_throttle_scope` on a view to use another key of `SEARCH_THROTTLE`, or set it to `None` to exempt the view.
 
-With several processes or servers, use a shared cache such as Redis or Memcached. Otherwise each process counts on its own.
+Requests are counted in fixed windows. With `"120/min"`, the window is a minute that starts on the minute. A client can send 120 requests at the end of one window and 120 more at the start of the next, so up to twice the rate can get through in a short time.
+
+The counts must be kept in a cache that every process shares, such as Redis or Memcached. In Django's local-memory cache each process counts on its own, and a dummy cache counts nothing. `manage.py check` reports a dummy cache as an error and a local-memory cache as a warning.
+
+This throttle limits each endpoint per client. It isn't meant to absorb floods of requests: do that in front of Django, with your proxy, load balancer or CDN. Use both: the proxy for volume, and sift's throttle for limits per endpoint.
+
+### Django REST Framework
+
+`SearchAPIView` uses DRF's own throttling, like any other DRF view, and ignores `SEARCH_THROTTLE`. Add `ScopedRateThrottle` to the view or to `DEFAULT_THROTTLE_CLASSES`, then give the view a scope and the scope a rate:
+
+```python
+REST_FRAMEWORK = {
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {"search": "120/min"},
+}
+
+
+class ArticleSearchAPI(SearchAPIView):
+    form_class = ArticleSearchForm
+    document_fields = ["title"]
+    throttle_scope = "search"
+```
+
+DRF tells clients apart with its own `NUM_PROXIES` setting.
 
 ### Behind a proxy
 
-Behind a proxy or load balancer, `REMOTE_ADDR` is the proxy's address for every visitor. All anonymous visitors would then share one limit. Set `client` to a function that reads the address your proxy sets:
+Clients are told apart by their user id when they are logged in, and by `REMOTE_ADDR` otherwise. IPv6 addresses count per /64 network, because one machine can easily use many addresses within it.
+
+Behind a proxy or load balancer, `REMOTE_ADDR` is the proxy's address for every visitor. All anonymous visitors would then share one limit, and the analytics app would see them as one visitor. Set [`SEARCH_CLIENT`](../reference/settings.md#search_client) to a function that reads the address your proxy sets:
 
 ```python
-# myproject/throttling.py
+# myproject/clients.py
+from django_sift.clients import masked_ip
+
+
 def client_address(request):
-    return request.headers.get("X-Real-IP", request.META["REMOTE_ADDR"])
+    return masked_ip(request.headers.get("X-Real-IP", request.META["REMOTE_ADDR"]))
 ```
 
 ```python
-SEARCH_THROTTLE = {
-    "search": "120/min",
-    "autocomplete": "600/min",
-    "client": "myproject.throttling.client_address",
-}
+SEARCH_CLIENT = "myproject.clients.client_address"
 ```
 
-Only trust a header that your proxy sets and overwrites. Clients can send any header they like.
+`masked_ip()` cuts an IPv6 address to its /64 network. Only trust a header that your proxy sets and overwrites. Clients can send any header they like.
 
 ## Output
 

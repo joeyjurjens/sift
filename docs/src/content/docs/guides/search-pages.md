@@ -264,6 +264,7 @@ The view attributes are:
 | `form_context` | `{}` | What every page of the view is about. See [Category pages](#category-pages). |
 | `noindex_filtered` | `True` | Send `X-Robots-Tag: noindex` on filtered pages |
 | `search_throttle_scope` | `"search"` | The [rate limit](security.md#rate-limiting) to use. `None` exempts the view. |
+| `conversion_kinds` | `("add_to_cart",)` | The kinds a `data-sift-convert` button may report. See [Conversions from the results page](analytics.md#conversions-from-the-results-page). |
 
 ### Scoping the search
 

@@ -126,11 +126,11 @@ To render the dropdown, use the [`autocomplete()` function of sift.js](sift-js.m
 
 ## Suggested searches
 
-With django-sift's [analytics](analytics.md) turned on, the autocomplete endpoint also suggests searches other visitors made. These appear under `searches` in the JSON.
+The autocomplete endpoint can also suggest whole searches. These appear under `searches` in the JSON, and `searches` on the view sets how many (5 by default, `0` for none).
 
-Search text can be personal. A search is therefore only suggested after it has been made at least `suggest_min_searches` times (5 by default), and only if it mostly found something.
+Admins add suggested searches, such as the name of a campaign, in the Django admin under **Suggested searches**. Each one is offered to visitors who type its start. An admin can also hide a search so it's never suggested.
 
-The **Insights** section of the search console lists the suggested searches. You can hide one there, or add your own, such as the name of a campaign.
+With the [analytics app](analytics.md) installed, searches other visitors made are suggested too, after the admin's own. Search text can be personal, so a search is only suggested once at least `suggest_min_visitors` different visitors (10 by default) made it within the retention period, and only if it mostly found something. See [Suggested searches](analytics.md#suggested-searches) in the analytics guide. The **Insights** section of the search console then lists the suggested searches, and you can hide or add them there as well.
 
 ## See also
 

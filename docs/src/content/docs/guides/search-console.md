@@ -23,7 +23,7 @@ Each index has these sections:
 | Search pages | Adjust the forms visitors search with, with a live preview |
 | Relevance | Edit search profiles, synonyms and stopwords, and try a search |
 | Merchandising | Pin and hide results for chosen searches |
-| Insights | See what visitors search for and what finds nothing. See [Analytics](analytics.md). |
+| Insights | See what visitors search for and what finds nothing. Shown when the analytics app is installed. See [Analytics](analytics.md). |
 
 When changes are waiting for a rebuild, a banner on every page says so. It has a **Rebuild** button for each backend. Warnings also appear where the admin's settings and the code have drifted apart.
 
@@ -54,7 +54,7 @@ A variant starts from a recipe: exact value, as you type, without accents, produ
 
 Some changes apply at once: boosts, labels, and which fields are searched. Changes to what is stored need a rebuild. That includes adding a field, changing a language and turning on a flag such as Filter. The index page offers the rebuild.
 
-The page warns you when the code has changed a value that a setting overrides. It also warns when a setting is for a field the code no longer has, and when an added field no longer fits. Every process reloads the settings within a second of a change.
+The page warns you when the code has changed a value that a setting overrides. It also warns when a setting is for a field the code no longer has, and when an added field no longer fits. Every process reloads the settings within a second of a change, as long as the processes share a cache. See [`SEARCH_COORDINATION_CACHE`](../reference/settings.md#search_coordination_cache).
 
 ### Value groups
 
@@ -146,7 +146,7 @@ The console uses Django's permissions:
 | `django_sift.view_indexjob` | Viewing the console: the index pages and the job history |
 | `django_sift.add_indexjob` | Running set up, update, rebuild and clear |
 | `django_sift.use_search_preview` | The **Search preview**, which shows every stored field of every document |
-| `django_sift.view_searchquery` | **Insights**. What people type can be personal, so this permission is separate. |
+| `django_sift_analytics.view_searchqueryday` | **Insights**. What people type can be personal, so this permission is separate. |
 | `django_sift.view_analyzer` | The **Analyzers** section, together with `view_indexjob` |
 | The add, change and delete permissions of each model | Editing fields, search pages, analyzers, profiles, synonyms, stopwords and curations |
 
