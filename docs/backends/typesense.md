@@ -51,7 +51,7 @@ Typesense ranks by its text match score.
 | `Phrase` | a quoted query |
 | `Fuzzy` | `num_typos` (2, or the node's `distance`) |
 | `Autocomplete` | `prefix: true` on every field, `drop_tokens_threshold: 0` |
-| `Pinned` | native `pinned_hits`, with `filter_curated_hits`, so pinned documents still have to pass the filters |
+| `Pinned` | native `pinned_hits`, with `filter_curated_hits`, so pinned documents still have to pass the filters. Typesense keeps a pinned place for an id it doesn't show, so sift first looks up which pinned documents exist and pass the filters (one more request) and pins only those |
 
 - **Typo tolerance** is on by default (Typesense's `num_typos: 2`), even for `Match`.
 - **Synonyms and stopwords** are native, as per-index synonym and stopword sets that every collection is linked to.
@@ -67,7 +67,7 @@ Typesense ranks by its text match score.
 | | |
 |---|---|
 | **Emulated** | multi-select facets, range facets and stats (extra searches in the search's multi-search), histograms (stats with the search, then range facets in a second request; ≤ 100 buckets), "did you mean" (from the words typo-tolerant searches matched) |
-| **Unsupported** | combined text queries (`a \| b`); `boost()`; cursors (Typesense filters can't compare text values, which keyset paging needs); excluding by `startswith` or geo (filters have no NOT, so sift rewrites negations into the opposite comparisons, and these have none); negations inside `match()` and excluding by `match()` (Typesense evaluates `!=` within an element over the whole document); pinning ids that are empty, contain `,` or start or end with a space (`pinned_hits` splits on commas and trims); filtering by ids that are empty or `*`, contain a backtick, start or end with a space or end with a backslash (the id filter can't express them; deleting such documents still works, one request per id); filtering by a blank string |
+| **Unsupported** | combined text queries (`a \| b`); `boost()`; cursors (Typesense filters can't compare text values, which keyset paging needs); excluding by `startswith` or geo (filters have no NOT, so sift rewrites negations into the opposite comparisons, and these have none); negations inside `match()` and excluding by `match()` (Typesense evaluates `!=` within an element over the whole document); pinning ids that contain `,` or that the id filter can't express (`pinned_hits` splits on commas and trims, and sift looks pins up with the id filter); filtering by ids that are empty or `*`, contain a backtick, start or end with a space or end with a backslash (the id filter can't express them; deleting such documents still works, one request per id); filtering by a blank string |
 | **Limits** | at most 250 hits per page; no limit on paging depth |
 | **Vectors** | cosine or inner product (`vec_dist`) |
 | **Native** | everything else, including pinning, range facets, stats, collapse (`group_by`) |

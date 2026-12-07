@@ -2097,6 +2097,18 @@ class BackendConformance:
         assert {hit.id: hit.doc.label for hit in tricky.execute()}["huge"] == value
         assert ids(tricky.query(Match("huge"))) == ["huge"]
 
+    def test_pins_of_missing_documents_leave_no_gap(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Typesense keeps a pinned place for an id it doesn't find."""
+        _requires(backend, Feature.RANKING_PINNED)
+        for pins in (("missing", "3", "2"), ("3", "missing", "2")):
+            found = ids(search.query(Pinned(pins, Everything())))
+            assert found[:2] == ["3", "2"], pins
+            assert sorted(found[2:]) == ["1", "4"], pins
+            with_text = ids(search.query(Pinned(pins, Match("sea"))))
+            assert with_text[:2] == ["3", "2"], pins
+
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

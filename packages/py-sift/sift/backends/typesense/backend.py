@@ -1,6 +1,7 @@
 import re
 import uuid
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlsplit
 
@@ -29,10 +30,10 @@ from sift.backends.typesense.schema import (
     schema_fields,
     to_typesense,
 )
-from sift.backends.typesense.values import Json, filterable_id
+from sift.backends.typesense.values import Json, filterable_id, joined
 from sift.exceptions import BackendError, ConfigurationError
 from sift.query import stopwords, synonyms
-from sift.query.nodes import DocumentIds, Hybrid, NearestText, TextNode
+from sift.query.nodes import DocumentIds, Hybrid, NearestText, Pinned, TextNode
 from sift.query.synonyms import Synonyms
 from sift.results import Bucket, Results
 from sift.schema.index import Document
@@ -371,8 +372,11 @@ class TypesenseBackend(BaseBackend):
     def _search[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> Exchange[list[Json], list[Json], "Results[I]"]:
-        """A search as multi-search rounds: the search with its facet
-        searches, then histogram buckets, once their bounds are known."""
+        """A search as multi-search rounds: the pinned documents it can
+        show, the search with its facet searches, then histogram buckets,
+        once their bounds are known."""
+        if isinstance(spec.query, Pinned):
+            spec = yield from self._shown_pins(index, spec, spec.query)
         search_plan = self.plan(index, spec)
         numeric = NumericFacets(
             index, spec, RangeCounting(index, search_plan), backend=self.alias
@@ -388,6 +392,39 @@ class TypesenseBackend(BaseBackend):
             responses[: len(queries)],
             numeric=numeric.finish(counted),
         )
+
+    def _shown_pins(
+        self, index: type["Index"], spec: "SearchSpec", pinned: Pinned
+    ) -> Exchange[list[Json], list[Json], "SearchSpec"]:
+        """``spec`` pinning only the documents that exist and pass its
+        filters. Typesense keeps a pinned place for an id it doesn't find,
+        so the pins after it wouldn't lead; looking them up costs a request."""
+        narrowed = self.plan(index, spec).narrowed
+        filters = FilterCompiler(index, self.alias)
+        chunks = [
+            pinned.ids[start : start + MAX_PAGE_SIZE]
+            for start in range(0, len(pinned.ids), MAX_PAGE_SIZE)
+        ]
+        lookups = [
+            {
+                "collection": self.alias_name(index),
+                "q": "*",
+                "filter_by": joined([narrowed, filters.compile(DocumentIds(chunk))]),
+                "per_page": len(chunk),
+                "include_fields": "id",
+                "highlight_fields": "none",
+            }
+            for chunk in chunks
+        ]
+        responses = (yield lookups) if lookups else []
+        found = {
+            str(hit["document"]["id"])
+            for response in responses
+            for hit in response.get("hits", [])
+        }
+        shown = tuple(doc_id for doc_id in pinned.ids if doc_id in found)
+        query = replace(pinned, ids=shown) if shown else pinned.query
+        return replace(spec, query=query)
 
     def _facet_values(
         self,

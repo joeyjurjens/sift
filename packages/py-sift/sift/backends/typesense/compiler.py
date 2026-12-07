@@ -13,6 +13,7 @@ from sift.backends.typesense.values import (
     PRESENT_FIELD,
     Json,
     attribute,
+    filterable_id,
     id_literal,
     listable,
     literal,
@@ -290,14 +291,13 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
     if node is None or isinstance(node, Everything):
         return {"q": "*", "query_by": _query_by(index.searchable_fields())}
     if isinstance(node, Pinned):
-        if any(
-            not doc_id or "," in doc_id or doc_id.strip(" ") != doc_id
-            for doc_id in node.ids
-        ):
+        if any("," in doc_id or not filterable_id(doc_id) for doc_id in node.ids):
             raise UnsupportedFeature(
-                "pinning ids that are empty, contain ',' or start or end with a space",
+                "pinning ids that are blank or '*', contain ',' or backticks, start "
+                "or end with a space or end with a backslash",
                 backend=alias,
-                hint="Typesense's pinned_hits splits on commas and trims spaces.",
+                hint="Typesense's pinned_hits splits on commas and trims spaces, "
+                "and sift finds the pinned documents with an id filter first.",
             )
         pins = ",".join(f"{doc_id}:{n}" for n, doc_id in enumerate(node.ids, 1))
         return {
