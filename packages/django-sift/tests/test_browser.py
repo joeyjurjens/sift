@@ -1,9 +1,13 @@
 """sift.js in a real browser (Playwright, headless Chromium)."""
 
 import os
+from email.message import EmailMessage
+from email.parser import BytesParser
+from email.policy import default
+from urllib.parse import parse_qs, urlparse
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Request, expect
 
 from sift import indexing
 from tests.testapp.models import Article
@@ -147,3 +151,57 @@ def test_searches_settle_suggest_and_count_what_came_before(
     page.wait_for_timeout(2000)
     pair = SearchReformulation.objects.get()
     assert (pair.from_query, pair.to_query) == ("gardening", "food")
+
+
+def beacon(request: Request) -> dict[str, str]:
+    """The fields of a beacon sift.js posted (a multipart form)."""
+    head = f"Content-Type: {request.headers['content-type']}\r\n\r\n".encode()
+    message = BytesParser(policy=default).parsebytes(
+        head + (request.post_data_buffer or b"")
+    )
+    assert isinstance(message, EmailMessage)
+    return {
+        str(part.get_param("name", header="content-disposition")): part.get_content()
+        for part in message.iter_parts()
+    }
+
+
+def is_beacon(request: Request) -> bool:
+    return request.method == "POST" and urlparse(request.url).path == "/live/"
+
+
+def test_clicking_a_result_posts_its_position_and_id(page: Page, site: str) -> None:
+    page.goto(f"{site}/live/?q=search")
+    first = page.locator("[data-sift-hit]").first
+    with page.expect_request(is_beacon) as posted:
+        first.click(position={"x": 5, "y": 5})
+    assert beacon(posted.value) == {
+        "sift_click": "1",
+        "sift_hit": first.get_attribute("data-sift-hit"),
+    }
+    assert parse_qs(urlparse(posted.value.url).query)["q"] == ["search"]
+
+
+def test_a_convert_button_in_a_result_posts_the_conversion(
+    page: Page, site: str
+) -> None:
+    page.goto(f"{site}/live/?q=search")
+    second = page.locator("[data-sift-hit]").nth(1)
+    with page.expect_request(is_beacon) as posted:
+        second.locator("[data-sift-convert]").click()
+    assert beacon(posted.value) == {
+        "sift_click": "2",
+        "sift_hit": second.get_attribute("data-sift-hit"),
+        "sift_convert": "add_to_cart",
+    }
+
+
+def test_a_live_search_that_settles_posts_that_it_settled(
+    page: Page, site: str
+) -> None:
+    page.goto(f"{site}/live/")
+    with page.expect_request(is_beacon, timeout=5000) as posted:
+        page.locator("[name=q]").press_sequentially("gardening", delay=20)
+        expect(page.locator("#total")).to_have_text("1 results")
+    assert beacon(posted.value) == {"sift_settled": "1"}
+    assert parse_qs(urlparse(posted.value.url).query)["q"] == ["gardening"]
