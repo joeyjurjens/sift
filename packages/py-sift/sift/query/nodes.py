@@ -251,6 +251,10 @@ class Pinned(Node):
     ids: tuple[str, ...]
     query: Node
 
+    def __post_init__(self) -> None:
+        # A repeated id keeps its first place; engines reject or misrank repeats.
+        object.__setattr__(self, "ids", tuple(dict.fromkeys(self.ids)))
+
     def walk(self) -> Iterator[Node]:
         yield self
         yield from self.query.walk()

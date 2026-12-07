@@ -40,6 +40,8 @@ from sift.schema.fields import VectorField
 if TYPE_CHECKING:
     from sift.schema.index import Index
 
+MAX_PINNED = 100
+"""The most ids Elasticsearch's pinned query takes."""
 _SIMILARITIES = {
     Similarity.COSINE: "cosine",
     Similarity.DOT_PRODUCT: "dot_product",
@@ -64,6 +66,8 @@ class ElasticsearchTextCompiler(TextCompiler):
 
     @handles(Pinned)
     def pinned(self, node: Pinned) -> Json:
+        if len(node.ids) > MAX_PINNED:
+            return super().pinned(node)  # the pinned query refuses more
         return {"pinned": {"ids": list(node.ids), "organic": self.compile(node.query)}}
 
 
