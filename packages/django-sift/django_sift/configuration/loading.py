@@ -47,7 +47,7 @@ class VersionedLoader[T]:
         """Rows changed in the current transaction. Until it ends, this
         thread reads them afresh on every ``get()`` and caches nothing, so a
         rolled-back change isn't kept. Once it commits, every process reloads."""
-        self._uncommitted.active = True
+        self._uncommitted.transaction = _outermost_atomic()
         transaction.on_commit(self.invalidate)
 
     def invalidate(self) -> None:
@@ -60,11 +60,12 @@ class VersionedLoader[T]:
         self._loaded = None
 
     def get(self) -> T:
-        if getattr(self._uncommitted, "active", False):
-            if transaction.get_connection().in_atomic_block:
+        changed_in = getattr(self._uncommitted, "transaction", None)
+        if changed_in is not None:
+            if changed_in is _outermost_atomic():
                 loaded = self._load_safely()
                 return self.empty() if loaded is None else loaded
-            self._uncommitted.active = False
+            self._uncommitted.transaction = None
             self.forget()
         now = time.monotonic()
         if self._loaded is not None and now - self._checked_at < CHECK_INTERVAL:
@@ -101,3 +102,10 @@ class VersionedLoader[T]:
             return self.load()
         finally:
             close_old_connections()
+
+
+def _outermost_atomic() -> object | None:
+    """The transaction this thread is in, as the outermost ``atomic()`` block;
+    ``None`` in autocommit."""
+    blocks = transaction.get_connection().atomic_blocks
+    return blocks[0] if blocks else None
