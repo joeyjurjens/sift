@@ -75,6 +75,22 @@ class TestSQLiteEngine(BackendConformance):
         assert hit.highlights
 
 
+def test_a_rebuild_on_a_fresh_database_creates_the_tables(
+    search_backends: dict[str, Any],
+) -> None:
+    """``start_rebuild`` promises callers needn't run ``setup()`` first."""
+    search_backends["fresh"] = {
+        "BACKEND": "sift.backends.sqlite.SQLiteBackend",
+        "OPTIONS": {"engine": sa.create_engine("sqlite://", poolclass=StaticPool)},
+    }
+    backends.close_all()
+    index = ConformancePlaceIndex
+    rebuild = backends["fresh"].start_rebuild(index)
+    rebuild.upsert([index.prepare(PLACES[0])]).wait()
+    rebuild.promote()
+    assert index.search().using("fresh").execute().total == 1
+
+
 @pytest.mark.containers
 class TestPostgresEngine(BackendConformance):
     @pytest.fixture

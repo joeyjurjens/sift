@@ -24,8 +24,8 @@ class SearchIndex(models.Model):
         default_permissions = ()
         permissions = [
             (
-                "use_sandbox",
-                "Can try searches in the admin, seeing every stored field",
+                "use_search_preview",
+                "Can use the search preview, which shows every stored field",
             )
         ]
         verbose_name = _("search index")

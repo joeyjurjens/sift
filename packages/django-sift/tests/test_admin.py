@@ -220,7 +220,7 @@ def test_curating_with_bad_input_is_a_bad_request(admin_client):
 
 
 def test_curating_needs_its_permissions():
-    viewer = staff_client("viewer", "view_indexjob", "use_sandbox")
+    viewer = staff_client("viewer", "view_indexjob", "use_search_preview")
     response = viewer.post(DETAIL + "preview/curate/", {"q": "x", "target": "pin:1"})
     assert response.status_code == 403
     assert "Pin to top" not in viewer.get(SEARCH, {"q": "search"}).content.decode()

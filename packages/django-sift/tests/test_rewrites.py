@@ -151,7 +151,7 @@ class TestRewriteAdmin:
         assert "Pinned piece" in content and "not found" in content
         assert "search/?q=news" in content, "a link to try it in the preview"
 
-    def test_sandbox_shows_rewritten_query(self, client):
+    def test_preview_shows_rewritten_query(self, client):
         SynonymRule.objects.create(rule="tv, television")
         content = client.get(
             "/admin/django_sift/searchindex/testapp.article/search/?q=tv"

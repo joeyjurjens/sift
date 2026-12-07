@@ -136,7 +136,7 @@ Cursors are opaque to clients, and their values are type-checked before any back
 
 ## Admin permissions
 
-The console's **Search preview** shows every stored field of every document, so it needs its own permission, `django_sift.use_sandbox`. Viewing index status doesn't grant it. See [Search console](search-console.md#permissions).
+The console's **Search preview** shows every stored field of every document, so it needs its own permission, `django_sift.use_search_preview`. Viewing index status doesn't grant it. See [Search console](search-console.md#permissions).
 
 ## Next
 

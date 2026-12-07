@@ -3,7 +3,7 @@
 Every permission a console page checks is named here, so what a role needs
 is read in one place. Viewing the console needs ``django_sift.view_indexjob``;
 running jobs needs ``django_sift.add_indexjob``; the search preview, which
-shows every stored field, needs ``django_sift.use_sandbox``; each kind of
+shows every stored field, needs ``django_sift.use_search_preview``; each kind of
 change needs the add, change and delete permissions of what it saves.
 """
 
@@ -21,7 +21,7 @@ def _manage(*models: str) -> tuple[str, ...]:
 
 VIEW = "django_sift.view_indexjob"
 RUN = "django_sift.add_indexjob"
-PREVIEW = "django_sift.use_sandbox"
+PREVIEW = "django_sift.use_search_preview"
 """Separate from viewing: the preview shows every stored field of every
 document. The codename is older than the preview's name."""
 EDIT_FIELDS = _manage("fieldconfig")

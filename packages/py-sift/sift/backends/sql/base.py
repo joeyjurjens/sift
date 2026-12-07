@@ -623,6 +623,8 @@ class SqlBackend(BaseBackend):
         return index._meta.name
 
     def _find_rebuild(self, index: type["Index"]) -> str | None:
+        # The first rebuild on a fresh database looks before any table exists.
+        self.setup(index)
         staging = staging_name(index)
         table = self.table
         marker = self.run(
@@ -672,7 +674,7 @@ class SqlBackend(BaseBackend):
         return StagedRebuild(self, index)
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> dict[str, Any]:
-        """The SQL a spec becomes, for the admin sandbox."""
+        """The SQL a spec becomes, for the console's search preview."""
         statement, _, _, _, _ = self._statements(index, spec)
         compiled = statement.compile(
             dialect=self.connection.dialect,

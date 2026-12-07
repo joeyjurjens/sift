@@ -234,6 +234,10 @@ class TestSandboxPermission:
         assert "Secret search plans" not in body
         assert "Can try searches in the admin" in body, "says what's missing"
 
-    def test_the_sandbox_needs_its_own_permission(self):
-        body = self.staff("view_indexjob", "use_sandbox").get(self.URL).content.decode()
+    def test_the_preview_needs_its_own_permission(self):
+        body = (
+            self.staff("view_indexjob", "use_search_preview")
+            .get(self.URL)
+            .content.decode()
+        )
         assert "Secret search plans" in body

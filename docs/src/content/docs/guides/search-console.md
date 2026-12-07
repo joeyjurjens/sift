@@ -108,7 +108,7 @@ Pick an analyzer per text field on the Fields tab; that needs a rebuild. Elastic
 |---|---|
 | `django_sift.view_indexjob` | The index pages and job history |
 | `django_sift.add_indexjob` | Running set up, update, rebuild and clear |
-| `django_sift.use_sandbox` | The **Search preview**, which shows every stored field of every document |
+| `django_sift.use_search_preview` | The **Search preview**, which shows every stored field of every document |
 | The models' own add, change and delete permissions | Editing fields, search pages, analyzers, profiles, synonyms, stopwords and curations |
 
 Viewing **Insights** needs the permission to view search queries, since what people type can be personal. Superusers have everything. Everyone else sees pages they can view but not change as read-only.
