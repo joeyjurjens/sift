@@ -74,6 +74,7 @@ class TestSolrBackend(BackendConformance):
         with pytest.raises(InvalidCursor):
             asyncio.run(forged.aexecute())
 
+    @pytest.mark.usefixtures("changes_places")
     def test_ids_with_commas_are_found_whole(self, backend, search) -> None:
         index = ConformancePlaceIndex
         backend.upsert(index, [index.prepare({**PLACES[0], "id": "sku,12"})]).wait()
@@ -119,6 +120,7 @@ class TestSolrBackend(BackendConformance):
         backend.setup(index)
         assert changes == [], "Solr lists the types and fields as sift sent them"
 
+    @pytest.mark.usefixtures("changes_places")
     def test_documents_are_indexed_as_sent_without_guessed_fields(
         self, backend
     ) -> None:

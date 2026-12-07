@@ -82,6 +82,7 @@ class TestSQLiteBackend(BackendConformance):
             == 0
         )
 
+    @pytest.mark.usefixtures("changes_places")
     def test_large_deletes_are_chunked(self, backend, search) -> None:
         index = ConformancePlaceIndex
         ids = [f"missing-{n}" for n in range(2000)] + ["1", "2"]

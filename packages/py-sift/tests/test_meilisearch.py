@@ -89,6 +89,7 @@ class TestMeilisearchBackend(BackendConformance):
         with pytest.raises(DocumentError, match="document id"):
             backend.upsert(index, [place])
 
+    @pytest.mark.usefixtures("changes_places")
     def test_ids_differing_in_case_stay_apart(self, backend, search) -> None:
         index = ConformancePlaceIndex
         places = [index.prepare({**PLACES[0], "id": key}) for key in ("Ab", "ab")]

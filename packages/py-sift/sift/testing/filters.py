@@ -1,0 +1,77 @@
+"""Filters: ids, comparisons, lists, composition and lookups."""
+
+import datetime as dt
+
+from sift.backends.base.base import BaseBackend
+from sift.backends.base.features import Feature
+from sift.query.nodes import DocumentIds
+from sift.query.search import Search
+from sift.testing.base import ConformanceBase, ids, requires
+from sift.testing.documents import ConformancePlaceIndex
+
+
+class FilterConformance(ConformanceBase):
+    def test_documents_are_filtered_and_excluded_by_id(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        assert sorted(ids(search.filter(DocumentIds(("1", "3"))))) == ["1", "3"]
+        assert sorted(ids(search.exclude(DocumentIds(("1", "3"))))) == ["2", "4"]
+
+    def test_comparisons_and_ranges_filter_numbers_dates_and_keywords(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        assert sorted(ids(search.filter(index.price >= 150))) == ["2", "4"]
+        assert sorted(ids(search.filter(index.price.range(100, 160)))) == ["1", "4"]
+        assert sorted(ids(search.filter(index.listed < dt.date(2026, 2, 15)))) == [
+            "1",
+            "2",
+        ]
+        assert sorted(ids(search.filter(index.kind != "apartment"))) == ["1", "3"]
+
+    def test_multi_valued_fields_match_any_of_their_values(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        assert sorted(ids(search.filter(index.amenities == "garden"))) == ["1", "3"]
+        assert sorted(
+            ids(search.filter(index.amenities.any_of(["fireplace", "wifi"])))
+        ) == ["1", "2", "3"]
+
+    def test_filters_combine_with_or_and_exclude(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        either = (index.kind == "cabin") | (index.price > 180)
+        assert sorted(ids(search.filter(either))) == ["2", "3"]
+        assert sorted(ids(search.exclude(index.kind == "apartment"))) == ["1", "3"]
+
+    def test_exists_finds_documents_with_a_value(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        assert ids(search.exclude(index.location.exists())) == ["4"]
+
+    def test_keyword_lookups_filter_like_expressions(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        assert sorted(ids(search.filter(kind__in=["cabin", "cottage"]))) == ["1", "3"]
+        assert ids(search.filter(location__isnull=True)) == ["4"]
+
+    def test_startswith_matches_keyword_prefixes(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.FILTER_STARTSWITH)
+        index = ConformancePlaceIndex
+        assert sorted(ids(search.filter(index.kind.startswith("ca")))) == ["3"]
+
+    def test_filters_take_values_of_every_type(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        assert ids(search.filter(index.listed == dt.date(2026, 2, 20))) == ["3"]
+        assert ids(search.filter(index.price.any_of([90, 200]))) in (
+            ["2", "3"],
+            ["3", "2"],
+        )
+        assert sorted(ids(search.filter(index.amenities != "wifi"))) == ["3", "4"]

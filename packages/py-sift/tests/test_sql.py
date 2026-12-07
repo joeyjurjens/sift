@@ -56,6 +56,7 @@ class TestSQLiteEngine(BackendConformance):
         request = backend.request(ConformancePlaceIndex, search.query("sea").spec)
         assert "MATCH" in request["sql"]
 
+    @pytest.mark.usefixtures("changes_places")
     def test_every_word_of_a_long_query_must_match(self, backend, search) -> None:
         """Past SQLite's 64 joins, and its 500 selects to a compound one."""
         index = ConformancePlaceIndex

@@ -37,6 +37,7 @@ class ESFamilyConformance(BackendConformance):
     def only_cabins(self, request: Any) -> Any:
         raise NotImplementedError
 
+    @pytest.mark.usefixtures("changes_places")
     def test_ids_over_512_bytes_are_refused_and_never_looked_up(
         self, backend, search
     ) -> None:
@@ -47,6 +48,7 @@ class ESFamilyConformance(BackendConformance):
         backend.delete(index, [long_id, "1"]).wait()
         assert sorted(hit.id for hit in search.execute()) == ["2", "3", "4"]
 
+    @pytest.mark.usefixtures("changes_places")
     def test_keyword_values_too_long_to_index_are_kept_but_not_filterable(
         self, backend, search
     ) -> None:
@@ -77,6 +79,7 @@ class ESFamilyConformance(BackendConformance):
         results = search.query(nearest).native(lambda request: request).execute()
         assert [hit.id for hit in results][0] == "3"
 
+    @pytest.mark.usefixtures("changes_places")
     def test_rebuild_moves_the_alias_and_drops_the_old_index(self, backend) -> None:
         assert isinstance(backend, ESFamilyBackend)
         index = ConformancePlaceIndex
@@ -90,6 +93,7 @@ class ESFamilyConformance(BackendConformance):
         assert after.isdisjoint(before)
         assert all(not backend.alias_indices(name) for name in before)
 
+    @pytest.mark.usefixtures("changes_places")
     def test_first_rebuild_creates_the_alias(self, backend) -> None:
         assert isinstance(backend, ESFamilyBackend)
         index = ConformancePlaceIndex

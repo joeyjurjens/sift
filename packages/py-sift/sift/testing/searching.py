@@ -1,0 +1,128 @@
+"""Searching in general: results, their documents and fields, async searches and refused features."""
+
+import asyncio
+import datetime as dt
+import pickle
+
+import pytest
+
+from sift.backends.base.base import BaseBackend
+from sift.backends.base.features import Feature
+from sift.exceptions import UnsupportedFeature
+from sift.query.nodes import Fuzzy, Phrase
+from sift.query.search import Search
+from sift.schema.fields import GeoPoint
+from sift.testing.base import ConformanceBase, requires
+from sift.testing.documents import ConformancePlaceIndex
+
+
+class SearchingConformance(ConformanceBase):
+    def test_a_search_without_a_query_finds_every_document(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        results = search.execute()
+        assert results.total == 4
+        assert sorted(hit.id for hit in results) == ["1", "2", "3", "4"]
+
+    def test_documents_round_trip_with_their_types(
+        self, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        doc = search.filter(index.kind == "cottage").execute().hits[0].doc
+        assert doc.title == "Seaside cottage"
+        assert doc.price == 120
+        assert doc.listed == dt.date(2026, 1, 5)
+        assert doc.amenities == ["wifi", "garden"]
+        assert doc.location == GeoPoint(52.37, 4.89)
+        assert doc.embedding == (0.9, 0.1, 0.0)
+
+    def test_only_returns_the_chosen_fields(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        results = search.query("cabin").only(index.title, index.kind).execute()
+        (hit,) = results.hits
+        assert (hit.doc.title, hit.doc.kind) == ("Forest cabin", "cabin")
+        assert hit.doc.body is None and hit.doc.price is None
+        if backend.features.has(Feature.RESULTS_HIGHLIGHT):
+            marked = search.query("forest").only(index.kind).highlight(index.body)
+            assert "forest" in marked.execute().hits[0].highlights["body"][0].lower()
+        if backend.features.has(Feature.PAGINATION_CURSOR):
+            ordered = (
+                search.order_by(index.price.asc()).only(index.title).page(1, size=2)
+            )
+            first = ordered.execute()
+            second = ordered.after(first.next_cursor).execute()
+            assert [hit.id for hit in [*first, *second]] == ["3", "1", "4", "2"]
+
+    def test_collapse_keeps_the_best_hit_per_group(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RESULTS_COLLAPSE)
+        index = ConformancePlaceIndex
+        by_price = search.order_by(index.price.desc()).collapse(index.kind).execute()
+        assert [hit.id for hit in by_price] == ["2", "1", "3"]
+        assert by_price.total == 3
+        relevant = search.query("sea").collapse(index.kind).execute()
+        assert [hit.id for hit in relevant][0] == "4"
+        assert sorted(hit.id for hit in relevant) == ["1", "4"]
+        assert relevant.total == 2
+        faceted = search.collapse(index.kind).facet(index.kind.terms()).execute()
+        counts = {b.value: b.count for b in faceted.facets[index.kind].buckets}
+        assert counts["apartment"] == 2, "facets count documents"
+
+    def test_results_survive_pickling(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Results must pickle, so result caches (e.g. Django's) can store them."""
+        index = ConformancePlaceIndex
+        results = search.query("sea").facet(index.kind.terms()).execute()
+        restored = pickle.loads(pickle.dumps(results))
+        assert [hit.id for hit in restored] == [hit.id for hit in results]
+        assert restored.hits[0].doc.title == results.hits[0].doc.title
+        assert restored.facets[index.kind].buckets == results.facets[index.kind].buckets
+
+    def test_async_searches_find_what_sync_searches_do(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        results = asyncio.run(search.query("loft").aexecute())
+        assert [hit.id for hit in results] == ["2"]
+        # A second event loop: async clients mustn't outlive their loop.
+        index = ConformancePlaceIndex
+        faceted = search.query("sea").facet(index.kind.terms())
+        again = asyncio.run(faceted.filter(index.price >= 150).aexecute())
+        assert sorted(hit.id for hit in again) == ["2", "4"]
+        assert {b.value: b.count for b in again.facets[index.kind].buckets} == {
+            "apartment": 2
+        }
+
+    def test_async_close_lets_later_searches_reconnect(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        async def search_then_close() -> int:
+            total = (await search.aexecute()).total
+            await backend.aclose()
+            return total
+
+        assert asyncio.run(search_then_close()) == 4
+        assert asyncio.run(search.aexecute()).total == 4
+
+    def test_undeclared_features_raise(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        probes = {
+            Feature.TEXT_FUZZY: search.query(Fuzzy("cotage")),
+            Feature.TEXT_PHRASE: search.query(Phrase("sea view")),
+            Feature.FILTER_STARTSWITH: search.filter(index.kind.startswith("c")),
+            Feature.FACET_HISTOGRAM: search.facet(index.price.histogram(interval=10)),
+            Feature.FACET_RANGES: search.facet(index.price.ranges([(None, 100)])),
+            Feature.FACET_STATS: search.facet(index.price.stats()),
+            Feature.RESULTS_HIGHLIGHT: search.query("sea").highlight(index.title),
+            Feature.VECTOR_NEAREST: search.query(index.embedding.nearest((1, 0, 0))),
+        }
+        for feature, probe in probes.items():
+            if not backend.features.has(feature):
+                with pytest.raises(UnsupportedFeature):
+                    probe.execute()
