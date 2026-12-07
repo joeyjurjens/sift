@@ -14,8 +14,10 @@ links to.
 from typing import Any
 
 from django import forms
+from django.apps import apps
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db.models import Sum
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
@@ -24,17 +26,26 @@ from django.utils.translation import gettext_lazy
 from django_sift import configuration
 from django_sift.configuration import changes, rewrites
 from django_sift.console import access
-from django_sift.console.base import IndexPage, console_search
+from django_sift.console.base import ANALYTICS, IndexPage, console_search
 from django_sift.console.capabilities import Capabilities
+from django_sift.console.controls import WeightField, WeightInput
 from django_sift.console.search_preview import title_field
 from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
 from python_sift.configuration import ProfileSettings
-from python_sift.exceptions import InvalidRule, SiftError
+from python_sift.exceptions import SiftError
 from python_sift.query import stopwords
 from python_sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
-from python_sift.query.synonyms import parse
+from python_sift.schema.index import Index
+from python_sift.text.words import words
 
 ALL = "all"
+MATCH_CHOICES = [
+    (ProfileField.Match.WORDS.value, gettext_lazy("Its words, any order")),
+    (ProfileField.Match.PREFIX.value, gettext_lazy("As you type")),
+    (ProfileField.Match.FUZZY.value, gettext_lazy("Despite typos")),
+    (ProfileField.Match.PHRASE.value, gettext_lazy("As a phrase")),
+]
+"""How a field of a search can match, in a few words each."""
 
 
 class SynonymForm(forms.ModelForm):
@@ -45,7 +56,7 @@ class SynonymForm(forms.ModelForm):
             (ALL, gettext_lazy("Every index")),
         ],
         initial="index",
-        widget=forms.RadioSelect,
+        widget=forms.Select,
         help_text=gettext_lazy("Rules for every index show on each index's page."),
     )
 
@@ -53,7 +64,12 @@ class SynonymForm(forms.ModelForm):
         model = SynonymRule
         fields = ["rule", "note"]
         widgets = {
-            "rule": forms.TextInput(attrs={"placeholder": "tv, television, telly"})
+            "rule": forms.TextInput(attrs={"placeholder": "tv, television, telly"}),
+            "note": forms.TextInput(
+                attrs={
+                    "placeholder": gettext_lazy("A note for other editors (optional)")
+                }
+            ),
         }
 
     def __init__(self, *args: Any, index_name: str, **kwargs: Any) -> None:
@@ -74,7 +90,9 @@ class StopwordsForm(forms.Form):
     words = forms.CharField(
         label=gettext_lazy("Stopwords"),
         required=False,
-        widget=forms.Textarea(attrs={"rows": 3, "spellcheck": "false"}),
+        widget=forms.Textarea(
+            attrs={"rows": 3, "spellcheck": "false", "data-sift-tags": "words"}
+        ),
         help_text=gettext_lazy(
             "Separated by spaces, commas or new lines, e.g. “the, a, of, and”. Case "
             "is ignored."
@@ -82,16 +100,24 @@ class StopwordsForm(forms.Form):
     )
 
 
-def expansions(rule: str) -> list[dict[str, Any]]:
-    """What a rule does to searches: each term and what's searched with it."""
-    try:
-        parsed = parse([rule])
-    except InvalidRule:
-        return []
-    return [
-        {"term": " ".join(term), "also": [" ".join(target) for target in targets]}
-        for term, targets in parsed.mapping.items()
-    ]
+def shown_rule(rule: str) -> dict[str, Any]:
+    """A rule as the page shows it: the words that mean the same, or, one
+    way, the words searched and what they also find."""
+    left, arrow, right = rule.partition("=>")
+
+    def terms(part: str) -> list[str]:
+        return [term.strip() for term in part.split(",") if term.strip()]
+
+    return {"one_way": bool(arrow), "terms": terms(left), "targets": terms(right)}
+
+
+TABS = (
+    ("weights", gettext_lazy("Field weights")),
+    ("synonyms", gettext_lazy("Synonyms")),
+    ("stopwords", gettext_lazy("Stopwords")),
+    ("advanced", gettext_lazy("Other kinds of search")),
+)
+"""The parts of the Relevance page: key (``?tab=``) and label."""
 
 
 class Relevance(IndexPage):
@@ -105,14 +131,17 @@ class Relevance(IndexPage):
         action = request.POST.get("action", "")
         here = self.host.url("relevance", name)
         if action == "stopwords":
-            return self._save_stopwords(request, here)
+            return self._save_stopwords(request, f"{here}?tab=stopwords")
+        if action == "weights":
+            return self._save_weights(request, here)
         if not access.has_perm(request, *access.EDIT_SYNONYMS):
             raise PermissionDenied
+        synonyms = f"{here}?tab=synonyms"
         found = self._rule(request.POST.get("pk"))
         if action == "delete" and found is not None:
             changes.delete_synonym(found)
             messages.success(request, _("Deleted “%(rule)s”.") % {"rule": found.rule})
-            return HttpResponseRedirect(here)
+            return HttpResponseRedirect(synonyms)
         if action == "toggle" and found is not None:
             on = changes.toggle_synonym(found)
             messages.success(
@@ -120,14 +149,14 @@ class Relevance(IndexPage):
                 (_("“%(rule)s” is on.") if on else _("“%(rule)s” is off."))
                 % {"rule": found.rule},
             )
-            return HttpResponseRedirect(here)
+            return HttpResponseRedirect(synonyms)
         prefix = f"rule-{found.pk}" if found is not None else "new"
         form = SynonymForm(request.POST, instance=found, prefix=prefix, index_name=name)
         if form.is_valid():
             saved = form.save()
             messages.success(request, _("Saved “%(rule)s”.") % {"rule": saved.rule})
-            return HttpResponseRedirect(here)
-        return self._page(request, failed=form)
+            return HttpResponseRedirect(synonyms)
+        return self._page(request, failed=form, tab="synonyms")
 
     def _rule(self, pk: Any) -> SynonymRule | None:
         if not str(pk or "").isdigit():
@@ -152,12 +181,61 @@ class Relevance(IndexPage):
             )
         return HttpResponseRedirect(here)
 
+    def _weights(self, data: Any = None) -> Any:
+        """The main search's fields and weights, as a profile's entries."""
+        main = self.index.get_profiles().get(MAIN)
+        return ProfileEntries(
+            data,
+            prefix="weights",
+            initial=[
+                {"field": e.name, "boost": e.boost, "match": e.match.value}
+                for e in (main.entries if main is not None else ())
+            ],
+            form_kwargs={
+                "choices": searchable_choices(self.index),
+                "matches": MATCH_CHOICES,
+            },
+        )
+
+    def _save_weights(self, request: HttpRequest, here: str) -> HttpResponse:
+        if not access.has_perm(request, *access.EDIT_PROFILES):
+            raise PermissionDenied
+        weights = self._weights(request.POST)
+        if weights.is_valid():
+            stored = SearchProfile.objects.filter(
+                index_name=self.index._meta.name, key=MAIN
+            ).first()
+            try:
+                changes.save_profile(
+                    self.index,
+                    MAIN,
+                    _entries(weights),
+                    label=stored.label if stored is not None else "",
+                    description=stored.description if stored is not None else "",
+                )
+            except changes.ChangeError as exc:
+                return self._page(request, weights=weights, weights_error=str(exc))
+            messages.success(request, _("Saved the field weights."))
+            return HttpResponseRedirect(here)
+        return self._page(request, weights=weights)
+
     def _page(
-        self, request: HttpRequest, failed: SynonymForm | None = None
+        self,
+        request: HttpRequest,
+        failed: SynonymForm | None = None,
+        tab: str = "",
+        weights: Any = None,
+        weights_error: str = "",
     ) -> HttpResponse:
         context = self.context(request)
         name = self.index._meta.name
         text = request.GET.get("try", "").strip()[:200]
+        # ``?rule=`` starts a rule, e.g. from a search that found nothing.
+        started = request.GET.get("rule", "")[:500]
+        tabs = dict(TABS)
+        chosen = tab or request.GET.get("tab", "")
+        if chosen not in tabs:
+            chosen = "synonyms" if started else "weights"
         rules = []
         for rule in SynonymRule.objects.filter(index_name__in=("", name)).order_by(
             "rule"
@@ -173,13 +251,11 @@ class Relevance(IndexPage):
                 {
                     "rule": rule,
                     "shared": not rule.index_name,
-                    "expands": expansions(rule.rule),
+                    "shown": shown_rule(rule.rule),
                     "form": form,
                     "open": form is failed,
                 }
             )
-        # ``?rule=`` starts a rule, e.g. from a search that found nothing.
-        started = request.GET.get("rule", "")[:500]
         new = (
             failed
             if failed is not None and not failed.instance.pk
@@ -187,18 +263,39 @@ class Relevance(IndexPage):
         )
         own = StopwordList.objects.filter(index_name=name).first()
         shared = StopwordList.objects.filter(index_name="", enabled=True)
+        own_words = sorted(stopwords.parse(own.words)) if own and own.enabled else []
+        weights = weights if weights is not None else self._weights()
+        profiles = self._profiles()
+        counts = {
+            "weights": len(weights.initial or ()),
+            "synonyms": len(rules),
+            "stopwords": len(own_words),
+            "advanced": sum(1 for profile in profiles if profile["key"] != MAIN),
+        }
         context.update(
             title=_("Relevance · %(index)s") % {"index": name},
             text=text,
             explained=rewrites.explain(name, text) if text else None,
-            profiles=self._profiles(),
+            tabs=[
+                {
+                    "key": key,
+                    "label": label,
+                    "count": counts[key],
+                    "url": f"{self.host.url('relevance', name)}?tab={key}",
+                }
+                for key, label in TABS
+            ],
+            chosen_tab=chosen,
+            weights=weights,
+            weight_rows=self._weight_rows(weights),
+            weights_error=weights_error,
+            main_url=self.host.url("profile", name, MAIN),
+            profiles=[profile for profile in profiles if profile["key"] != MAIN],
             rules=rules,
             new_rule=new,
             new_open=new is failed or bool(started),
             stopwords_form=StopwordsForm(initial={"words": own.words if own else ""}),
-            own_stopwords=sorted(stopwords.parse(own.words))
-            if own and own.enabled
-            else [],
+            own_stopwords=own_words,
             shared_stopwords=sorted(
                 {word for row in shared for word in stopwords.parse(row.words)}
             ),
@@ -209,11 +306,30 @@ class Relevance(IndexPage):
         )
         return self.respond(request, context)
 
+    def _weight_rows(self, weights: Any) -> list[dict[str, Any]]:
+        """Each of the main search's fields: its form, and its name in words."""
+        labels = dict(searchable_choices(self.index))
+        matches = dict(MATCH_CHOICES)
+        rows = []
+        for form in weights.forms:
+            field = form["field"].value() or ""
+            match = form["match"].value() or "words"
+            rows.append(
+                {
+                    "form": form,
+                    "label": labels.get(field, field),
+                    "name": field,
+                    "match": "" if match == "words" else matches.get(match, match),
+                }
+            )
+        return rows
+
     def _profiles(self) -> list[dict[str, Any]]:
         """Each kind of search, the fields it reads, their weights and how
-        each matches, linking to the field's page to change them."""
+        each matches."""
         fields = self.index.get_fields()
         names = {MAIN: _("Text search"), AUTOCOMPLETE: _("As you type")}
+        matches = dict(MATCH_CHOICES)
         saved = set(
             SearchProfile.objects.filter(index_name=self.index._meta.name).values_list(
                 "key", flat=True
@@ -231,10 +347,9 @@ class Relevance(IndexPage):
                         if declared is not None
                         else entry.name,
                         "boost": entry.boost,
-                        "match": entry.match.value,
-                        "url": self.host.url("field", self.index._meta.name, entry.name)
-                        if declared is not None and not declared.variant_of
-                        else "",
+                        "match": ""
+                        if entry.match.value == "words"
+                        else matches.get(entry.match.value, entry.match.value),
                     }
                 )
             found.append(
@@ -252,15 +367,15 @@ class Relevance(IndexPage):
 
 class ProfileEntryForm(forms.Form):
     field = forms.ChoiceField(label=gettext_lazy("Field"))
-    boost = forms.FloatField(
+    boost = WeightField(
         label=gettext_lazy("Weight"),
         min_value=0.01,
         initial=1.0,
-        widget=forms.NumberInput(attrs={"step": "any"}),
+        widget=WeightInput(attrs={"data-min": "0.5"}),
     )
     match = forms.ChoiceField(
         label=gettext_lazy("Matching"),
-        choices=ProfileField.Match.choices,
+        choices=MATCH_CHOICES,
         initial="words",
     )
 
@@ -286,12 +401,12 @@ def match_choices(can: Capabilities, used: set[str]) -> list[tuple[str, Any]]:
     (so the page shows what's saved)."""
     return [
         (value, label)
-        for value, label in ProfileField.Match.choices
+        for value, label in MATCH_CHOICES
         if value != ProfileField.Match.FUZZY or can.fuzzy or value in used
     ]
 
 
-ProfileEntries = forms.formset_factory(ProfileEntryForm, extra=1, can_delete=True)
+ProfileEntries = forms.formset_factory(ProfileEntryForm, extra=0, can_delete=True)
 
 
 class ProfileMetaForm(forms.Form):
@@ -321,17 +436,26 @@ def searchable_choices(index: Any) -> list[tuple[str, str]]:
     found = []
     # Translated fields once, read in the search's language; and each
     # language's field, for a profile that reads one language.
-    for name, declared in {**index.public_fields(), **index.get_fields()}.items():
+    fields = {**index.public_fields(), **index.get_fields()}
+    for name, declared in fields.items():
         if not declared.searchable:
             continue
         label = declared.display_label
-        if declared.variant_of:
-            label = _("%(label)s (variant of %(of)s)") % {
+        of = fields.get(declared.variant_of) if declared.variant_of else None
+        if of is not None:
+            label = _("%(label)s (a variant of %(of)s)") % {
                 "label": label,
-                "of": declared.variant_of,
+                "of": of.display_label,
             }
-        found.append((name, f"{label} · {name}"))
-    return found
+        found.append((name, str(label)))
+    # Two fields of one label are told apart by their names.
+    seen: dict[str, int] = {}
+    for _name, label in found:
+        seen[label] = seen.get(label, 0) + 1
+    return [
+        (name, f"{label} ({name})" if seen[label] > 1 else label)
+        for name, label in found
+    ]
 
 
 class ProfilePage(IndexPage):
@@ -407,7 +531,9 @@ class ProfilePage(IndexPage):
                 messages.error(request, str(exc))
             else:
                 messages.success(
-                    request, _("“%(key)s” follows the code again.") % {"key": key}
+                    request,
+                    _("%(search)s follows the code again.")
+                    % {"search": self._label(key)},
                 )
             return HttpResponseRedirect(here)
         meta, entries = self._forms(request.POST)
@@ -424,9 +550,19 @@ class ProfilePage(IndexPage):
             except changes.ChangeError as exc:
                 meta.add_error(None, str(exc))
             else:
-                messages.success(request, _("Saved “%(key)s”.") % {"key": chosen})
+                saved_as = meta.cleaned_data["label"] or self._label(chosen)
+                messages.success(
+                    request, _("Saved “%(search)s”.") % {"search": saved_as}
+                )
                 return HttpResponseRedirect(here)
         return self._page(request, meta, entries)
+
+    def _label(self, key: str) -> str:
+        """What people call the search ``key``: its label, else a name for
+        the two every index has, else its key."""
+        current = self.index.get_profiles().get(key)
+        names = {MAIN: _("Text search"), AUTOCOMPLETE: _("As you type")}
+        return (current.label if current is not None else "") or names.get(key, key)
 
     def _page(
         self, request: HttpRequest, meta: ProfileMetaForm, entries: Any
@@ -437,11 +573,19 @@ class ProfilePage(IndexPage):
             "main",
             "autocomplete",
         )
+        label = self._label(self.key) if self.key else _("New kind of search")
+        context["crumbs"][-1]["url"] = self.host.url("relevance", name)
+        context["crumbs"].append({"label": str(label), "url": ""})
         context.update(
-            title=_("Search profile · %(index)s") % {"index": name},
+            title=_("%(search)s · %(index)s") % {"search": label, "index": name},
             key=self.key,
+            label=label,
             meta=meta,
             entries=entries,
+            sample=sample_text(self.index, request),
+            meta_open=bool(meta.errors)
+            or bool(meta["label"].value() or meta["description"].value())
+            and not in_code,
             saved=bool(
                 self.key
                 and SearchProfile.objects.filter(index_name=name, key=self.key).exists()
@@ -452,6 +596,47 @@ class ProfilePage(IndexPage):
             preview_url=self.host.url("profile_preview", name),
         )
         return self.respond(request, context)
+
+
+def moved(before: dict[str, Any] | None, after: dict[str, Any]) -> None:
+    """Mark each result with your changes with how far it moved from where
+    it was as saved (``moved``, up is positive), or as ``new`` to the list."""
+    if not before or "hits" not in before or "hits" not in after:
+        return
+    was = {hit["id"]: position for position, hit in enumerate(before["hits"])}
+    for position, hit in enumerate(after["hits"]):
+        hit["new"] = hit["id"] not in was
+        hit["moved"] = was[hit["id"]] - position if hit["id"] in was else 0
+
+
+def sample_text(index: type[Index], request: HttpRequest) -> str:
+    """Text to compare a search's results with before anyone types: what
+    visitors search for most, else the first word of a document's title."""
+    if apps.is_installed(ANALYTICS):
+        from django_sift.contrib.analytics.models import SearchQueryDay
+
+        top = (
+            SearchQueryDay.objects.filter(index_name=index._meta.name)
+            .exclude(query="")
+            .values("query")
+            .annotate(total=Sum("searches"))
+            .order_by("-total")
+            .first()
+        )
+        if top is not None:
+            return top["query"]
+    title = title_field(index)
+    if title is None:
+        return ""
+    try:
+        results = console_search(index, request).page(1, size=1).execute()
+    except (SiftError, ValueError, TypeError):
+        return ""
+    for hit in results.hits:
+        found = words(str(hit.doc._data.get(title) or ""))
+        if found:
+            return found[0]
+    return ""
 
 
 def _entries(formset: Any) -> list[changes.ProfileEntry]:
@@ -484,7 +669,7 @@ class ProfilePreview(IndexPage):
             prefix="entries",
             form_kwargs={
                 "choices": searchable_choices(self.index),
-                "matches": ProfileField.Match.choices,
+                "matches": MATCH_CHOICES,
             },
         )
         result: dict[str, Any] = {"text": text}
@@ -499,6 +684,7 @@ class ProfilePreview(IndexPage):
             result["before"] = self._hits(text, key) if existing else None
             with configuration.trying_profile(name, key, draft):
                 result["after"] = self._hits(text, key)
+            moved(result["before"], result["after"])
         return TemplateResponse(request, self.template_name, {"preview": result})
 
     def _hits(self, text: str, key: str) -> dict[str, Any]:

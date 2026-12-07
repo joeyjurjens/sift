@@ -65,7 +65,7 @@
         element("p", {
           className: "help",
           textContent:
-            "Values in no group stay as they are. A value goes to the group that lists it exactly, else to the first whose words it contains (“blue” catches “navy blue”, not “blueberry”).",
+            "Values in no group stay as they are. A group catches the values it lists, and those with its words: “blue” catches “navy blue”, not “blueberry”.",
         }),
         this.source,
       );
@@ -123,7 +123,6 @@
       cell.append(
         element("div", { className: "sift-vg-columns" }, left, right, facet),
         this.status,
-        element("p", { className: "help", textContent: "Saved with the other fields when you click Save; a rebuild then groups the documents." }),
       );
       this.renderGroups();
     }

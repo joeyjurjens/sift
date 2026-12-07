@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}Where a setting's value comes from, beside its control in a
+[data-sift-origin] box with the code's value as data-code: the code, or
+changed here with a way back. The console's script keeps it in step as the
+control changes.{% endcomment %}<span class="sift-origin" data-sift-from-code{% if changed %} hidden{% endif %}>{% translate "From code" %}</span><span class="sift-origin sift-origin-changed" data-sift-changed{% if not changed %} hidden{% endif %}>{% translate "Changed" %}<span data-sift-reset hidden> · <button type="button" class="sift-link-btn">{% translate "Reset to code" %}</button></span></span>

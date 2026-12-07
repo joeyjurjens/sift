@@ -1,0 +1,3 @@
+{% load i18n %}{% comment %}Deletes what a page edits, from the page's actions, after asking: it
+posts `action` (default "delete") with the form named `form_id`;
+`confirm` is the question, `label` the button's text (default "Delete").{% endcomment %}<button type="submit" form="{{ form_id }}" name="action" value="{{ action|default:'delete' }}" class="sift-btn sift-btn-danger" formnovalidate data-confirm="{{ confirm }}">{% include "sift/console/icon.html" with name="trash" %}{% if label %}{{ label }}{% else %}{% translate "Delete" %}{% endif %}</button>

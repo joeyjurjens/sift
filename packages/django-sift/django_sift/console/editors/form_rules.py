@@ -13,9 +13,6 @@ from django_sift.configuration import changes
 from django_sift.forms.managed import ManagedForm
 from django_sift.models import FormRule
 
-EXTRA = 2
-"""Empty rows offered for new rules."""
-
 
 class RuleForm(forms.Form):
     when = forms.CharField(
@@ -87,11 +84,11 @@ class RuleForm(forms.Form):
 
 
 class RuleEditor(forms.BaseFormSet):
-    """The page's rules as rows, saved and previewed whole, with empty rows
-    for new ones."""
+    """The page's rules as rows, saved and previewed whole; the page adds
+    rows for new ones."""
 
     form = RuleForm
-    extra = EXTRA
+    extra = 0
     min_num = 0
     max_num = 1000
     absolute_max = 1000

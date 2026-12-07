@@ -1,13 +1,33 @@
-{% load i18n %}{% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
-<div class="sift-setting">
-  <label class="sift-setting-label" for="{{ form.rule.id_for_label }}">{{ form.rule.label|capfirst }}<small>{{ form.rule.help_text }}</small></label>
-  <div>{{ form.rule }}{{ form.rule.errors }}</div>
-</div>
-<div class="sift-setting" role="radiogroup" aria-labelledby="{{ form.scope.auto_id }}-label">
-  <div class="sift-setting-label" id="{{ form.scope.auto_id }}-label">{{ form.scope.label }}<small>{{ form.scope.help_text }}</small></div>
-  <div><div class="sift-segmented">{% for choice in form.scope %}<label>{{ choice.tag }}{{ choice.choice_label }}</label>{% endfor %}</div></div>
-</div>
-<div class="sift-setting">
-  <label class="sift-setting-label" for="{{ form.note.id_for_label }}">{{ form.note.label|capfirst }}<small>{{ form.note.help_text }}</small></label>
-  <div>{{ form.note }}{{ form.note.errors }}</div>
+{% load i18n %}{% comment %}A synonym rule's form. The rule is one line of text the server reads
+("tv, television" or "film => movie"); with the page's script, the words
+are typed as chips instead, both ways or one way, and written to it.{% endcomment %}
+{% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+<div class="sift-synonym-editor" data-sift-synonyms>
+  <div class="sift-synonym-plain" data-sift-synonym-plain>
+    <label class="sift-field-label" for="{{ form.rule.id_for_label }}">{% translate "Words that mean the same" %}</label>
+    {{ form.rule }}
+    <p class="sift-sub">{% translate "Separated by commas: “tv, television”. One way: “film => movie”." %}</p>
+  </div>
+  <template data-sift-synonym-ui>
+    <div data-sift-mode-part="both">
+      <span class="sift-field-label" id="{{ form.prefix }}-both-label">{% translate "Words that mean the same" %}</span>
+      <div data-sift-slot="both" data-label="{% translate 'Words that mean the same' %}"></div>
+      <p class="sift-sub">{% translate "Press Enter or comma after each word." %} <button type="button" class="sift-link-btn" data-sift-mode="one">{% translate "Only one way?" %}</button></p>
+    </div>
+    <div data-sift-mode-part="one" hidden>
+      <div class="sift-synonym-way">
+        <span class="sift-field-label">{% translate "When someone searches" %}</span>
+        <div data-sift-slot="from" data-label="{% translate 'When someone searches' %}"></div>
+        <span class="sift-field-label">{% translate "also find" %}</span>
+        <div data-sift-slot="to" data-label="{% translate 'also find' %}"></div>
+      </div>
+      <p class="sift-sub"><button type="button" class="sift-link-btn" data-sift-mode="both">{% translate "Both ways" %}</button></p>
+    </div>
+  </template>
+  {{ form.rule.errors }}
+  <div class="sift-synonym-more">
+    <label class="sift-inline-label">{% translate "Applies to" %} {{ form.scope }}</label>
+    <label class="sift-inline-label sift-synonym-note"><span class="sift-visually-hidden">{% translate "Note" %}</span>{{ form.note }}</label>
+    {{ form.note.errors }}
+  </div>
 </div>

@@ -55,7 +55,10 @@ def kind_of(field: Any) -> str:
 
 class EntryRowForm(forms.Form):
     label = forms.CharField(required=False, max_length=100)
-    shown = forms.BooleanField(required=False)
+    shown = forms.BooleanField(
+        required=False,
+        widget=forms.CheckboxInput(attrs={"role": "switch", "class": "sift-switch"}),
+    )
     position = forms.IntegerField(widget=forms.HiddenInput)
     facet_size = forms.IntegerField(required=False, min_value=1, max_value=1000)
     buckets = forms.CharField(required=False, widget=forms.HiddenInput)

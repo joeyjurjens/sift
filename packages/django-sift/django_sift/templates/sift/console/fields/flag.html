@@ -1,0 +1,13 @@
+{% load i18n %}{% comment %}One yes/no use of a field, as a switch: its label and a line of help,
+and where its value comes from (the code, or changed here).{% endcomment %}
+<div class="sift-row">
+  <div class="sift-row-text">
+    <label class="sift-row-label" for="{{ row.field.id_for_label }}">{{ row.label }}</label>
+    <span class="sift-row-help">{{ row.help }}{% if row.field.help_text %} {{ row.field.help_text }}{% endif %}</span>
+  </div>
+  <div class="sift-row-control"{% if row.code is not None %} data-sift-origin data-code="{{ row.code|yesno:'yes,no' }}"{% endif %}>
+    {{ row.field }}
+    {% if row.code is not None %}{% include "sift/console/origin.html" with changed=row.changed %}{% endif %}
+    {{ row.field.errors }}
+  </div>
+</div>

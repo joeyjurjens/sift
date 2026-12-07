@@ -285,17 +285,15 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
     page.press("[name=password]", "Enter")
     # Add a field from the documents' attributes, relabelled.
     page.get_by_role("link", name="Add a field").click()
-    page.get_by_role("checkbox", name="size", exact=True).check()
+    page.get_by_role("checkbox", name="Size", exact=True).check()
     page.fill("[name=n-meta-size-label]", "Length")
     page.get_by_role("button", name="Add the ticked attributes").click()
     expect(page.get_by_text("Added size. A rebuild fills them in.")).to_be_visible()
-    expect(page.locator("h1", has_text="size")).to_be_visible()
+    expect(page.locator("h1", has_text="Length")).to_be_visible()
     # Turn another field's facet off, on its own page.
     page.get_by_role("link", name="All fields").click()
-    page.get_by_role("link", name="category", exact=True).click()
-    expect(page.locator("[data-sift-savebar]")).to_contain_text("No unsaved changes")
-    page.locator("input[name=facetable][value=no]").check()
-    expect(page.locator("[data-sift-savebar]")).to_contain_text("Unsaved changes")
+    page.get_by_role("link", name="Category", exact=True).click()
+    page.get_by_role("switch", name="Facet", exact=True).uncheck()
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.get_by_text("Saved category.")).to_be_visible()
     configuration.loader.invalidate()  # this process's cache; others poll
@@ -427,6 +425,7 @@ def test_admin_adjusts_a_form_defined_in_code(page: Page, site: str) -> None:
     expect(page.locator("[data-sift-entry]").nth(1)).to_have_attribute(
         "data-sift-entry", "views"
     )
+    page.locator(".sift-add-card summary").click()
     page.select_option("[name=add-field]", "topics")
     expect(preview.locator("legend", has_text="Topics")).to_be_visible()
     # The preview can be tried: ticking a value narrows the counts.
@@ -580,19 +579,20 @@ def test_admin_tunes_what_text_search_reads(page: Page, site: str) -> None:
     page.press("[name=password]", "Enter")
     add = page.get_by_role("button", name="Add a field")
     expect(add).to_be_visible()
-    page.get_by_label("Text to try").fill("food")
     preview = page.locator("[data-sift-profile-preview]")
+    # It compares at once, with a word from the documents.
     expect(preview).to_contain_text("With your changes")
+    page.get_by_label("Text to try").fill("food")
     expect(preview).to_contain_text("Search for food")
     # Read only the body: "food" is in the title, so nothing matches.
-    page.locator("[name=entries-0-DELETE]").check()
-    page.locator("[name=entries-1-DELETE]").check()
-    add.click()
     rows = page.locator("[data-sift-entries] tr")
+    rows.nth(0).locator(".sift-remove").click()
+    rows.nth(1).locator(".sift-remove").click()
+    add.click()
     rows.last.locator("select").first.select_option("body")
     expect(preview.locator(".sift-compare > div").last).to_contain_text("0 results")
     page.get_by_role("button", name="Save").click()
-    expect(page.get_by_text("Saved “main”.")).to_be_visible()
+    expect(page.get_by_text("Saved “Text search”.")).to_be_visible()
     assert [f.field for f in SearchProfile.objects.get().fields.all()] == ["body"]
 
 
@@ -605,6 +605,7 @@ def test_admin_adds_a_rule_and_tries_it_in_the_preview(page: Page, site: str) ->
     page.press("[name=password]", "Enter")
     preview = page.locator("[data-sift-builder-preview]")
     expect(preview.locator("legend", has_text="Tags")).to_have_count(1)
+    page.get_by_role("button", name="Add a rule").click()
     page.fill("[name=rules-0-when]", "category")
     page.fill("[name=rules-0-equals]", "food")
     page.select_option("[name=rules-0-name]", "tags")
@@ -623,3 +624,82 @@ def test_admin_adds_a_rule_and_tries_it_in_the_preview(page: Page, site: str) ->
     expect(page.locator("legend", has_text="Tags")).to_have_count(0)
     page.goto(f"{site}/managed/c/dev/")
     expect(page.locator("legend", has_text="Tags")).to_have_count(1)
+
+
+def log_in_to(page: Page, site: str, path: str) -> None:
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    page.goto(f"{site}/admin/login/?next={path}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+
+
+def test_the_save_bar_shows_only_while_there_are_unsaved_changes(
+    page: Page, site: str
+) -> None:
+    log_in_to(
+        page, site, "/admin/django_sift/searchindex/testapp.article/fields/title/"
+    )
+    bar = page.locator("[data-sift-savebar]")
+    expect(bar).to_be_hidden()
+    facet = page.get_by_role("switch", name="Facet", exact=True)
+    facet.check()
+    expect(bar).to_be_visible()
+    expect(bar).to_contain_text("Unsaved changes")
+    facet_row = page.locator(".sift-row", has=facet)
+    expect(facet_row.get_by_role("button", name="Reset to code")).to_be_visible()
+    # Discarding brings the page back as saved, with no bar.
+    bar.get_by_role("button", name="Discard").click()
+    expect(bar).to_be_hidden()
+    expect(page.get_by_role("switch", name="Facet", exact=True)).not_to_be_checked()
+    # Switched back by hand, the setting follows the code again.
+    page.get_by_role("switch", name="Facet", exact=True).check()
+    page.get_by_role("switch", name="Facet", exact=True).uncheck()
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved title.")).to_be_visible()
+    from django_sift.models import FieldConfig
+
+    assert not FieldConfig.objects.filter(facetable__isnull=False).exists()
+
+
+def test_synonyms_typed_as_chips_post_the_rule_as_text(page: Page, site: str) -> None:
+    from django_sift.models import SynonymRule
+
+    relevance = "/admin/django_sift/searchindex/testapp.article/relevance/"
+    log_in_to(page, site, f"{relevance}?tab=synonyms")
+    both = page.get_by_role("textbox", name="Words that mean the same")
+    both.fill("tv")
+    both.press("Enter")
+    both.press_sequentially("television, telly")
+    page.get_by_role("button", name="Add", exact=True).click()
+    expect(page.locator(".sift-rule", has_text="telly")).to_have_count(1)
+    page.get_by_role("button", name="Only one way?").click()
+    searched = page.get_by_role("textbox", name="When someone searches")
+    searched.fill("film")
+    searched.press("Enter")
+    page.get_by_role("textbox", name="also find").fill("movie")
+    page.get_by_role("button", name="Add", exact=True).click()
+    expect(page.locator(".sift-rule")).to_have_count(2)
+    assert sorted(SynonymRule.objects.values_list("rule", flat=True)) == [
+        "film => movie",
+        "tv, television, telly",
+    ]
+    # Editing opens the rule's words as chips; a chip's × takes one out.
+    rule = page.locator(".sift-rule", has_text="telly")
+    rule.get_by_role("button", name="Edit “tv, television, telly”").click()
+    rule.get_by_role("button", name="Remove telly").click()
+    rule.get_by_role("button", name="Save").click()
+    expect(page.locator(".sift-rule", has_text="telly")).to_have_count(0)
+    assert SynonymRule.objects.filter(rule="tv, television").exists()
+
+
+def test_stopwords_typed_as_chips_are_saved(page: Page, site: str) -> None:
+    from django_sift.models import StopwordList
+
+    relevance = "/admin/django_sift/searchindex/testapp.article/relevance/"
+    log_in_to(page, site, f"{relevance}?tab=stopwords")
+    words = page.get_by_role("textbox", name="This index's stopwords")
+    words.press_sequentially("the a of")
+    page.get_by_role("button", name="Save stopwords").click()
+    expect(page.get_by_text("Saved the stopwords.")).to_be_visible()
+    assert StopwordList.objects.get().words == "the, a, of"

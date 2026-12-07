@@ -1,0 +1,11 @@
+{% load i18n %}{% comment %}One rule of a search page: when a filter has a value, what changes;
+`number` names the row for screen readers.{% endcomment %}{% if row.non_field_errors %}<tr><td colspan="8"><div class="sift-banner sift-banner-warn" role="alert">{{ row.non_field_errors }}</div></td></tr>{% endif %}
+<tr data-sift-rule>
+  {% for field in row %}{% if field.name != "delete" %}<td>
+    <label class="sift-visually-hidden" for="{{ field.id_for_label }}">{{ field.label }}{% if number %} ({% blocktranslate %}rule {{ number }}{% endblocktranslate %}){% endif %}</label>
+    {% if field.name == "when" %}<input type="text" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}" list="sift-rule-names" placeholder="{% translate 'filter' %}" title="{{ field.help_text }}">
+    {% elif field.name == "equals" %}<input type="text" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}" placeholder="{% translate 'value' %}" title="{{ field.help_text }}">
+    {% else %}{{ field }}{% endif %}{{ field.errors }}
+  </td>{% endif %}{% endfor %}
+  <td class="sift-row-actions"><label class="sift-icon-action sift-danger-action sift-remove" title="{% translate 'Remove' %}">{{ row.delete }}{% include "sift/console/icon.html" with name="trash" %}<span class="sift-visually-hidden">{% if number %}{% blocktranslate %}Remove rule {{ number }}{% endblocktranslate %}{% else %}{% translate "Remove this rule" %}{% endif %}</span></label></td>
+</tr>

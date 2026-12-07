@@ -3,38 +3,53 @@
 
 {% block heading %}
 <a class="sift-back" href="{{ back_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "Relevance" %}</a>
-<h1>{% if key %}{% blocktranslate %}Search profile “{{ key }}”{% endblocktranslate %}{% if saved %} <span class="sift-badge sift-badge-accent">{% translate "set here" %}</span>{% elif in_code %} <span class="sift-badge">{% translate "from code" %}</span>{% endif %}{% else %}{% translate "New kind of search" %}{% endif %}</h1>
-<p>{% translate "The fields this kind of search looks in, how much a match in each counts, and how each matches. Try some text under “Compare” to see its results before and after." %}</p>
+<div class="sift-title-row">
+  <h1>{{ label }}</h1>
+  {% if key %}{% if saved %}<span class="sift-badge sift-badge-accent">{% translate "Changed here" %}</span>{% elif in_code %}<span class="sift-badge">{% translate "From code" %}</span>{% endif %}{% endif %}
+</div>
+<p class="sift-meta">{% if key %}<code title="{% translate 'Its key, which search pages name it by' %}">{{ key }}</code>{% endif %}<span>{% translate "The fields this search looks in, how much each counts, and how each matches." %}</span></p>
+{% endblock %}
+
+{% block actions %}
+{% if can_edit and saved %}
+{% if in_code %}<button type="submit" form="sift-profile-form" name="action" value="reset" class="sift-btn" formnovalidate data-confirm="{% translate 'Forget the changes made here, so the code’s search applies again?' %}">{% include "sift/console/icon.html" with name="undo" %}{% translate "Reset to code" %}</button>
+{% else %}<button type="submit" form="sift-profile-form" name="action" value="reset" class="sift-btn sift-btn-danger" formnovalidate data-confirm="{% translate 'Delete this kind of search? Pages using it go back to text search.' %}">{% include "sift/console/icon.html" with name="trash" %}{% translate "Delete" %}</button>{% endif %}
+{% endif %}
 {% endblock %}
 
 {% block page %}
-<div class="sift-builder sift-builder-wide" data-sift-profile data-preview-url="{{ preview_url }}">
-  <form method="post" class="sift-builder-main" data-sift-dirty>{% csrf_token %}
+<div class="sift-narrow" data-sift-profile data-preview-url="{{ preview_url }}">
+  <form method="post" id="sift-profile-form" data-sift-dirty>{% csrf_token %}
     <input type="hidden" name="profile_key" value="{{ key|default:'' }}">
     {% if meta.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ meta.non_field_errors }}</div>{% endif %}
+
+    {% if not key %}
     <section class="sift-card" aria-labelledby="sift-profile-about">
-      <header><h2 id="sift-profile-about">{% translate "About it" %}</h2></header>
-      <div class="sift-card-body">
-        {% for field in meta %}
-        <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ field.id_for_label }}">{{ field.label }}<small>{{ field.help_text }}</small></label>
-          <div>{{ field }}{{ field.errors }}</div>
+      <header><h2 id="sift-profile-about">{% translate "Name it" %}</h2></header>
+      <div class="sift-card-body sift-rows">
+        <div class="sift-row">
+          <div class="sift-row-text"><label class="sift-row-label" for="{{ meta.label.id_for_label }}">{{ meta.label.label }}</label><span class="sift-row-help">{{ meta.label.help_text }}</span></div>
+          <div class="sift-row-control sift-row-control-wide">{{ meta.label }}{{ meta.label.errors }}</div>
         </div>
-        {% endfor %}
+        <div class="sift-row">
+          <div class="sift-row-text"><label class="sift-row-label" for="{{ meta.key.id_for_label }}">{{ meta.key.label }}</label><span class="sift-row-help">{{ meta.key.help_text }}</span></div>
+          <div class="sift-row-control sift-row-control-wide">{{ meta.key }}{{ meta.key.errors }}</div>
+        </div>
       </div>
     </section>
+    {% endif %}
 
     <section class="sift-card" aria-labelledby="sift-profile-fields">
-      <header><h2 id="sift-profile-fields">{% translate "What it reads" %}</h2><p>{% translate "A field can be read more than one way, e.g. as words and as you type, each with its own weight. Only searchable fields and their variants are offered." %}</p></header>
+      <header><h2 id="sift-profile-fields">{% translate "Fields" %}</h2><p>{% translate "A field can be read twice, e.g. as words and as you type, each with its own weight." %}</p></header>
+      {{ entries.management_form }}
+      {% if entries.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ entries.non_form_errors }}</div>{% endif %}
       <div class="sift-card-body sift-flush">
-        {{ entries.management_form }}
-        {% if entries.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ entries.non_form_errors }}</div>{% endif %}
         <div class="sift-scroll"><table class="sift-list sift-profile-entries">
           <thead><tr>
             <th scope="col">{% translate "Field" %}</th>
             <th scope="col">{% translate "Weight" %}</th>
-            <th scope="col">{% translate "Matching" %}</th>
-            <th scope="col">{% translate "Remove" %}</th>
+            <th scope="col">{% translate "Matches" %}</th>
+            <th scope="col"><span class="sift-visually-hidden">{% translate "Remove" %}</span></th>
           </tr></thead>
           <tbody data-sift-entries>
             {% for form in entries %}
@@ -42,29 +57,45 @@
             {% endfor %}
           </tbody>
         </table></div>
+        <p class="sift-empty-state" data-sift-none{% if entries.forms %} hidden{% endif %}>{% translate "This search reads no field yet. Add one." %}</p>
         <template data-sift-entry-template>{% include "sift/console/profile_row.html" with form=entries.empty_form %}</template>
       </div>
-      {% if can_edit %}<div class="sift-card-foot"><button type="button" class="sift-btn" data-sift-add-entry hidden>{% translate "Add a field" %}</button></div>{% endif %}
+      {% if can_edit %}<div class="sift-card-foot"><button type="button" class="sift-btn" data-sift-add-entry hidden>{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a field" %}</button></div>{% endif %}
     </section>
 
-    {% if can_edit %}
-    {% if not saved %}{% include "sift/console/savebar.html" %}
-    {% elif in_code %}
-      {% translate "Forget the settings made here, so the code’s profile applies again?" as confirm %}{% translate "Back to the code's" as label %}
-      {% include "sift/console/savebar.html" with undo="reset" undo_label=label undo_confirm=confirm %}
-    {% else %}
-      {% translate "Delete this kind of search? Pages using it go back to text search." as confirm %}{% translate "Delete" as label %}
-      {% include "sift/console/savebar.html" with undo="reset" undo_label=label undo_confirm=confirm undo_danger=True %}
-    {% endif %}
-    {% endif %}
+    {% if key %}
+    <details class="sift-advanced"{% if meta_open %} open{% endif %}>
+      <summary><span class="sift-advanced-title">{% translate "Advanced" %}</span><span class="sift-advanced-hint">{% translate "Its name and description" %}</span></summary>
+      <div class="sift-advanced-body">
+        <section class="sift-card" aria-labelledby="sift-profile-about">
+          <header><h2 id="sift-profile-about">{% translate "About it" %}</h2></header>
+          <div class="sift-card-body sift-rows">
+            <div class="sift-row">
+              <div class="sift-row-text"><label class="sift-row-label" for="{{ meta.label.id_for_label }}">{{ meta.label.label }}</label><span class="sift-row-help">{{ meta.label.help_text }}</span></div>
+              <div class="sift-row-control sift-row-control-wide">{{ meta.label }}{{ meta.label.errors }}</div>
+            </div>
+            <div class="sift-row">
+              <div class="sift-row-text"><label class="sift-row-label" for="{{ meta.description.id_for_label }}">{{ meta.description.label }}</label><span class="sift-row-help">{{ meta.description.help_text }}</span></div>
+              <div class="sift-row-control sift-row-control-wide">{{ meta.description }}{{ meta.description.errors }}</div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </details>
+    {% else %}{{ meta.description.as_hidden }}{% endif %}
+
+    {% if can_edit %}{% include "sift/console/savebar.html" %}{% endif %}
   </form>
 
-  <aside class="sift-builder-preview" aria-labelledby="sift-profile-try-title">
-    <h2 id="sift-profile-try-title">{% translate "Compare" %}</h2>
-    <p class="sift-sub">{% translate "The first results for some text, as saved and with your changes." %}</p>
-    <label class="sift-visually-hidden" for="sift-profile-try">{% translate "Text to try" %}</label>
-    <input id="sift-profile-try" type="search" placeholder="{% translate 'Text to try…' %}" autocomplete="off" data-sift-try>
-    <div data-sift-profile-preview aria-live="polite"></div>
-  </aside>
+  <section class="sift-card sift-compare-card" aria-labelledby="sift-profile-try-title">
+    <header class="sift-card-head-row">
+      <div><h2 id="sift-profile-try-title">{% translate "Compare results" %}</h2><p>{% translate "The first results as saved, and with your changes." %}</p></div>
+      <div class="sift-compare-try">
+        <label class="sift-visually-hidden" for="sift-profile-try">{% translate "Text to try" %}</label>
+        <input id="sift-profile-try" type="search" value="{{ sample }}" placeholder="{% translate 'Text to try…' %}" autocomplete="off" data-sift-try>
+      </div>
+    </header>
+    <div class="sift-card-body" data-sift-profile-preview aria-live="polite"></div>
+  </section>
 </div>
 {% endblock %}

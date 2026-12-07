@@ -194,9 +194,9 @@ def test_empty_lists_point_to_insights_only_when_analytics_is_installed(
     admin_client, monkeypatch
 ):
 
-    relevance = "/admin/django_sift/searchindex/testapp.article/relevance/"
+    relevance = "/admin/django_sift/searchindex/testapp.article/relevance/?tab=synonyms"
     assert "Insights" in admin_client.get(BASE).content.decode()
-    assert "Insights shows" in admin_client.get(relevance).content.decode()
+    assert "Insights lists" in admin_client.get(relevance).content.decode()
     installed = base.apps.is_installed
     monkeypatch.setattr(
         base.apps,
@@ -204,4 +204,4 @@ def test_empty_lists_point_to_insights_only_when_analytics_is_installed(
         lambda name: name != base.ANALYTICS and installed(name),
     )
     assert "from Insights" not in admin_client.get(BASE).content.decode()
-    assert "Insights shows" not in admin_client.get(relevance).content.decode()
+    assert "Insights lists" not in admin_client.get(relevance).content.decode()

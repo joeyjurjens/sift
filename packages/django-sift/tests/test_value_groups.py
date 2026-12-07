@@ -249,7 +249,7 @@ def test_source_cards_show_what_each_gives_this_fields_values(
     Article.objects.create(title="Seven", category="nl", views=1)
     indexing.update(ArticleIndex)
     page = admin_client.get(FIELDS + "category/").content.decode()
-    assert "1. Worked out for every value" in page
+    assert "Worked out for every value" in page
     assert "Flags from country codes" in page and "🇳🇱" in page
     assert "As visitors see it" in page and "<legend>Category</legend>" in page
 

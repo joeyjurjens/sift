@@ -25,10 +25,12 @@ from django_sift.configuration.looks import can_have_looks
 from django_sift.console import access, display
 from django_sift.console.base import IndexPage, pending_fields
 from django_sift.console.capabilities import Capabilities
+from django_sift.console.controls import NO, YES, Switch, WeightField, on
 from django_sift.console.previews import variants as variant_previews
 from django_sift.models import Analyzer, FieldConfig
 from python_sift import configuration as sift_configuration
-from python_sift.query.profiles import AUTOCOMPLETE
+from python_sift.query import profiles
+from python_sift.query.profiles import AUTOCOMPLETE, MAIN
 from python_sift.schema.attributes import sample
 from python_sift.schema.fields import Field, ListField, TextField
 from python_sift.text.analysis import PRESETS
@@ -36,14 +38,17 @@ from python_sift.text.languages import LANGUAGES
 
 FLAGS = {
     "searchable": (_("Searched"), _("Text searches look in it.")),
-    "filterable": (_("Filter"), _("Searches can be narrowed to its values.")),
-    "facetable": (
-        _("Facet"),
-        _("Its values are counted, for checkboxes and buckets on search pages."),
-    ),
+    "filterable": (_("Filter"), _("Search pages can narrow results to its values.")),
+    "facetable": (_("Facet"), _("Its values are listed with counts on search pages.")),
     "sortable": (_("Sort"), _("Results can be put in its order.")),
 }
-DEFAULT, YES, NO = "", "yes", "no"
+DEFAULT = ""
+FORM_ID = "sift-field-form"
+"""The field page's form, which the settings under "Advanced" belong to."""
+TYPES = {
+    value: label.split(":")[0].split(" (")[0]
+    for value, label in FieldConfig.Type.choices
+}
 
 
 def suggested_name(key: str) -> str:
@@ -102,8 +107,12 @@ def ignored_settings(declared: Field[Any], can: Capabilities) -> list[str]:
 
 
 def type_label(declared: Field[Any]) -> str:
+    """The field's type in words, e.g. "Keyword" or "Whole number, several"."""
     kind = declared.element.type_name
-    return f"{kind}, several" if isinstance(declared, ListField) else kind
+    label = str(TYPES.get(kind, kind.replace("_", " ").capitalize()))
+    if isinstance(declared, ListField):
+        return str(_("%(type)s, several")) % {"type": label}
+    return label
 
 
 @dataclass
@@ -128,6 +137,7 @@ class FieldSummary:
     """For an object or nested field's sub-field: that field, under which
     the list shows it by its own name (``short``)."""
     group_kind: str = ""
+    group_label: str = ""
     short: str = ""
 
     @property
@@ -238,12 +248,9 @@ class FieldList(IndexPage):
             if parent is None:
                 continue
             summary.group = parent.name
+            summary.group_label = parent.name.replace("_", " ").capitalize()
             summary.group_kind = (
-                str(
-                    _(
-                        "nested: each element kept whole, for match() and picking within one"
-                    )
-                )
+                str(_("a list of objects, each kept whole"))
                 if parent.nested
                 else str(_("object"))
             )
@@ -261,7 +268,9 @@ class FieldList(IndexPage):
         url = self.host.url("field", self.index._meta.name, field_name)
         if current is None:  # an added field the index can't take right now
             assert row is not None
-            return FieldSummary(field_name, row.label, row.type, origin, url=url)
+            return FieldSummary(
+                field_name, row.label or field_name, row.type, origin, url=url
+            )
         uses = [
             {
                 "label": label,
@@ -285,7 +294,7 @@ class FieldList(IndexPage):
                     else inner.language
                 )
             if inner.boost not in (None, 1, 1.0):
-                detail.append(str(_("boost %(value)g")) % {"value": inner.boost})
+                detail.append(str(_("weight ×%(value)g")) % {"value": inner.boost})
         grouped = self.index.get_fields().get(f"{field_name}_grouped")
         if (
             grouped is not None
@@ -305,7 +314,7 @@ class FieldList(IndexPage):
             )
         return FieldSummary(
             field_name,
-            current.label,
+            current.display_label,
             type_label(current),
             origin,
             uses=uses,
@@ -318,7 +327,7 @@ class FieldForm(forms.Form):
     """One field's settings. For a code field, "Default" keeps the code's."""
 
     label = forms.CharField(required=False, max_length=100)
-    boost = forms.FloatField(required=False, min_value=0)
+    boost = WeightField(required=False, min_value=0)
     language = forms.ChoiceField(required=False)
     analyzer = forms.ChoiceField(required=False)
     groups = forms.CharField(required=False, widget=forms.HiddenInput)
@@ -337,20 +346,11 @@ class FieldForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.code = code
         for flag in FLAGS:
-            if code is None:  # an added field: its own value, no code to fall back on
-                choices = [(YES, _("Yes")), (NO, _("No"))]
-            else:
-                choices = [
-                    (
-                        DEFAULT,
-                        _("Default (%(value)s)")
-                        % {"value": _("yes") if code[flag] else _("no")},
-                    ),
-                    (YES, _("Yes")),
-                    (NO, _("No")),
-                ]
+            # On or off as a switch; "" (the code's value) is still taken.
             self.fields[flag] = forms.ChoiceField(
-                required=False, choices=choices, widget=forms.RadioSelect
+                required=False,
+                choices=[(DEFAULT, ""), (YES, _("Yes")), (NO, _("No"))],
+                widget=Switch(attrs={"class": "sift-switch"}),
             )
         if isinstance(declared, ListField):
             self.fields["sortable"].disabled = True
@@ -385,11 +385,12 @@ class FieldForm(forms.Form):
         ):
             if not used:
                 del self.fields[name]
-        if code is not None:
-            if code.get("label"):
-                self.fields["label"].widget.attrs["placeholder"] = code["label"]
-            if code.get("boost") is not None:
-                self.fields["boost"].widget.attrs["placeholder"] = f"{code['boost']:g}"
+            else:
+                # Shown under "Advanced", outside the form's element.
+                self.fields[name].widget.attrs["form"] = FORM_ID
+        # Empty, the field shows by its own label: the code's, else its name made readable.
+        self.fields["label"].widget.attrs["placeholder"] = declared.display_label
+        self.fields["boost"].widget.attrs["aria-label"] = _("Weight")
 
     def _choices(self, name: str) -> forms.ChoiceField:
         field = self.fields[name]
@@ -428,17 +429,15 @@ class FieldForm(forms.Form):
             )
         return value
 
-    def flag_rows(self) -> list[dict[str, Any]]:
-        return [
-            {"field": self[flag], "label": label, "help": help_text}
-            for flag, (label, help_text) in FLAGS.items()
-        ]
+
+def code_boost(code: dict[str, Any] | None) -> float:
+    """The weight the code gives a field: 1 unless it says otherwise."""
+    boost = code.get("boost") if code is not None else None
+    return 1.0 if boost is None else float(boost)
 
 
-def _tri(value: bool | None, *, added: bool) -> str:
-    if value is None:
-        return NO if added else DEFAULT
-    return YES if value else NO
+def _switch(value: bool | None, default: bool) -> str:
+    return YES if (default if value is None else value) else NO
 
 
 class FieldPage(IndexPage):
@@ -522,11 +521,13 @@ class FieldPage(IndexPage):
         values = self._values()
         initial = {
             **{
-                flag: _tri(getattr(values, flag), added=added is not None)
+                flag: _switch(
+                    getattr(values, flag), bool(code[flag]) if code else False
+                )
                 for flag in FLAGS
             },
             "label": values.label,
-            "boost": values.boost,
+            "boost": values.boost if values.boost is not None else code_boost(code),
             "language": values.language,
             "analyzer": values.analyzer.name
             if values.analyzer
@@ -651,14 +652,15 @@ class FieldPage(IndexPage):
         for flag in FLAGS:
             if form.fields[flag].disabled:
                 continue
-            choice = data.get(flag) or ""
-            setattr(
-                values,
-                flag,
-                None if choice == DEFAULT and code is not None else choice == YES,
+            choice = data.get(flag) or DEFAULT
+            # The code's own value, chosen again, follows the code.
+            follows = code is not None and (
+                choice == DEFAULT or (choice == YES) == bool(code[flag])
             )
+            setattr(values, flag, None if follows else choice == YES)
         values.label = data["label"]
-        values.boost = data["boost"]
+        boost = data["boost"]
+        values.boost = None if boost is None or boost == code_boost(code) else boost
         if form.offers("language"):
             values.language = data["language"] or ""
         if form.offers("analyzer"):
@@ -687,12 +689,64 @@ class FieldPage(IndexPage):
             else None
         )
         pending = pending_fields(data)
+        current = self.index.get_fields().get(self.field_name, declared)
         data["crumbs"][-1]["url"] = self.host.url("fields", self.index._meta.name)
-        data["crumbs"].append({"label": self.field_name, "url": ""})
+        data["crumbs"].append({"label": current.display_label, "url": ""})
+        values = self._values()
+        flags = {
+            flag: {
+                "field": form[flag],
+                "label": label,
+                "help": help_text,
+                "code": bool(code[flag]) if code is not None else None,
+                "changed": code is not None
+                and getattr(values, flag) is not None
+                and getattr(values, flag) != bool(code[flag]),
+            }
+            for flag, (label, help_text) in FLAGS.items()
+        }
+        searched = on(form["searchable"].value())
+        variants_context = self._variants(declared)
+        advanced_set = bool(
+            values.language
+            or values.analyzer
+            or values.analyzer_preset
+            or values.options
+            or variant_error
+            or any(name in form.errors for name in ("language", "analyzer", "options"))
+        )
+        hint = [
+            str(part)
+            for shown, part in (
+                (
+                    isinstance(inner, TextField) and form.offers("language"),
+                    _("language"),
+                ),
+                (
+                    isinstance(inner, TextField) and form.offers("analyzer"),
+                    _("analyzer"),
+                ),
+                (variants_context["variants"] is not None, _("variants")),
+                (form.offers("options"), _("engine options")),
+            )
+            if shown
+        ]
         data.update(
             {
-                "title": f"{self.field_name} · {self.index._meta.name}",
+                "title": f"{current.display_label} · {self.index._meta.name}",
                 "field_name": self.field_name,
+                "field_label": current.display_label,
+                "flags": flags,
+                "searched": searched,
+                "code_boost": f"{code_boost(code):g}",
+                "boost_changed": values.boost is not None
+                and values.boost != code_boost(code),
+                "main_weight": self._main_weight(),
+                "weights_url": self.host.url("relevance", self.index._meta.name),
+                "has_advanced": bool(hint)
+                or bool(ignored_settings(current, data["can"])),
+                "advanced_open": advanced_set,
+                "advanced_hint": ", ".join(hint).capitalize(),
                 "siblings": self._siblings(declared),
                 "declared": declared,
                 "type_label": type_label(declared),
@@ -730,15 +784,37 @@ class FieldPage(IndexPage):
                 "fields_url": self.host.url("fields", self.index._meta.name),
                 "analyzers_url": self.host.url("analyzers"),
                 "variant_error": variant_error,
+                "variant_of_label": self._label_of(
+                    added.variant_of if added is not None else ""
+                ),
                 "variant_of_url": self.host.url(
                     "field", self.index._meta.name, added.variant_of
                 )
                 if added is not None and added.variant_of
                 else "",
-                **self._variants(declared),
+                **variants_context,
             }
         )
         return self.respond(request, data)
+
+    def _label_of(self, name: str) -> str:
+        """Another field's label, for naming it on this one's page."""
+        other = self.index.get_fields().get(name) if name else None
+        return other.display_label if other is not None else name
+
+    def _main_weight(self) -> float | None:
+        """The field's weight in the main search where that search lists
+        its fields itself (the code's or the admin's), so its own weight
+        doesn't count there: ``None`` where the field's weight is the one."""
+        if profiles.declared(self.index, MAIN) is None:
+            return None
+        main = self.index.get_profiles().get(MAIN)
+        weights = [
+            entry.boost
+            for entry in (main.entries if main is not None else ())
+            if entry.name == self.field_name
+        ]
+        return max(weights) if weights else 0.0
 
     def _siblings(self, declared: Field[Any]) -> dict[str, Any] | None:
         """For a field stored once per language or key: what it's one of,

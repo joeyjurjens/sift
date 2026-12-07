@@ -454,6 +454,7 @@ def test_rules_that_fail_to_save_leave_the_old_ones(monkeypatch):
 def test_the_builder_saves_and_previews_rules(articles, admin_client: Client):
     data = form_page_data(
         **{
+            "rules-TOTAL_FORMS": "1",
             "rules-0-when": "category",
             "rules-0-equals": "food",
             "rules-0-name": "views",
@@ -483,6 +484,7 @@ def test_the_builder_saves_and_previews_rules(articles, admin_client: Client):
         MANAGED,
         {
             **data,
+            "rules-TOTAL_FORMS": "2",
             "rules-1-when": "category",
             "rules-1-equals": "dev",
             "rules-1-name": "tags",

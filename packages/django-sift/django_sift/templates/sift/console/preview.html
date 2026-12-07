@@ -1,7 +1,7 @@
 {% extends "sift/console/index.html" %}
 {% load i18n %}
 
-{% block heading %}<h1>{% translate "Search preview" %}</h1><p>{% translate "Search as visitors do, on any of your search pages, and see why results come out as they do. Pin or hide a result for a search right here." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Search preview" %}</h1><p>{% translate "Search as visitors do, and see why results come out in this order." %}</p>{% endblock %}
 
 {% block page %}
 {% if not_allowed %}
@@ -78,10 +78,12 @@
           <div class="sift-result-rank" aria-label="{% translate 'Position' %}">{{ card.position }}</div>
           <div class="sift-result-body">
             <h3 class="sift-result-title">{% if card.title_html %}{{ card.title_html|safe }}{% else %}{{ card.title }}{% endif %}{% if card.pinned %} <span class="sift-badge sift-badge-accent">{% translate "pinned" %}</span>{% endif %}</h3>
-            {% for name, parts in card.highlights.items %}<p class="sift-result-snippet">{% for part in parts %}{{ part|safe }}{% if not forloop.last %} … {% endif %}{% endfor %}</p>{% endfor %}
-            {% if card.facts %}<dl class="sift-result-facts">{% for label, value in card.facts %}<div><dt>{{ label }}</dt><dd title="{{ value }}">{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
+            {% for name, parts in card.highlights.items %}{% if forloop.first %}<p class="sift-result-snippet">{% for part in parts %}{{ part|safe }}{% if not forloop.last %} … {% endif %}{% endfor %}</p>{% endif %}{% endfor %}
+            {% if card.facts %}<dl class="sift-result-line">{% for label, value in card.facts|slice:":4" %}<div><dt>{{ label }}</dt><dd title="{{ value }}">{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
             <details class="sift-result-more">
-              <summary>{% blocktranslate with position=card.position %}Why it ranks #{{ position }}, and the full document{% endblocktranslate %}</summary>
+              <summary>{% translate "More, and why it ranks here" %}</summary>
+              {% if card.facts|length > 4 %}<dl class="sift-result-facts">{% for label, value in card.facts|slice:"4:" %}<div><dt>{{ label }}</dt><dd title="{{ value }}">{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
+              {% for name, parts in card.highlights.items %}{% if not forloop.first %}<p class="sift-result-snippet">{% for part in parts %}{{ part|safe }}{% if not forloop.last %} … {% endif %}{% endfor %}</p>{% endif %}{% endfor %}
               <ul>
                 {% if card.pinned %}{% elif card.score is not None %}<li>{% blocktranslate with score=card.score|floatformat:3 %}Relevance score {{ score }}: how well the text matched, after boosts.{% endblocktranslate %}</li>{% else %}<li>{% translate "No relevance score: the order comes from sorting." %}</li>{% endif %}
                 {% for reason in card.why %}<li>{{ reason }}</li>{% endfor %}
@@ -91,13 +93,13 @@
             </details>
           </div>
           {% if can_curate and text %}
-          <div class="sift-result-actions">
+          <div class="sift-result-actions sift-icon-actions" role="group" aria-label="{% blocktranslate with position=card.position %}Result {{ position }}{% endblocktranslate %}">
             {% if card.pinned %}
-              <button type="submit" form="sift-curate" name="target" value="unpin:{{ card.id }}" class="sift-btn">{% translate "Unpin" %}</button>
+              <button type="submit" form="sift-curate" name="target" value="unpin:{{ card.id }}" class="sift-icon-action sift-icon-action-on" aria-label="{% translate 'Unpin' %}" title="{% translate 'Unpin: back to its own place' %}">{% include "sift/console/icon.html" with name="pin" %}</button>
             {% else %}
-              <button type="submit" form="sift-curate" name="target" value="pin:{{ card.id }}" class="sift-btn" title="{% translate 'Show it first whenever someone searches exactly this' %}">{% translate "Pin to top" %}</button>
+              <button type="submit" form="sift-curate" name="target" value="pin:{{ card.id }}" class="sift-icon-action" aria-label="{% translate 'Pin to top' %}" title="{% translate 'Pin to top for this search' %}">{% include "sift/console/icon.html" with name="pin" %}</button>
             {% endif %}
-            <button type="submit" form="sift-curate" name="target" value="hide:{{ card.id }}" class="sift-btn" title="{% translate 'Leave it out whenever someone searches exactly this' %}">{% translate "Hide" %}</button>
+            <button type="submit" form="sift-curate" name="target" value="hide:{{ card.id }}" class="sift-icon-action sift-danger-action" aria-label="{% translate 'Hide' %}" title="{% translate 'Hide from this search' %}">{% include "sift/console/icon.html" with name="hide" %}</button>
           </div>
           {% endif %}
         </li>

@@ -1,115 +1,144 @@
 {% extends "sift/console/index.html" %}
 {% load i18n %}
 
-{% block heading %}<h1>{% translate "Relevance" %}</h1><p>{% translate "What searches read and how their words are taken: the fields each kind of search reads and their weights, words that mean the same, and words left out. Changes apply at once, without a rebuild." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Relevance" %}</h1><p>{% translate "How searches find and rank results. Changes apply at once, without a rebuild." %}</p>{% endblock %}
 
 {% block page %}
-<section class="sift-card" aria-labelledby="sift-try-title">
-  <header><h2 id="sift-try-title">{% translate "Try a search" %}</h2><p>{% translate "See what a search becomes before the engine gets it." %}</p></header>
-  <div class="sift-card-body">
-    <form method="get" class="sift-try-row">
-      <label class="sift-visually-hidden" for="sift-try">{% translate "Search text" %}</label>
-      <input id="sift-try" type="search" name="try" value="{{ text }}" placeholder="{% translate 'e.g. films about rome' %}">
-      <button type="submit" class="sift-btn">{% translate "Explain" %}</button>
-    </form>
-    {% if explained %}
-    <ul class="sift-explained">
-      {% for synonym in explained.synonyms %}<li>{% blocktranslate with phrase=synonym.phrase also=synonym.also|join:", " %}“{{ phrase }}” also finds {{ also }}{% endblocktranslate %}</li>{% endfor %}
-      {% if explained.stopwords %}<li>{% blocktranslate with words=explained.stopwords|join:", " %}Left out as stopwords: {{ words }}{% endblocktranslate %}</li>{% endif %}
-      {% for rule in explained.curations %}<li>{% blocktranslate with q=rule.query %}A curation for “{{ q }}” pins or hides results{% endblocktranslate %}</li>{% endfor %}
-      {% if not explained.synonyms and not explained.stopwords and not explained.curations %}<li>{% translate "Searched as typed: no rule changes it." %}</li>{% endif %}
-    </ul>
-    {% endif %}
-  </div>
-</section>
-
-<section class="sift-card" aria-labelledby="sift-profiles-title">
-  <header class="sift-card-head-row">
-    <div><h2 id="sift-profiles-title">{% translate "What searches read" %}</h2><p>{% translate "Each kind of search, the fields it looks in, and how much a match in each counts. Edit one to change its fields and weights, comparing results before and after." %}</p></div>
-    {% if can_edit_profiles %}<a class="sift-btn" href="{{ new_profile_url }}">{% translate "New kind of search" %}</a>{% endif %}
-  </header>
-  <div class="sift-card-body sift-profiles">
-    {% for profile in profiles %}
-    <div>
-      <h3><a href="{{ profile.url }}">{{ profile.label }}</a>{% if profile.key != profile.label %} <code class="sift-sub sift-sub-inline">{{ profile.key }}</code>{% endif %}{% if profile.saved %} <span class="sift-badge sift-badge-accent">{% translate "set here" %}</span>{% endif %}</h3>
-      {% if profile.description %}<p class="sift-sub">{{ profile.description }}</p>{% endif %}
-      <ul class="sift-doc-list">
-        {% for entry in profile.entries %}<li><span class="sift-doc-title">{% if entry.url %}<a href="{{ entry.url }}">{{ entry.label }}</a>{% else %}{{ entry.label }}{% endif %}<span class="sift-sub">{{ entry.name }}{% if entry.match != "words" %} · {{ entry.match }}{% endif %}</span></span><span class="sift-chip">×{{ entry.boost|floatformat:"-2" }}</span></li>{% endfor %}
-      </ul>
-    </div>
-    {% empty %}<p class="sift-sub">{% translate "No field is searched: make a text field searchable on its page." %}</p>
-    {% endfor %}
-  </div>
-</section>
-
-<section class="sift-card" aria-labelledby="sift-synonyms-title">
-  <header><h2 id="sift-synonyms-title">{% translate "Synonyms" %}</h2><p>{% translate "Words that mean the same to visitors: “tv, television” finds either for both; “film => movie” searches film as movie, not the other way." %}</p></header>
-  <div class="sift-card-body sift-flush">
-    <table class="sift-list">
-      <thead><tr>
-        <th scope="col">{% translate "Rule" %}</th>
-        <th scope="col">{% translate "Searches become" %}</th>
-        <th scope="col">{% translate "Status" %}</th>
-        <th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>
-      </tr></thead>
-      <tbody>
-      {% for row in rules %}{% with rule=row.rule %}
-        <tr>
-          <td><strong>{{ rule.rule }}</strong>{% if row.shared %} <span class="sift-chip">{% translate "every index" %}</span>{% endif %}{% if rule.note %}<span class="sift-sub">{{ rule.note }}</span>{% endif %}</td>
-          <td><ul class="sift-expands">{% for item in row.expands %}<li>“{{ item.term }}” → {{ item.also|join:", " }}</li>{% endfor %}</ul></td>
-          <td>{% if rule.enabled %}<span class="sift-status sift-status-ok">{% translate "On" %}</span>{% else %}<span class="sift-status">{% translate "Off" %}</span>{% endif %}</td>
-          <td class="sift-row-actions">
-            {% if can_edit_synonyms %}
-            <form method="post" class="sift-inline">{% csrf_token %}<input type="hidden" name="pk" value="{{ rule.pk }}">
-              <button type="submit" name="action" value="toggle" class="sift-btn">{% if rule.enabled %}{% translate "Turn off" %}{% else %}{% translate "Turn on" %}{% endif %}</button>
-              <button type="submit" name="action" value="delete" class="sift-btn sift-btn-danger" data-confirm="{% blocktranslate with rule=rule.rule %}Delete the rule “{{ rule }}”?{% endblocktranslate %}">{% translate "Delete" %}</button>
-            </form>
-            {% endif %}
-          </td>
-        </tr>
-        {% if can_edit_synonyms %}
-        <tr class="sift-edit-row"><td colspan="4">
-          <details{% if row.open %} open{% endif %}><summary>{% blocktranslate with rule=rule.rule %}Edit “{{ rule }}”{% endblocktranslate %}</summary>
-            <form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="pk" value="{{ rule.pk }}">
-              {% include "sift/console/synonym_form.html" with form=row.form %}
-              <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
-            </form>
-          </details>
-        </td></tr>
-        {% endif %}
-      {% endwith %}{% empty %}
-        <tr><td colspan="4" class="sift-empty">{% if with_insights %}{% translate "No synonyms yet. Insights shows searches that found nothing: often other words for what you have." %}{% else %}{% translate "No synonyms yet." %}{% endif %}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% if can_edit_synonyms %}
-  <div class="sift-card-body">
-    <details{% if new_open or not rules %} open{% endif %}><summary><strong>{% translate "Add a rule" %}</strong></summary>
-      <form method="post" class="sift-inline-form">{% csrf_token %}
-        {% include "sift/console/synonym_form.html" with form=new_rule %}
-        <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Add" %}</button>
-      </form>
-    </details>
-  </div>
+<section class="sift-try" aria-labelledby="sift-try-title">
+  <form method="get" class="sift-try-row">
+    <h2 id="sift-try-title" class="sift-try-title">{% translate "Try a search" %}</h2>
+    <input type="hidden" name="tab" value="{{ chosen_tab }}">
+    <label class="sift-visually-hidden" for="sift-try">{% translate "Search text" %}</label>
+    <input id="sift-try" type="search" name="try" value="{{ text }}" placeholder="{% translate 'e.g. films about rome' %}">
+    <button type="submit" class="sift-btn">{% translate "See what it becomes" %}</button>
+  </form>
+  {% if explained %}
+  <ul class="sift-explained" aria-live="polite">
+    {% for synonym in explained.synonyms %}<li>{% blocktranslate with phrase=synonym.phrase also=synonym.also|join:", " %}“{{ phrase }}” also finds {{ also }}{% endblocktranslate %}</li>{% endfor %}
+    {% if explained.stopwords %}<li>{% blocktranslate with words=explained.stopwords|join:", " %}Left out as stopwords: {{ words }}{% endblocktranslate %}</li>{% endif %}
+    {% for rule in explained.curations %}<li>{% blocktranslate with q=rule.query %}A curation for “{{ q }}” pins or hides results{% endblocktranslate %}</li>{% endfor %}
+    {% if not explained.synonyms and not explained.stopwords and not explained.curations %}<li>{% translate "Searched as typed: no rule changes it." %}</li>{% endif %}
+  </ul>
   {% endif %}
 </section>
 
-<section class="sift-card" aria-labelledby="sift-stopwords-title">
-  <header><h2 id="sift-stopwords-title">{% translate "Stopwords" %}</h2><p>{% translate "Words so common they'd match nearly everything, left out of searches: “the”, “a”, “for”. Phrase searches keep them, and a search of nothing but stopwords is kept as typed." %}</p></header>
-  <div class="sift-card-body">
-    {% if shared_stopwords %}<p class="sift-sub">{% translate "For every index:" %}</p><div class="sift-chips">{% for word in shared_stopwords %}<span class="sift-chip">{{ word }}</span>{% endfor %}</div>{% endif %}
-    {% if can_edit_stopwords %}
-    <form method="post">{% csrf_token %}
-      <div class="sift-setting">
-        <label class="sift-setting-label" for="{{ stopwords_form.words.id_for_label }}">{% translate "This index's stopwords" %}<small>{{ stopwords_form.words.help_text }}{% if can.languages %} {% translate "Fields with a language may already leave out that language's stopwords." %}{% endif %}</small></label>
-        <div>{{ stopwords_form.words }}</div>
+<nav aria-label="{% translate 'Parts of relevance' %}">
+  <ul class="sift-tabs">
+    {% for item in tabs %}<li><a class="sift-tab" href="{{ item.url }}{% if text %}&amp;try={{ text|urlencode }}{% endif %}"{% if item.key == chosen_tab %} aria-current="page"{% endif %}>{{ item.label }}{% if item.count %} <span class="sift-tab-count">{{ item.count }}</span>{% endif %}</a></li>{% endfor %}
+  </ul>
+</nav>
+
+<div class="sift-narrow">
+{% if chosen_tab == "weights" %}
+<form method="post" data-sift-dirty data-sift-weights>{% csrf_token %}
+  <input type="hidden" name="action" value="weights">
+  <section class="sift-card" aria-labelledby="sift-weights-title">
+    <header>
+      <h2 id="sift-weights-title">{% translate "Field weights" %}</h2>
+      <p>{% translate "The fields text searches look in, and how much a match in each counts." %}</p>
+    </header>
+    {{ weights.management_form }}
+    {% if weights_error %}<div class="sift-banner sift-banner-warn" role="alert"><p>{{ weights_error }}</p></div>{% endif %}
+    {% if weights.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ weights.non_form_errors }}</div>{% endif %}
+    <div class="sift-card-body sift-flush">
+      <table class="sift-list sift-weights">
+        <thead><tr><th scope="col">{% translate "Field" %}</th><th scope="col">{% translate "Weight" %}</th><th scope="col"><span class="sift-visually-hidden">{% translate "Remove" %}</span></th></tr></thead>
+        <tbody data-sift-entries>
+          {% for row in weight_rows %}{% include "sift/console/weight_row.html" with form=row.form label=row.label name=row.name match=row.match %}{% endfor %}
+        </tbody>
+      </table>
+      <p class="sift-empty-state" data-sift-none{% if weight_rows %} hidden{% endif %}>{% translate "Text searches look in no field. Add one." %}</p>
+      <template data-sift-entry-template>{% include "sift/console/weight_row.html" with form=weights.empty_form new=True %}</template>
+    </div>
+    {% if can_edit_profiles %}<div class="sift-card-foot sift-card-foot-row"><button type="button" class="sift-btn" data-sift-add-entry hidden>{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a field" %}</button><a href="{{ main_url }}">{% translate "Fine-tune how each field matches, and compare results" %}</a></div>{% endif %}
+  </section>
+  {% if can_edit_profiles %}{% include "sift/console/savebar.html" %}{% endif %}
+</form>
+
+{% elif chosen_tab == "synonyms" %}
+<section class="sift-card" aria-labelledby="sift-synonyms-title">
+  <header><h2 id="sift-synonyms-title">{% translate "Synonyms" %}</h2><p>{% translate "Words that mean the same to your visitors." %}</p></header>
+  {% if rules %}
+  <ul class="sift-rule-list">
+    {% for row in rules %}{% with rule=row.rule %}
+    <li class="sift-rule{% if not rule.enabled %} sift-rule-off{% endif %}">
+      <div class="sift-rule-main">
+        <div class="sift-rule-words">{% include "sift/console/synonym_chips.html" with shown=row.shown %}</div>
+        {% if row.shared or rule.note %}<p class="sift-rule-meta">{% if row.shared %}<span class="sift-badge">{% translate "Every index" %}</span>{% endif %}{% if rule.note %}<span>{{ rule.note }}</span>{% endif %}</p>{% endif %}
       </div>
-      <button type="submit" name="action" value="stopwords" class="sift-btn sift-btn-primary">{% translate "Save stopwords" %}</button>
+      {% if can_edit_synonyms %}
+      <form method="post" class="sift-icon-actions">{% csrf_token %}<input type="hidden" name="pk" value="{{ rule.pk }}">
+        <button type="submit" name="action" value="toggle" class="sift-switch sift-switch-button" role="switch" aria-checked="{{ rule.enabled|yesno:'true,false' }}" aria-label="{% blocktranslate with rule=rule.rule %}“{{ rule }}” is used{% endblocktranslate %}" title="{% if rule.enabled %}{% translate 'On: turn off' %}{% else %}{% translate 'Off: turn on' %}{% endif %}"></button>
+        <button type="button" class="sift-icon-action" aria-label="{% blocktranslate with rule=rule.rule %}Edit “{{ rule }}”{% endblocktranslate %}" title="{% translate 'Edit' %}" aria-controls="sift-rule-edit-{{ rule.pk }}" aria-expanded="{{ row.open|yesno:'true,false' }}" data-sift-toggle>{% include "sift/console/icon.html" with name="edit" %}</button>
+        <button type="submit" name="action" value="delete" class="sift-icon-action sift-danger-action" aria-label="{% blocktranslate with rule=rule.rule %}Delete “{{ rule }}”{% endblocktranslate %}" title="{% translate 'Delete' %}" data-confirm="{% blocktranslate with rule=rule.rule %}Delete the rule “{{ rule }}”?{% endblocktranslate %}">{% include "sift/console/icon.html" with name="trash" %}</button>
+      </form>
+      <form method="post" class="sift-rule-edit" id="sift-rule-edit-{{ rule.pk }}"{% if not row.open %} hidden{% endif %}>{% csrf_token %}<input type="hidden" name="pk" value="{{ rule.pk }}">
+        {% include "sift/console/synonym_form.html" with form=row.form %}
+        <div class="sift-actions-row"><button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button><button type="button" class="sift-btn sift-btn-quiet" data-sift-toggle aria-controls="sift-rule-edit-{{ rule.pk }}">{% translate "Cancel" %}</button></div>
+      </form>
+      {% endif %}
+    </li>
+    {% endwith %}{% endfor %}
+  </ul>
+  {% else %}
+  <div class="sift-empty-state"><p>{% if with_insights %}{% translate "No synonyms yet. Insights lists searches that found nothing: often other words for what you have." %}{% else %}{% translate "No synonyms yet. Add the first one below." %}{% endif %}</p></div>
+  {% endif %}
+</section>
+
+{% if can_edit_synonyms %}
+<section class="sift-card" aria-labelledby="sift-new-rule-title">
+  <header><h2 id="sift-new-rule-title">{% translate "Add a rule" %}</h2></header>
+  <div class="sift-card-body">
+    <form method="post">{% csrf_token %}
+      {% include "sift/console/synonym_form.html" with form=new_rule %}
+      <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Add" %}</button>
     </form>
-    {% elif own_stopwords %}
-    <div class="sift-chips">{% for word in own_stopwords %}<span class="sift-chip">{{ word }}</span>{% endfor %}</div>
-    {% endif %}
   </div>
 </section>
+{% endif %}
+
+{% elif chosen_tab == "stopwords" %}
+<form method="post" data-sift-dirty>{% csrf_token %}
+  <input type="hidden" name="action" value="stopwords">
+  <section class="sift-card" aria-labelledby="sift-stopwords-title">
+    <header><h2 id="sift-stopwords-title">{% translate "Stopwords" %}</h2><p>{% translate "Words left out of searches, because nearly everything has them: “the”, “a”, “for”." %}</p></header>
+    <div class="sift-card-body">
+      {% if can_edit_stopwords %}
+      <label class="sift-field-label" for="{{ stopwords_form.words.id_for_label }}">{% translate "This index's stopwords" %}</label>
+      {{ stopwords_form.words }}
+      <p class="sift-sub">{% translate "Phrase searches keep them, and so does a search of nothing else." %}{% if can.languages %} {% translate "A field with a language may leave out its language's own." %}{% endif %}</p>
+      {% elif own_stopwords %}
+      <div class="sift-chips">{% for word in own_stopwords %}<span class="sift-chip">{{ word }}</span>{% endfor %}</div>
+      {% else %}<p class="sift-sub">{% translate "None for this index." %}</p>{% endif %}
+      {% if shared_stopwords %}<div class="sift-shared"><p class="sift-sub">{% translate "Left out on every index too:" %}</p><div class="sift-chips">{% for word in shared_stopwords %}<span class="sift-chip">{{ word }}</span>{% endfor %}</div></div>{% endif %}
+    </div>
+  </section>
+  {% if can_edit_stopwords %}{% translate "Save stopwords" as save_label %}{% include "sift/console/savebar.html" with save_label=save_label %}{% endif %}
+</form>
+
+{% else %}
+<section class="sift-card" aria-labelledby="sift-profiles-title">
+  <header class="sift-card-head-row">
+    <div><h2 id="sift-profiles-title">{% translate "Other kinds of search" %}</h2><p>{% translate "Searches with their own fields and weights, like the one that runs while visitors type. Search pages pick which one they use." %}</p></div>
+    {% if can_edit_profiles %}<a class="sift-btn" href="{{ new_profile_url }}">{% include "sift/console/icon.html" with name="plus" %}{% translate "New kind of search" %}</a>{% endif %}
+  </header>
+  {% if profiles %}
+  <ul class="sift-profile-list">
+    {% for profile in profiles %}
+    <li>
+      <div class="sift-profile-head">
+        <a class="sift-profile-name" href="{{ profile.url }}">{{ profile.label }}</a>
+        {% if profile.saved %}<span class="sift-badge sift-badge-accent">{% translate "Changed here" %}</span>{% endif %}
+        {% if profile.description %}<span class="sift-sub">{{ profile.description }}</span>{% endif %}
+      </div>
+      <div class="sift-chips">{% for entry in profile.entries %}<span class="sift-chip">{{ entry.label }}{% if entry.match %}, {{ entry.match|lower }}{% endif %} <strong>×{{ entry.boost|floatformat:"-2" }}</strong></span>{% endfor %}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="sift-empty-state"><p>{% translate "Only the main text search so far." %}</p></div>
+  {% endif %}
+</section>
+{% endif %}
+</div>
 {% endblock %}

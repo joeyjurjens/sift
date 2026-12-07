@@ -1,11 +1,11 @@
-{% load i18n %}{% comment %}The save bar at the foot of an editing form: says when there are unsaved
-changes (`dirty`, else "Unsaved changes") and saves (action "save"). An optional
-second button, `undo` (its action), `undo_label`, `undo_confirm` and
-`undo_danger`, deletes or resets what the form edits.{% endcomment %}
+{% load i18n %}{% comment %}The save bar of an editing form: with the console's script it floats at
+the foot of the window, and only while the form has unsaved changes
+(`dirty` says what then, else "Unsaved changes"); without it, it's the
+form's last row. `save_label` names the button, "Save" by default.{% endcomment %}
 <div class="sift-savebar" data-sift-savebar>
-  {% translate "No unsaved changes" as clean %}<span class="sift-savebar-status" data-clean="{{ clean }}" data-dirty="{% if dirty %}{{ dirty }}{% else %}{% translate 'Unsaved changes' %}{% endif %}" aria-live="polite">{{ clean }}</span>
+  <span class="sift-savebar-status" aria-live="polite">{% if dirty %}{{ dirty }}{% else %}{% translate "Unsaved changes" %}{% endif %}</span>
   <div class="sift-actions-row">
-    {% if undo %}<button type="submit" name="action" value="{{ undo }}" class="sift-btn{% if undo_danger %} sift-btn-danger{% endif %}" formnovalidate data-confirm="{{ undo_confirm }}">{{ undo_label }}</button>{% endif %}
-    <button type="submit" name="action" value="save" class="sift-btn sift-btn-primary">{% translate "Save" %}</button>
+    <button type="button" class="sift-btn sift-btn-quiet" data-sift-discard hidden>{% translate "Discard" %}</button>
+    <button type="submit" class="sift-btn sift-btn-primary">{% if save_label %}{{ save_label }}{% else %}{% translate "Save" %}{% endif %}</button>
   </div>
 </div>

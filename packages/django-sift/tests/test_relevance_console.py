@@ -37,10 +37,37 @@ def rule_form(rule: str, scope: str = "index", prefix: str = "new", **extra) -> 
     }
 
 
-def test_the_page_shows_what_searches_read(admin_client):
+def test_the_page_shows_the_fields_text_search_reads_with_their_weights(
+    admin_client,
+):
     page = admin_client.get(PAGE).content.decode()
-    assert "Text search" in page and "title" in page
-    assert "/fields/title/" in page, "weights are changed on the field's page"
+    assert "Field weights" in page and ">Title</span>" in page
+    assert 'name="weights-0-boost"' in page
+    assert PROFILES + "main/" in page, "matching is fine-tuned on the profile's page"
+
+
+def weights(*rows) -> dict:
+    data = entries(*rows)
+    return {key.replace("entries-", "weights-"): value for key, value in data.items()}
+
+
+def test_weights_saved_on_the_page_become_the_main_search(admin_client):
+    data = weights(("title", 2.5, "words"), ("body", "1,5", "words"))
+    response = admin_client.post(PAGE, {**data, "action": "weights"})
+    assert response.status_code == 302
+    profile = SearchProfile.objects.get(key="main")
+    assert [(f.field, f.boost) for f in profile.fields.all()] == [
+        ("title", 2.5),
+        ("body", 1.5),
+    ], "a decimal comma is read too"
+
+
+def test_a_removed_weight_leaves_the_main_search(admin_client):
+    data = weights(("title", 2, "words"), ("body", 1, "words"))
+    data["weights-1-DELETE"] = "on"
+    admin_client.post(PAGE, {**data, "action": "weights"})
+    profile = SearchProfile.objects.get(key="main")
+    assert [f.field for f in profile.fields.all()] == ["title"]
 
 
 def test_rules_are_added_edited_turned_off_and_deleted(admin_client):
@@ -49,8 +76,9 @@ def test_rules_are_added_edited_turned_off_and_deleted(admin_client):
     couch, tv = SynonymRule.objects.order_by("rule")
     assert (tv.rule, tv.index_name) == ("tv, television", "testapp.article")
     assert (couch.rule, couch.index_name) == ("couch => sofa", "")
-    page = admin_client.get(PAGE).content.decode()
-    assert "“couch” → sofa" in page and "every index" in page
+    page = admin_client.get(PAGE, {"tab": "synonyms"}).content.decode()
+    assert '<span class="sift-word">couch</span><span class="sift-word-arrow"' in page
+    assert "Every index" in page
     admin_client.post(
         PAGE, rule_form("tv, television, telly", prefix=f"rule-{tv.pk}", pk=tv.pk)
     )
@@ -144,8 +172,8 @@ def test_editing_the_main_profile_changes_what_text_search_reads(
 ):
     from django_sift import configuration
 
-    page = admin_client.get(PAGE).content.decode()
-    assert PROFILES + "main/" in page and "New kind of search" in page
+    page = admin_client.get(PAGE, {"tab": "advanced"}).content.decode()
+    assert PROFILES + "autocomplete/" in page and "New kind of search" in page
     form = admin_client.get(PROFILES + "main/").content.decode()
     assert 'value="title" selected' in form, "starts from the code's profile"
     admin_client.post(PROFILES + "main/", entries(("body", 5, "words")))

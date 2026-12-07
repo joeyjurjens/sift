@@ -4,32 +4,37 @@
 {% block heading %}
 <a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All curations" %}</a>
 <h1>{% if curation.pk %}{% blocktranslate with q=curation.described %}Curation for {{ q }}{% endblocktranslate %} {% include "sift/console/merchandising/status.html" %}{% else %}{% translate "New curation" %}{% endif %}</h1>
-<p>{% translate "Pin documents to the top of a search's results or a category's pages, in order, or hide them; or send a search to a page. Find documents by searching; the preview shows what visitors get, before you save." %}</p>
+<p>{% translate "Pin documents to the top, in order, or hide them. The preview shows what visitors get before you save." %}</p>
 {% endblock %}
+
+{% block actions %}{% if can_edit and curation.pk %}
+{% translate "Delete this curation? The search goes back to its own order." as confirm %}
+{% include "sift/console/delete_button.html" with form_id="sift-curation-form" confirm=confirm %}
+{% endif %}{% endblock %}
 
 {% block page %}
 <div class="sift-builder" data-sift-curation data-preview-url="{{ preview_url }}" data-find-url="{{ find_url }}">
-  <form method="post" class="sift-builder-main" data-sift-dirty>{% csrf_token %}
+  <form method="post" class="sift-builder-main" id="sift-curation-form" data-sift-dirty>{% csrf_token %}
     <input type="hidden" name="pk" value="{{ curation.pk|default:'' }}">
     {% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
 
     <section class="sift-card" aria-labelledby="sift-curation-search">
-      <header><h2 id="sift-curation-search">{% translate "Where it applies" %}</h2><p>{% translate "A search, a category's pages (no search text, a value of a field), or a search on them." %}</p></header>
+      <header><h2 id="sift-curation-search">{% translate "Where it applies" %}</h2></header>
       <div class="sift-card-body">
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.query.id_for_label }}">{{ form.query.label }}<small>{{ form.query.help_text }}</small></label>
+          <label class="sift-setting-label" for="{{ form.query.id_for_label }}">{% translate "Search" %}<small>{% translate "What visitors type, e.g. “opening hours”. Empty: pages without search text." %}</small></label>
           <div>{{ form.query }}{{ form.query.errors }}</div>
         </div>
         <div class="sift-setting" role="radiogroup" aria-labelledby="sift-match-label">
-          <div class="sift-setting-label" id="sift-match-label">{{ form.match_type.label }}<small>{{ form.match_type.help_text }}</small></div>
+          <div class="sift-setting-label" id="sift-match-label">{{ form.match_type.label }}<small>{% translate "Only these words, or these words among others." %}</small></div>
           <div><div class="sift-segmented">{% for choice in form.match_type %}<label>{{ choice.tag }}{{ choice.choice_label }}</label>{% endfor %}</div></div>
         </div>
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.when_field.id_for_label }}">{% translate "Where" %}<small>{{ form.when_field.help_text }}</small></label>
+          <label class="sift-setting-label" for="{{ form.when_field.id_for_label }}">{% translate "Where" %}<small>{% translate "Only on a category's pages, or with a filter ticked." %}</small></label>
           <div class="sift-inline-pair">{{ form.when_field }}<label class="sift-visually-hidden" for="{{ form.when_value.id_for_label }}">{{ form.when_value.label }}</label>{{ form.when_value }}{{ form.when_field.errors }}{{ form.when_value.errors }}</div>
         </div>
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.redirect.id_for_label }}">{{ form.redirect.label|capfirst }}<small>{{ form.redirect.help_text }}</small></label>
+          <label class="sift-setting-label" for="{{ form.redirect.id_for_label }}">{{ form.redirect.label|capfirst }}<small>{% translate "Send visitors to a page instead, e.g. “/returns/”." %}</small></label>
           <div>{{ form.redirect }}{{ form.redirect.errors }}</div>
         </div>
       </div>
@@ -38,7 +43,7 @@
     <section class="sift-card" aria-labelledby="sift-curation-docs">
       <header>
         <h2 id="sift-curation-docs">{% translate "Pinned and hidden" %}</h2>
-        <p>{% translate "Pinned documents come first, in this order, when they also match the visitor's filters. Hidden ones never show for this search." %}</p>
+        <p>{% translate "Pinned ones come first, in this order, when they match the visitor's filters." %}</p>
       </header>
       <div class="sift-card-body">
         <div class="sift-curation-lists">
@@ -73,22 +78,22 @@
     </section>
 
     <section class="sift-card" aria-labelledby="sift-curation-when">
-      <header><h2 id="sift-curation-when">{% translate "When" %}</h2><p>{% translate "For campaigns: a start and an end. Empty means right away and until turned off." %}</p></header>
+      <header><h2 id="sift-curation-when">{% translate "When" %}</h2><p>{% translate "Empty dates mean now and until turned off." %}</p></header>
       <div class="sift-card-body">
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.enabled.id_for_label }}">{{ form.enabled.label|capfirst }}<small>{{ form.enabled.help_text }}</small></label>
-          <div><label class="sift-check">{{ form.enabled }} {% translate "On" %}</label></div>
+          <label class="sift-setting-label" for="{{ form.enabled.id_for_label }}">{% translate "On" %}<small>{% translate "Off keeps it without using it." %}</small></label>
+          <div>{{ form.enabled }}</div>
         </div>
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.active_from.id_for_label }}">{{ form.active_from.label|capfirst }}<small>{{ form.active_from.help_text }}</small></label>
+          <label class="sift-setting-label" for="{{ form.active_from.id_for_label }}">{% translate "From" %}</label>
           <div>{{ form.active_from }}{{ form.active_from.errors }}</div>
         </div>
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.active_until.id_for_label }}">{{ form.active_until.label|capfirst }}<small>{{ form.active_until.help_text }}</small></label>
+          <label class="sift-setting-label" for="{{ form.active_until.id_for_label }}">{% translate "Until" %}</label>
           <div>{{ form.active_until }}{{ form.active_until.errors }}</div>
         </div>
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.note.id_for_label }}">{{ form.note.label|capfirst }}<small>{{ form.note.help_text }}</small></label>
+          <label class="sift-setting-label" for="{{ form.note.id_for_label }}">{{ form.note.label|capfirst }}<small>{% translate "For other editors; visitors don't see it." %}</small></label>
           <div>{{ form.note }}{{ form.note.errors }}</div>
         </div>
       </div>
@@ -96,10 +101,7 @@
 
     {% if can_edit %}
     {% translate "Unsaved changes: the preview shows them" as dirty %}
-    {% if curation.pk %}
-      {% translate "Delete this curation? The search goes back to its own order." as confirm %}{% translate "Delete" as label %}
-      {% include "sift/console/savebar.html" with undo="delete" undo_label=label undo_confirm=confirm undo_danger=True %}
-    {% else %}{% include "sift/console/savebar.html" %}{% endif %}
+    {% include "sift/console/savebar.html" %}
     {% else %}
     <p class="sift-sub">{% translate "You can look at this curation; changing it needs permission to add, change and delete curations." %}</p>
     {% endif %}
