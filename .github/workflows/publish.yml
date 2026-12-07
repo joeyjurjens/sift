@@ -4,27 +4,51 @@ on:
   release:
     types: [published]
 
-permissions:
-  id-token: write
-
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    environment: pypi
     steps:
       - uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
 
-      # py-sift and django-sift are released together, with the same version.
+      # Every package is released together, with the same version.
       - name: Build packages
         run: uv build --all-packages
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  # One job per package: a package whose PyPI trusted publisher isn't set up
+  # yet fails on its own, and the others still publish. Re-run the failed job
+  # once its publisher exists; skip-existing makes re-runs safe.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Wheel and sdist names start with the normalised project name.
+        package: [py_sift, django_sift, django_sift_modelsearch, django_sift_wagtail]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: all/
+
+      - name: Pick this package's files
+        run: |
+          mkdir dist
+          mv all/${{ matrix.package }}-[0-9]* dist/
+          ls dist
+
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true

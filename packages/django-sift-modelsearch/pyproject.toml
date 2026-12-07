@@ -1,8 +1,9 @@
 [project]
 name = "django-sift-modelsearch"
 version = "0.1.0"
-description = "sift as a django-modelsearch backend: Model.objects.search() and Wagtail's search served by sift's engines and console, with indexes made from search_fields"
+description = "A django-modelsearch backend on sift: Model.objects.search() on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL or SQLite, with indexes made from search_fields"
 readme = "README.md"
+keywords = ["django", "django-modelsearch", "search", "search backend", "elasticsearch", "meilisearch", "typesense", "solr", "postgresql"]
 authors = [
     { name = "Joey Jurjens", email = "joeyjurjens@gmail.com" }
 ]
@@ -29,7 +30,10 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/joeyjurjens/django-sift"
+Homepage = "https://github.com/joeyjurjens/sift"
+Documentation = "https://github.com/joeyjurjens/sift/tree/master/docs/src/content/docs"
+Repository = "https://github.com/joeyjurjens/sift"
+Issues = "https://github.com/joeyjurjens/sift/issues"
 
 [build-system]
 requires = ["hatchling"]

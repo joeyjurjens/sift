@@ -1,8 +1,9 @@
 [project]
 name = "django-sift-wagtail"
 version = "0.1.0"
-description = "Wagtail on sift: Wagtail's search (admin, choosers, API, Page.objects.search()) served by sift's engines and admin, with indexes generated from search_fields"
+description = "Wagtail search on sift: the admin, choosers, API and Page.objects.search() on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL or SQLite, with a search console in Wagtail's admin"
 readme = "README.md"
+keywords = ["wagtail", "django", "wagtail search", "search backend", "faceted search", "elasticsearch", "meilisearch", "typesense", "solr", "postgresql"]
 authors = [
     { name = "Joey Jurjens", email = "joeyjurjens@gmail.com" }
 ]
@@ -32,7 +33,10 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/joeyjurjens/django-sift"
+Homepage = "https://github.com/joeyjurjens/sift"
+Documentation = "https://github.com/joeyjurjens/sift/tree/master/docs/src/content/docs"
+Repository = "https://github.com/joeyjurjens/sift"
+Issues = "https://github.com/joeyjurjens/sift/issues"
 
 [build-system]
 requires = ["hatchling"]

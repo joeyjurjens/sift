@@ -1,6 +1,6 @@
-# django-sift
+# sift
 
-**Faceted search for Django and Wagtail, on the engine you choose.** One typed API over Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL full-text search and SQLite FTS5. It comes with search pages, filters, autocomplete, synonyms and merchandising that your team runs from the Django admin.
+**Faceted search for Django and Wagtail, on the engine you choose.** One typed API over Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL full-text search and SQLite FTS5. It comes with search pages, filters, autocomplete, synonyms and merchandising that your team runs from the Django admin. The core works without Django too: FastAPI, Flask or plain Python.
 
 > **Status:** early development. The API may still change before the first release.
 
@@ -30,7 +30,7 @@ results = (
 
 Switch `SEARCH_BACKENDS` from SQLite to Meilisearch, Elasticsearch or Typesense, and that code stays the same.
 
-## Why django-sift
+## Why sift
 
 - **One API on every search engine.** Indexes, queries, facets and tests don't depend on the engine. Start on the PostgreSQL or SQLite database you already have, and move to a search engine when you need one.
 - **Nothing silently ignored.** If a search needs something its engine can't do, it fails before it's sent and says why. Tests on the in-memory backend can refuse whatever production's engine would.
@@ -40,7 +40,7 @@ Switch `SEARCH_BACKENDS` from SQLite to Meilisearch, Elasticsearch or Typesense,
 
 ## Wagtail and django-modelsearch
 
-django-sift is a search backend for [Wagtail](https://wagtail.org) and [django-modelsearch](https://github.com/kaedroho/django-modelsearch). Keep your `search_fields`: Wagtail's admin search, choosers, snippet listings and `Page.objects.live().search(q)` then run on sift, on any of its engines. The search console appears in Wagtail's admin, and when you outgrow `search_fields`, you can export the index sift made and own it as code. Works with Wagtail 7.4 LTS and later.
+sift is a search backend for [Wagtail](https://wagtail.org) and [django-modelsearch](https://github.com/kaedroho/django-modelsearch). Keep your `search_fields`: Wagtail's admin search, choosers, snippet listings and `Page.objects.live().search(q)` then run on sift, on any of its engines. The search console appears in Wagtail's admin, and when you outgrow `search_fields`, you can export the index sift made and own it as code. Works with Wagtail 7.4 LTS and later.
 
 ```python
 WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
@@ -103,7 +103,7 @@ To read the docs locally: `cd docs && npm install && npm run dev`.
 
 ## Demo
 
-[`demo/`](demo) is a shop and a Wagtail journal running on django-sift, with faceted search pages, autocomplete, the DRF API and the search console. See its [README](demo/README.md).
+[`demo/`](demo) is a shop and a Wagtail journal running on sift, with faceted search pages, autocomplete, the DRF API and the search console. See its [README](demo/README.md).
 
 ## Contributing
 
@@ -111,7 +111,7 @@ See [Contributing](docs/src/content/docs/contributing.md).
 
 ## How it was made
 
-django-sift was written with [Claude](https://claude.com/claude-code), Anthropic's AI model, directed and reviewed by its maintainer. Every commit says so.
+sift was written with [Claude](https://claude.com/claude-code), Anthropic's AI model, directed and reviewed by its maintainer. Every commit says so.
 
 ## License
 

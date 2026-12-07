@@ -1,8 +1,9 @@
 [project]
 name = "py-sift"
 version = "0.1.0"
-description = "Backend-agnostic, type-safe search for Python: one query API for Elasticsearch, OpenSearch, Meilisearch, Typesense and more"
+description = "Typed, engine-agnostic search for Python: one API for full-text and faceted search on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL and SQLite"
 readme = "README.md"
+keywords = ["search", "full-text search", "faceted search", "elasticsearch", "opensearch", "meilisearch", "typesense", "solr", "postgresql", "sqlite", "vector search", "hybrid search"]
 authors = [
     { name = "Joey Jurjens", email = "joeyjurjens@gmail.com" }
 ]
@@ -23,7 +24,10 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/joeyjurjens/django-sift"
+Homepage = "https://github.com/joeyjurjens/sift"
+Documentation = "https://github.com/joeyjurjens/sift/tree/master/docs/src/content/docs"
+Repository = "https://github.com/joeyjurjens/sift"
+Issues = "https://github.com/joeyjurjens/sift/issues"
 
 [project.optional-dependencies]
 elasticsearch = ["elasticsearch[async]>=9.0,<10"]

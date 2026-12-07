@@ -16,11 +16,11 @@ export default defineConfig({
         {
           icon: "github",
           label: "GitHub",
-          href: "https://github.com/joeyjurjens/django-sift",
+          href: "https://github.com/joeyjurjens/sift",
         },
       ],
       editLink: {
-        baseUrl: "https://github.com/joeyjurjens/django-sift/edit/master/docs/",
+        baseUrl: "https://github.com/joeyjurjens/sift/edit/master/docs/",
       },
       sidebar: [
         {

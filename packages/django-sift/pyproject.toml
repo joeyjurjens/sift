@@ -1,8 +1,9 @@
 [project]
 name = "django-sift"
 version = "0.1.0"
-description = "Django integration for py-sift: model indexes, change tracking, admin, forms, views, DRF and django-filter"
+description = "Faceted search for Django on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL and SQLite: model indexes kept in sync, search forms and views, DRF, django-filter and a search console in the admin"
 readme = "README.md"
+keywords = ["django", "search", "django search", "faceted search", "full-text search", "elasticsearch", "opensearch", "meilisearch", "typesense", "solr", "postgresql", "sqlite", "autocomplete", "django-rest-framework"]
 authors = [
     { name = "Joey Jurjens", email = "joeyjurjens@gmail.com" }
 ]
@@ -32,7 +33,10 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/joeyjurjens/django-sift"
+Homepage = "https://github.com/joeyjurjens/sift"
+Documentation = "https://github.com/joeyjurjens/sift/tree/master/docs/src/content/docs"
+Repository = "https://github.com/joeyjurjens/sift"
+Issues = "https://github.com/joeyjurjens/sift/issues"
 
 [project.optional-dependencies]
 elasticsearch = ["py-sift[elasticsearch]==0.1.0"]
