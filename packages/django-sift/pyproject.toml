@@ -34,7 +34,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/joeyjurjens/sift"
-Documentation = "https://github.com/joeyjurjens/sift/tree/master/docs/src/content/docs"
+Documentation = "https://joeyjurjens.github.io/sift/"
 Repository = "https://github.com/joeyjurjens/sift"
 Issues = "https://github.com/joeyjurjens/sift/issues"
 

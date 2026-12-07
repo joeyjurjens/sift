@@ -93,13 +93,15 @@ Engine clients are extras, e.g. `pip install "django-sift[meilisearch]"`. Then f
 
 ## Documentation
 
+Read it at **[joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/)**, or browse the Markdown here:
+
 | | |
 |---|---|
 | Start here | [What is sift](docs/src/content/docs/index.md) · [Installation](docs/src/content/docs/start/installation.md) · [Quick start](docs/src/content/docs/start/quick-start.md) · [Choosing a backend](docs/src/content/docs/start/choosing-a-backend.md) |
 | Guides | [Defining an index](docs/src/content/docs/guides/defining-an-index.md) · [Searching](docs/src/content/docs/guides/searching.md) · [Facets](docs/src/content/docs/guides/facets.md) · [Search pages](docs/src/content/docs/guides/search-pages.md) · [Relevance](docs/src/content/docs/guides/relevance.md) · [Vectors](docs/src/content/docs/guides/vectors.md) · [Wagtail](docs/src/content/docs/guides/wagtail.md) · [Search console](docs/src/content/docs/guides/search-console.md) |
 | Reference | [Settings](docs/src/content/docs/reference/settings.md) · [Search API](docs/src/content/docs/reference/search-api.md) · [Features per backend](docs/src/content/docs/reference/backends/index.md) |
 
-To read the docs locally: `cd docs && npm install && npm run dev`.
+To run the docs site locally: `cd docs && npm install && npm run dev`, then open http://localhost:4321/sift/.
 
 ## Demo
 

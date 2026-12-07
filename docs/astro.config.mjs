@@ -3,15 +3,20 @@ import { defineConfig } from "astro/config";
 
 import remarkMdLinks from "./remark-md-links.mjs";
 
+// Served by GitHub Pages under the repository's name.
+const base = "/sift/";
+
 export default defineConfig({
+  site: "https://joeyjurjens.github.io",
+  base,
   markdown: {
-    remarkPlugins: [[remarkMdLinks, { base: "/" }]],
+    remarkPlugins: [[remarkMdLinks, { base }]],
   },
   integrations: [
     starlight({
       title: "sift",
       description:
-        "Search for Python and Django: one typed API on PostgreSQL, SQLite, Elasticsearch, OpenSearch, Meilisearch, Typesense and Solr.",
+        "Faceted search for Django, Wagtail and Python: one typed API on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL and SQLite.",
       social: [
         {
           icon: "github",

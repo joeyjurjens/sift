@@ -1,8 +1,8 @@
 # django-sift-modelsearch
 
-[django-modelsearch](https://github.com/kaedroho/django-modelsearch) on [sift](../../README.md): `Model.objects.search(q)` and `autocomplete(q)` run on sift's engines (Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, Postgres, SQLite), with what sift's console sets up: synonyms, curations, stopwords, search profiles, analytics. Wagtail's search is modelsearch (since 7.2), so this is also what Wagtail runs on; [django-sift-wagtail](../django-sift-wagtail/README.md) adds what's Wagtail's own.
+[django-modelsearch](https://github.com/kaedroho/django-modelsearch) on [sift](https://github.com/joeyjurjens/sift): `Model.objects.search(q)` and `autocomplete(q)` run on sift's engines (Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, Postgres, SQLite), with what sift's console sets up: synonyms, curations, stopwords, search profiles, analytics. Wagtail's search is modelsearch (since 7.2), so this is also what Wagtail runs on; [django-sift-wagtail](https://pypi.org/project/django-sift-wagtail/) adds what's Wagtail's own.
 
-**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (scoped by any queryset with `sift.in_queryset()`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [Wagtail and django-modelsearch](../../docs/src/content/docs/guides/wagtail.md).
+**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (scoped by any queryset with `sift.in_queryset()`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/guides/wagtail/).
 
 ## Set up
 
@@ -74,7 +74,7 @@ results = (
 results.objects()  # the products, each as its own type, in the engine's order
 ```
 
-`sift.in_queryset()` takes any queryset: the database runs it (see [querysets in a search](../../docs/src/content/docs/guides/security.md#permissions-in-other-tables)). A made index's fields are read at runtime (typed `Any`); for typed ones, own the index: `sift_modelsearch_export` prints it as code on `ModelSearchIndex`, and the code above stays the same.
+`sift.in_queryset()` takes any queryset: the database runs it (see [querysets in a search](https://joeyjurjens.github.io/sift/guides/security/#permissions-in-other-tables)). A made index's fields are read at runtime (typed `Any`); for typed ones, own the index: `sift_modelsearch_export` prints it as code on `ModelSearchIndex`, and the code above stays the same.
 
 ## For integrations
 

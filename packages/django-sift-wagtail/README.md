@@ -1,8 +1,8 @@
 # django-sift-wagtail
 
-Wagtail on [sift](../../README.md). Wagtail's search is django-modelsearch, so [django-sift-modelsearch](../django-sift-modelsearch/README.md) is what runs it: the admin's page search, choosers, snippet listings, the API and `Page.objects.live().search(q)` on sift's engines, with indexes made from `search_fields`. This package adds what's Wagtail's own: sift's console in Wagtail's admin, snippets searched without `search_fields`, Wagtail's page bookkeeping kept out of search pages, and Wagtail's locales as a translation source, so indexes of translatable pages and snippets find each visitor's language ([languages](../../docs/src/content/docs/guides/languages.md#one-object-per-language-wagtail)).
+Wagtail on [sift](https://github.com/joeyjurjens/sift). Wagtail's search is django-modelsearch, so [django-sift-modelsearch](https://pypi.org/project/django-sift-modelsearch/) is what runs it: the admin's page search, choosers, snippet listings, the API and `Page.objects.live().search(q)` on sift's engines, with indexes made from `search_fields`. This package adds what's Wagtail's own: sift's console in Wagtail's admin, snippets searched without `search_fields`, Wagtail's page bookkeeping kept out of search pages, and Wagtail's locales as a translation source, so indexes of translatable pages and snippets find each visitor's language ([languages](https://joeyjurjens.github.io/sift/guides/languages/#one-object-per-language-wagtail)).
 
-**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (scoped by any queryset with `sift.in_queryset()`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [Wagtail and django-modelsearch](../../docs/src/content/docs/guides/wagtail.md).
+**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (scoped by any queryset with `sift.in_queryset()`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/guides/wagtail/).
 
 For Wagtail 7.4 LTS and later.
 
@@ -25,7 +25,7 @@ SEARCH_BACKENDS = {
 WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
 ```
 
-Then `manage.py update_index`. How searches run, the made indexes and their options: [django-sift-modelsearch](../django-sift-modelsearch/README.md).
+Then `manage.py update_index`. How searches run, the made indexes and their options: [django-sift-modelsearch](https://pypi.org/project/django-sift-modelsearch/).
 
 ## Admin listings without search_fields
 
