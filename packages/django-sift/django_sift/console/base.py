@@ -4,13 +4,16 @@ an index, finding it and its header, navigation and "apply changes" banner."""
 from typing import Any, ClassVar
 
 from django.apps import apps
+from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.http import Http404, HttpRequest
+from django.http import Http404, HttpRequest, HttpResponseRedirect
 from django.template.response import TemplateResponse
+from django.utils.translation import gettext as _
 from django.views import View
 
 from django_sift.configuration import drift
-from django_sift.console import access
+from django_sift.console import access, capabilities
+from django_sift.console.capabilities import Capabilities
 from django_sift.console.hosts import Host
 from django_sift.console.status import backend_statuses
 from python_sift.registry import registry
@@ -30,10 +33,15 @@ ANALYTICS = "django_sift.contrib.analytics"
 """The app whose recorded searches Insights shows."""
 
 
-def index_sections() -> list[tuple[str, str, str]]:
-    """``NAV``, with Insights only when analytics is installed."""
+def index_sections(can: Capabilities) -> list[tuple[str, str, str]]:
+    """``NAV``, with Insights only when analytics is installed, and only
+    the sections the index's backends can do."""
     with_insights = apps.is_installed(ANALYTICS)
-    return [section for section in NAV if with_insights or section[0] != "insights"]
+    return [
+        section
+        for section in NAV
+        if (with_insights or section[0] != "insights") and can.section(section[0])
+    ]
 
 
 def find_index(name: str) -> type[Index]:
@@ -54,6 +62,7 @@ def index_header(
     rebuild would apply on each backend, and where settings drifted from
     the code. Each backend's documents are counted only when asked."""
     name = index._meta.name
+    can = capabilities.of_index(index)
     statuses = backend_statuses(index, documents=documents)
     pending = [
         {"backend": status.alias, "changes": status.pending}
@@ -69,8 +78,9 @@ def index_header(
         "tab": tab,
         "nav": [
             {"key": key, "label": label, "url": host.url(page, name)}
-            for key, page, label in index_sections()
+            for key, page, label in index_sections(can)
         ],
+        "can": can,
         "backends": statuses,
         "notices": drift.notices(index),
         "run_url": host.url("run", name),
@@ -158,14 +168,37 @@ class ConsoleBase(View):
         if not access.has_perm(request, *needed):
             raise PermissionDenied
         self.prepare(**kwargs)
+        if not self.capabilities().section(self.section_key()):
+            # Linked from nowhere on these engines, but an old link may lead here.
+            messages.info(request, self.unavailable_message())
+            return HttpResponseRedirect(self.unavailable_url())
         return super().dispatch(request, *args, **kwargs)
 
     def prepare(self, **kwargs: Any) -> None:
         """Find what the URL names, once access is granted."""
 
+    def section_key(self) -> str:
+        """The sidebar section the page belongs to, for ``capabilities.SECTIONS``."""
+        return ""
+
+    def capabilities(self) -> Capabilities:
+        """What the engines behind the page can do: every configured one."""
+        return capabilities.configured()
+
+    def unavailable_message(self) -> str:
+        labels = {key: label for key, _page, label in (*NAV, *GLOBAL_NAV)}
+        return _("%(section)s isn't available: %(engines)s doesn't support it.") % {
+            "section": labels.get(self.section_key(), self.section_key()),
+            "engines": self.capabilities().engine_names,
+        }
+
+    def unavailable_url(self) -> str:
+        return self.host.url("changelist")
+
     def frame_context(
         self, request: HttpRequest, title: str, crumbs: list[dict[str, str]]
     ) -> dict[str, Any]:
+        configured = capabilities.configured()
         return {
             **self.host.context(request),
             "console_frame": self.host.frame,
@@ -183,6 +216,7 @@ class ConsoleBase(View):
                 {"key": key, "label": label, "url": self.host.url(page)}
                 for key, page, label in GLOBAL_NAV
                 if access.has_perm(request, *SECTION_PERMISSIONS.get(key, ()))
+                and configured.section(key)
             ],
         }
 
@@ -204,6 +238,15 @@ class IndexPage(ConsoleBase):
 
     def prepare(self, **kwargs: Any) -> None:
         self.index = find_index(kwargs["name"])
+
+    def section_key(self) -> str:
+        return self.tab
+
+    def capabilities(self) -> Capabilities:
+        return capabilities.of_index(self.index)
+
+    def unavailable_url(self) -> str:
+        return self.host.url("detail", self.index._meta.name)
 
     def context(self, request: HttpRequest) -> dict[str, Any]:
         """The frame's and the index header's context, for ``respond``."""
@@ -235,6 +278,9 @@ class ConsolePage(ConsoleBase):
     analyzers, say): the indexes and these sections in the sidebar."""
 
     section: ClassVar[str] = ""
+
+    def section_key(self) -> str:
+        return self.section
 
     def context(self, request: HttpRequest, title: str) -> dict[str, Any]:
         labels = {key: label for key, _, label in GLOBAL_NAV}

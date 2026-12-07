@@ -102,7 +102,7 @@
     {% if can_edit_stopwords %}
     <form method="post">{% csrf_token %}
       <div class="sift-setting">
-        <label class="sift-setting-label" for="{{ stopwords_form.words.id_for_label }}">{% translate "This index's stopwords" %}<small>{{ stopwords_form.words.help_text }}</small></label>
+        <label class="sift-setting-label" for="{{ stopwords_form.words.id_for_label }}">{% translate "This index's stopwords" %}<small>{{ stopwords_form.words.help_text }}{% if can.languages %} {% translate "Fields with a language may already leave out that language's stopwords." %}{% endif %}</small></label>
         <div>{{ stopwords_form.words }}</div>
       </div>
       <button type="submit" name="action" value="stopwords" class="sift-btn sift-btn-primary">{% translate "Save stopwords" %}</button>

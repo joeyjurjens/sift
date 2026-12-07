@@ -51,7 +51,7 @@ def test_a_variant_is_added_filled_and_searched(admin_client, settings):
     settings.SEARCH_INDEXING = {"mode": "off"}
     Article.objects.create(title="Copper kettle", category="kitchen")
     page = admin_client.get(FIELDS + "title/").content.decode()
-    assert "Add a variant" in page and "As you type" in page
+    assert "Add a variant" in page and "Exact value" in page
     response = admin_client.post(
         FIELDS + "title/", {"action": "add_variant", "recipe": "exact"}
     )
@@ -76,7 +76,7 @@ def test_a_variant_is_added_filled_and_searched(admin_client, settings):
     assert "A variant of title" in variant_page
 
 
-def test_variants_are_refused_with_the_reason(admin_client):
+def test_variants_are_refused_with_the_reason():
     with pytest.raises(changes.ChangeError, match="Pick a language"):
         changes.add_variant(ArticleIndex, "title", "language")
     changes.add_variant(ArticleIndex, "title", "language", language="nl")
@@ -88,10 +88,27 @@ def test_variants_are_refused_with_the_reason(admin_client):
         changes.add_variant(ArticleIndex, "body", "exact", name="title_nl")
     with pytest.raises(changes.ChangeError, match="can't have a words variant"):
         changes.add_variant(ArticleIndex, "title", "words")
-    page = admin_client.post(
+
+
+def test_only_recipes_the_engines_can_do_are_offered(analyzing, admin_client):
+    shown = admin_client.get(FIELDS + "title/").content.decode()
+    assert 'name="recipe" value="typing"' in shown, "analyzers apply"
+    assert 'name="recipe" value="language"' not in shown, (
+        "no engine reads text by language"
+    )
+    assert 'id="sift-variant-language"' not in shown
+    refused = admin_client.post(
         FIELDS + "title/", {"action": "add_variant", "recipe": "language"}
     ).content.decode()
-    assert "Pick a language" in page
+    assert "Pick one of the recipes shown" in refused
+    assert not FieldConfig.objects.exists()
+
+
+def test_without_analyzers_recipes_that_need_them_arent_offered(admin_client):
+    page = admin_client.get(FIELDS + "title/").content.decode()
+    assert 'value="exact"' in page
+    for needing in ("typing", "names", "codes", "language"):
+        assert f'name="recipe" value="{needing}"' not in page
 
 
 def test_a_variant_of_an_added_field_and_when_its_field_goes():
@@ -125,7 +142,6 @@ def test_recipes_show_what_they_store_for_the_fields_values(articles, admin_clie
     page = admin_client.get(FIELDS + "title/").content.decode()
     assert "With this field&#x27;s values" in page or "With this field's values" in page
     assert '<code class="sift-token">cafe creme</code>' in page, "exact, normalized"
-    assert "analyse text their own way" in page, "no engine applies analyzers here"
     tried = admin_client.post(FIELDS + "title/variants/", {"q": "CAFE crème"})
     assert (
         '<code class="sift-token sift-token-met">cafe creme</code>'
@@ -134,23 +150,13 @@ def test_recipes_show_what_they_store_for_the_fields_values(articles, admin_clie
 
 
 def test_recipes_show_engine_tokens_where_analyzers_apply(
-    articles, admin_client, settings
+    articles, analyzing, admin_client
 ):
-    from python_sift.backends.base.handler import backends
-
-    settings.SEARCH_BACKENDS = {
-        **settings.SEARCH_BACKENDS,
-        "explaining": {"BACKEND": "tests.test_analyzers.ExplainingBackend"},
-    }
-    backends.close_all()
     indexing.update(ArticleIndex)  # new backends, an empty memory engine
-    try:
-        tried = admin_client.post(FIELDS + "title/variants/", {"q": "desk"})
-        html = tried.content.decode()
-        assert '<code class="sift-token sift-token-met">desk</code>' in html
-        assert "found" in html
-    finally:
-        backends.close_all()
+    tried = admin_client.post(FIELDS + "title/variants/", {"q": "desk"})
+    html = tried.content.decode()
+    assert '<code class="sift-token sift-token-met">desk</code>' in html
+    assert "found" in html
 
 
 def test_a_variant_is_put_in_the_as_you_type_search(articles, admin_client):

@@ -8,6 +8,7 @@ from django.http import HttpRequest, HttpResponse
 from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext_lazy as _
 
+from django_sift.console import capabilities
 from django_sift.models import Analyzer, AnalyzerStep
 from python_sift.text.analysis import FILTERS, PRESETS, TOKENIZERS
 
@@ -31,6 +32,12 @@ class AnalyzerAdmin(admin.ModelAdmin):
     search_fields = ["name", "label", "description"]
     fields = ["name", "label", "description", "tokenizer"]
     change_form_template = "admin/django_sift/analyzer/change_form.html"
+
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        # Not listed where no engine applies analyzers: they'd change nothing.
+        return capabilities.configured().analyzers and super().has_module_permission(
+            request
+        )
 
     @admin.display(description=_("steps"))
     def step_list(self, analyzer: Analyzer) -> str:

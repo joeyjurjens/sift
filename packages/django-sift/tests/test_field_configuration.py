@@ -359,7 +359,7 @@ def test_back_to_defaults_or_reset_removes_the_setting(admin_client: Client):
     assert not FieldConfig.objects.exists()
 
 
-def test_engine_options_are_checked_and_saved(admin_client: Client):
+def test_engine_options_are_checked_and_saved(analyzing, admin_client: Client):
     response = admin_client.post(
         FIELDS + "title/", field_data("title", options='{"elasticsearch": 1}')
     )
@@ -372,6 +372,29 @@ def test_engine_options_are_checked_and_saved(admin_client: Client):
     assert FieldConfig.objects.get().options == {
         "elasticsearch": {"index_options": "offsets"}
     }
+
+
+def test_engines_that_read_no_field_settings_get_no_controls_for_them(
+    admin_client: Client,
+):
+    FieldConfig.objects.create(
+        index_name="testapp.article",
+        name="title",
+        language="nl",
+        options={"elasticsearch": {"index_options": "offsets"}},
+    )
+    configuration.loader.invalidate()
+    page = admin_client.get(FIELDS + "title/").content.decode()
+    assert 'name="language"' not in page and 'name="analyzer"' not in page
+    assert 'name="options"' not in page and "Engine options" not in page
+    assert "Its language is set to Dutch, but the memory backend" in page
+    assert "It has engine options, which the memory backend doesn" in page
+    admin_client.post(
+        FIELDS + "title/", field_data("title", boost="2", language="", options="")
+    )
+    saved = FieldConfig.objects.get()
+    assert (saved.boost, saved.language) == (2, "nl"), "hidden settings are kept"
+    assert saved.options == {"elasticsearch": {"index_options": "offsets"}}
 
 
 def test_adding_and_removing_attribute_fields(admin_client: Client):

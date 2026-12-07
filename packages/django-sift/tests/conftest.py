@@ -1,5 +1,6 @@
 import os
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -32,6 +33,21 @@ def fresh_rewrites(
     } & set(request.fixturenames)
     if not uses_db:
         monkeypatch.setattr(rewrites.loader, "load", rewrites.Rules)
+
+
+@pytest.fixture
+def analyzing(settings: Any) -> Iterator[None]:
+    """The default backend stands in for Elasticsearch: it applies
+    analyzers, reads fields' engine options and explains its tokens."""
+    from python_sift.backends.base.handler import backends
+
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "default": {"BACKEND": "tests.test_analyzers.ExplainingBackend"},
+    }
+    backends.close_all()
+    yield
+    backends.close_all()
 
 
 def pytest_collection_finish(session):

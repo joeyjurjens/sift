@@ -9,6 +9,9 @@ heading is the page's h1, so Wagtail's hidden one is left out.{% endcomment %}
 
 {% block extra_css %}{{ block.super }}
 {% include "sift/console/assets.html" %}
+{% comment %}The console shows messages as its own toasts, which come along with
+in-place navigation; Wagtail's banner would say each one twice.{% endcomment %}
+<style>#main > .content > .messages { display: none; }</style>
 {% endblock %}
 
 {% block content %}

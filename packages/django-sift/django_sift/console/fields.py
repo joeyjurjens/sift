@@ -24,11 +24,10 @@ from django_sift.configuration import changes, variants
 from django_sift.configuration.looks import can_have_looks
 from django_sift.console import access, display
 from django_sift.console.base import IndexPage, pending_fields
+from django_sift.console.capabilities import Capabilities
 from django_sift.console.previews import variants as variant_previews
 from django_sift.models import Analyzer, FieldConfig
 from python_sift import configuration as sift_configuration
-from python_sift.backends.base.features import Feature
-from python_sift.backends.base.handler import backends
 from python_sift.query.profiles import AUTOCOMPLETE
 from python_sift.schema.attributes import sample
 from python_sift.schema.fields import Field, ListField, TextField
@@ -51,6 +50,55 @@ def suggested_name(key: str) -> str:
     """A field name for an attribute key: lowercase, underscores."""
     name = re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_")
     return name if name and name[0].isalpha() else f"attr_{name}"
+
+
+def offered_recipes(
+    declared: Field[Any], can: Capabilities
+) -> list[variants.VariantRecipe]:
+    """The variant recipes that fit the field and work on its engines."""
+    return [
+        recipe
+        for recipe in variants.recipes_for(declared)
+        if recipe.requires is None or can.can(recipe.requires)
+    ]
+
+
+def ignored_settings(declared: Field[Any], can: Capabilities) -> list[str]:
+    """Settings the field has (from code or saved here) that its engines
+    don't use, each as a sentence: the page shows these instead of
+    controls that would change nothing."""
+    inner = declared.element
+    engines = can.engine_names
+    found = []
+    language = getattr(inner, "language", None)
+    if language and not can.languages:
+        name = LANGUAGES[language].name if language in LANGUAGES else language
+        found.append(
+            str(
+                _(
+                    "Its language is set to %(language)s, but %(engines)s doesn't "
+                    "read text by language: its words match as written."
+                )
+            )
+            % {"language": name, "engines": engines}
+        )
+    analyzer = getattr(inner, "analyzer", None)
+    if analyzer is not None and not can.analyzers:
+        found.append(
+            str(
+                _(
+                    "It names the analyzer “%(analyzer)s”, but %(engines)s doesn't "
+                    "use analyzers: its text is matched the engine's own way."
+                )
+            )
+            % {"analyzer": analyzer.label or analyzer.name, "engines": engines}
+        )
+    if declared.options and not can.field_options:
+        found.append(
+            str(_("It has engine options, which %(engines)s doesn't read."))
+            % {"engines": engines}
+        )
+    return found
 
 
 def type_label(declared: Field[Any]) -> str:
@@ -90,6 +138,7 @@ class FieldSummary:
 class FieldList(IndexPage):
     tab = "fields"
     template_name = "sift/console/fields/list.html"
+    can: Capabilities
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         index_name = self.index._meta.name
@@ -98,6 +147,7 @@ class FieldList(IndexPage):
         added = {row.name: row for row in rows if row.added}
         effective = self.index.get_fields()
         summaries = []
+        self.can = self.capabilities()
         for field_name, declared in self.index._fields.items():
             if not configuration.editable(declared):
                 continue
@@ -223,12 +273,12 @@ class FieldList(IndexPage):
         inner = current.element
         detail = []
         if isinstance(inner, TextField):
-            if inner.analyzer is not None:
+            if inner.analyzer is not None and self.can.analyzers:
                 detail.append(
                     str(_("analyzer: %(name)s"))
                     % {"name": inner.analyzer.label or inner.analyzer.name}
                 )
-            if inner.language:
+            if inner.language and self.can.languages:
                 detail.append(
                     LANGUAGES[inner.language].name
                     if inner.language in LANGUAGES
@@ -281,6 +331,7 @@ class FieldForm(forms.Form):
         *args: Any,
         code: dict[str, Any] | None,
         declared: Field[Any],
+        can: Capabilities,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -326,6 +377,14 @@ class FieldForm(forms.Form):
             (_("Built in"), [(key, preset.label) for key, preset in PRESETS.items()]),
             *([(_("Yours"), yours)] if yours else []),
         ]
+        # Settings the engines don't use aren't offered; saving keeps theirs.
+        for name, used in (
+            ("language", can.languages),
+            ("analyzer", can.analyzers),
+            ("options", can.field_options),
+        ):
+            if not used:
+                del self.fields[name]
         if code is not None:
             if code.get("label"):
                 self.fields["label"].widget.attrs["placeholder"] = code["label"]
@@ -347,6 +406,9 @@ class FieldForm(forms.Form):
         if not isinstance(value, list):
             raise forms.ValidationError(_("Value groups are a list."))
         return value
+
+    def offers(self, name: str) -> bool:
+        return name in self.fields
 
     def clean_options(self) -> dict[str, Any]:
         raw = (self.cleaned_data.get("options") or "").strip()
@@ -472,7 +534,13 @@ class FieldPage(IndexPage):
             "groups": json.dumps(values.groups or []),
             "options": json.dumps(values.options, indent=2) if values.options else "",
         }
-        return FieldForm(data, initial=initial, code=code, declared=declared)
+        return FieldForm(
+            data,
+            initial=initial,
+            code=code,
+            declared=declared,
+            can=self.capabilities(),
+        )
 
     def get(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
         return self._page(request, self._form(), self._display())
@@ -481,6 +549,15 @@ class FieldPage(IndexPage):
         action = request.POST.get("action", "save")
         here = self.host.url("field", name, field)
         if action == "add_variant":
+            declared, _code, _added = self.loaded
+            offered = {r.name for r in offered_recipes(declared, self.capabilities())}
+            if request.POST.get("recipe", "") not in offered:
+                return self._page(
+                    request,
+                    self._form(),
+                    self._display(),
+                    variant_error=str(_("Pick one of the recipes shown.")),
+                )
             try:
                 made = changes.add_variant(
                     self.index,
@@ -582,12 +659,15 @@ class FieldPage(IndexPage):
             )
         values.label = data["label"]
         values.boost = data["boost"]
-        values.language = data["language"] or ""
-        values.analyzer, values.analyzer_preset = changes.resolve_analyzer(
-            data["analyzer"] or None
-        )
+        if form.offers("language"):
+            values.language = data["language"] or ""
+        if form.offers("analyzer"):
+            values.analyzer, values.analyzer_preset = changes.resolve_analyzer(
+                data["analyzer"] or None
+            )
         values.groups = data["groups"]
-        values.options = data["options"]
+        if form.offers("options"):
+            values.options = data["options"]
         changes.save_field(self.index, self.field_name, values)
 
     def _page(
@@ -636,6 +716,9 @@ class FieldPage(IndexPage):
                     "field_looks", self.index._meta.name, self.field_name
                 ),
                 "is_text": isinstance(inner, TextField),
+                "ignored": ignored_settings(
+                    self.index.get_fields().get(self.field_name, declared), data["can"]
+                ),
                 "groupable": changes.can_have_groups(declared),
                 "field_pending": self.field_name in pending
                 or f"{self.field_name}_grouped" in pending,
@@ -727,11 +810,7 @@ class FieldPage(IndexPage):
                     ),
                 }
             )
-        analyzes = all(
-            backends[alias].features.has(Feature.TEXT_ANALYZERS)
-            for alias in self.index._meta.backends
-        )
-        recipes = variants.recipes_for(declared)
+        recipes = offered_recipes(declared, self.capabilities())
         return {
             "variants": found,
             "recipes": recipes,
@@ -743,7 +822,7 @@ class FieldPage(IndexPage):
             "variants_preview_url": self.host.url(
                 "field_variants", index_name, self.field_name
             ),
-            "analyzes": analyzes,
+            "picks_language": any(recipe.language for recipe in recipes),
             "languages": sorted(
                 ((code, language.name) for code, language in LANGUAGES.items()),
                 key=lambda item: item[1],
@@ -906,7 +985,7 @@ class FieldVariantsPreview(FieldPage):
 
     def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
         declared, _code, _added = self.loaded
-        recipes = variants.recipes_for(declared)
+        recipes = offered_recipes(declared, self.capabilities())
         previews = variant_previews.preview(
             self.index,
             recipes,

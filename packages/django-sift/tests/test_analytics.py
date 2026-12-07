@@ -229,10 +229,11 @@ def test_insights_and_its_section_need_analytics_installed(admin_client, setting
     from django.apps import apps
 
     from django_sift.console.base import index_sections
+    from django_sift.console.capabilities import configured
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(apps, "is_installed", lambda name: False)
-        assert "insights" not in [key for key, _, _ in index_sections()]
+        assert "insights" not in [key for key, _, _ in index_sections(configured())]
 
 
 @pytest.mark.parametrize(

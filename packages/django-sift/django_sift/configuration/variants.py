@@ -15,6 +15,7 @@ from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
+from python_sift.backends.base.features import Feature
 from python_sift.schema.fields import Field, TextField
 
 
@@ -39,8 +40,9 @@ class VariantRecipe:
     """A value, and what a visitor types that finds it."""
     fits: Callable[[Field[Any]], bool] = _texts
     """Whether a field can have this variant."""
-    needs_analyzers: bool = False
-    """Whether it relies on per-field analysis (``Feature.TEXT_ANALYZERS``)."""
+    requires: Feature | None = None
+    """What the engine must do for the recipe to work, e.g. analyzers per
+    field (``Feature.TEXT_ANALYZERS``); the console offers it only then."""
     language: bool = False
     """Whether the admin picks a language for it."""
     normalizer: tuple[str, ...] = ()
@@ -87,7 +89,7 @@ register(
         analyzer="search_as_you_type",
         flags={"searchable": True},
         example=("Wireless headphones", "wire head"),
-        needs_analyzers=True,
+        requires=Feature.TEXT_ANALYZERS,
     )
 )
 register(
@@ -100,20 +102,20 @@ register(
         analyzer="names",
         flags={"searchable": True},
         example=("Zoë Saldaña", "zoe saldana"),
-        needs_analyzers=True,
+        requires=Feature.TEXT_ANALYZERS,
     )
 )
 register(
     VariantRecipe(
         "codes",
         _("Product codes"),
-        _("SKUs and model numbers however they're typed: “wd40” finds “WD-40”."),
+        _("SKUs and model numbers, however they're typed."),
         "_codes",
         "text",
         analyzer="product_codes",
         flags={"searchable": True},
         example=("WD-40 Spray", "wd40"),
-        needs_analyzers=True,
+        requires=Feature.TEXT_ANALYZERS,
     )
 )
 register(
@@ -141,6 +143,7 @@ register(
         "text",
         flags={"searchable": True},
         fits=lambda declared: isinstance(declared.element, TextField),
+        requires=Feature.TEXT_LANGUAGE,
         language=True,
     )
 )

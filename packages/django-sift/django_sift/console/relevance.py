@@ -25,6 +25,7 @@ from django_sift import configuration
 from django_sift.configuration import changes, rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
+from django_sift.console.capabilities import Capabilities
 from django_sift.console.search_preview import title_field
 from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
 from python_sift.configuration import ProfileSettings
@@ -76,8 +77,7 @@ class StopwordsForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 3, "spellcheck": "false"}),
         help_text=gettext_lazy(
             "Separated by spaces, commas or new lines, e.g. “the, a, of, and”. Case "
-            "is ignored. Engines that analyse text by language may already leave "
-            "out that language's stopwords."
+            "is ignored."
         ),
     )
 
@@ -265,12 +265,30 @@ class ProfileEntryForm(forms.Form):
     )
 
     def __init__(
-        self, *args: Any, choices: list[tuple[str, str]], **kwargs: Any
+        self,
+        *args: Any,
+        choices: list[tuple[str, str]],
+        matches: list[tuple[str, str]],
+        **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         field = self.fields["field"]
         assert isinstance(field, forms.ChoiceField)
         field.choices = [("", "—"), *choices]
+        match = self.fields["match"]
+        assert isinstance(match, forms.ChoiceField)
+        match.choices = matches
+
+
+def match_choices(can: Capabilities, used: set[str]) -> list[tuple[str, Any]]:
+    """How a profile's fields can match on the index's engines: "Despite
+    typos" only where an engine forgives typos, or where it's already used
+    (so the page shows what's saved)."""
+    return [
+        (value, label)
+        for value, label in ProfileField.Match.choices
+        if value != ProfileField.Match.FUZZY or can.fuzzy or value in used
+    ]
 
 
 ProfileEntries = forms.formset_factory(ProfileEntryForm, extra=1, can_delete=True)
@@ -354,14 +372,19 @@ class ProfilePage(IndexPage):
         )
         if self.key:
             meta.fields["key"].disabled = True
+        entries_now = current.entries if current else ()
+        initial = [
+            {"field": e.name, "boost": e.boost, "match": e.match.value}
+            for e in entries_now
+        ]
+        matches = match_choices(
+            self.capabilities(), {e.match.value for e in entries_now}
+        )
         entries = ProfileEntries(
             data,
             prefix="entries",
-            initial=[
-                {"field": e.name, "boost": e.boost, "match": e.match.value}
-                for e in (current.entries if current else ())
-            ],
-            form_kwargs={"choices": choices},
+            initial=initial,
+            form_kwargs={"choices": choices, "matches": matches},
         )
         return meta, entries
 
@@ -459,7 +482,10 @@ class ProfilePreview(IndexPage):
         entries = ProfileEntries(
             request.POST,
             prefix="entries",
-            form_kwargs={"choices": searchable_choices(self.index)},
+            form_kwargs={
+                "choices": searchable_choices(self.index),
+                "matches": ProfileField.Match.choices,
+            },
         )
         result: dict[str, Any] = {"text": text}
         if text and key and entries.is_valid() and _entries(entries):

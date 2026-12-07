@@ -21,6 +21,8 @@ pytestmark = pytest.mark.django_db
 class ExplainingBackend(MemoryBackend):
     """Stands in for Elasticsearch: tokens are the words, lowercased."""
 
+    field_options = True
+
     features = dataclasses.replace(
         MemoryBackend.features,
         supported=MemoryBackend.features.supported | {Feature.TEXT_ANALYZERS},
@@ -75,7 +77,7 @@ def test_fields_get_analyzers_and_changes_need_a_rebuild():
     assert drift.pending_changes(ArticleIndex, "default"), "editing steps counts"
 
 
-def test_the_fields_tab_picks_analyzers(admin_client: Client):
+def test_the_fields_tab_picks_analyzers(analyzing, admin_client: Client):
     prefixes()
     admin_client.post(FIELDS + "title/", field_data("title", analyzer="typing"))
     assert FieldConfig.objects.get(name="title").analyzer.name == "typing"
@@ -83,7 +85,7 @@ def test_the_fields_tab_picks_analyzers(admin_client: Client):
     assert '<option value="typing" selected>Typing</option>' in page
 
 
-def test_built_in_analyzers_need_no_copy(admin_client: Client):
+def test_built_in_analyzers_need_no_copy(analyzing, admin_client: Client):
     admin_client.post(FIELDS + "title/", field_data("title", analyzer="names"))
     setting = FieldConfig.objects.get(name="title")
     assert (setting.analyzer, setting.analyzer_preset) == (None, "names")

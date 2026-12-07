@@ -70,3 +70,15 @@ def test_previews_and_default_forms_leave_wagtails_bookkeeping_out(admin_client)
     for bookkeeping in ("Path", "Depth", "Locked", "Content type", "Title filter"):
         assert bookkeeping not in facts
     assert "show_in_menus" not in preview.context["form"].fields
+
+
+def test_wagtails_console_offers_only_what_the_engine_can_do(admin_client):
+    home = admin_client.get("/admin/sift/").content.decode()
+    assert 'href="/admin/sift/analyzers/"' not in home, "memory applies no analyzers"
+    answer = admin_client.get("/admin/sift/analyzers/")
+    assert (answer.status_code, answer["Location"]) == (302, "/admin/sift/")
+    page = admin_client.get("/admin/sift/wagtailcore.page/fields/title/")
+    shown = page.content.decode()
+    assert 'name="language"' not in shown and 'name="analyzer"' not in shown
+    assert 'name="recipe" value="exact"' in shown
+    assert 'name="recipe" value="typing"' not in shown, "needs analyzers"
