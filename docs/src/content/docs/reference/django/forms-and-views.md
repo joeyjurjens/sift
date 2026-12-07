@@ -103,7 +103,7 @@ Each field wraps a parameter from `python_sift.params`, which converts, validate
 
 ### `QueryField`
 
-`QueryField(*, fields=None, autocomplete_url=None, syntax=False, profile=None, param=None, **kwargs)`
+`QueryField(*, fields=None, autocomplete_url=None, syntax=False, profile=None, prefix_last=True, param=None, **kwargs)`
 
 A search input. It wraps `Query`.
 
@@ -112,6 +112,7 @@ A search input. It wraps `Query`.
 | `fields` | `None` | Fields or field boosts to match the text in. `None` means every searchable field. |
 | `profile` | `None` | The [search profile](../../guides/relevance.md#search-profiles) to read the text with. Can't be combined with `fields`. |
 | `syntax` | `False` | Read quoted phrases, `-exclusions` and `or` |
+| `prefix_last` | `True` | Also match the last word as the start of a word, so "trai" finds "train". Whole words rank first. `False` matches whole words only. The search console can change it per page. |
 | `autocomplete_url` | `None` | Rendered as `data-autocomplete-url`, with `autocomplete="off"`, for [sift.js](../../django/sift-js.md#autocomplete). May be lazy, as from `reverse_lazy()`. |
 | `max_length` | `200` | The longest text accepted |
 

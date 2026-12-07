@@ -35,6 +35,8 @@ class EntryValues:
     """The widget's options, checked by its ``options_form``."""
     profile: str = ""
     """For the search box: the search profile its text is read with."""
+    last_word: str = ""
+    """For the search box: ``prefix`` or ``whole``, how its last word matches."""
 
     @classmethod
     def of(cls, row: FormSetting) -> "EntryValues":
@@ -127,6 +129,11 @@ def save_entry(form: ManagedForm, name: str, values: EntryValues) -> None:
         check_widget(name, source, values.widget, bucketed=bool(values.buckets))
     if values.widget_options:
         values.widget_options = checked_widget_options(form, name, values)
+    if values.last_word:
+        if not isinstance(form.form_class.base_fields.get(name), QueryField):
+            raise ChangeError(f"{name} isn't a search box, so it has no last word.")
+        if values.last_word not in FormSetting.LastWord.values:
+            raise ChangeError("last_word is “prefix”, “whole” or empty.")
     if values.profile:
         base = form.form_class.base_fields.get(name)
         if not isinstance(base, QueryField):

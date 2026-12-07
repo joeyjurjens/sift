@@ -44,6 +44,11 @@ class Query(Param[str]):
     phrases, ``-exclusions`` and ``or`` (``sift.UserQuery``), with every
     other word required. ``profile`` names the search profile the text is
     read with (``python_sift.query.profiles``), instead of the index's ``main`` one.
+
+    The last word also matches as the start of a word (``prefix_last``),
+    because text from a search box may still be being typed: "trai" finds
+    "train". Whole words rank first. ``prefix_last=False`` matches whole
+    words only.
     """
 
     def __init__(
@@ -53,6 +58,7 @@ class Query(Param[str]):
         max_length: int = MAX_TEXT_LENGTH,
         syntax: bool = False,
         profile: str | None = None,
+        prefix_last: bool = True,
         name: str = "",
         help: str = "",
     ) -> None:
@@ -62,6 +68,7 @@ class Query(Param[str]):
         self.fields = fields
         self.max_length = max_length
         self.syntax = syntax
+        self.prefix_last = prefix_last
         self.name = name
         self.help = help or "Text to search for."
 
@@ -84,10 +91,14 @@ class Query(Param[str]):
                 item if isinstance(item, FieldBoost) else FieldBoost(item.name)
                 for item in self.fields or ()
             )
-            return search.query(UserQuery(value, fields=boosts))
+            return search.query(
+                UserQuery(value, fields=boosts, prefix_last=self.prefix_last)
+            )
         if self.profile is not None:
-            return search.query(value, profile=self.profile)
-        return search.query(value, fields=self.fields)
+            return search.query(
+                value, profile=self.profile, prefix_last=self.prefix_last
+            )
+        return search.query(value, fields=self.fields, prefix_last=self.prefix_last)
 
     def openapi(self) -> list[dict[str, Any]]:
         return [

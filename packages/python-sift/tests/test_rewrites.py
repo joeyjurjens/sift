@@ -79,6 +79,24 @@ class TestSynonyms:
             )
         )
 
+    def test_a_last_word_typed_as_a_prefix_stays_last_and_a_prefix(self):
+        typed = expand(Match("telly", prefix_last=True), self.rules)
+        assert typed == Match("tv television telly", prefix_last=True)
+        replaced = expand(Match("i-pod", prefix_last=True), self.rules)
+        assert replaced == Match("ipod"), "a one-way rule replaced the typed word"
+        node = expand(
+            Match("tv cheap", operator=Operator.AND, prefix_last=True), self.rules
+        )
+        assert isinstance(node, And)
+        assert node.children[-1] == Match(
+            "cheap", operator=Operator.AND, prefix_last=True
+        )
+        assert not any(
+            child.prefix_last
+            for child in node.children[0].walk()
+            if isinstance(child, Match)
+        )
+
     def test_other_text_queries_are_left_alone(self):
         assert expand(sift.Phrase("tv stand"), self.rules) == sift.Phrase("tv stand")
         unchanged = Match("radio")
@@ -171,6 +189,19 @@ class TestStopwords:
         assert remove(sift.Phrase("the house"), self.words) == sift.Phrase("the house")
         only = Match("the a")
         assert remove(only, self.words) is only
+
+    def test_a_last_word_that_is_a_stopword_is_no_prefix(self):
+        from python_sift.query.stopwords import remove, rules
+
+        typed = remove(Match("house of", prefix_last=True), self.words)
+        assert typed == Match("house"), "the word before it was finished"
+        kept = remove(Match("the cat", prefix_last=True), self.words)
+        assert kept == Match("cat", prefix_last=True)
+        # Engines with stopwords of their own only learn it's a whole word.
+        assert rules.apply_native is not None
+        spec = sift.SearchSpec(query=Match("house of", prefix_last=True))
+        native = rules.apply_native(PlaceIndex, spec, self.words)
+        assert native.query == Match("house of")
 
     def test_stopword_lists_split_on_commas_and_whitespace(self):
         from python_sift.query.stopwords import parse
@@ -328,6 +359,18 @@ class TestUserSyntax:
             UserQuery("sea"), PlaceIndex.embedding.nearest([1.0, 0.0, 0.0], k=4)
         )
         assert hybrid.execute().total >= len(sea)
+
+    def test_a_plain_last_word_is_read_as_a_prefix_when_asked(self):
+        from python_sift.query import syntax
+
+        assert syntax.parse("sea gard").ends_in_word
+        assert not syntax.parse('sea "gard"').ends_in_word
+        assert not syntax.parse("sea -gard").ends_in_word
+        assert not syntax.parse("sea or").ends_in_word
+        assert syntax.to_string(syntax.parse("-loft sea gard")) == "-loft sea gard"
+        assert syntax.to_string(syntax.parse("sea gard -loft")) == "-loft sea gard"
+        assert self.found(UserQuery("sea gard", prefix_last=True)) == ["1"]
+        assert self.found(UserQuery("sea gard")) == []
 
     def test_an_empty_user_query_under_pins_finds_everything_after_the_pins(self):
         results = PlaceIndex.search().query(Pinned(("3",), UserQuery("!!!"))).execute()

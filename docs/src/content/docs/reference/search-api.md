@@ -28,7 +28,7 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 
 | Method | Does |
 |---|---|
-| `query(query, *, fields=None, profile=None)` | Set the text or query node. `profile` names a [search profile](../guides/relevance.md#search-profiles). |
+| `query(query, *, fields=None, profile=None, prefix_last=False)` | Set the text or query node. `profile` names a [search profile](../guides/relevance.md#search-profiles). `prefix_last=True` also matches the last word of text as the start of a word ([words that are still being typed](../guides/searching.md#words-that-are-still-being-typed)). |
 | `hybrid(text, vector, *, semantic_ratio=0.5)` | Text and vector relevance together |
 | `filter(*nodes, **lookups)` | Add filters. All of them must hold. |
 | `exclude(*nodes, **lookups)` | Leave out what matches |
@@ -118,11 +118,11 @@ These methods return frozen facet requests, `sift.TermsFacet`, `sift.RangeFacet`
 
 | Node | Matches |
 |---|---|
-| `sift.Match(text, operator=sift.Operator.OR, fields=())` | Any of the words, or all of them with `Operator.AND` |
+| `sift.Match(text, operator=sift.Operator.OR, fields=(), prefix_last=False)` | Any of the words, or all of them with `Operator.AND`. With `prefix_last=True`, the last word also matches as the start of a word. |
 | `sift.Phrase(text, fields=())` | The words together, in order |
 | `sift.Fuzzy(text, fields=(), distance=None)` | Words despite typos. `distance` is the largest number of edits. |
 | `sift.Autocomplete(text, fields=())` | Every word, the last as a prefix |
-| `sift.UserQuery(text)` | [Search box syntax](../guides/searching.md#search-box-syntax) with quotes, `-` and `or` |
+| `sift.UserQuery(text, prefix_last=False)` | [Search box syntax](../guides/searching.md#search-box-syntax) with quotes, `-` and `or`. `prefix_last` as for `Match`, when the text ends in a plain word. |
 | `sift.Everything()` | Every document |
 | `sift.Pinned(ids, query)` | `query`'s results with `ids` first |
 | `sift.DocumentIds(ids)` | Filter: these document ids |

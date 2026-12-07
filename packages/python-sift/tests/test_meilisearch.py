@@ -105,6 +105,8 @@ class TestMeilisearchBackend(BackendConformance):
             backend.index_uid(ConformancePlaceIndex)
         ).get_settings()
         assert settings["searchableAttributes"] == ["title", "body"]
-        assert settings["rankingRules"][0] == "sort"
+        rules = settings["rankingRules"]
+        assert rules[0] == "sort"
+        assert rules.index("exactness") < rules.index("wordPosition")
         assert "sift_n_listed" in settings["sortableAttributes"]
         assert "_geo" in settings["filterableAttributes"]

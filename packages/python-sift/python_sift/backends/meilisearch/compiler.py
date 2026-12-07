@@ -209,7 +209,8 @@ def _profile_query(node: Node) -> TextNode | None:
     text = parts[0].text
     if any(isinstance(part, Autocomplete) for part in parts):
         return Autocomplete(text, fields=fields)
-    return Match(text, fields=fields)
+    prefix_last = any(isinstance(part, Match) and part.prefix_last for part in parts)
+    return Match(text, fields=fields, prefix_last=prefix_last)
 
 
 def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery:
@@ -263,8 +264,10 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
         # Meilisearch reads quotes and -exclusions itself; "or" it can't, so
         # such queries match any of the words instead of all of them.
         strategy = "last" if parsed.has_or else "all"
+        # A trailing space stops Meilisearch from matching the last word as a prefix.
+        end = "" if node.prefix_last and parsed.ends_in_word else " "
         return TextQuery(
-            f"{syntax.to_string(parsed)} ", {**params, "matchingStrategy": strategy}
+            f"{syntax.to_string(parsed)}{end}", {**params, "matchingStrategy": strategy}
         )
     if isinstance(node, Phrase):
         return TextQuery(f'"{node.text.replace(chr(34), " ")}"', params)
@@ -276,5 +279,6 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
         "all" if isinstance(node, Match) and node.operator is Operator.AND else "last"
     )
     # A trailing space stops Meilisearch from matching the last word as a prefix.
-    q = text if isinstance(node, Fuzzy) else f"{text} "
+    prefixed = isinstance(node, Fuzzy) or (isinstance(node, Match) and node.prefix_last)
+    q = text if prefixed else f"{text} "
     return TextQuery(q, {**params, "matchingStrategy": strategy})

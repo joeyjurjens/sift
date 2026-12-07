@@ -115,8 +115,16 @@ class TestValidation:
             PlaceIndex.search().filter(PlaceIndex.title == "x")  # ty: ignore[invalid-argument-type]
 
     def test_fields_with_a_query_node_is_rejected(self):
-        with pytest.raises(TypeError, match="only applies to plain text"):
+        with pytest.raises(TypeError, match="only apply to plain text"):
             PlaceIndex.search(sift.Phrase("sea view"), fields=[PlaceIndex.title])
+        with pytest.raises(TypeError, match="only apply to plain text"):
+            PlaceIndex.search().query(sift.Match("sea"), prefix_last=True)
+
+    def test_prefix_last_reaches_the_match_of_text_and_profiles(self):
+        typed = PlaceIndex.search().query("sea vi", prefix_last=True).spec.query
+        assert typed == sift.Match("sea vi", prefix_last=True)
+        whole = PlaceIndex.search().query("sea vi").spec.query
+        assert isinstance(whole, sift.Match) and not whole.prefix_last
 
     def test_engine_nodes_are_refused_by_other_backends(self):
         from python_sift.backends.esfamily import query as es

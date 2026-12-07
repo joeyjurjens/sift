@@ -7,6 +7,8 @@ Rules use the common (Solr/Elasticsearch) format:
 
 Terms may have several words (``new york, nyc``). Expansion only touches
 ``Match`` text; phrases, fuzzy and autocomplete queries are left as typed.
+A last word matched as a prefix (``Match(prefix_last=True)``) stays a
+prefix, and its synonyms are added as whole words.
 """
 
 from collections.abc import Iterable, Mapping
@@ -78,21 +80,24 @@ def parse(rules: Iterable[str]) -> Synonyms:
     return Synonyms({term: tuple(targets) for term, targets in mapping.items()})
 
 
-def _groups(
-    tokens: tuple[str, ...], synonyms: Synonyms
-) -> list[tuple[tuple[str, ...], ...]]:
-    """Split the query into terms (longest synonym match first), each with its alternatives."""
-    groups = []
+type Term = tuple[str, ...]
+
+
+def _groups(tokens: Term, synonyms: Synonyms) -> list[tuple[Term, tuple[Term, ...]]]:
+    """Split the query into terms (longest synonym match first), each with
+    its alternatives."""
+    groups: list[tuple[Term, tuple[Term, ...]]] = []
     position = 0
     while position < len(tokens):
         for size in range(min(MAX_TERM_WORDS, len(tokens) - position), 0, -1):
             term = tokens[position : position + size]
             if term in synonyms.mapping:
-                groups.append(synonyms.mapping[term])
+                groups.append((term, synonyms.mapping[term]))
                 position += size
                 break
         else:
-            groups.append((tokens[position : position + 1],))
+            term = tokens[position : position + 1]
+            groups.append((term, (term,)))
             position += 1
     return groups
 
@@ -105,33 +110,39 @@ def expand(node: Node | None, synonyms: Synonyms) -> Node | None:
 
 
 def _expanded(node: Node, synonyms: Synonyms) -> Node:
-    if isinstance(node, Match):
-        tokens = words(node.text)
-        groups = _groups(tokens, synonyms)
-        unchanged = (
-            all(len(group) == 1 for group in groups)
-            and tuple(word for group in groups for word in group[0]) == tokens
+    if not isinstance(node, Match):
+        return node
+    tokens = words(node.text)
+    groups = _groups(tokens, synonyms)
+    if all(alternatives == (term,) for term, alternatives in groups):
+        return node
+    if node.operator is Operator.OR:
+        # Any word may match: one query with every alternative's words. A
+        # last word matched as a prefix stays last, unless a one-way rule
+        # replaced it.
+        expanded = dict.fromkeys(
+            word for _, alternatives in groups for term in alternatives for word in term
         )
-        if unchanged:
-            return node
-        if node.operator is Operator.OR:
-            # Any word may match: one query with every alternative's words.
-            text = " ".join(
-                dict.fromkeys(
-                    word for group in groups for term in group for word in term
-                )
+        prefix_last = node.prefix_last and tokens[-1] in expanded
+        if prefix_last:
+            del expanded[tokens[-1]]
+            expanded[tokens[-1]] = None
+        return replace(node, text=" ".join(expanded), prefix_last=prefix_last)
+    # Every term must match, through any of its alternatives. Only the
+    # last term as typed is matched as a prefix; its synonyms are whole.
+    parts: list[Node] = []
+    for position, (typed, alternatives) in enumerate(groups):
+        last = position == len(groups) - 1
+        options = tuple(
+            replace(
+                node,
+                text=" ".join(term),
+                prefix_last=node.prefix_last and last and term == typed,
             )
-            return replace(node, text=text)
-        # Every term must match, through any of its alternatives.
-        return And(
-            tuple(
-                Or(tuple(replace(node, text=" ".join(term)) for term in group))
-                if len(group) > 1
-                else replace(node, text=" ".join(group[0]))
-                for group in groups
-            )
+            for term in alternatives
         )
-    return node
+        parts.append(options[0] if len(options) == 1 else Or(options))
+    return And(tuple(parts))
 
 
 def _apply(

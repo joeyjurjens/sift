@@ -234,6 +234,9 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         if not words:
             return self.empty()
         terms = [f'"{word}"' for word in words]
+        if node.prefix_last:
+            # The whole word scores as well as the prefix, so it ranks first.
+            terms[-1] = f"({terms[-1]} OR {terms[-1]}*)"
         if node.operator is Operator.AND:
             return self._every_term(self.fields_of(node), terms)
         return self._subquery(self.fields_of(node), " OR ".join(terms))

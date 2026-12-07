@@ -88,6 +88,7 @@ In the builder you can:
 - set an entry's label, hide it, and change how many values it shows
 - use value groups or buckets
 - pick the widget: checkboxes, one checkbox for yes/no fields, a dropdown, or stars for ratings
+- pick the search profile the search box reads with, and whether its last word also matches as the start of a word
 - add a facet or a range on another field with **Add a filter**
 
 **Buckets** turn a number or date entry into named ranges. The builder shows live counts for each bucket and suggests buckets from the data, such as "4★ & up", one bucket per year, or round price bands.

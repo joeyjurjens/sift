@@ -92,7 +92,7 @@ Every parameter takes `name=` and `help=`, except `Page` and `Cursor`, which tak
 
 ### `Query`
 
-`Query(*, fields=None, max_length=200, syntax=False, profile=None, name="", help="")`
+`Query(*, fields=None, max_length=200, syntax=False, profile=None, prefix_last=True, name="", help="")`
 
 Free text, applied with `search.query()`. It reads the key `name`.
 
@@ -102,6 +102,7 @@ Free text, applied with `search.query()`. It reads the key `name`.
 | `max_length` | `200` | The longest text accepted |
 | `syntax` | `False` | Read the text as search box syntax: quoted phrases, `-exclusions` and `or`. See [Search box syntax](../guides/searching.md#search-box-syntax). |
 | `profile` | `None` | The [search profile](../guides/relevance.md#search-profiles) to read the text with. Can't be combined with `fields`. Ignored with `syntax=True`. |
+| `prefix_last` | `True` | Also match the last word as the start of a word, so "trai" finds "train". Whole words rank first. `False` matches whole words only. See [Words that are still being typed](../guides/searching.md#words-that-are-still-being-typed). |
 
 Error codes: `max_length`.
 

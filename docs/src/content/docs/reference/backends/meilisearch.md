@@ -37,7 +37,7 @@ SEARCH_BACKENDS = {
 | `searchableAttributes` | The searchable fields, ordered by boost, highest first |
 | `filterableAttributes` | The filterable and facetable fields, plus `sift_key`, `_geo` and `_geojson` |
 | `sortableAttributes` | The sortable fields, plus `sift_key` and `_geo` |
-| `rankingRules` | The default rules, with `sort` moved to the front |
+| `rankingRules` | The default rules, with `sort` moved to the front and `exactness` moved before `wordPosition` |
 | `synonyms`, `stopWords` | Your synonym and stopword rules |
 | `localizedAttributes` | The fields that have a `language` |
 | `embedders` | One embedder per vector field |
@@ -72,7 +72,8 @@ sift maps its ranking onto these rules:
 - `sort` is the first rule, so `order_by()` takes precedence over relevance, as on other backends. Relevance can only come last in an `order_by()`. `order_by(price.asc(), sift.score.desc())` works. Putting `score` before a field raises an exception.
 - `Match` with any word uses `matchingStrategy: "last"`. When not every word matches, Meilisearch drops words from the end of the query.
 - `Match` with all words, and `Autocomplete`, use `matchingStrategy: "all"`.
-- Meilisearch always matches the last word of a query as a prefix. For `Match`, sift adds a trailing space to turn this off, so "sea" doesn't match "seaside". `Autocomplete` keeps the prefix match.
+- Meilisearch always matches the last word of a query as a prefix. For `Match`, sift adds a trailing space to turn this off, so "sea" doesn't match "seaside". `Autocomplete` and `Match(prefix_last=True)` keep the prefix match.
+- `exactness` comes before `wordPosition`, so a whole word ranks above words it only starts, wherever it stands in the field. Meilisearch's default ranks by word position first, so "Training runs" would come before "The night train" for "train". Servers with a single `attribute` rule instead of `attributeRank` and `wordPosition` keep their default order.
 - Typo tolerance is always on. To tune or disable it, set `typoTolerance` in `index_settings`.
 
 Meilisearch has no boosts per query, so `boost()` raises `UnsupportedFeature`. To rank by a sortable field such as popularity, add a ranking rule instead:

@@ -28,7 +28,7 @@ runs on a Django database instead.
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -138,6 +138,15 @@ def _joined(vectors: Sequence[Expr]) -> Expr:
     return joined
 
 
+def _any(queries: Iterable[Expr]) -> Expr:
+    """``queries`` joined by or (``||``)."""
+    parts = list(queries)
+    query = parts[0]
+    for part in parts[1:]:
+        query = query.op("||")(part)
+    return sa.cast(query.self_group(), pg.TSQUERY)
+
+
 def _matches(vector: Expr, query: Expr) -> Condition:
     return vector.op("@@", is_comparison=True)(query)
 
@@ -214,13 +223,28 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
             return self.empty()
 
         def query_in(config: Expr) -> Expr:
+            if not node.prefix_last:
+                if node.operator is Operator.AND:
+                    return sa.func.plainto_tsquery(config, node.text)
+                return _any(sa.func.plainto_tsquery(config, word) for word in words)
+            # The last word as a lexeme or a prefix ('trai':*); the lexeme
+            # also matches the prefix, so a whole word ranks first. Words
+            # are letters, digits and marks (WORD): quoting them is safe.
+            *complete, typing = words
+            last = _any(
+                [
+                    sa.func.plainto_tsquery(config, typing),
+                    sa.func.to_tsquery(config, f"'{typing}':*"),
+                ]
+            )
             if node.operator is Operator.AND:
-                return sa.func.plainto_tsquery(config, node.text)
-            parts = [sa.func.plainto_tsquery(config, word) for word in words]
-            query = parts[0]
-            for part in parts[1:]:
-                query = query.op("||")(part)
-            return sa.cast(query.self_group(), pg.TSQUERY)
+                if not complete:
+                    return last
+                before = sa.func.plainto_tsquery(config, " ".join(complete))
+                return sa.cast(before.op("&&")(last).self_group(), pg.TSQUERY)
+            return _any(
+                [*(sa.func.plainto_tsquery(config, word) for word in complete), last]
+            )
 
         return self._text(node, query_in)
 

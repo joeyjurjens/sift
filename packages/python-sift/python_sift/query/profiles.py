@@ -63,7 +63,6 @@ class Matching(StrEnum):
 
 
 _NODES: dict[Matching, type[TextNode]] = {
-    Matching.WORDS: Match,
     Matching.PREFIX: Autocomplete,
     Matching.FUZZY: Fuzzy,
     Matching.PHRASE: Phrase,
@@ -110,16 +109,19 @@ class Profile:
         if not self.name:
             self.name = name
 
-    def node(self, text: str) -> Node:
+    def node(self, text: str, *, prefix_last: bool = False) -> Node:
         """The query for ``text``: one per way of matching, any of them
-        matching, their scores adding up."""
+        matching, their scores adding up. ``prefix_last`` matches the last
+        word as a prefix too where fields match words (``Match``)."""
         groups: dict[Matching, list[FieldBoost]] = {}
         for entry in self.entries:
             groups.setdefault(entry.match, []).append(
                 FieldBoost(entry.name, entry.boost)
             )
         nodes = [
-            _NODES[match](text, fields=tuple(boosts))
+            Match(text, fields=tuple(boosts), prefix_last=prefix_last)
+            if match is Matching.WORDS
+            else _NODES[match](text, fields=tuple(boosts))
             for match, boosts in groups.items()
         ]
         return nodes[0] if len(nodes) == 1 else Or(tuple(nodes))

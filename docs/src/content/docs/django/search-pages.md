@@ -144,7 +144,7 @@ You can also skip the form class altogether. A view with `index = EventIndex` an
 
 | Field | Renders | Applies to the search |
 |---|---|---|
-| `QueryField(fields=..., profile=..., syntax=False, autocomplete_url=...)` | A search input | A text search |
+| `QueryField(fields=..., profile=..., syntax=False, prefix_last=True, autocomplete_url=...)` | A search input | A text search |
 | `FacetField(field, multi=True, size=10, labels=..., show_counts=True)` | Checkboxes with counts | A terms facet, with the ticked values selected |
 | `FacetField(param=sift.params.Buckets(field, [...]))` | Checkboxes of named ranges | The ticked ranges |
 | `RangeField(field)` | Inputs named `<name>_min` and `<name>_max` | `field.range(min, max)` |
@@ -152,6 +152,8 @@ You can also skip the form class altogether. A view with `index = EventIndex` an
 | `SortField({key: (label, sort)})` | A select | `order_by(...)`. The first option is the default. |
 
 `QueryField` limits the text to 200 characters by default. Pass `max_length=` to change that. `fields=` limits and weights the fields the text is matched against. `profile=` names the [search profile](../guides/relevance.md#search-profiles) to use instead. `autocomplete_url=` renders the URL as a `data-autocomplete-url` attribute for [sift.js](sift-js.md#autocomplete).
+
+`QueryField` matches the last word typed as the start of a word as well, so a page that updates as people type shows results for "trai" before "train" is complete. A whole word ranks above the words it only starts. Pass `prefix_last=False` to match whole words only. Admins can change this per page in the [search console](search-console.md#search-pages). See [Words that are still being typed](../guides/searching.md#words-that-are-still-being-typed) for the details.
 
 `FacetField` only accepts facetable fields, and `RangeField` only accepts number and date fields. A type checker reports a facet on a text field before you run the code. Submitted values are converted to the field's type, so an integer facet gives you integers.
 

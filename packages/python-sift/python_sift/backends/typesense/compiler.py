@@ -360,7 +360,10 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         parsed = syntax.parse(node.text)
         # Typesense reads quotes and -exclusions itself; "or" it can't, so
         # such queries let words drop instead of requiring all of them.
-        params.update(q=syntax.to_string(parsed) or "*", prefix="false")
+        prefix = node.prefix_last and parsed.ends_in_word
+        params.update(
+            q=syntax.to_string(parsed) or "*", prefix="true" if prefix else "false"
+        )
         if not parsed.has_or:
             params["drop_tokens_threshold"] = 0
         return params
@@ -368,6 +371,10 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         params["q"] = f'"{node.text.replace(chr(34), " ")}"'
     elif isinstance(node, Autocomplete):
         params.update(prefix=",".join(["true"] * len(fields)), drop_tokens_threshold=0)
+    elif isinstance(node, Match) and node.prefix_last:
+        params["prefix"] = "true"
+        if node.operator is Operator.AND:
+            params["drop_tokens_threshold"] = 0
     else:
         params["prefix"] = "false"
         if isinstance(node, Fuzzy):
@@ -393,7 +400,10 @@ def _profile_params(node: Node) -> Json | None:
             if boost.field in (f.field for f in fields):
                 continue
             fields.append(boost)
-            prefix.append("true" if isinstance(part, Autocomplete) else "false")
+            prefixed = isinstance(part, Autocomplete) or (
+                isinstance(part, Match) and part.prefix_last
+            )
+            prefix.append("true" if prefixed else "false")
     if not fields:
         return None
     return {

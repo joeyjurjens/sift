@@ -26,6 +26,8 @@ RecipeIndex.search(sift.Autocomplete("lemon ta"))  # finds "Lemon tart"
 
 An autocomplete query requires every word. The last word is matched as a prefix, because the visitor may still be typing it.
 
+A results page that updates as people type doesn't need `Autocomplete`. Plain text with `prefix_last=True` matches the last word as a prefix too, and keeps the page's fields and ranking. See [Words that are still being typed](searching.md#words-that-are-still-being-typed).
+
 `Autocomplete` searches the fields declared with `autocomplete=True`. If an index has none, it searches every searchable field. To choose the fields and how each one matches, define an `autocomplete` [search profile](relevance.md#search-profiles).
 
 Each backend runs autocomplete queries its own way:

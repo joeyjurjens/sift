@@ -43,6 +43,9 @@ class Parsed:
     groups: tuple[tuple[Item, ...], ...] = ()
     """Required groups; the items in a group are alternatives (``or``)."""
     excluded: tuple[Item, ...] = field(default=())
+    ends_in_word: bool = False
+    """Whether the text ends in a plain word (the last group's last item),
+    not a quote or an exclusion: the word that may still be being typed."""
 
     @property
     def has_or(self) -> bool:
@@ -51,8 +54,11 @@ class Parsed:
 
 def parse(text: str) -> Parsed:
     items: list[Item | str] = []
+    # The item that is a plain word, if the text ends in one.
+    open_word: Item | None = None
     for match in _TOKEN.finditer(text):
         minus_quoted, quoted, minus, bare = match.groups()
+        open_word = None
         if quoted is not None:
             words = tuple(WORD.findall(quoted))
             if words:
@@ -65,7 +71,10 @@ def parse(text: str) -> Parsed:
             continue
         words = tuple(WORD.findall(bare))
         if words:
-            items.append(Item(words, phrase=len(words) > 1, excluded=bool(minus)))
+            item = Item(words, phrase=len(words) > 1, excluded=bool(minus))
+            items.append(item)
+            if len(words) == 1 and not minus:
+                open_word = item
     groups: list[list[Item]] = []
     excluded: list[Item] = []
     pending_or = False
@@ -81,19 +90,29 @@ def parse(text: str) -> Parsed:
         else:
             groups.append([item])
         pending_or = False
+    kept = groups[:MAX_ITEMS]
     return Parsed(
-        tuple(tuple(group) for group in groups[:MAX_ITEMS]), tuple(excluded[:MAX_ITEMS])
+        tuple(tuple(group) for group in kept),
+        tuple(excluded[:MAX_ITEMS]),
+        ends_in_word=bool(kept) and kept[-1][-1] is open_word,
     )
 
 
-def to_node(parsed: Parsed, fields: tuple[FieldBoost, ...] = ()) -> Node | None:
-    """The syntax as a query tree, for backends that combine text queries."""
+def to_node(
+    parsed: Parsed, fields: tuple[FieldBoost, ...] = (), *, prefix_last: bool = False
+) -> Node | None:
+    """The syntax as a query tree, for backends that combine text queries.
+    ``prefix_last`` matches the last word as a prefix too, when the text
+    ends in a plain word."""
+    last = parsed.groups[-1][-1] if prefix_last and parsed.ends_in_word else None
 
     def node(item: Item) -> Node:
         text = " ".join(item.words)
         if item.phrase:
             return Phrase(text, fields=fields)
-        return Match(text, fields=fields, operator=Operator.AND)
+        return Match(
+            text, fields=fields, operator=Operator.AND, prefix_last=item is last
+        )
 
     required: list[Node] = []
     for group in parsed.groups:
@@ -108,13 +127,15 @@ def to_node(parsed: Parsed, fields: tuple[FieldBoost, ...] = ()) -> Node | None:
 
 
 def to_string(parsed: Parsed) -> str:
-    """The syntax as one query string, as Meilisearch and Typesense read it."""
+    """The syntax as one query string, as Meilisearch and Typesense read it.
+    Exclusions come first, so the string ends in the text's last word: the
+    one those engines match as a prefix."""
     parts = []
+    for item in parsed.excluded:
+        text = " ".join(item.words)
+        parts.append(f'-"{text}"' if item.phrase else f"-{text}")
     for group in parsed.groups:
         for item in group:
             text = " ".join(item.words)
             parts.append(f'"{text}"' if item.phrase else text)
-    for item in parsed.excluded:
-        text = " ".join(item.words)
-        parts.append(f'-"{text}"' if item.phrase else f"-{text}")
     return " ".join(parts)

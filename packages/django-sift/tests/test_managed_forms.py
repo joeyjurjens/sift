@@ -362,6 +362,24 @@ def test_a_search_box_reads_with_the_profile_its_page_picks(articles):
     )
 
 
+def test_a_search_box_matches_its_last_word_as_its_page_says(articles):
+    def query(text: str) -> Any:
+        form = managed.default_form(ArticleIndex)(data={"q": text})
+        return form.apply_to(ArticleIndex.search()).spec.query
+
+    assert query("sear").prefix_last, "the start of a word, by default"
+    page = articles_page("testapp.article")
+    changes.save_entry(page, "q", changes.EntryValues(last_word="whole"))
+    configuration.loader.invalidate()
+    assert not query("sear").prefix_last
+    own = ManagedArticleForm.base_fields["q"]
+    assert isinstance(own, QueryField) and own.param.prefix_last, "code untouched"
+    with pytest.raises(changes.ChangeError, match="isn't a search box"):
+        changes.save_entry(page, "category", changes.EntryValues(last_word="whole"))
+    with pytest.raises(changes.ChangeError, match="last_word is"):
+        changes.save_entry(page, "q", changes.EntryValues(last_word="partly"))
+
+
 def rule(name: str, when: str = "category", equals: str = "food", **values: Any):
     return configuration.FormRuleEntry(when=when, equals=equals, name=name, **values)
 
