@@ -56,7 +56,7 @@ def cottages():
 def found(data):
     form = StayForm(data)
     assert form.is_valid(), form.errors
-    return sorted(hit.doc.name for hit in form.get_search(Cottages.search()).execute())
+    return sorted(hit.doc.name for hit in form.apply_to(Cottages.search()).execute())
 
 
 def test_one_period_must_cover_the_stay():

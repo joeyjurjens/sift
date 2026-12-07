@@ -184,8 +184,9 @@ class SearchForm(forms.Form):
         self.is_valid()
         return self.cleaned_data
 
-    def get_search(self, search: Search[Any] | None = None) -> Search[Any]:
-        """Apply every search field to ``search`` (default: ``Meta.index.search()``)."""
+    def apply_to(self, search: Search[Any] | None = None) -> Search[Any]:
+        """``search`` (default: ``Meta.index.search()``) with every search
+        field applied. Views call it from ``build_search(form)``."""
         search = search if search is not None else self.index.search()
         # Facets on a nested field's sub-fields may pick within one element.
         search = params.pick_within(

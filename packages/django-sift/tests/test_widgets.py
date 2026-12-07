@@ -57,7 +57,7 @@ def documents():
 def run(data=None) -> ShopForm:
     form = ShopForm(data or {})
     assert form.is_valid()
-    form.update_from(form.get_search(ShopIndex.search()).execute())
+    form.update_from(form.apply_to(ShopIndex.search()).execute())
     return form
 
 
@@ -72,13 +72,13 @@ def test_yes_no_facets_are_one_checkbox_named_by_the_field():
     configuration.loader.invalidate()
     assert "Available now (2)" in str(run()["in_stock"].as_field_group())
     ticked = run({"in_stock": ["True"]})
-    assert ticked.get_search(ShopIndex.search()).execute().total == 2
+    assert ticked.apply_to(ShopIndex.search()).execute().total == 2
 
 
 def test_a_dropdown_offers_any_value_and_picks_one():
     form = run({"colour_list": "red"})
     assert 'value="">Any</option>' in str(form["colour_list"])
-    assert form.get_search(ShopIndex.search()).execute().total == 2
+    assert form.apply_to(ShopIndex.search()).execute().total == 2
     assert form.describe()["colour_list"]["widget"] == "dropdown"
 
 
@@ -224,7 +224,7 @@ def test_rating_buckets_show_as_stars():
     ).wait()
     form = RatedForm({})
     form.is_valid()
-    form.update_from(form.get_search(Rated.search()).execute())
+    form.update_from(form.apply_to(Rated.search()).execute())
     html = str(form["rating"].as_field_group())
     assert html.count("sift-star-on") == 6, "4 stars, then 2"
     assert "4 stars &amp; up</span>" in html, "each box is named in words"
@@ -256,13 +256,13 @@ def test_values_past_visible_sit_behind_show_more_open_when_ticked():
 
     form = ShortForm({})
     form.is_valid()
-    form.update_from(form.get_search(ShopIndex.search()).execute())
+    form.update_from(form.apply_to(ShopIndex.search()).execute())
     html = str(form["colour"].as_field_group())
     assert "<summary>Show 1 more</summary>" in html and "<details " in html
     assert '<details class="sift-facet-more" open>' not in html
     ticked = ShortForm({"colour": ["blue"]})
     ticked.is_valid()
-    ticked.update_from(ticked.get_search(ShopIndex.search()).execute())
+    ticked.update_from(ticked.apply_to(ShopIndex.search()).execute())
     assert '<details class="sift-facet-more" open>' in str(
         ticked["colour"].as_field_group()
     )
@@ -280,7 +280,7 @@ def test_a_search_box_when_the_list_is_cut_short():
 
     form = CutForm({})
     form.is_valid()
-    form.update_from(form.get_search(ShopIndex.search()).execute())
+    form.update_from(form.apply_to(ShopIndex.search()).execute())
     assert "data-sift-facet-search" in str(form["colour"].as_field_group())
     assert "data-sift-facet-search" not in str(form["never"].as_field_group())
     assert "data-sift-facet-search" in str(form["always"].as_field_group())
@@ -349,7 +349,7 @@ def test_a_facet_can_show_even_when_empty():
 
     form = Always({"colour": []})
     form.is_valid()
-    form.update_from(form.get_search(ShopIndex.search().query("nothing")).execute())
+    form.update_from(form.apply_to(ShopIndex.search().query("nothing")).execute())
     assert "No values here." in str(form["colour"].as_field_group())
 
 

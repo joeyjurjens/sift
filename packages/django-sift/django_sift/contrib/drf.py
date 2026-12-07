@@ -327,7 +327,7 @@ class SearchAPIView(GenericAPIView):
     def build_search(self, form: SearchForm) -> Search[Any]:
         """The base search with the form's fields and the filterset applied,
         unpaged (``sift check`` builds this one too)."""
-        search = form.get_search(self.get_base_search())
+        search = form.apply_to(self.get_base_search())
         if self.filterset_class is not None:
             filterset = self.filterset_class(
                 self.request.query_params, search=search, request=self.request

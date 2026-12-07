@@ -71,7 +71,7 @@ def test_in_code_buckets_replace_the_range(articles, faceted_views):
     )
     form = form_class({"views": ["100.."]})
     assert form.is_valid()
-    results = form.get_search(ArticleIndex.search()).execute()
+    results = form.apply_to(ArticleIndex.search()).execute()
     form.update_from(results)
     assert sorted(hit.doc.title for hit in results) == [
         "Django search",

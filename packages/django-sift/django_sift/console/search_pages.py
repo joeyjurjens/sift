@@ -198,9 +198,7 @@ def page_preview(
             field.hide_empty = False
     try:
         results = (
-            form.get_search(console_search(managed.index, request))
-            .cache(False)
-            .execute()
+            form.apply_to(console_search(managed.index, request)).cache(False).execute()
         )
     except (SiftError, ValueError, TypeError) as exc:
         return {"error": f"{type(exc).__name__}: {exc}", "form": form}

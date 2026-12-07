@@ -239,13 +239,14 @@ class SearchMixin(FormMixin):
 
     def build_search(self, form: SearchForm) -> Search[Any]:
         """The base search with the form's fields and the filterset applied, unpaged."""
-        search = form.get_search(self.get_base_search())
+        search = form.apply_to(self.get_base_search())
         self.filterset = self.get_filterset(search)
         if self.filterset is not None:
             search = self.filterset.search
         return search.using(self.using) if self.using else search
 
     def get_search(self, form: SearchForm) -> Search[Any]:
+        """The search the view runs: ``build_search(form)``, paged."""
         return self.build_search(form).page(
             self.get_page_number(), size=self.get_paginate_by()
         )

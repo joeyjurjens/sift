@@ -266,7 +266,7 @@ def facet_preview(
     field.param = base.param.with_looks(*looks)
     field.hide_empty = False
     try:
-        results = form.get_search(console_search(index, request)).cache(False).execute()
+        results = form.apply_to(console_search(index, request)).cache(False).execute()
     except Exception as exc:  # noqa: BLE001 - shown in the preview
         return {"error": f"{type(exc).__name__}: {exc}"}
     form.update_from(results)

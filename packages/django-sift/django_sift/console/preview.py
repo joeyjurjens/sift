@@ -127,7 +127,7 @@ class Preview(IndexPage):
         results, error, request_json, raw = None, "", "", ""
         try:
             search = (
-                form.get_search(console_search(self.index, request))
+                form.apply_to(console_search(self.index, request))
                 .using(backend)
                 .cache(False)
             )
@@ -197,7 +197,7 @@ class Preview(IndexPage):
             return JsonResponse({"error": "sift_facet must name a facet."}, status=400)
         text = request.GET.get("sift_facet_q", "").strip()[:100]
         search = (
-            form.get_search(console_search(self.index, request))
+            form.apply_to(console_search(self.index, request))
             .using(backend)
             .cache(False)
         )

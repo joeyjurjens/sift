@@ -339,7 +339,7 @@ def test_buckets_on_a_field_no_longer_a_facet_are_left_out(articles):
     views = ManagedArticleForm().fields["views"]
     assert isinstance(views, RangeField), "the code's own entry, not broken buckets"
     form = ManagedArticleForm(data={})
-    form.get_search(ArticleIndex.search()).execute()
+    form.apply_to(ArticleIndex.search()).execute()
 
 
 def test_a_search_box_reads_with_the_profile_its_page_picks(articles):
@@ -351,14 +351,14 @@ def test_a_search_box_reads_with_the_profile_its_page_picks(articles):
     ProfileField.objects.create(profile=profile, field="title", boost=1, match="phrase")
     setting("q", form="testapp.article", profile="tags_only")
     form = managed.default_form(ArticleIndex)(data={"q": "search engines"})
-    spec = form.get_search(ArticleIndex.search()).spec
+    spec = form.apply_to(ArticleIndex.search()).spec
     assert "Phrase" in type(spec.query).__name__, "read as the profile says"
     # A profile deleted since: the search box goes back to the form's own.
     profile.delete()
     configuration.loader.invalidate()
     form = managed.default_form(ArticleIndex)(data={"q": "search engines"})
     assert (
-        "Phrase" not in type(form.get_search(ArticleIndex.search()).spec.query).__name__
+        "Phrase" not in type(form.apply_to(ArticleIndex.search()).spec.query).__name__
     )
 
 

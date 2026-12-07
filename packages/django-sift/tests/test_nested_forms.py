@@ -61,7 +61,7 @@ def shirts():
 def run(form_class, data):
     form = form_class(data)
     assert form.is_valid()
-    results = form.get_search(Shirts.search()).execute()
+    results = form.apply_to(Shirts.search()).execute()
     form.update_from(results)
     return form, results
 
@@ -114,7 +114,7 @@ def test_one_facet_alone_has_nothing_to_pick_with():
 
     form = ColorOnly({"color": ["red"]})
     assert form.is_valid()
-    assert form.get_search(Shirts.search()).spec.pick_within == ()
+    assert form.apply_to(Shirts.search()).spec.pick_within == ()
 
 
 @pytest.mark.django_db

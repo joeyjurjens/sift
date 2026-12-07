@@ -36,7 +36,7 @@ def titles(results) -> list[str]:
 class TestSearchForm:
     def run(self, **params):
         form = ArticleSearchForm(data=params)
-        results = form.get_search().execute()
+        results = form.apply_to().execute()
         form.update_from(results)
         return form, results
 
@@ -66,7 +66,7 @@ class TestSearchForm:
 
     def test_unbound_form_still_shows_facets(self):
         form = ArticleSearchForm()
-        results = form.get_search().execute()
+        results = form.apply_to().execute()
         form.update_from(results)
         category = form.fields["category"]
         assert isinstance(category, FacetField)
@@ -177,13 +177,13 @@ class TestFacetValues:
 class TestSafeguards:
     def test_long_queries_are_form_errors(self):
         form = ArticleSearchForm(data={"q": "x" * 201})
-        results = form.get_search().execute()
+        results = form.apply_to().execute()
         assert "q" in form.errors
         assert results.total == 4
 
     def test_too_many_facet_selections_are_form_errors(self):
         form = ArticleSearchForm(data={"category": [f"c{i}" for i in range(21)]})
-        form.get_search()
+        form.apply_to()
         assert "category" in form.errors
 
     def test_deep_pages_are_not_found_before_searching(self):
@@ -294,7 +294,7 @@ def test_searchform_factory_builds_a_form_from_the_index():
     assert isinstance(sort, SortField)
     assert set(sort.options) >= {"", "relevance", "views", "-views"}
     form = form_class(data={"q": "search", "category": ["dev"], "sort": "-views"})
-    results = form.get_search().execute()
+    results = form.apply_to().execute()
     assert [hit.doc.title for hit in results] == ["Django search", "Search engines"]
     limited = searchform_factory(ArticleIndex, facets=["tags"], ranges=[], sorts=[])
     assert set(limited.base_fields) == {"q", "tags", "sort"}
@@ -319,7 +319,7 @@ class TestSharedParams:
         assert isinstance(form_class.base_fields["category"], FacetField)
         assert isinstance(form_class.base_fields["views"], RangeField)
         form = form_class(data={"q": "search", "views_min": "100"})
-        assert titles(form.get_search().execute()) == [
+        assert titles(form.apply_to().execute()) == [
             "Django search",
             "Search for food",
         ]

@@ -109,7 +109,7 @@ def test_the_default_form_has_one_facet_per_translated_field():
     assert "category_nl" not in form_class.base_fields
     form = form_class(data={"category": ["Keuken"]})
     with translation.override("nl"):
-        results = form.get_search(ShopIndex.search()).execute()
+        results = form.apply_to(ShopIndex.search()).execute()
         form.update_from(results)
     assert results.total == 1
     field = form.fields["category"]

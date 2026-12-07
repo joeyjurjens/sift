@@ -215,7 +215,7 @@ Outside a view, use the form directly:
 
 ```python
 form = EventSearchForm(data=request.GET)
-results = form.get_search().execute()  # or form.get_search(a_scoped_search)
+results = form.apply_to(EventIndex.search()).execute()  # or a scoped search
 form.update_from(results)  # fill facet choices
 ```
 

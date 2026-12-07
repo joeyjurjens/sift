@@ -171,7 +171,7 @@ def console_searches(index: type[Index]) -> Named:
     form_class = default_form(index)
     form = form_class(data=dict.fromkeys(_texts(form_class), sift_checks.SAMPLE))
     form.is_valid()
-    search = with_highlights(index, form.get_search(index.search()), sift_checks.SAMPLE)
+    search = with_highlights(index, form.apply_to(index.search()), sift_checks.SAMPLE)
     return [("the console's search preview", search)]
 
 
@@ -206,13 +206,13 @@ def form_searches(
     """Each search form's search, with nothing typed and with text."""
     found: Named = []
     for what, form_class in search_forms(index, views):
-        found.append((what, form_class(data={}).get_search(index.search())))
+        found.append((what, form_class(data={}).apply_to(index.search())))
         if texts := _texts(form_class):
             typed = dict.fromkeys(texts, sift_checks.SAMPLE)
             found.append(
                 (
                     f"{what}, with text",
-                    form_class(data=typed).get_search(index.search()),
+                    form_class(data=typed).apply_to(index.search()),
                 )
             )
     return found
