@@ -22,7 +22,6 @@ ACTIONS = {
         "old ones until the new set is complete."
     ),
     "flush": "Sync task mode's pending changes (the outbox) now, e.g. from cron.",
-    "prune": "Remove recorded search queries older than SEARCH_ANALYTICS' retention.",
     "check": (
         "Check that each backend would take the searches the project runs "
         "(profiles, autocomplete, every search form), without sending any. Exits "
@@ -92,11 +91,6 @@ class Command(BaseCommand):
             return
         if action == "check":
             self.check_searches(options)
-            return
-        if action == "prune":
-            from django_sift.analytics import prune
-
-            self.stdout.write(f"Removed {prune()} old search queries.")
             return
         handlers: dict[
             str, Callable[[type[Index], tuple[str, ...], dict[str, Any]], None]

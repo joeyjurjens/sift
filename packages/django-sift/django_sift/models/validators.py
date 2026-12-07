@@ -1,12 +1,9 @@
 """Validators for the JSON the admin stores."""
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
-
-if TYPE_CHECKING:
-    pass
 
 
 def validate_groups(value: Any) -> None:

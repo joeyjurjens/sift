@@ -21,6 +21,7 @@ class SiftConfig(AppConfig):
         from django_sift.checks import (
             check_backend_settings,
             check_backends_reachable,
+            check_caches,
             check_searches,
         )
         from django_sift.configuration import rewrites
@@ -49,6 +50,7 @@ class SiftConfig(AppConfig):
         # Asks each engine over the network: not on every runserver start.
         checks.register(check_backends_reachable, "search", deploy=True)
         checks.register(check_searches, "search")
+        checks.register(check_caches, "caches")
         # Each app's sift.py: its indexes, registered with @sift.register.
         autodiscover_modules(AUTODISCOVER_MODULE)
         tracking.connect()

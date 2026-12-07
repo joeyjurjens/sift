@@ -18,9 +18,8 @@ from django_sift.models import (
     FormSetting,
     ValueLook,
     ValueLookSource,
-    validate_buckets,
-    validate_groups,
 )
+from django_sift.models.validators import validate_buckets, validate_groups
 from python_sift import configuration as sift_configuration
 from python_sift.exceptions import ConfigurationError, FieldError
 from python_sift.params import Buckets
@@ -330,8 +329,8 @@ def remove_added_field(index: type[Index], name: str) -> None:
             "Search pages first."
         )
     added.delete()
-    ValueLook.objects.filter(index_name=index_name, field_name=name).delete()
-    ValueLookSource.objects.filter(index_name=index_name, field_name=name).delete()
+    ValueLook.objects.filter(index_name=index_name, field=name).delete()
+    ValueLookSource.objects.filter(index_name=index_name, field=name).delete()
 
 
 def reset_field(index: type[Index], name: str) -> None:

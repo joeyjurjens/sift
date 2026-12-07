@@ -26,11 +26,3 @@ def run_index_job(job_id: int) -> None:
     from django_sift.indexing.jobs import run_job
 
     run_job(job_id)
-
-
-@task
-def prune_search_queries() -> None:
-    """Remove recorded search queries older than the retention period; schedule daily."""
-    from django_sift.analytics import prune
-
-    prune()

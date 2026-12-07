@@ -48,6 +48,22 @@ def titles(search):
     return sorted(hit.doc.title for hit in search.execute())
 
 
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"origin": "code", "source": "attributes", "key": "color"},
+        {"origin": "attribute", "source": "", "key": "color", "type": "keyword"},
+        {"origin": "attribute", "source": "attributes", "key": "color"},
+        {"origin": "variant", "variant_of": ""},
+    ],
+)
+def test_a_field_configuration_has_what_its_origin_needs(row):
+    from django.db import IntegrityError, transaction
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        FieldConfig.objects.create(index_name="testapp.article", name="color", **row)
+
+
 def test_settings_override_the_code():
     FieldConfig.objects.create(
         index_name="testapp.article", name="body", searchable=False

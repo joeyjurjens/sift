@@ -8,7 +8,7 @@ from typing import Any
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from django_sift.models import SearchQuery, SearchQueryDay
+from django_sift.contrib.analytics.models import SearchQueryDay
 
 INDEX = "shop.product"
 # (query, searches per day, share that found nothing, rising)
@@ -34,9 +34,8 @@ class Command(BaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         rng = random.Random(7)
         SearchQueryDay.objects.filter(index_name=INDEX).delete()
-        SearchQuery.objects.filter(index_name=INDEX).delete()
         today = timezone.localdate()
-        days, totals = [], {}
+        days, queries = [], set()
         for back in range(60):
             day = today - dt.timedelta(days=back)
             for query, per_day, empty_share, rising in QUERIES:
@@ -52,16 +51,11 @@ class Command(BaseCommand):
                         day=day,
                         searches=searches,
                         zero_results=zero,
+                        visitors=max(1, searches * 3 // 4),
                     )
                 )
-                total = totals.setdefault(query, [0, 0])
-                total[0] += searches
-                total[1] += zero
+                queries.add(query)
         SearchQueryDay.objects.bulk_create(days)
-        SearchQuery.objects.bulk_create(
-            SearchQuery(index_name=INDEX, query=query, searches=s, zero_results=z)
-            for query, (s, z) in totals.items()
-        )
         self.stdout.write(
-            f"Seeded {len(days)} days of searches for {len(totals)} queries."
+            f"Seeded {len(days)} days of searches for {len(queries)} queries."
         )

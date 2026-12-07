@@ -192,7 +192,7 @@ packages/
     │                      VersionedLoader), changes/ (writing it, one module per kind of
     │                      setting), drift.py (code and documents drifting from it),
     │                      rewrites.py, looks.py, variants.py
-    ├── analytics/         recording searches (__init__) and conversions.py
+    ├── signals.py, suggestions.py, clients.py, coordination.py
     ├── console/           the search console's pages (base.py: ConsoleBase, IndexPage);
     │                      api.py the editors' JSON, editors/ the editors inside pages,
     │                      previews/ what the bucket, value-group and variant editors
@@ -200,7 +200,8 @@ packages/
     ├── admin/             Django admin registrations, and the console hosted in the admin
     ├── models/            the models, one module per concern
     ├── backends/          Django's connections for the SQL backends
-    ├── contrib/           drf.py, filters.py
+    ├── contrib/           drf.py, filters.py, and analytics/ (an installable app:
+    │                      recording, conversions, Insights, its own migration)
     ├── testing/           reset_search() and SearchTestMixin for projects' tests, and the
     │                      pytest fixture (fixtures.py)
     ├── orm.py, cache.py, translations.py, throttling.py, checks.py

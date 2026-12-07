@@ -12,7 +12,9 @@ This page lists the Django settings that django-sift reads, the options of each 
 | [`SEARCH_BACKENDS`](#search_backends) | The backends, by alias. Required. |
 | [`SEARCH_INDEXING`](#search_indexing) | How model changes are written to indexes. |
 | [`SEARCH_THROTTLE`](#search_throttle) | Rate limits for search views. |
-| [`SEARCH_ANALYTICS`](#search_analytics) | Recording what visitors search for. |
+| [`SEARCH_CLIENT`](#search_client) | How visitors are told apart, for rate limits and analytics. |
+| [`SEARCH_COORDINATION_CACHE`](#search_coordination_cache) | The cache that processes share to coordinate. |
+| [`SEARCH_ANALYTICS`](#search_analytics) | Options of the analytics app. |
 | [`SEARCH_TRANSLATIONS`](#search_translations) | Where translated values come from. |
 | [`SEARCH_QUERYSET_LIMIT`](#search_queryset_limit) | The most objects `sift.in_queryset()` may send to a search engine. |
 
@@ -85,25 +87,39 @@ SEARCH_THROTTLE = {"search": "120/min", "autocomplete": "600/min"}
 
 | Key | Default | Meaning |
 |---|---|---|
-| `search` | None | A rate such as `"120/min"` for `SearchView`, `SearchJsonView` and `SearchAPIView`. |
+| `search` | None | A rate such as `"120/min"` for `SearchView` and `SearchJsonView`, and for the beacon sift.js sends when a live search settles. |
 | `autocomplete` | None | A rate for the autocomplete views and for facet value search boxes. |
-| `click` | None | A rate for click beacons. |
-| `cache` | `"default"` | The `CACHES` entry that stores the counts. |
-| `client` | The user's id, or `REMOTE_ADDR` | The dotted path to a function that takes a request and returns a string identifying the client. |
+| `click` | None | A rate for click and conversion beacons. |
+| `cache` | The coordination cache | The `CACHES` entry that stores the counts. |
+
+DRF's `SearchAPIView` uses DRF's own throttling instead. See [Rate limiting](../guides/security.md#rate-limiting).
+
+### `SEARCH_CLIENT`
+
+Default: not set. A logged-in user is told apart by their user id, and anyone else by `REMOTE_ADDR`. IPv6 addresses count per /64 network.
+
+The dotted path to a function that takes a request and returns a string identifying the client. Rate limits count requests per client, and the analytics app counts different visitors per search. Behind a proxy or load balancer, `REMOTE_ADDR` is the proxy's address, so set this to read the address your proxy passes on. See [Behind a proxy](../guides/security.md#behind-a-proxy).
+
+### `SEARCH_COORDINATION_CACHE`
+
+Default: `"default"`.
+
+The `CACHES` entry that django-sift's processes share. When an admin changes settings or rules in the search console, the change bumps a version in this cache, and every process reloads within a second. The task mode of indexing uses it to schedule one flush per window, rate limits count requests in it, and the analytics app counts visitors in it.
+
+It must be a cache that every process can reach, such as Redis, Memcached or the database cache. Django's default local-memory cache is separate in each process. With several workers, a change made in the console then only reaches the worker that saved it. A dummy cache keeps nothing, so other processes never reload. `manage.py check` warns about both when `DEBUG` is off.
 
 ### `SEARCH_ANALYTICS`
 
-Default: `{}`. Searches aren't recorded.
+Default: `{}`.
 
-Settings for recording searches. See [Analytics](../guides/analytics.md).
+Options of the analytics app, `django_sift.contrib.analytics`. Searches are recorded when the app is in `INSTALLED_APPS`. See [Analytics](../guides/analytics.md#settings).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `False` | Whether searches are recorded. |
-| `retention_days` | `90` | `sift prune` removes queries that nobody has searched for in this many days. |
-| `suggest_min_searches` | `5` | How many times a query must be searched before autocomplete suggests it to other visitors. |
+| `retention_days` | `90` | How many days of counts `prune_search_analytics` keeps. Suggestions look this far back. |
+| `suggest_min_visitors` | `10` | How many different visitors must make a search before autocomplete suggests it to others. |
 | `attribution_hours` | `24` | How long after a click a conversion still counts for the search that led to it. |
-| `beacon_kinds` | `["add_to_cart"]` | The conversion kinds that a `data-sift-convert` button may report. |
+| `remember_clicks` | `True` | Whether clicks are kept in the visitor's session, so conversions can be credited to searches. |
 
 ### `SEARCH_TRANSLATIONS`
 

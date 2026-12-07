@@ -1,14 +1,9 @@
 """The admin's adjustments to managed search forms: entries, rules, picking."""
 
-from typing import TYPE_CHECKING
-
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from django_sift.models.validators import validate_buckets
-
-if TYPE_CHECKING:
-    pass
 
 
 class FormSetting(models.Model):
@@ -46,7 +41,7 @@ class FormSetting(models.Model):
     )
     field = models.CharField(
         _("index field"),
-        max_length=100,
+        max_length=200,
         blank=True,
         help_text=_(
             "For entries the admin adds: the index field they filter on. Empty "
@@ -145,7 +140,11 @@ class FormSetting(models.Model):
 
     class Meta:
         ordering = ["form", "position", "name"]
-        unique_together = [("form", "name")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["form", "name"], name="django_sift_form_setting_unique"
+            )
+        ]
         verbose_name = _("search form setting")
         verbose_name_plural = _("search form settings")
 
@@ -240,7 +239,12 @@ class FormRule(models.Model):
 
     class Meta:
         ordering = ["form", "when", "equals", "name"]
-        unique_together = [("form", "when", "equals", "name")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["form", "when", "equals", "name"],
+                name="django_sift_form_rule_unique",
+            )
+        ]
         verbose_name = _("search form rule")
         verbose_name_plural = _("search form rules")
 
@@ -269,7 +273,7 @@ class FormPicking(models.Model):
     )
     field = models.CharField(
         _("nested field"),
-        max_length=100,
+        max_length=200,
         help_text=_("The nested field whose facets this is about, e.g. “variants”."),
     )
     together = models.BooleanField(
@@ -285,7 +289,11 @@ class FormPicking(models.Model):
 
     class Meta:
         ordering = ["form", "field"]
-        unique_together = [("form", "field")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["form", "field"], name="django_sift_form_picking_unique"
+            )
+        ]
         verbose_name = _("search form picking")
         verbose_name_plural = _("search form pickings")
 

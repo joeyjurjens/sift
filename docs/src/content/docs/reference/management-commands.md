@@ -26,7 +26,6 @@ python manage.py sift ACTION [--index NAME] [--backend ALIAS]
 | [`rebuild`](#rebuild) | Replaces every document. |
 | [`clear`](#clear) | Removes every document. |
 | [`flush`](#flush) | Writes task mode's pending changes now. |
-| [`prune`](#prune) | Removes old recorded search queries. |
 | [`check`](#check) | Checks that each backend would accept the project's searches. |
 
 ### `status`
@@ -66,10 +65,6 @@ Writes the changes that task mode has queued, straight away. You can run it from
 |---|---|
 | `--include-waiting` | Also retry changes that are waiting after a failed attempt. |
 
-### `prune`
-
-Removes recorded search queries that nobody has searched for in `SEARCH_ANALYTICS["retention_days"]` days. See [`SEARCH_ANALYTICS`](settings.md#search_analytics).
-
 ### `check`
 
 Checks that each backend would accept the searches the project runs, without sending any of them. Exits with a non-zero status if it finds errors. See [Testing your search](../guides/testing.md#check-every-search-the-project-runs).
@@ -78,6 +73,10 @@ Checks that each backend would accept the searches the project runs, without sen
 |---|---|
 | `--like BACKEND` | Check every backend as if it were this engine, given as a backend's dotted path. |
 | `--strict` | Also fail on warnings. |
+
+## `prune_search_analytics`
+
+With the [analytics app](../guides/analytics.md) installed, `python manage.py prune_search_analytics` removes the recorded searches, clicks, conversions and search pairs of days older than `SEARCH_ANALYTICS["retention_days"]`. Run it daily. See [Retention](../guides/analytics.md#retention).
 
 ## Examples
 

@@ -182,7 +182,7 @@ autocomplete(input, {
 | `debounce` | `150` | Milliseconds to wait after the last keystroke |
 | `param` | `"q"` | The query parameter |
 
-When [analytics](analytics.md) is on, searches other visitors made are listed first. They have the class `sift-autocomplete__option--search`, and choosing one searches for it.
+Suggested searches, the admin's and those other visitors made with [analytics](analytics.md) installed, are listed first. They have the class `sift-autocomplete__option--search`, and choosing one searches for it.
 
 The suggestions are a `ul.sift-autocomplete` placed after the input, with an `li.sift-autocomplete__option` for each. The active one has `aria-selected="true"`. sift.js adds no styles, so style the list as you like.
 
@@ -190,7 +190,7 @@ The suggestions are a `ul.sift-autocomplete` placed after the input, with an `li
 
 ## Click and conversion tracking
 
-When [analytics](analytics.md) is on, `searchForm()` can report which results visitors click. Mark each result with its id and its position on the page. A click anywhere inside the marked element counts:
+`searchForm()` can report which results visitors click. The search view sends these as [signals](analytics.md#signals), which the analytics app records. Mark each result with its id and its position on the page. A click anywhere inside the marked element counts:
 
 ```jinja
 {% for hit in hits %}

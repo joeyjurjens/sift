@@ -1,13 +1,10 @@
 """Synonyms, stopwords and curations the admin manages."""
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
-
-if TYPE_CHECKING:
-    pass
 
 
 class SynonymRule(models.Model):
@@ -138,7 +135,7 @@ class Curation(models.Model):
     )
     when_field = models.CharField(
         _("where field"),
-        max_length=100,
+        max_length=200,
         blank=True,
         help_text=_(
             "Only where the results are narrowed to one value of a field, by the "

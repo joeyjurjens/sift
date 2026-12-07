@@ -136,7 +136,6 @@ class TestThrottling:
             ("/search.json?q=search", "search"),
             ("/async/search.json?q=search", "search"),
             ("/autocomplete/?q=sea", "autocomplete"),
-            ("/api/search/?q=search", "search"),
         ],
     )
     def test_over_the_limit_is_429(self, settings, url, scope):
@@ -145,6 +144,49 @@ class TestThrottling:
         codes = [client.get(url).status_code for _ in range(5)]
         assert codes == [200, 200, 200, 429, 429]
         assert int(client.get(url)["Retry-After"]) >= 1
+
+    def test_the_search_api_uses_drfs_scoped_throttle(self, settings, monkeypatch):
+        from rest_framework.test import APIRequestFactory
+        from rest_framework.throttling import ScopedRateThrottle
+
+        from tests.testapp.api import ArticleSearchAPI
+
+        settings.SEARCH_THROTTLE = {"search": "1/min"}  # not DRF's: ignored
+        monkeypatch.setattr(ScopedRateThrottle, "THROTTLE_RATES", {"search": "2/min"})
+
+        class Throttled(ArticleSearchAPI):
+            throttle_classes = [ScopedRateThrottle]  # noqa: RUF012
+            throttle_scope = "search"
+
+        view = Throttled.as_view()
+        factory = APIRequestFactory()
+        codes = [view(factory.get("/api/search/?q=search")).status_code for _ in "abc"]
+        assert codes == [200, 200, 429]
+
+    def test_ipv6_clients_are_counted_by_their_network(self, settings):
+        settings.SEARCH_THROTTLE = {"autocomplete": "1/min"}
+        first = Client(REMOTE_ADDR="2001:db8:1:2::1")
+        same_network = Client(REMOTE_ADDR="2001:db8:1:2::ffff")
+        other = Client(REMOTE_ADDR="2001:db8:1:3::1")
+        assert first.get("/autocomplete/?q=sea").status_code == 200
+        assert same_network.get("/autocomplete/?q=sea").status_code == 429
+        assert other.get("/autocomplete/?q=sea").status_code == 200
+
+    def test_a_configured_client_function_tells_clients_apart(self, settings):
+        settings.SEARCH_THROTTLE = {"autocomplete": "1/min"}
+        settings.SEARCH_CLIENT = lambda request: request.headers.get("X-Real-IP", "")
+        assert (
+            Client(HTTP_X_REAL_IP="1.1.1.1").get("/autocomplete/?q=sea").status_code
+            == 200
+        )
+        assert (
+            Client(HTTP_X_REAL_IP="2.2.2.2").get("/autocomplete/?q=sea").status_code
+            == 200
+        )
+        assert (
+            Client(HTTP_X_REAL_IP="1.1.1.1").get("/autocomplete/?q=sea").status_code
+            == 429
+        )
 
     def test_clients_are_counted_apart(self, settings):
         settings.SEARCH_THROTTLE = {"autocomplete": "1/min"}

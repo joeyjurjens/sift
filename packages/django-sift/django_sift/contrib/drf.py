@@ -39,13 +39,11 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.schemas.openapi import AutoSchema
-from rest_framework.settings import api_settings
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.views import APIView
 
 from django_sift.forms import SearchForm
 from django_sift.searching import SearchRequest, suggestion_for
-from django_sift.throttling import SearchRateThrottle
 from python_sift.exceptions import InvalidCursor
 from python_sift.params import MAX_TEXT_LENGTH
 from python_sift.query.search import Search
@@ -278,13 +276,14 @@ class SearchAPIView(GenericAPIView):
     or ``"__all__"``), or the model objects serialized with
     ``serializer_class`` when set. One of the two is required, so internal
     fields are never published by accident. Invalid parameters are a 400.
+
+    Rate limits are DRF's own, as for any API view: with
+    ``ScopedRateThrottle`` among the throttle classes, set ``throttle_scope``
+    and its rate in ``REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]``.
     """
 
     form_class: type[SearchForm]
     pagination_class = SearchPagination
-    # DRF's configured throttles, plus SEARCH_THROTTLE (inactive until set).
-    throttle_classes = [*api_settings.DEFAULT_THROTTLE_CLASSES, SearchRateThrottle]
-    search_throttle_scope: str | None = "search"
     filter_backends = [SearchFormFilter]
     schema = SearchSchema()
     document_fields: Collection[str] | Literal["__all__"] | None = None
@@ -316,7 +315,7 @@ class SearchAPIView(GenericAPIView):
     def search_request(self, form: SearchForm) -> SearchRequest:
         """What every search endpoint does with ``form`` and this request
         (``django_sift.searching``)."""
-        return SearchRequest(form, self.request.query_params, self.request.path)
+        return SearchRequest(form, self.request._request)
 
     def get_base_search(self) -> Search[Any]:
         """The search before form fields apply: override to scope it for the
@@ -351,7 +350,7 @@ class SearchAPIView(GenericAPIView):
         pagination = cast(SearchPagination, self.paginator)
         search = pagination.paginate_search(self.build_search(form), request)
         results = search.execute()
-        handled.record(results)
+        handled.performed(results)
         suggestion = suggestion_for(results)
         pagination.check(results)
         form.update_from(results)

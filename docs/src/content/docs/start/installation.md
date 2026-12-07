@@ -80,7 +80,7 @@ SEARCH_BACKENDS = {
 
 The `database` option names one of your `DATABASES`. On SQLite, use `django_sift.backends.sqlite.SQLiteBackend`. For a search engine, use the backend from `python_sift.backends`, for example `python_sift.backends.meilisearch.MeilisearchBackend`.
 
-django-sift has its own tables for job history, synonyms, curations and analytics. Create them with:
+django-sift has its own tables for job history, synonyms and curations. The optional [analytics app](../guides/analytics.md) has tables of its own. Create them with:
 
 ```bash
 python manage.py migrate

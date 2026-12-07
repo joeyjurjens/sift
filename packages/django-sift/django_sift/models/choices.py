@@ -1,11 +1,6 @@
 """Choices computed when Django asks for them, so new languages, tokenizers
 and presets show without a migration."""
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    pass
-
 
 def _language_choices() -> list[tuple[str, str]]:
     from python_sift.text.languages import LANGUAGES

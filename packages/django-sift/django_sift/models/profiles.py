@@ -48,7 +48,7 @@ class SearchProfile(models.Model):
         ordering = ["index_name", "key"]
         constraints = [
             models.UniqueConstraint(
-                fields=["index_name", "key"], name="sift_search_profile_unique"
+                fields=["index_name", "key"], name="django_sift_search_profile_unique"
             )
         ]
         verbose_name = _("search profile")
@@ -68,7 +68,11 @@ class ProfileField(models.Model):
         PHRASE = "phrase", _("The words together, in order")
 
     profile = models.ForeignKey(
-        SearchProfile, on_delete=models.CASCADE, related_name="fields"
+        SearchProfile,
+        on_delete=models.CASCADE,
+        related_name="fields",
+        verbose_name=_("profile"),
+        help_text=_("The search profile that reads this field."),
     )
     field = models.CharField(
         _("field"),
@@ -95,7 +99,8 @@ class ProfileField(models.Model):
         ordering = ["profile", "-boost", "field"]
         constraints = [
             models.UniqueConstraint(
-                fields=["profile", "field", "match"], name="sift_profile_field_unique"
+                fields=["profile", "field", "match"],
+                name="django_sift_profile_field_unique",
             )
         ]
         verbose_name = _("profile field")

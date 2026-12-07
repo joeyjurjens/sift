@@ -1,37 +1,50 @@
 """What every search endpoint does around running a form's search, whatever
 it answers with: the page and JSON views (``django_sift.views``) and DRF's
 ``SearchAPIView`` (``django_sift.contrib.drf``) each hold a ``SearchRequest``,
-so redirects, recording, "did you mean" and facet JSON stay alike."""
+so redirects, signals, "did you mean" and facet JSON stay alike."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from django.http import QueryDict
+from django.http import HttpRequest, QueryDict
 
-from django_sift import analytics
+from django_sift.clients import client_digest
 from django_sift.configuration import rewrites
+from django_sift.coordination import coordination_cache
 from django_sift.forms import FacetField, SearchForm
+from django_sift.signals import search_performed
 from python_sift.query.spelling import Suggestion
 from python_sift.results import Bucket, Results
 
 TYPING = "sift_typing"
 """Set by sift.js on searches made while typing: those show results even
 when the admin redirects the search, so typing doesn't jump away, and
-aren't recorded ("cop", "copp" and "coppe" aren't what anyone searched for)."""
+don't send ``search_performed`` ("cop", "copp" and "coppe" aren't what
+anyone searched for)."""
 PREVIOUS = "sift_previous"
-"""Sent by sift.js with a search: the visitor's search before it, for
-counting reformulations (``analytics.record_reformulation``)."""
+"""Sent by sift.js with a search: the visitor's search before it, passed
+on as ``search_performed``'s ``previous``."""
+TYPED_TIMEOUT = 300
+"""Seconds a search made while typing keeps its total for the "settled"
+beacon, which then needn't search again."""
 
 
 @dataclass(frozen=True)
 class SearchRequest:
-    """One request's search form, with the query string it was bound to and
-    the path it came in on."""
+    """One request's search form, with the request it was bound from (its
+    query string is the form's data)."""
 
     form: SearchForm
-    params: QueryDict
-    path: str
+    request: HttpRequest
+
+    @property
+    def params(self) -> QueryDict:
+        return self.request.GET
+
+    @property
+    def path(self) -> str:
+        return self.request.path
 
     @property
     def typing(self) -> bool:
@@ -58,17 +71,43 @@ class SearchRequest:
             return ""
         return rewrites.redirect_for(self.form.index._meta.name, text)
 
-    def record(self, results: Results[Any]) -> None:
-        """For analytics: the search, and what it rephrased (``sift_previous``).
-        Not searches made while typing."""
-        if self.typing:
+    def performed(self, results: Results[Any]) -> None:
+        """Send ``search_performed`` for a first page of results with text.
+        A search made while typing isn't sent: its total is kept for the
+        "settled" beacon that reports it once the visitor stops typing."""
+        if (
+            results.page != 1
+            or results.spec.after
+            or not search_performed.has_listeners()
+            or not self.form.typed()
+        ):
             return
-        analytics.record(results)
-        previous = self.params.get(PREVIOUS, "")
-        if previous and results.query_text and results.page == 1:
-            analytics.record_reformulation(
-                results.index._meta.name, previous, results.query_text
-            )
+        if self.typing:
+            coordination_cache().set(self._typed_key(), results.total, TYPED_TIMEOUT)
+        else:
+            self.send_performed(results.total)
+
+    def settled_total(self) -> int | None:
+        """The total of this search when it was made while typing, if kept."""
+        return coordination_cache().get(self._typed_key())
+
+    def send_performed(self, total: int) -> None:
+        search_performed.send(
+            sender=self.form.index,
+            request=self.request,
+            query=self.form.typed(),
+            total=total,
+            previous=self.params.get(PREVIOUS, ""),
+        )
+
+    def _typed_key(self) -> str:
+        params = sorted(
+            (name, value)
+            for name, values in self.params.lists()
+            if name not in (TYPING, PREVIOUS)
+            for value in values
+        )
+        return f"sift:typed:{client_digest(self.request, self.path, repr(params))}"
 
     def facets_json(
         self, results: Results[Any], facets: Mapping[str, list[dict[str, Any]]]

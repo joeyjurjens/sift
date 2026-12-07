@@ -157,11 +157,19 @@ def test_search_api_redirects_a_removed_filter_to_the_clean_url():
     assert response["Location"] == "/api/search/?q=search"
 
 
-def test_search_api_records_searches_but_not_those_typed_live(settings):
-    from django_sift.models import SearchQuery
+def test_search_api_sends_searches_but_not_those_typed_live():
+    from django_sift.signals import search_performed
 
-    settings.SEARCH_ANALYTICS = {"enabled": True}
-    get("/api/search/", q="engines", sift_typing="1")
-    assert not SearchQuery.objects.exists()
-    get("/api/search/", q="engines")
-    assert list(SearchQuery.objects.values_list("query", flat=True)) == ["engines"]
+    sent = []
+
+    def receiver(sender, request, query, total, **kwargs):
+        sent.append((sender._meta.name, query, total, type(request).__name__))
+
+    search_performed.connect(receiver)
+    try:
+        get("/api/search/", q="engines", sift_typing="1")
+        assert sent == []
+        get("/api/search/", q="engines")
+    finally:
+        search_performed.disconnect(receiver)
+    assert sent == [("testapp.article", "engines", 1, "WSGIRequest")]

@@ -1,25 +1,35 @@
 ---
 title: Analytics and conversions
-description: Record what visitors search for, which searches find nothing, what they click, and which searches lead to a sale or booking.
+description: Record what visitors search for, which searches find nothing, what they click, and which searches lead to a sale or booking, or send these events to your own analytics.
 ---
 
 django-sift can record the searches made on your site and show them in the [search console](search-console.md). You can see what visitors search for, which searches find nothing, which results they click, and which searches lead to a purchase, booking or sign-up.
 
-Analytics is off by default. It writes to the database on each search, and what people type can be personal, so turning it on is your decision.
+Recording is done by an optional app, `django_sift.contrib.analytics`. It listens to [signals](#signals) that the search views send. You can listen to the same signals to send searches to Google Analytics, PostHog, Matomo or another tool, with or without the app.
 
-## Turning it on
+## Installing it
 
-Add `SEARCH_ANALYTICS` to your settings:
+Add the app to `INSTALLED_APPS`, after `django_sift`:
 
 ```python
-SEARCH_ANALYTICS = {"enabled": True}
+INSTALLED_APPS = [
+    # ...
+    "django_sift",
+    "django_sift.contrib.analytics",
+]
 ```
 
-The data is kept in django-sift's own tables, so run `python manage.py migrate` if you haven't yet.
+Then create its tables:
+
+```bash
+python manage.py migrate
+```
+
+Recording writes to the database on each search, and what people type can be personal. Read [Privacy](#privacy) before you turn it on.
 
 ## The Insights page
 
-Each index has an **Insights** page in the search console. It covers the last 7, 30 or 90 days and compares them with the period before.
+With the app installed, each index has an **Insights** page in the search console. It covers the last 7, 30 or 90 days and compares them with the period before.
 
 At the top it shows the number of searches, the number of distinct searches, the share that found nothing, and the click-through rate. Below that is a chart of searches per day.
 
@@ -27,17 +37,24 @@ The list of searches that found nothing has the most frequent first. Each one is
 
 The list of the most frequent searches shows each search's trend, click-through rate, and the positions of the results people clicked. A low click-through rate, or clicks far down the list, suggests the best results aren't at the top.
 
-The page also lists what people search for next. A pair such as "couch" followed by "sofa" suggests a missing synonym, and you can add one in a click. These pairs come from pages that use [sift.js](sift-js.md), which sends the visitor's previous search along with the next one. The previous search is kept in the browser tab for ten minutes and never appears in the URL.
+The page also lists what people searched for next in the period. A pair such as "couch" followed by "sofa" suggests a missing synonym, and you can add one in a click. These pairs come from pages that use [sift.js](sift-js.md), which sends the visitor's previous search along with the next one. The previous search is kept in the browser tab for ten minutes and never appears in the URL.
 
-Viewing Insights needs the `django_sift.view_searchquery` permission. See [Permissions](search-console.md#permissions).
+Viewing Insights needs the `django_sift_analytics.view_searchqueryday` permission ("Can view recorded search"). See [Permissions](search-console.md#permissions). The recorded searches are also listed, read-only, in the Django admin.
 
 ## What is recorded
 
 Searches are recorded by `SearchView`, `SearchJsonView` and the DRF `SearchAPIView`. Only the first page of a text search counts, so paging through results is one search. Autocomplete requests aren't counted.
 
-On a page that uses [sift.js](sift-js.md) for live search, the searches made while typing, such as "cop" and "copp", aren't counted. sift.js reports the search once the visitor stops typing.
+On a page that uses [sift.js](sift-js.md) for live search, the searches made while typing, such as "cop" and "copp", aren't counted. sift.js reports the search once the visitor stops typing. The view counts it with the number of results it found while typing, so it doesn't search again.
 
-Queries are stored lowercased and without punctuation. For each query, django-sift keeps its totals and a row for each day it was searched. Nothing about the visitor is stored.
+Queries are stored lowercased and without punctuation. Each query has a row for each day it was searched, with:
+
+- how often it was searched,
+- how many different visitors searched it,
+- how often it found nothing,
+- how often a result was clicked, and the positions of those results.
+
+Requests whose User-Agent belongs to a crawler, a monitoring service or an HTTP library aren't counted, and neither are requests without a User-Agent.
 
 ## Clicks
 
@@ -51,16 +68,24 @@ To record clicks, the page must run sift.js's `searchForm()`. Mark each result w
 {% endfor %}
 ```
 
-A click sends a beacon to the search view itself, so there's no URL to add. A click only counts for a search that was already recorded, which means made-up requests can't add rows. `SEARCH_THROTTLE["click"]` sets a [rate limit](security.md#rate-limiting) for beacons.
+A click sends a beacon to the search view itself, so there's no URL to add. A click only counts for a search that was recorded today or yesterday, so made-up requests can't add rows. `SEARCH_THROTTLE["click"]` sets a [rate limit](security.md#rate-limiting) for beacons.
+
+## Suggested searches
+
+The autocomplete suggests searches that other visitors made. See [Suggested searches](autocomplete.md#suggested-searches). A search is only suggested when enough different visitors made it within the retention period, `suggest_min_visitors` (10 by default), and when it found something at least half of the time.
+
+Visitors are counted per search and per day. To tell them apart, the app keeps a keyed hash of the visitor and the search in the [coordination cache](../reference/settings.md#search_coordination_cache) until the day is over. It never stores the visitor's address in the database. A visitor is a logged-in user, or an IP address; IPv6 addresses count per /64 network. Behind a proxy, set [`SEARCH_CLIENT`](../reference/settings.md#search_client), or every visitor counts as the proxy and nothing reaches the threshold.
+
+Because of this, one person sending the same search many times can't turn it into a suggestion. You can still hide a suggestion, or add one, on the Insights page.
 
 ## Conversions
 
-A conversion is something a visitor does after searching that matters to your site, such as buying, booking or signing up. django-sift credits each conversion to the search that led to it.
+A conversion is something a visitor does after searching that matters to your site, such as buying, booking or signing up. The app credits each conversion to the search that led to it.
 
 When a visitor clicks a marked result, the click is also remembered in their session: the search, the result and the time. This needs Django's sessions. When the visitor later converts, record it with `conversions.record()`:
 
 ```python
-from django_sift.analytics import conversions
+from django_sift.contrib.analytics import conversions
 
 
 def checkout_complete(request, order):
@@ -70,13 +95,13 @@ def checkout_complete(request, order):
 
 The second argument is the object the visitor converted on. A model instance matches every index fed by its model. For other indexes, pass the document id and `index=`, which is the index class or its name.
 
-The kind is a name you choose, such as `"purchase"`, `"booking"` or `"signup"`. It may contain lowercase letters, digits, `_` and `-`, up to 40 characters.
+The kind is required. It's a name you choose, such as `"purchase"`, `"booking"` or `"signup"`, made of lowercase letters, digits, `_` and `-`, up to 40 characters. Any other kind raises `ValueError`, and so does a `value` that isn't a number.
 
 `value` is optional. It's added up per search, so you can see the revenue a search led to.
 
 A conversion counts for the latest search in which the visitor clicked that object. It must happen within `attribution_hours` of the click, 24 hours by default. Each kind counts once per click. The session keeps the visitor's 30 most recent clicks.
 
-`record()` returns `True` when it credited a search. It returns `False` when analytics is off, when the visitor didn't come from a search, or when the click is too old.
+`record()` returns `True` when it credited a search. It returns `False` when the visitor didn't come from a search, or when the click is too old. It sends the [`conversion_recorded`](#signals) signal, which the app counts.
 
 ### Conversions from the results page
 
@@ -89,34 +114,75 @@ Some conversions happen on the results page itself, such as an "Add to cart" but
 </article>
 ```
 
-Anyone can send a beacon, so beacons may only report the kinds listed in `beacon_kinds`. By default that's only `"add_to_cart"`. To allow more:
+Anyone can send a beacon, so a view only accepts the kinds in its `conversion_kinds` attribute. By default that's only `"add_to_cart"`. To allow more, set it on the view:
 
 ```python
-SEARCH_ANALYTICS = {
-    "enabled": True,
-    "beacon_kinds": ["add_to_cart", "save"],
-}
+class ProductSearchView(SearchView):
+    form_class = ProductSearchForm
+    conversion_kinds = ["add_to_cart", "save"]
 ```
 
 Report purchases and other conversions you need to trust from your own code with `conversions.record()`.
 
 Insights shows the conversion rate, what each search led to, and frequent searches that convert at less than half the usual rate.
 
+## Signals
+
+The search views send three signals from `django_sift.signals`. The analytics app is one receiver of them. They are sent whether or not the app is installed.
+
+| Signal | Sent when | Arguments |
+|---|---|---|
+| `search_performed` | A visitor made a search with text: its first page, not while typing | `query`, `total`, `previous` |
+| `result_clicked` | sift.js reported a click on a search result | `query`, `document_id`, `position` |
+| `conversion_recorded` | A `data-sift-convert` button was clicked, or `conversions.record()` credited a search | `query`, `document_id`, `kind`, `value` |
+
+Every signal also has `sender`, the index class, and `request`, Django's `HttpRequest`. `query` is the search text as the visitor typed it. `previous` is the visitor's search before this one when sift.js sent it, otherwise `""`. `value` is a `Decimal` or `None`.
+
+To send searches to another tool, connect a receiver, for example in your app's `AppConfig.ready()`:
+
+```python
+from django.dispatch import receiver
+
+from django_sift.signals import search_performed
+
+
+@receiver(search_performed)
+def send_search_to_posthog(sender, request, query, total, **kwargs):
+    posthog.capture(
+        request.session.session_key,
+        "search",
+        {"index": sender._meta.name, "query": query, "results": total},
+    )
+```
+
+Receivers run during the request. Keep them quick, or hand the work to a task queue. Click and conversion beacons come from the browser, so anyone can send made-up ones.
+
+## Privacy
+
+What visitors type can include personal data, such as names, email addresses or order numbers. The app stores the search text, lowercased and without punctuation, along with counts. It stores nothing else about the visitor in the database. Insights has its own permission for this reason.
+
+The counts are kept for `retention_days`, 90 days by default. [`prune_search_analytics`](#retention) removes older days.
+
+To tell visitors apart, the app keeps a keyed hash of the visitor's IP address or user id, together with the search, in the cache until the end of the day. The hash can't be turned back into the address.
+
+Conversions need the visitor's recent clicks, which are kept in Django's session. For anonymous visitors this sets the session cookie. Under EU rules this is likely a cookie that needs the visitor's consent, because it isn't needed to show the page. To turn click memory off, set `"remember_clicks": False`. Clicks are then still counted, but conversions can't be credited to searches through `conversions.record()`.
+
+To stop recording entirely, remove the app from `INSTALLED_APPS`.
+
 ## Retention
 
-`python manage.py sift prune` removes queries that haven't been searched for in `retention_days`, along with daily rows, conversions and search pairs older than that. Run it daily from cron. If you use Django's tasks framework, you can enqueue the `django_sift.indexing.tasks.prune_search_queries` task instead.
+`python manage.py prune_search_analytics` removes the counts of days older than `retention_days`, including clicks, conversions and search pairs. Run it daily from cron. If you use Django's tasks framework, you can enqueue the `django_sift.contrib.analytics.tasks.prune_search_analytics` task instead.
 
 ## Settings
 
-All keys of `SEARCH_ANALYTICS`:
+All keys of `SEARCH_ANALYTICS` are optional:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `False` | Record searches |
-| `retention_days` | `90` | How long `sift prune` keeps queries that aren't searched |
-| `suggest_min_searches` | `5` | How many times a search must be made before autocomplete suggests it to other visitors |
+| `retention_days` | `90` | How many days of counts `prune_search_analytics` keeps, and how far back suggestions look |
+| `suggest_min_visitors` | `10` | How many different visitors must make a search before autocomplete suggests it to others |
 | `attribution_hours` | `24` | How long after a click a conversion still counts for the search |
-| `beacon_kinds` | `["add_to_cart"]` | The conversion kinds a `data-sift-convert` button may report |
+| `remember_clicks` | `True` | Keep clicks in the visitor's session, so conversions can be credited to searches |
 
 ## See also
 

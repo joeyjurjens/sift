@@ -34,13 +34,13 @@ from functools import reduce
 from operator import or_
 from typing import Any
 
-from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 from django.utils.module_loading import import_string
 
+from django_sift.coordination import coordination_cache
 from django_sift.indexing.settings import BATCH_SIZE, Changes, batch_window, config
 from django_sift.indexing.sync import sync
 from django_sift.models import PendingChange
@@ -125,7 +125,9 @@ def schedule(*, using: str = DEFAULT_DB_ALIAS, at: dt.datetime | None = None) ->
         # schedule the next one; the timeout only matters if it never runs
         # (whole seconds: Redis and memcached drop shorter ones).
         timeout = math.ceil(window)
-        if not cache.add(SCHEDULED_KEY.format(using=using), True, timeout=timeout):
+        if not coordination_cache().add(
+            SCHEDULED_KEY.format(using=using), True, timeout=timeout
+        ):
             return
         at = timezone.now() + dt.timedelta(seconds=window)
     if at is None:
@@ -137,7 +139,7 @@ def schedule(*, using: str = DEFAULT_DB_ALIAS, at: dt.datetime | None = None) ->
 def unschedule(using: str = DEFAULT_DB_ALIAS) -> None:
     """Let the next commit schedule a flush: the one running now reads only
     the rows already there."""
-    cache.delete(SCHEDULED_KEY.format(using=using))
+    coordination_cache().delete(SCHEDULED_KEY.format(using=using))
 
 
 @dataclass

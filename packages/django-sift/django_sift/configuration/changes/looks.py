@@ -42,7 +42,7 @@ def save_looks(
             tidy[value] = look.clean(str(data))
         except ValidationError as exc:
             raise ChangeError(f"{value}: {'; '.join(exc.messages)}") from exc
-    key = {"index_name": index._meta.name, "field_name": name, "kind": kind}
+    key = {"index_name": index._meta.name, "field": name, "kind": kind}
     existing = {row.value: row for row in ValueLook.objects.filter(**key)}
     with transaction.atomic():
         for value, data in tidy.items():
@@ -76,10 +76,10 @@ def save_look_sources(index: type[Index], name: str, sources: list[str]) -> None
         raise ChangeError(
             f"There's no look source {unknown[0]!r}; sources: {', '.join(SOURCES)}."
         )
-    key = {"index_name": index._meta.name, "field_name": name}
+    key = {"index_name": index._meta.name, "field": name}
     with transaction.atomic():
         ValueLookSource.objects.filter(**key).exclude(source__in=sources).delete()
         for source in dict.fromkeys(sources):
             ValueLookSource.objects.get_or_create(
-                index_name=index._meta.name, field_name=name, source=source
+                index_name=index._meta.name, field=name, source=source
             )

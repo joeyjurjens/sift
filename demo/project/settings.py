@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "wagtail.sites",
     "wagtail.search",
     "django_sift",
+    "django_sift.contrib.analytics",
     # After django_sift: indexes made from Wagtail's search_fields.
     "django_sift_modelsearch",
     # The console in Wagtail's admin, sift-searched listings, Wagtail's locales.
@@ -167,7 +168,6 @@ SEARCH_BACKENDS = {
 SEARCH_INDEXING = {"mode": "on_commit"}
 # Wagtail's own searching (its admin, choosers, Page.objects.search()) on sift.
 WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
-SEARCH_ANALYTICS = {"enabled": True}
 
 REST_FRAMEWORK = {"DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"]}
 

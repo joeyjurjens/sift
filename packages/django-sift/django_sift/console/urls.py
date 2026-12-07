@@ -6,6 +6,7 @@ wrapped by the host (its login and access checks) and named by ``name``
 
 from collections.abc import Callable
 
+from django.apps import apps
 from django.contrib import messages
 from django.http import (
     HttpRequest,
@@ -17,7 +18,7 @@ from django.urls import URLPattern, path
 from django_sift.console import access
 from django_sift.console.analyzers import AnalyzerPage, Analyzers, AnalyzerTry
 from django_sift.console.api import BucketsApi, GroupsApi
-from django_sift.console.base import IndexPage
+from django_sift.console.base import ANALYTICS, IndexPage
 from django_sift.console.fields import (
     AddFieldPage,
     FieldList,
@@ -27,7 +28,6 @@ from django_sift.console.fields import (
 )
 from django_sift.console.home import Home
 from django_sift.console.hosts import Host
-from django_sift.console.insights import Insights
 from django_sift.console.merchandising import (
     CurationFind,
     CurationPage,
@@ -86,6 +86,25 @@ class RunJob(IndexPage):
 
 
 def console_urls(host: Host, name: Callable[[str], str]) -> list[URLPattern]:
+    return [*_core_urls(host, name), *_analytics_urls(host, name)]
+
+
+def _analytics_urls(host: Host, name: Callable[[str], str]) -> list[URLPattern]:
+    """Insights, when analytics is installed."""
+    if not apps.is_installed(ANALYTICS):
+        return []
+    from django_sift.contrib.analytics.console import Insights
+
+    return [
+        path(
+            "<str:name>/insights/",
+            host.wrap(Insights.as_view(host=host)),
+            name=name("insights"),
+        )
+    ]
+
+
+def _core_urls(host: Host, name: Callable[[str], str]) -> list[URLPattern]:
     return [
         path(
             "",
@@ -222,11 +241,6 @@ def console_urls(host: Host, name: Callable[[str], str]) -> list[URLPattern]:
             "<str:name>/merchandising/find/",
             host.wrap(CurationFind.as_view(host=host)),
             name=name("curation_find"),
-        ),
-        path(
-            "<str:name>/insights/",
-            host.wrap(Insights.as_view(host=host)),
-            name=name("insights"),
         ),
         path(
             "<str:name>/run/",

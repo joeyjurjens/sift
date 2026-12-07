@@ -11,6 +11,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "django_filters",
     "django_sift",
+    "django_sift.contrib.analytics",
     "tests.testapp",
     "parler",
     "tests.i18napp",
