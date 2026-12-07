@@ -276,10 +276,16 @@ class BaseBackend:
         self, index: type["Index"], docs: Iterable["Document"]
     ) -> list["Document"]:
         """Documents as this backend stores them: vector text embedded in
-        Python, except where the engine embeds it."""
-        return embedders.embed_documents(
-            index, list(docs), skip=self.engine_embedded(index)
-        )
+        Python, except where the engine embeds it. Each is checked first, so
+        a batch with a document the engine would refuse writes nothing."""
+        docs = list(docs)
+        for doc in docs:
+            self.check_document(index, doc)
+        return embedders.embed_documents(index, docs, skip=self.engine_embedded(index))
+
+    def check_document(self, index: type["Index"], doc: "Document") -> None:
+        """Raise ``DocumentError`` for a document the engine can't store,
+        saying what to change. Engines with such limits override this."""
 
     def upsert(self, index: type["Index"], docs: Iterable["Document"]) -> WriteResult:
         return run(self._upsert_steps(index, docs))

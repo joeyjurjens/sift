@@ -19,9 +19,15 @@ type Json = dict[str, Any]
 type VectorMapping = Callable[[VectorField, int], Json]
 """A vector field's mapping, given its dimensions; each engine has its own."""
 
+MAX_KEYWORD_CHARACTERS = 8191
+"""Keyword values longer than this aren't indexed (``ignore_above``): Lucene
+refuses a term over 32766 bytes, which would reject the whole document, and
+8191 characters of up to 4 UTF-8 bytes each stay below it. Such values are
+kept in the document but can't be filtered, faceted or sorted by."""
+
 _MAPPING_TYPES: dict[str, Json] = {
     "text": {"type": "text"},
-    "keyword": {"type": "keyword"},
+    "keyword": {"type": "keyword", "ignore_above": MAX_KEYWORD_CHARACTERS},
     "integer": {"type": "long"},
     "float": {"type": "double"},
     "decimal": {"type": "double"},

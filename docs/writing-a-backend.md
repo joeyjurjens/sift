@@ -10,6 +10,7 @@ A backend subclasses `sift.BaseBackend` and implements a small contract:
 | `_live_target(index)` | The engine's name for the index (a table's index name, an alias, a collection) |
 | `_upsert_into(target, index, docs)`, `_delete_from(target, index, ids)` | Write to `target`: the live index, or a rebuild's storage. Each returns a `WriteResult` |
 | `_clear(index)` | Remove every document of the live index |
+| `check_document(index, doc)` | Optional: raise `DocumentError` for a document the engine can't store (an id too long, a character it refuses), saying what to change. Every document of a batch is checked before any is written |
 | `_start_rebuild(index)`, `_find_rebuild(index)` | With `Feature.INDEXING_ATOMIC_REBUILD`: start a `Rebuild`, and find a running one's storage in the engine |
 | `check()` | Health findings (such as whether the engine answers) for `manage.py check --deploy` |
 

@@ -43,7 +43,7 @@ from sift.backends.esfamily.mapping import (
     sources,
 )
 from sift.backends.esfamily.results import expired_snapshot, parse_response
-from sift.exceptions import ConfigurationError
+from sift.exceptions import ConfigurationError, DocumentError
 from sift.query.embedding import find_text
 from sift.query.facets import FACET_SCAN, TermsFacet
 from sift.query.sorting import SCORE, by_score
@@ -60,6 +60,9 @@ if TYPE_CHECKING:
 _INVALID_NAME = re.compile(r'[\\/*?"<>| ,#:]')
 MAX_ANALYZE_TEXT = 2000
 """Characters an analyzer preview takes."""
+MAX_ID_BYTES = 512
+"""The longest document id the engines take, in UTF-8 bytes
+(``IndexRequest.MAX_DOCUMENT_ID_LENGTH_IN_BYTES``)."""
 
 
 class Client(Protocol):
@@ -238,6 +241,15 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
     def _live_target(self, index: type["Index"]) -> str:
         return self.alias_name(index)
 
+    def check_document(self, index: type["Index"], doc: Document) -> None:
+        size = len(doc.id.encode())
+        if size > MAX_ID_BYTES:
+            raise DocumentError(
+                f"The {index._meta.name} document id {doc.id[:40]!r}... is {size} "
+                f"bytes long; {self.family} takes ids of at most {MAX_ID_BYTES} "
+                "bytes (UTF-8). Use shorter ids, e.g. a hash of this one."
+            )
+
     def create_physical_index(self, index: type["Index"]) -> str:
         name = f"{self.alias_name(index)}-{uuid.uuid4().hex[:8]}"
         body: Json = {"mappings": self.mapping_for(index)}
@@ -312,8 +324,12 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         ]
 
     def _bulk_delete(self, target: str, ids: list[str]) -> list[Json]:
+        # A longer id can't have been written (check_document), and the
+        # engine would refuse to look it up.
         return [
-            {"_op_type": "delete", "_index": target, "_id": doc_id} for doc_id in ids
+            {"_op_type": "delete", "_index": target, "_id": doc_id}
+            for doc_id in ids
+            if len(doc_id.encode()) <= MAX_ID_BYTES
         ]
 
     def _written_to(self, target: str, count: int) -> WriteResult:

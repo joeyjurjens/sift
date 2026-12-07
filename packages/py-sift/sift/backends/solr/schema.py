@@ -17,6 +17,9 @@ if TYPE_CHECKING:
     from sift.schema.index import Index
 
 SOURCE_FIELD = "sift_source"
+MAX_TERM_BYTES = 32766
+"""The longest term Lucene indexes, in UTF-8 bytes
+(``IndexWriter.MAX_TERM_LENGTH``)."""
 POLYGON_PREFIX = "sift_poly_"
 TEXT_TYPE = "sift_text"
 MANAGED = "sift"
@@ -204,7 +207,7 @@ def to_solr(index: type["Index"], doc: Document, natives: dict[str, str]) -> Jso
                     **{
                         element_field(name, attr): _element_value(sub, item[attr])
                         for attr, sub in nested.fields.items()
-                        if item.get(attr) is not None
+                        if item.get(attr) is not None and _indexable(sub, item[attr])
                     },
                 }
                 for position, item in enumerate(elements)
@@ -226,8 +229,14 @@ def to_solr(index: type["Index"], doc: Document, natives: dict[str, str]) -> Jso
             body[solr_name(name)] = list(value)
             continue
         if isinstance(declared, ListField):
-            body[solr_name(name)] = [solr_value(declared, item) for item in value]
-        else:
+            items = [
+                solr_value(declared, item)
+                for item in value
+                if _indexable(declared, item)
+            ]
+            if items:
+                body[solr_name(name)] = items
+        elif _indexable(declared, value):
             body[solr_name(name)] = solr_value(declared, value)
         if isinstance(declared, GeoPointField):
             body[POLYGON_PREFIX + name] = f"{value.lat},{value.lon}"
@@ -236,5 +245,19 @@ def to_solr(index: type["Index"], doc: Document, natives: dict[str, str]) -> Jso
 
 def _element_value(declared: Field[Any], value: Any) -> Any:
     if isinstance(value, list):
-        return [solr_value(declared, item) for item in value]
+        return [
+            solr_value(declared, item) for item in value if _indexable(declared, item)
+        ]
     return solr_value(declared, value)
+
+
+def _indexable(declared: Field[Any], value: Any) -> bool:
+    """Whether a value fits in its field. A keyword value of more than
+    ``MAX_TERM_BYTES`` is left out of the field (as Elasticsearch's
+    ``ignore_above`` does), kept only in ``sift_source``: Lucene would refuse
+    the whole document. It can't be filtered, faceted or sorted by."""
+    return not (
+        declared.element.type_name == "keyword"
+        and isinstance(value, str)
+        and len(value.encode()) > MAX_TERM_BYTES
+    )

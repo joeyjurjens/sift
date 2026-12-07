@@ -22,8 +22,14 @@ from sift.backends.meilisearch.compiler import FilterCompiler
 from sift.backends.meilisearch.planning import Plan, RangeCounting, plan
 from sift.backends.meilisearch.results import matched_texts, parse_results
 from sift.backends.meilisearch.schema import engine_embedded, settings_for, to_meili
-from sift.backends.meilisearch.values import KEY_FIELD, Json, attribute
-from sift.exceptions import BackendError
+from sift.backends.meilisearch.values import (
+    KEY_FIELD,
+    KEY_HINT,
+    Json,
+    attribute,
+    keyable,
+)
+from sift.exceptions import BackendError, DocumentError
 from sift.query import stopwords, synonyms
 from sift.query.nodes import DocumentIds, Hybrid, TextNode
 from sift.query.synonyms import Synonyms
@@ -227,10 +233,19 @@ class MeilisearchBackend(BaseBackend):
             self.alias, len(docs), waiter=lambda timeout: self.wait(task, timeout)
         )
 
+    def check_document(self, index: type["Index"], doc: Document) -> None:
+        if not keyable(doc.id):
+            raise DocumentError(
+                f"The {index._meta.name} document id {doc.id[:40]!r} can't be "
+                f"stored: {KEY_HINT}"
+            )
+
     def _live_target(self, index: type["Index"]) -> str:
         return self.index_uid(index)
 
     def _delete_in(self, uid: str, index: type["Index"], ids: list[str]) -> WriteResult:
+        # An id that makes no key can't have been written (check_document).
+        ids = [doc_id for doc_id in ids if keyable(doc_id)]
         if not ids:
             return WriteResult(self.alias, 0)
         # By filter: deleting by id list is deprecated in the client.

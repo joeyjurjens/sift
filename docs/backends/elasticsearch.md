@@ -34,7 +34,7 @@ The mapping is generated from your fields:
 | Field | Mapping |
 |---|---|
 | `TextField` | `text` (the `standard` analyzer), or `search_as_you_type` with `autocomplete=True` |
-| `KeywordField` | `keyword` |
+| `KeywordField` | `keyword`, with `ignore_above: 8191` |
 | `IntegerField` | `long` |
 | `FloatField`, `DecimalField` | `double`, so decimals filter and sort as doubles |
 | `BooleanField` | `boolean` |
@@ -43,6 +43,8 @@ The mapping is generated from your fields:
 | `VectorField` | Elasticsearch: `dense_vector` (indexed, with the field's similarity). OpenSearch: `knn_vector` (Lucene HNSW), plus `index.knn: true`. |
 
 The mapping is `dynamic: false`, so only declared fields are indexed. A hidden `sift_id` keyword is the tiebreak for cursors.
+
+**Limits.** Document ids are at most 512 bytes (UTF-8): a longer one raises `DocumentError` before any document of the batch is written, and deleting one does nothing. Keyword values longer than 8191 characters are kept in the document but not indexed (`ignore_above`; Lucene refuses terms over 32766 bytes, which would reject the whole document), so they can't be filtered, faceted or sorted by.
 
 **Variants the engine fills.** A text variant (`title_words = TextField(variant_of="title")`) is a multi-field of its source (`title.title_words`, with its own analyzer), plus an `alias` named `title_words`, so searches, highlights and profiles name it as usual and documents carry the title once; hits get its value back from the title's. Keyword variants (an empty value would become `""`), normalized ones (the engine folds case and accents unlike Python) and "as you type" ones (their shingle subfields can't be reached by an alias) are filled by sift. Moving an existing index to this storage needs a `rebuild`.
 

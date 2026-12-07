@@ -12,7 +12,7 @@ from sift.backends.base.handler import backends
 from sift.backends.elasticsearch import ElasticsearchBackend
 from sift.backends.esfamily import query as es
 from sift.backends.esfamily.backend import ESFamilyBackend
-from sift.backends.esfamily.mapping import analysis_for
+from sift.backends.esfamily.mapping import MAX_KEYWORD_CHARACTERS, analysis_for
 from sift.backends.opensearch import OpenSearchBackend
 from sift.exceptions import InvalidCursor
 from sift.testing import BackendConformance, ConformancePlaceIndex
@@ -36,6 +36,28 @@ class ESFamilyConformance(BackendConformance):
 
     def only_cabins(self, request: Any) -> Any:
         raise NotImplementedError
+
+    def test_ids_over_512_bytes_are_refused_and_never_looked_up(
+        self, backend, search
+    ) -> None:
+        index = ConformancePlaceIndex
+        long_id = "x" * 513
+        with pytest.raises(sift.DocumentError, match="512 bytes"):
+            backend.upsert(index, [index.prepare({**MINIMAL, "id": long_id})])
+        backend.delete(index, [long_id, "1"]).wait()
+        assert sorted(hit.id for hit in search.execute()) == ["2", "3", "4"]
+
+    def test_keyword_values_too_long_to_index_are_kept_but_not_filterable(
+        self, backend, search
+    ) -> None:
+        index = ConformancePlaceIndex
+        huge = "x" * (MAX_KEYWORD_CHARACTERS + 1)
+        backend.upsert(
+            index, [index.prepare({**MINIMAL, "id": "9", "kind": huge})]
+        ).wait()
+        assert search.filter(index.kind == huge).execute().total == 0
+        (hit,) = search.filter(sift.DocumentIds(("9",))).execute()
+        assert hit.doc.kind == huge
 
     def test_native_hook_receives_the_dsl_search(self, search) -> None:
         results = search.native(self.only_cabins).execute()
@@ -197,8 +219,10 @@ def test_mapping_follows_field_declarations(family: str) -> None:
     properties = mapping(ConformancePlaceIndex, family)["properties"]
     assert properties["title"] == {"type": "search_as_you_type"}  # autocomplete=True
     assert properties["body"] == {"type": "text"}
-    assert properties["kind"] == {"type": "keyword"}
-    assert properties["amenities"] == {"type": "keyword"}
+    # Longer keyword values are kept but not indexed: Lucene would refuse them.
+    keyword = {"type": "keyword", "ignore_above": MAX_KEYWORD_CHARACTERS}
+    assert properties["kind"] == keyword
+    assert properties["amenities"] == keyword
     assert properties["price"] == {"type": "long"}
     assert properties["location"] == {"type": "geo_point"}
     assert properties["sift_id"] == {"type": "keyword"}  # the cursor tiebreak

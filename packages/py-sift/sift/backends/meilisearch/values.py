@@ -37,26 +37,39 @@ def geo_field(index: type["Index"]) -> str | None:
     )
 
 
-def document_key(doc_id: str) -> str:
-    """A document id as a Meilisearch key. Keys may only hold a-z, A-Z,
-    0-9, ``-`` and ``_``, and filters compare strings without case, so
-    everything but a-z, 0-9 and ``-`` becomes ``_`` and its UTF-8 bytes in
-    hex: ``Ab_`` is ``_41b_5f``."""
-    key = "".join(
+KEY_HINT = (
+    f"Meilisearch keys documents by 1 to {MAX_FACET_BYTES} characters; this id "
+    "is empty or too long once its other characters are spelled out. Override "
+    "get_document_id()."
+)
+
+
+def _spelled(doc_id: str) -> str:
+    return "".join(
         char
         if char in _KEY_CHARACTERS
         else "".join(f"_{byte:02x}" for byte in char.encode())
         for char in doc_id
     )
-    if not key or len(key) > MAX_FACET_BYTES:
+
+
+def keyable(doc_id: str) -> bool:
+    """Whether a document id makes a Meilisearch key (``document_key``)."""
+    return 0 < len(_spelled(doc_id)) <= MAX_FACET_BYTES
+
+
+def document_key(doc_id: str) -> str:
+    """A document id as a Meilisearch key. Keys may only hold a-z, A-Z,
+    0-9, ``-`` and ``_``, and filters compare strings without case, so
+    everything but a-z, 0-9 and ``-`` becomes ``_`` and its UTF-8 bytes in
+    hex: ``Ab_`` is ``_41b_5f``."""
+    if not keyable(doc_id):
         raise UnsupportedFeature(
             f"the document id {doc_id[:40]!r}{'...' if len(doc_id) > 40 else ''}",
             backend="meilisearch",
-            hint=f"Meilisearch keys documents by 1 to {MAX_FACET_BYTES} characters; "
-            "this id is empty or too long once its other characters are spelled "
-            "out. Override get_document_id().",
+            hint=KEY_HINT,
         )
-    return key
+    return _spelled(doc_id)
 
 
 _KEY_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")

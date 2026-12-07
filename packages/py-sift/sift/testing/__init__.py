@@ -29,7 +29,12 @@ from sift.backends.base.features import Feature
 from sift.backends.base.handler import backends
 from sift.configuration import AddedField, FieldSettings, IndexSettings
 from sift.display.highlight import Snippets
-from sift.exceptions import InvalidCursor, RebuildRunning, UnsupportedFeature
+from sift.exceptions import (
+    DocumentError,
+    InvalidCursor,
+    RebuildRunning,
+    UnsupportedFeature,
+)
 from sift.query.facets import CalendarInterval
 from sift.query.nodes import (
     Autocomplete,
@@ -2032,6 +2037,40 @@ class BackendConformance:
         assert ids(tricky.query(Match(text, operator=Operator.AND))) == ["wordy"]
         if backend.features.has(Feature.TEXT_AUTOCOMPLETE):
             assert ids(tricky.query(Autocomplete(text[:-1]))) == ["wordy"]
+
+    def test_ids_too_long_for_the_engine_are_refused_before_writing(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        """Elasticsearch and OpenSearch take ids of up to 512 bytes."""
+        index = ConformanceTrickyIndex
+        long_id = "é" * 400
+        batch = [
+            index.prepare({"id": doc_id, "title": "long", "label": "long"})
+            for doc_id in ("short", long_id)
+        ]
+        try:
+            backend.upsert(index, batch).wait()
+        except DocumentError as refusal:
+            assert "id" in str(refusal)
+            assert "short" not in ids(tricky), "nothing of the batch is written"
+        else:
+            found = ids(tricky.filter(index.label == "long"))
+            assert sorted(found) == sorted(["short", long_id])
+        backend.delete(index, ["short", long_id]).wait()
+        assert sorted(ids(tricky)) == sorted(TRICKY)
+
+    def test_keyword_values_past_the_engines_term_limit_are_kept(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        """Lucene refuses terms over 32766 bytes; Elasticsearch and OpenSearch
+        keep longer keyword values without indexing them (``ignore_above``)."""
+        index = ConformanceTrickyIndex
+        value = "東" * 12000  # 36000 bytes
+        backend.upsert(
+            index, [index.prepare({"id": "huge", "title": "huge", "label": value})]
+        ).wait()
+        assert {hit.id: hit.doc.label for hit in tricky.execute()}["huge"] == value
+        assert ids(tricky.query(Match("huge"))) == ["huge"]
 
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

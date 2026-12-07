@@ -122,7 +122,7 @@ def test_elasticsearch_maps_elements_as_nested():
     assert properties["variants"]["include_in_root"] is True
     assert set(properties["variants"]["properties"]) == {"color", "stock"}
     assert "variants.color" not in properties
-    assert properties["author.name"] == {"type": "keyword"}
+    assert properties["author.name"]["type"] == "keyword"
     [source] = backend.sources_for(BookIndex, [BookIndex.prepare(book())])
     assert "variants.color" not in source
     assert source["variants"][0] == {"color": "red", "stock": 1}

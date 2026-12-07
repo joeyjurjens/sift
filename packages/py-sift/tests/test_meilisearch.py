@@ -7,7 +7,7 @@ import pytest
 import sift
 from sift.backends.base.handler import backends
 from sift.backends.meilisearch import MeilisearchBackend
-from sift.exceptions import UnsupportedFeature
+from sift.exceptions import DocumentError, UnsupportedFeature
 from sift.query import cursor
 from sift.testing import (
     PLACES,
@@ -86,7 +86,7 @@ class TestMeilisearchBackend(BackendConformance):
     def test_ids_too_long_for_a_key_are_refused(self, backend) -> None:
         index = ConformancePlaceIndex
         place = index.prepare({**PLACES[0], "id": "/" * 200})  # 600 characters
-        with pytest.raises(UnsupportedFeature, match="document id"):
+        with pytest.raises(DocumentError, match="document id"):
             backend.upsert(index, [place])
 
     def test_ids_differing_in_case_stay_apart(self, backend, search) -> None:
