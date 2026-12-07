@@ -6,6 +6,7 @@ from python_sift.query.profiles import Matching, Profile, Searched
 from python_sift.schema.attributes import Attributes
 from python_sift.schema.fields import (
     DateField,
+    DateTimeField,
     FloatField,
     GeoPoint,
     GeoPointField,
@@ -297,6 +298,26 @@ TRICKY: dict[str, str] = {
 }
 """Values with quotes, escapes and the engines' own syntax, which every
 backend must store and find exactly."""
+
+
+class ConformanceEventIndex(Index):
+    """Moments stored in several time zones."""
+
+    starts = DateTimeField(filterable=True, facetable=True, sortable=True)
+
+    class Meta:
+        name = "sift_conformance_events"
+
+
+_CET = dt.timezone(dt.timedelta(hours=1))
+_EST = dt.timezone(dt.timedelta(hours=-5))
+EVENTS: list[dict[str, object]] = [
+    # 08:00 UTC
+    {"id": "opening", "starts": dt.datetime(2026, 3, 1, 9, tzinfo=_CET)},
+    {"id": "talk", "starts": dt.datetime(2026, 3, 1, 10, tzinfo=dt.UTC)},
+    # 01:00 UTC the next day
+    {"id": "party", "starts": dt.datetime(2026, 3, 2, 20, tzinfo=_EST)},
+]
 
 
 class ConformanceTrickyIndex(Index):

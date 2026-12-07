@@ -11,10 +11,12 @@ from python_sift.backends.base.handler import backends
 from python_sift.query.search import Search
 from python_sift.schema.index import Index
 from python_sift.testing.documents import (
+    EVENTS,
     PLACES,
     PRODUCTS,
     TITLED,
     TRICKY,
+    ConformanceEventIndex,
     ConformancePlaceIndex,
     ConformanceProductIndex,
     ConformanceTitledIndex,
@@ -113,6 +115,12 @@ class ConformanceBase:
         self, backend: BaseBackend, loaded: Loaded
     ) -> Search[ConformanceTitledIndex]:
         return loaded.ensure(backend, ConformanceTitledIndex, TITLED)
+
+    @pytest.fixture
+    def events(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> Search[ConformanceEventIndex]:
+        return loaded.ensure(backend, ConformanceEventIndex, EVENTS)
 
     @pytest.fixture
     def tricky(

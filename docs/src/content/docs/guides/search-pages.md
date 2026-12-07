@@ -35,7 +35,7 @@ class EventSearchForm(SearchForm):
         index = EventIndex
 ```
 
-The `price` field reads two query parameters, `price_min` and `price_max`.
+The `price` field reads two query parameters, `price_min` and `price_max`. On a datetime field, the inputs are `datetime-local` inputs, and their values are read in the current time zone.
 
 The view needs the form class and a template:
 

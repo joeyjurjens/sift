@@ -19,6 +19,7 @@ run only some. Requires pytest.
 from python_sift.testing.configured import ConfiguredConformance
 from python_sift.testing.documents import (
     DUTCH,
+    EVENTS,
     PLACES,
     PRODUCTS,
     STORIES,
@@ -28,6 +29,7 @@ from python_sift.testing.documents import (
     TYPED,
     ConformanceAuthor,
     ConformanceDutchIndex,
+    ConformanceEventIndex,
     ConformancePartitionedIndex,
     ConformancePlaceIndex,
     ConformancePricedIndex,
@@ -54,6 +56,7 @@ from python_sift.testing.vectors import VectorConformance
 
 __all__ = [
     "DUTCH",
+    "EVENTS",
     "PLACES",
     "PRODUCTS",
     "STORIES",
@@ -65,6 +68,7 @@ __all__ = [
     "ConfiguredConformance",
     "ConformanceAuthor",
     "ConformanceDutchIndex",
+    "ConformanceEventIndex",
     "ConformancePartitionedIndex",
     "ConformancePlaceIndex",
     "ConformancePricedIndex",

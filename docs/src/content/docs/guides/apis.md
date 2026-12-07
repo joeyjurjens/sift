@@ -31,7 +31,7 @@ class ArticleSearch(sift.SearchParams):
         index = ArticleIndex
 ```
 
-The `published` range reads `published_min` and `published_max`.
+The `published` range reads `published_min` and `published_max`. A date or datetime without a time zone, such as `published_min=2025-01-01`, is read as UTC. Django search forms read it in the current time zone instead, as Django's own forms do.
 
 In a view, parse the request, run the search, and return the JSON. This example uses FastAPI:
 

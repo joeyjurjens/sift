@@ -42,7 +42,7 @@ The [field types reference](../reference/field-types.md) lists the operations ea
 
 A field only has the methods that make sense for its type. A type checker rejects `ProductIndex.name > 3` and `ProductIndex.brand.histogram(interval=10)` before the code runs.
 
-Use timezone-aware datetimes. In Django, that means `USE_TZ = True`. Aware datetimes are stored in UTC. Naive datetimes are stored as given, and engines that need a time zone read them as UTC.
+Use timezone-aware datetimes. In Django, that means `USE_TZ = True`. Aware datetimes are stored in UTC. Naive datetimes are stored as given, and every backend reads them as UTC, both in documents and in filters. A filter can compare naive and aware datetimes, and gives the same results on every backend.
 
 ## Flags
 

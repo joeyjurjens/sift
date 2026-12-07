@@ -2,12 +2,14 @@
 which converts, validates and applies the value, and adds a Django widget,
 a label and error messages."""
 
+import datetime as dt
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.forms.boundfield import BoundWidget
+from django.forms.utils import from_current_timezone
 from django.template.loader import render_to_string
 from django.utils.functional import Promise
 from django.utils.translation import gettext as _
@@ -330,12 +332,21 @@ class BoundsField(SearchInput, forms.MultiValueField):
         if not any(ends):
             return None
         try:
-            return self.param.convert(ends)
+            lowest, highest = self.param.convert(ends)
         except ParamError as error:
             raise _invalid(error) from error
+        # Typed moments are in the current time zone, as in Django's own
+        # forms; sift reads naive ones as UTC.
+        return _in_current_zone(lowest), _in_current_zone(highest)
 
     def apply(self, search: Search[Any], value: Any) -> Search[Any]:
         return self.param.apply(search, value)
+
+
+def _in_current_zone(value: Any) -> Any:
+    if isinstance(value, dt.datetime):
+        return from_current_timezone(value)
+    return value
 
 
 class RangeField(BoundsField):

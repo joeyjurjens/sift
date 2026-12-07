@@ -4,10 +4,11 @@ import datetime as dt
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
+from python_sift.params import Range, SearchParams
 from python_sift.query.nodes import DocumentIds
 from python_sift.query.search import Search
 from python_sift.testing.base import ConformanceBase, ids, requires
-from python_sift.testing.documents import ConformancePlaceIndex
+from python_sift.testing.documents import ConformanceEventIndex, ConformancePlaceIndex
 
 
 class FilterConformance(ConformanceBase):
@@ -28,6 +29,28 @@ class FilterConformance(ConformanceBase):
             "2",
         ]
         assert sorted(ids(search.filter(index.kind != "apartment"))) == ["1", "3"]
+
+    def test_datetimes_compare_as_moments_and_naive_ones_are_utc(
+        self, events: Search[ConformanceEventIndex]
+    ) -> None:
+        index = ConformanceEventIndex
+        nine_utc = dt.datetime(2026, 3, 1, 9)
+        assert sorted(ids(events.filter(index.starts >= nine_utc))) == ["party", "talk"]
+        assert ids(events.filter(index.starts.range(None, nine_utc))) == ["opening"]
+        eight_utc = dt.datetime(
+            2026, 3, 1, 9, tzinfo=dt.timezone(dt.timedelta(hours=1))
+        )
+        assert len(ids(events.filter(index.starts >= eight_utc))) == 3
+        assert ids(events.order_by(index.starts.asc())) == ["opening", "talk", "party"]
+
+        class EventParams(SearchParams):
+            starts = Range(index.starts)
+
+            class Meta:
+                index = ConformanceEventIndex
+
+        parsed = EventParams.parse({"starts_min": "2026-03-02"})
+        assert ids(parsed.search(events)) == ["party"]
 
     def test_multi_valued_fields_match_any_of_their_values(
         self, search: Search[ConformancePlaceIndex]

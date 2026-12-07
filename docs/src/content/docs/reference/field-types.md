@@ -74,7 +74,7 @@ Engines that filter and sort decimals store them as doubles. Very precise decima
 
 ## Datetimes
 
-Use timezone-aware datetimes, which are stored in UTC. Naive datetimes are stored as given, and engines that need a time zone read them as UTC.
+Use timezone-aware datetimes, which are stored in UTC. Naive datetimes are stored as given, and every backend reads them as UTC, in documents and in filters. Filters compare datetimes as moments, so naive and aware values can be mixed.
 
 ## See also
 

@@ -9,7 +9,13 @@ from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
 from python_sift.backends.memory import MemoryBackend
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
+from python_sift.testing import (
+    EVENTS,
+    PLACES,
+    BackendConformance,
+    ConformanceEventIndex,
+    ConformancePlaceIndex,
+)
 
 
 class TestMemoryBackend(BackendConformance):
@@ -90,3 +96,26 @@ def test_a_failed_rebuild_discards_what_it_staged():
     assert isinstance(memory, MemoryBackend)
     assert sorted(memory.documents(index)) == ["1", "2", "3", "4"]
     assert memory.rebuilding(index) is None
+
+
+def test_naive_and_aware_datetimes_sort_and_facet_together():
+    index = ConformanceEventIndex
+    naive = {"id": "naive", "starts": dt.datetime(2026, 3, 1, 9)}  # 09:00 UTC
+    indexing.update(index, [*EVENTS, naive])
+    ordered = index.search().order_by(index.starts.asc())
+    assert [hit.id for hit in ordered.execute()] == [
+        "opening",
+        "naive",
+        "talk",
+        "party",
+    ]
+    first = ordered.page(1, size=2).execute()
+    rest = ordered.page(1, size=2).after(first.next_cursor).execute()
+    assert [hit.id for hit in rest] == ["talk", "party"]
+    noon = dt.datetime(2026, 3, 1, 12)
+    faceted = index.search().facet(index.starts.ranges([(None, noon)], stats=True))
+    found = faceted.execute().facets[index.starts]
+    assert found.buckets[0].count == 3
+    assert found.stats is not None
+    assert found.stats.min == dt.datetime(2026, 3, 1, 8, tzinfo=dt.UTC)
+    assert found.stats.max == dt.datetime(2026, 3, 3, 1, tzinfo=dt.UTC)

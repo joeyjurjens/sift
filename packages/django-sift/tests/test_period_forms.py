@@ -1,4 +1,5 @@
-"""A form field asking a period field for days: a stay, a visit."""
+"""Form fields asking for a span: a period field's days (a stay, a visit),
+and a range of moments."""
 
 import datetime as dt
 
@@ -7,7 +8,7 @@ from django.core.exceptions import ImproperlyConfigured
 import pytest
 
 import python_sift as sift
-from django_sift.forms import PeriodField, SearchForm, form_for
+from django_sift.forms import PeriodField, RangeField, SearchForm, form_for
 from python_sift import indexing
 
 
@@ -134,3 +135,26 @@ def test_a_period_is_described_with_its_inputs():
 def test_a_form_made_from_its_params_keeps_the_period():
     remade = form_for(StayForm.params())
     assert isinstance(remade.base_fields["stay"], PeriodField)
+
+
+class Sessions(sift.Index):
+    starts = sift.DateTimeField(filterable=True)
+
+    class Meta:
+        name = "period_forms_sessions"
+
+
+def test_moments_typed_in_a_form_are_in_the_current_time_zone(settings):
+    settings.TIME_ZONE = "Europe/Amsterdam"
+
+    class SessionForm(SearchForm):
+        starts = RangeField(Sessions.starts)
+
+        class Meta:
+            index = Sessions
+
+    form = SessionForm({"starts_min": "2026-03-01T09:00"})
+    assert form.is_valid(), form.errors
+    lowest, highest = form.cleaned_data["starts"]
+    assert lowest == dt.datetime(2026, 3, 1, 8, tzinfo=dt.UTC)
+    assert highest is None

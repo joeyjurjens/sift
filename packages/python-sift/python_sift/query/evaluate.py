@@ -6,6 +6,7 @@ field matched (``python_sift.query.matching``) and the per-element facet counts
 of ``pick_within`` (``python_sift.query.picking``).
 """
 
+import datetime as dt
 import math
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -44,6 +45,17 @@ _COMPARATORS: dict[Comparison, Callable[[Any, Any], bool]] = {
     Comparison.LT: lambda a, b: a < b,
     Comparison.LTE: lambda a, b: a <= b,
 }
+
+
+def comparable(value: Any) -> Any:
+    """``value``, with a datetime as a moment in UTC. A naive datetime is
+    UTC, as on every engine, so it compares with aware ones instead of
+    raising, and aware ones in other zones compare by the moment."""
+    if not isinstance(value, dt.datetime):
+        return value
+    if value.tzinfo is None:
+        return value.replace(tzinfo=dt.UTC)
+    return value.astimezone(dt.UTC)
 
 
 def stored_values(value: Any) -> list[Any]:
@@ -102,25 +114,30 @@ class PredicateCompiler(Compiler[Predicate]):
         compare = _COMPARATORS[node.op]
         # For multi-valued fields "!=" must hold for every value, the rest for any.
         quantifier = all if node.op is Comparison.NE else any
+        wanted = comparable(node.value)
         return lambda data: quantifier(
-            compare(v, node.value) for v in stored_values(data.get(node.field))
+            compare(comparable(v), wanted) for v in stored_values(data.get(node.field))
         )
 
     @handles(AnyOf)
     def any_of(self, node: AnyOf) -> Predicate:
-        wanted = set(node.values)
+        wanted = {comparable(v) for v in node.values}
         return lambda data: any(
-            v in wanted for v in stored_values(data.get(node.field))
+            comparable(v) in wanted for v in stored_values(data.get(node.field))
         )
 
     @handles(Range)
     def range(self, node: Range) -> Predicate:
+        lowest, highest = comparable(node.gte), comparable(node.lte)
+
         def matches(value: Any) -> bool:
-            return (node.gte is None or value >= node.gte) and (
-                node.lte is None or value <= node.lte
+            return (lowest is None or value >= lowest) and (
+                highest is None or value <= highest
             )
 
-        return lambda data: any(matches(v) for v in stored_values(data.get(node.field)))
+        return lambda data: any(
+            matches(comparable(v)) for v in stored_values(data.get(node.field))
+        )
 
     @handles(Exists)
     def exists(self, node: Exists) -> Predicate:

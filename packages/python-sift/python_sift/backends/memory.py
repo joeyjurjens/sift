@@ -26,6 +26,7 @@ from python_sift.query.evaluate import (
     Data,
     Predicate,
     PredicateCompiler,
+    comparable,
     haversine_km,
     stored_values,
 )
@@ -103,7 +104,8 @@ def _distance(data: Data, name: str) -> float | None:
 
 
 def _in_range(value: Any, bounds: tuple[Any, Any]) -> bool:
-    lower, upper = bounds
+    value = comparable(value)
+    lower, upper = (comparable(bound) for bound in bounds)
     return (lower is None or value >= lower) and (upper is None or value < upper)
 
 
@@ -467,7 +469,7 @@ class MemoryBackend(BaseBackend):
             if not all(select(data) for select in active):
                 continue
             values = stored_values(data.get(facet.field))
-            seen.extend(values)
+            seen.extend(comparable(value) for value in values)
             if isinstance(facet, RangeFacet):
                 values = [
                     bounds
@@ -508,7 +510,10 @@ class MemoryBackend(BaseBackend):
     def _bucket(value: Any, interval: float | CalendarInterval) -> Any:
         if not isinstance(interval, CalendarInterval):
             return math.floor(value / interval) * interval
-        return interval.start(value.date() if isinstance(value, dt.datetime) else value)
+        if isinstance(value, dt.datetime):
+            # Days, weeks and months in UTC, as the engines count them.
+            return interval.start(comparable(value).date())
+        return interval.start(value)
 
     @staticmethod
     def _collapsed(ordered: list[Any], field: str) -> list[Any]:
@@ -533,7 +538,7 @@ class MemoryBackend(BaseBackend):
             if name == SCORE
             else _distance(data, name)
             if name.startswith(GEO_KEY)
-            else data.get(name)
+            else comparable(data.get(name))
             for name, _ in keys
         ]
         return (*values, doc_id)
@@ -555,7 +560,7 @@ class MemoryBackend(BaseBackend):
         if len(key) != len(keys) + 1:
             raise InvalidCursor("This cursor doesn't match the search's sort.")
         decoded = [
-            value if name not in fields else fields[name].from_json(value)
+            value if name not in fields else comparable(fields[name].from_json(value))
             for (name, _), value in zip(keys, key, strict=False)
         ]
         return (*decoded, str(key[-1]))
