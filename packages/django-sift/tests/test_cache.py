@@ -59,13 +59,23 @@ def test_different_searches_get_different_entries(cached_backend):
         lambda: indexing.rebuild(PlaceIndex, PLACES[:2]),
     ],
 )
-def test_writes_invalidate(cached_backend, write):
+def test_writes_invalidate_cached_results(cached_backend, write):
     before = PlaceIndex.search().execute()
     write()
     after = PlaceIndex.search().execute()
     assert not after.from_cache
     assert len(cached_backend) == 2
     assert before.total == 4
+
+
+def test_invalidating_drops_cached_results_sync_and_async(cached_backend):
+    backend = sift.search_backends["default"]
+    PlaceIndex.search("sea").execute()
+    backend.invalidate(PlaceIndex)
+    assert not PlaceIndex.search("sea").execute().from_cache
+    asyncio.run(backend.ainvalidate(PlaceIndex))
+    assert not PlaceIndex.search("sea").execute().from_cache
+    assert PlaceIndex.search("sea").execute().from_cache
 
 
 def test_cache_is_shared_across_backend_instances(cached_backend):
@@ -85,7 +95,7 @@ def test_opting_out_and_native_hooks_skip_the_cache(cached_backend):
     assert backend._cache_for(hooked.spec) is None
 
 
-def test_per_search_timeout(monkeypatch):
+def test_a_search_can_set_its_own_cache_timeout(monkeypatch):
     timeouts = []
     original = cache.set
 

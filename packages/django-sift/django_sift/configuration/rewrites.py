@@ -276,8 +276,7 @@ def connect() -> None:
 
 
 def _changed(sender: Any, **kwargs: Any) -> None:
-    # After commit, so no process can reload the old rows under the new version.
-    transaction.on_commit(loader.invalidate)
+    loader.changed()
     from django_sift.models import StopwordList, SynonymRule
 
     if sender is SynonymRule:

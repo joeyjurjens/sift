@@ -71,3 +71,6 @@ STATIC_URL = "/static/"
 # Tests expect each change to be written as soon as it's flushed; the throttle
 # has its own tests.
 SEARCH_INDEXING = {"mode": "on_commit", "batch_window": 0}
+
+# Fast hashing: tests log users in, and the default hasher is slow on purpose.
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

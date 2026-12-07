@@ -7,21 +7,18 @@ This page covers testing code that searches. Most tests run on the memory backen
 
 ## Testing on the memory backend
 
-The memory backend keeps documents in the test process. It supports nearly every feature, and each configured alias has its own documents. Configure it before your tests run, and close the backends after each test so documents don't carry over to the next one:
+The memory backend keeps documents in the test process. It supports nearly every feature, and each configured alias has its own documents.
+
+python-sift comes with a pytest plugin, which pytest loads by itself. Its `search_backends` fixture configures a memory backend as `"default"` for one test, and closes it afterwards, so documents don't carry over to the next test. To use it in every test, request it from an autouse fixture:
 
 ```python
 # conftest.py
 import pytest
-import python_sift as sift
 
 
 @pytest.fixture(autouse=True)
-def search_backend():
-    sift.search_backends.configure(
-        {"default": {"BACKEND": "python_sift.backends.memory.MemoryBackend"}}
-    )
-    yield
-    sift.search_backends.close_all()
+def memory_search(search_backends):
+    pass
 ```
 
 ```python
@@ -44,7 +41,16 @@ def test_finds_articles_by_title():
     assert [hit.doc.title for hit in results] == ["Climate policy explained"]
 ```
 
-`close_all()` drops the memory backend's documents. The next search opens the backend again, empty.
+The fixture's value is the backends' settings. Add or replace aliases in it within a test:
+
+```python
+def test_a_second_backend(search_backends):
+    search_backends["archive"] = {
+        "BACKEND": "python_sift.backends.memory.MemoryBackend"
+    }
+```
+
+The fixture also puts back the backends' previous settings and the registered rewriters after the test.
 
 ### In a Django project
 
@@ -79,7 +85,34 @@ class ArticleSearchTests(TestCase):
         )
 ```
 
-Clear the memory backend between tests with the same `close_all()` fixture as above, without the `configure()` call.
+sift keeps some state in the process between tests: the backends (the memory backend keeps its documents on the backend), the admin's rules and settings as last loaded, batches of writes waiting for their `batch_window`, and cached results. `django_sift.testing.reset_search()` puts all of it back. Call it around each test with `SearchTestMixin`, put before `TestCase`:
+
+```python
+from django.test import TestCase
+
+from django_sift.testing import SearchTestMixin
+
+
+class ArticleSearchTests(SearchTestMixin, TestCase): ...
+```
+
+With pytest, request the `reset_search` fixture. django-sift registers it with pytest, so it needs no `pytest_plugins`:
+
+```python
+# conftest.py
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def fresh_search(reset_search):
+    pass
+```
+
+`reset_search()` invalidates the cached results of registered indexes. It doesn't clear sift's throttle counters, which live in Django's cache. Use a local-memory cache in tests and clear it if your tests send many requests to throttled views.
+
+Changing `SEARCH_BACKENDS` with `override_settings`, or pytest-django's `settings` fixture, closes the backends, so the next search uses the new settings.
+
+Search rules and field settings saved in the admin, or through their models, apply at once in the test that saved them, also inside `TestCase`'s transaction.
 
 ## What to assert
 
@@ -150,40 +183,42 @@ The command exits with a non-zero status when it finds errors. Error `django_sif
 
 Neither `behave_like` nor `sift check` catches everything. An engine can accept a search and still analyse text or rank results differently from your test backend. Run some tests against the engine you use in production.
 
-The `testing` extra, `python-sift[testing]`, includes pytest fixtures that start engines in containers. Each engine starts once per test run, with Docker or Podman:
+With the `testing` extra, `python-sift[testing]`, the plugin also starts engines in containers. Each engine starts once per test run, with Docker or Podman, when a test first asks for it.
+
+The `<engine>_backend` fixtures add a backend for the engine to `search_backends`, set up to work with the container, and return its alias:
 
 ```python
-# conftest.py
-import pytest
-import python_sift as sift
+from python_sift import indexing
 
-pytest_plugins = ["python_sift.testing.fixtures"]
+from blog.search import ArticleIndex
 
 
-@pytest.fixture
-def meilisearch(meilisearch_url):
-    sift.search_backends.configure(
-        {
-            "default": {
-                "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
-                "OPTIONS": {"url": meilisearch_url, "index_prefix": "test-"},
-            }
-        }
-    )
-    yield
-    sift.search_backends.close_all()
+def test_finds_articles_on_meilisearch(meilisearch_backend):
+    article = {"id": "1", "title": "Climate policy explained"}
+    for result in indexing.update(ArticleIndex, [article], using=[meilisearch_backend]):
+        result.wait()
+
+    search = ArticleIndex.search("climate").using(meilisearch_backend)
+
+    assert search.execute().total == 1
 ```
 
-| Fixture | Engine |
-|---|---|
-| `postgres_url` | PostgreSQL |
-| `elasticsearch_url` | Elasticsearch |
-| `opensearch_url` | OpenSearch |
-| `meilisearch_url` | Meilisearch |
-| `typesense_url` | Typesense |
-| `solr_url` | Solr |
+The `<engine>_url` fixtures return the running engine's URL, to configure a backend yourself.
 
-To use a service that is already running instead of a container, set `SIFT_TEST_<SERVICE>_URL`, for example `SIFT_TEST_MEILISEARCH_URL=http://localhost:7700`. To choose the container runtime, set `SIFT_CONTAINER_RUNTIME` to `docker` or `podman`.
+| Backend fixture | URL fixture | Engine |
+|---|---|---|
+| `postgres_backend` | `postgres_url` | PostgreSQL |
+| `elasticsearch_backend` | `elasticsearch_url` | Elasticsearch |
+| `opensearch_backend` | `opensearch_url` | OpenSearch |
+| `meilisearch_backend` | `meilisearch_url` | Meilisearch |
+| `typesense_backend` | `typesense_url` | Typesense |
+| `solr_backend` | `solr_url` | Solr |
+
+The backend fixtures put `sift_test_` before index names. The Typesense container is started with the API key `sift-test`, and the PostgreSQL backend connects with psycopg.
+
+To use a service that is already running instead of a container, set `SIFT_TEST_<SERVICE>_URL`, for example `SIFT_TEST_MEILISEARCH_URL=http://localhost:7700`. To run another version of an engine, set `SIFT_TEST_<SERVICE>_IMAGE`, for example `SIFT_TEST_SOLR_IMAGE=solr:9.9`. To choose the container runtime, set `SIFT_CONTAINER_RUNTIME` to `docker` or `podman`.
+
+When no container runtime is found, or an engine doesn't start, the tests that need it are skipped. When the `CI` environment variable is set, they fail instead, so they can't silently stop running in CI.
 
 ### Waiting for writes
 

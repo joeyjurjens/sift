@@ -67,7 +67,7 @@ def test_each_search_keeps_its_filters_and_facets():
     assert topics == {"water": 1, "land": 1}
 
 
-def test_paging_and_json():
+def test_multi_searches_page_and_convert_to_json():
     multi = sift.MultiSearch((PlaceIndex.search(), GuideIndex.search()))
     first, second = multi.page(1, size=4).execute(), multi.page(2, size=4).execute()
     seen = [(hit.index, hit.id) for hit in [*first, *second]]

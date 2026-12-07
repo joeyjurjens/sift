@@ -31,7 +31,7 @@ for an index. When to use which: the docs (Languages).
 
 import copy
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
@@ -88,15 +88,6 @@ class ObjectLanguages(Protocol):
         """Whether ``cls``'s objects each have a language; sources serving
         several kinds of object may keep a language for some only."""
         ...
-
-
-@runtime_checkable
-class Activates(Protocol):
-    """For sources whose objects read the active language themselves
-    (``obj.title`` in Django's active language): make ``language`` active
-    while an index per language prepares its documents."""
-
-    def activate(self, language: str) -> AbstractContextManager[Any]: ...
 
 
 class Columns:

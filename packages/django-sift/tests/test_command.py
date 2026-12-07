@@ -24,7 +24,7 @@ def articles(settings) -> None:
 
 
 @pytest.mark.usefixtures("articles")
-def test_rebuild_then_status() -> None:
+def test_rebuild_fills_the_index_and_status_counts_it() -> None:
     output = sift("rebuild")
     assert (
         "Rebuilt testapp.article on default with 2 documents (swapped in at once)."
@@ -34,7 +34,7 @@ def test_rebuild_then_status() -> None:
 
 
 @pytest.mark.usefixtures("articles")
-def test_clear() -> None:
+def test_clear_removes_every_document() -> None:
     sift("update")
     assert "Removed 2 testapp.article documents from default." in sift("clear")
     assert "default: 0 documents" in sift("status")
@@ -47,7 +47,7 @@ def test_backend_and_index_selection() -> None:
     assert "default:" not in sift("status", "--backend", "secondary")
 
 
-def test_unknown_index() -> None:
+def test_an_unknown_index_lists_the_registered_ones() -> None:
     with pytest.raises(CommandError, match="Registered: testapp.article"):
         sift("status", "--index", "nope")
 

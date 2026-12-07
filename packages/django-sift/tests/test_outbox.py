@@ -109,7 +109,7 @@ def test_bursts_schedule_one_deferred_flush(
     assert PendingChange.objects.count() == 3
 
 
-def test_sift_flush_command(settings):
+def test_sift_flush_syncs_pending_changes(settings):
     settings.TASKS = DEFERRING
     Article.objects.create(title="Alpha", category="dev")
     out = StringIO()

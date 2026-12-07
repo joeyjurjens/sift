@@ -3,17 +3,10 @@ from collections.abc import Iterator
 
 import pytest
 
-from python_sift.backends.base.handler import backends
-
-pytest_plugins = ["python_sift.testing.fixtures"]
-
 
 @pytest.fixture(autouse=True)
-def fresh_backends() -> Iterator[None]:
-    """Memory backends keep state on the cached instance; drop it per test."""
-    backends.close_all()
-    yield
-    backends.close_all()
+def fresh_search(reset_search: None) -> None:
+    """Every test starts from the settings alone; see django_sift.testing."""
 
 
 @pytest.fixture(autouse=True)
@@ -23,18 +16,6 @@ def fresh_cache() -> Iterator[None]:
 
     cache.clear()
     yield
-
-
-@pytest.fixture(autouse=True)
-def fresh_throttles() -> Iterator[None]:
-    """Throttle windows are per process; don't let them carry over between tests."""
-    from django_sift.indexing import tracking
-
-    yield
-    for throttle in list(tracking._throttles.values()):
-        for timer in list(throttle._timers.values()):
-            timer.cancel()
-    tracking._throttles.clear()
 
 
 @pytest.fixture(autouse=True)

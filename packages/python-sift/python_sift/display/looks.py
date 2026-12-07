@@ -30,6 +30,10 @@ COLOUR = "colour"
 IMAGE = "image"
 SYMBOL = "symbol"
 
+type ValueLabels = Mapping[Any, str] | Callable[[Any], str]
+"""What a labels look is made from: a mapping of values to their text, or a
+function giving a value's text."""
+
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -66,6 +70,9 @@ class Labels(Mapped):
     """Text shown for values, e.g. ``{"True": "In stock"}``."""
 
     kind = LABEL
+
+    def __init__(self, values: ValueLabels) -> None:
+        super().__init__(values)
 
 
 class Colours(Mapped):

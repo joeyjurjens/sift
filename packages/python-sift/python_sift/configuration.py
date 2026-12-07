@@ -55,6 +55,25 @@ if TYPE_CHECKING:
     from python_sift.query.profiles import Searched
     from python_sift.schema.index import Index
 
+__all__ = [
+    "FIELD_TYPES",
+    "AddedField",
+    "FieldSettings",
+    "IndexSettings",
+    "ProfileSettings",
+    "Provider",
+    "build",
+    "coerce",
+    "configured",
+    "effective_fields",
+    "grouped",
+    "grouped_name",
+    "merge_options",
+    "schema_signature",
+    "settings_for",
+    "use",
+]
+
 FIELD_TYPES: dict[str, type[Field[Any]]] = {
     "text": TextField,
     "keyword": KeywordField,

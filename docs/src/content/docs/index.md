@@ -77,13 +77,7 @@ Wagtail's search is built on django-modelsearch. `django-sift-modelsearch` runs 
 | `django-sift-modelsearch` | `django_sift_modelsearch` | Running django-modelsearch on sift |
 | `django-sift-wagtail` | `django_sift_wagtail` | Wagtail sites |
 
-`django_sift` contains everything in `python_sift`, plus `ModelIndex` and `in_queryset`. Its submodules work the same way, so `sift.schema.translations` and `sift.query.cursor` are available through it.
-
-There is one exception. django-sift has its own `backends`, `checks`, `configuration` and `indexing` modules, and those names refer to the Django versions. To use the core version of one of them in a Django project, import it from `python_sift`:
-
-```python
-from python_sift import indexing
-```
+`django_sift` contains everything in `python_sift`, plus `ModelIndex` and `in_queryset`. Its submodules work the same way, so `sift.schema.translations` and `sift.query.cursor` are available through it. django-sift's own `backends`, `checks`, `configuration` and `indexing` modules contain everything the core modules of the same name do, so `sift.indexing.update()` is the same call with either import.
 
 sift is in early development. The API may still change.
 

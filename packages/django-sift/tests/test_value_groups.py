@@ -88,7 +88,7 @@ def test_configured_pages_offer_the_groups_with_their_colours(articles, client: 
     assert blue["label"].startswith("Blues"), "the label from how values look"
 
 
-def test_groups_are_checked():
+def test_groups_are_cleaned_and_conflicts_refused():
     category = ArticleIndex.get_field("category")
     assert changes.checked_groups(
         ArticleIndex, category, [{"label": " Blue ", "values": [" navy ", ""]}]

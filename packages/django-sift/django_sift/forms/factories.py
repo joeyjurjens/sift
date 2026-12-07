@@ -7,8 +7,8 @@ from typing import Any
 from django import forms
 
 from django_sift.forms.fields import (
+    DateRangeField,
     FacetField,
-    PeriodField,
     QueryField,
     RangeField,
     SortField,
@@ -28,8 +28,8 @@ def formfield_for(param: params.Param[Any]) -> forms.Field | None:
         return FacetField(param=param, label=label)
     if isinstance(param, params.Range):
         return RangeField(param=param, label=label or f"{param.name} range")
-    if isinstance(param, params.Period):
-        return PeriodField(param=param, label=label or param.name)
+    if isinstance(param, params.DateRange):
+        return DateRangeField(param=param, label=label or param.name)
     if isinstance(param, params.Sort):
         return SortField(param=param, label=label)
     return None

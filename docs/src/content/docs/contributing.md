@@ -178,7 +178,8 @@ packages/
 │   └── testing/           the shared backend test suite: BackendConformance (__init__)
 │                          composing a mixin per concern (text.py, filters.py, facets.py, …),
 │                          base.py (fixtures, documents loaded once per class) and
-│                          documents.py; services.py (containers) and fixtures.py (pytest)
+│                          documents.py; services.py (containers) and fixtures.py (the pytest
+│                          plugin: search_backends and the engine fixtures)
 └── django-sift/django_sift/
     ├── indexes.py         ModelIndex
     ├── forms/             search forms: fields.py, form.py (SearchForm), factories.py
@@ -199,6 +200,8 @@ packages/
     ├── models/            the models, one module per concern
     ├── backends/          Django's connections for the SQL backends
     ├── contrib/           drf.py, filters.py
+    ├── testing/           reset_search() and SearchTestMixin for projects' tests, and the
+    │                      pytest fixture (fixtures.py)
     ├── orm.py, cache.py, translations.py, throttling.py, checks.py
     └── apps.py, management/, templates/, migrations/, static/
 ```
@@ -213,19 +216,27 @@ Install the whole workspace in editable mode:
 uv sync
 ```
 
-These commands run the tests and checks:
+`scripts/check.sh` runs every check below in turn, one engine at a time, and prints a summary. Run it before you push. `scripts/check.sh --fast` leaves out the engines, tox and the docs build.
+
+These commands run the tests and checks one by one:
 
 | Command | Does |
 |---|---|
-| `uv run pytest` in `packages/python-sift` | Runs the core's tests. Starts the engines it needs in containers. |
+| `uv run pytest -m "not containers"` in `packages/python-sift` | Runs the core's tests that need no engine, in about 10 seconds. This is the fast loop while you work. |
+| `uv run pytest` in `packages/python-sift` | Runs all of the core's tests. Starts the engines it needs in containers. |
+| `uv run pytest tests/test_meilisearch.py` in `packages/python-sift` | Runs one engine's tests. Run the engines one at a time, as `scripts/check.sh` does. |
 | `uv run pytest` in `packages/django-sift` | Runs django-sift's tests. |
-| `uv run pytest -m browser` in `packages/django-sift` | Tests sift.js in headless Chromium. Install the browser once with `uv run playwright install chromium`. |
+| `uv run pytest -m browser` in `packages/django-sift` | Tests sift.js and the console in headless Chromium. Install the browser once with `uv run playwright install chromium`. |
+| `uv run pytest` in `packages/django-sift-modelsearch` | Runs the modelsearch package's tests. |
+| `uv run pytest` in `packages/django-sift-wagtail` | Runs the Wagtail package's tests. |
 | `uv run ruff check .`, `uv run ruff format --check .` | Lint and check formatting. |
 | `uv run ty check` | Type-checks the workspace. |
-| `uv run tox` | Runs the core's tests, django-sift's tests on every supported Django version, and the modelsearch and Wagtail packages' tests. |
+| `uv run tox` | Runs the core's tests, django-sift's tests on every supported Django version, and the modelsearch and Wagtail packages' tests. `uv run tox -e django52` and `uv run tox -e siftwagtail74` run the oldest supported versions. |
 | `uv build --all-packages` | Builds the wheels. |
 
-The integration tests start their services, such as PostgreSQL, with testcontainers, once per test run. Docker and Podman both work. To force one, set `SIFT_CONTAINER_RUNTIME` to `docker` or `podman`.
+The tests run in random order, with pytest-randomly. A failure that depends on the order prints the seed at the top of the run. Repeat that order with `--randomly-seed=<seed>`, or switch the shuffling off with `-p no:randomly`.
+
+The integration tests start their services, such as PostgreSQL, with testcontainers, once per test run. Docker and Podman both work. To force one, set `SIFT_CONTAINER_RUNTIME` to `docker` or `podman`. The first run downloads each engine's image, which takes a while. With Podman, give the VM 6 to 8 GB of memory (stop it, then `podman machine set --memory 8192`), since Elasticsearch, OpenSearch and Solr each want about a gigabyte. Without a container runtime the engine tests are skipped, and with `CI` set they fail.
 
 For a faster loop, start the services once with the repository's `compose.yaml`, and point the tests at them:
 

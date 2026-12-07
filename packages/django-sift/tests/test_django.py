@@ -15,7 +15,7 @@ def test_search_modules_are_autodiscovered():
     assert ArticleIndex._meta.description == "Articles from the test app"
 
 
-def test_backend_checks_pass():
+def test_the_test_projects_backend_checks_pass():
     assert checks.run_checks(tags=["search"]) == []
 
 
@@ -58,7 +58,7 @@ def test_async_search_and_object_loading():
 
 
 @pytest.mark.django_db
-def test_results_to_json():
+def test_results_convert_to_json_with_facets_and_highlights():
     Article.objects.create(title="Django search", category="dev", tags="python,django")
     indexing.update(ArticleIndex)
     data = (
@@ -93,6 +93,24 @@ def test_the_alias_reaches_sift_modules_django_sift_does_not_have():
 def test_the_alias_gives_django_sifts_own_module_where_names_collide():
     assert sift.indexing is importlib.import_module("django_sift.indexing")
     assert sift.configuration is importlib.import_module("django_sift.configuration")
+
+
+@pytest.mark.parametrize("name", ["backends", "checks", "configuration", "indexing"])
+def test_django_sifts_same_named_modules_offer_everything_the_core_ones_do(name):
+    core = importlib.import_module(f"python_sift.{name}")
+    django = getattr(sift, name)
+    assert core.__all__
+    for public in core.__all__:
+        assert getattr(django, public) is getattr(core, public), public
+
+
+def test_the_alias_reaches_the_engines_through_backends():
+    from python_sift.backends.memory import MemoryBackend
+
+    assert sift.backends.memory.MemoryBackend is MemoryBackend
+    assert sift.backends.postgres is importlib.import_module(
+        "django_sift.backends.postgres"
+    )
 
 
 def test_the_alias_raises_attribute_error_for_unknown_names():

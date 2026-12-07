@@ -3,7 +3,7 @@ which converts, validates and applies the value, and adds a Django widget,
 a label and error messages."""
 
 import datetime as dt
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from django import forms
@@ -16,14 +16,13 @@ from django.utils.translation import gettext as _
 
 from django_sift import widgets as sift_widgets
 from python_sift import params
+from python_sift.display.looks import ValueLabels
 from python_sift.exceptions import FieldError, ParamError
 from python_sift.query.nodes import FieldBoost
 from python_sift.query.search import Search
 from python_sift.query.sorting import Sort
 from python_sift.results import Bucket, Results
 from python_sift.schema.fields import Field, Filterable, Ordered
-
-type Labels = Mapping[Any, str] | Callable[[Any], str]
 
 
 class SearchInput:
@@ -107,7 +106,7 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
         *,
         multi: bool = True,
         size: int = 10,
-        labels: Labels | None = None,
+        labels: ValueLabels | None = None,
         show_counts: bool = True,
         max_selected: int = params.MAX_SELECTED,
         param: params.Facet | None = None,
@@ -295,7 +294,7 @@ class BoundsField(SearchInput, forms.MultiValueField):
     left empty: what ranges and periods share. Forms read ``suffixes`` for
     the query keys a filter takes, to show, remove and count it."""
 
-    param: params.Range | params.Period
+    param: params.Range | params.DateRange
     suffixes: tuple[str, str]
     kind: str
     """What ``SearchForm.describe()`` calls it, for JavaScript front ends."""
@@ -382,7 +381,7 @@ class RangeField(BoundsField):
         )
 
 
-class PeriodField(BoundsField):
+class DateRangeField(BoundsField):
     """First and last day inputs (``<name>_from``, ``<name>_to``) for a
     period field (``sift.Period``): one period must cover the days, or
     overlap them or lie within them (``relation``)."""
@@ -395,15 +394,15 @@ class PeriodField(BoundsField):
         field: Any = None,
         *,
         relation: Literal["covers", "overlaps", "within"] = "covers",
-        param: params.Period | None = None,
+        param: params.DateRange | None = None,
         **kwargs: Any,
     ) -> None:
         if param is None:
             try:
-                param = params.Period(field, relation=relation)
+                param = params.DateRange(field, relation=relation)
             except FieldError as exc:
                 raise ImproperlyConfigured(
-                    f"PeriodField needs a sift.Period field, not {field!r}."
+                    f"DateRangeField needs a sift.Period field, not {field!r}."
                 ) from exc
         self.param = param
         input_type = (

@@ -1,9 +1,9 @@
 """Parameters choosing what a search finds: text, facet values, ranges,
-named ranges and periods."""
+named ranges and date ranges."""
 
 import copy
 import datetime as dt
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, Self
@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
     from python_sift.query.search import Search
     from python_sift.results import Results
-
-type Labels = Mapping[Any, str] | Callable[[Any], str]
 
 MAX_TEXT_LENGTH = 200
 MAX_SELECTED = 20
@@ -113,7 +111,7 @@ class Facet(Param[list[Any]]):
         multi: bool = True,
         size: int = 10,
         max_selected: int = MAX_SELECTED,
-        labels: Labels | None = None,
+        labels: looks_.ValueLabels | None = None,
         name: str = "",
         help: str = "",
         looks: Sequence[looks_.Look] = (),
@@ -270,7 +268,7 @@ class Range(Param[tuple[Any, Any]]):
         ]
 
 
-class Period(Param[tuple[dt.date, dt.date]]):
+class DateRange(Param[tuple[dt.date, dt.date]]):
     """A span of days (``<name>_from``, ``<name>_to``) asked of a period
     field (``sift.Period``): one period ``covers`` it (the default: free for
     the whole stay), ``overlaps`` it or lies ``within`` it. One day alone is
@@ -287,7 +285,9 @@ class Period(Param[tuple[dt.date, dt.date]]):
         help: str = "",
     ) -> None:
         if not (isinstance(field, type) and issubclass(field, periods.Period)):
-            raise FieldError(f"params.Period needs a sift.Period field, not {field!r}.")
+            raise FieldError(
+                f"params.DateRange needs a sift.Period field, not {field!r}."
+            )
         if relation not in self.RELATIONS:
             raise ConfigurationError(
                 f"relation is one of {', '.join(self.RELATIONS)}, not {relation!r}."

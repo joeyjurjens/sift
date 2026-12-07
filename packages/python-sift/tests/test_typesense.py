@@ -1,11 +1,8 @@
 """Typesense runs the shared suite plus its own mapping tests."""
 
-from collections.abc import Iterator
-
 import pytest
 
 import python_sift as sift
-from python_sift.backends.base.handler import backends
 from python_sift.backends.typesense import TypesenseBackend
 from python_sift.exceptions import SiftError, UnsupportedFeature
 from python_sift.testing import BackendConformance, ConformancePlaceIndex
@@ -15,17 +12,8 @@ pytestmark = pytest.mark.containers
 
 class TestTypesenseBackend(BackendConformance):
     @pytest.fixture
-    def alias(self, search_backends, typesense_url) -> Iterator[str]:
-        search_backends["engine"] = {
-            "BACKEND": "python_sift.backends.typesense.TypesenseBackend",
-            "OPTIONS": {
-                "nodes": [typesense_url],
-                "api_key": "sift-test",
-                "index_prefix": "sift_test_",
-            },
-        }
-        backends.close_all()
-        yield "engine"
+    def alias(self, typesense_backend: str) -> str:
+        return typesense_backend
 
     def test_native_hook_receives_the_query_parameters(self, search) -> None:
         def only_cabins(params):
@@ -77,10 +65,6 @@ class TestTypesenseBackend(BackendConformance):
         counts = [b.count for b in results.facets[index.price].buckets]
         assert counts == [2, 2]
 
-    def test_text_combinations_are_refused(self, search) -> None:
-        with pytest.raises(UnsupportedFeature):
-            search.query(sift.Match("sea") | sift.Match("cabin")).execute()
-
     def test_relevance_can_come_anywhere_in_the_sort(self, search) -> None:
         index = ConformancePlaceIndex
         ordered = search.query("sea").order_by(sift.score.desc(), index.price.asc())
@@ -92,25 +76,3 @@ class TestTypesenseBackend(BackendConformance):
         before = backend.alias_target(alias)
         backend.setup(ConformancePlaceIndex)
         assert backend.alias_target(alias) == before
-
-    def test_native_synonyms(self, backend, search) -> None:
-        from python_sift.query.synonyms import parse
-
-        assert (
-            backend.features.support(sift.Feature.TEXT_SYNONYMS) is sift.Support.NATIVE
-        )
-        backend.set_synonyms(ConformancePlaceIndex, parse(["hut, cabin"]))
-        try:
-            assert [hit.id for hit in search.query("hut").execute()] == ["3"]
-            strict = sift.Match("forest hut", operator=sift.Operator.AND)
-            assert [hit.id for hit in search.query(strict).execute()] == ["3"]
-        finally:
-            backend.set_synonyms(ConformancePlaceIndex, parse([]))
-
-    def test_native_stopwords(self, backend, search) -> None:
-        backend.set_stopwords(ConformancePlaceIndex, frozenset({"the", "in"}))
-        try:
-            found = [hit.id for hit in search.query("cabin in the").execute()]
-            assert found == ["3"]
-        finally:
-            backend.set_stopwords(ConformancePlaceIndex, frozenset())

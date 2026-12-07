@@ -20,6 +20,22 @@ from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.registry import registry
 from python_sift.schema.index import Document, Index
 
+__all__ = [
+    "Progress",
+    "aclear",
+    "adelete",
+    "arebuild",
+    "arefresh",
+    "asetup",
+    "aupdate",
+    "clear",
+    "delete",
+    "rebuild",
+    "refresh",
+    "setup",
+    "update",
+]
+
 type Progress = Callable[[int], None]
 
 

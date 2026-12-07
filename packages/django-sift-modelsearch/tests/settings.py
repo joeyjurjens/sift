@@ -15,3 +15,6 @@ SEARCH_BACKENDS = {"default": {"BACKEND": "python_sift.backends.memory.MemoryBac
 # Saves are indexed as they happen, each at once (tests run in transactions).
 SEARCH_INDEXING = {"mode": "inline", "batch_window": 0}
 MODELSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
+
+# Fast hashing: tests log users in, and the default hasher is slow on purpose.
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

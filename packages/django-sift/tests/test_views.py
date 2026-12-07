@@ -40,7 +40,7 @@ class TestSearchForm:
         form.update_from(results)
         return form, results
 
-    def test_text_and_facets(self):
+    def test_a_form_searches_text_and_counts_facets(self):
         form, results = self.run(q="search", category=["dev"])
         assert titles(results) == ["Django search", "Search engines"]
         category = form.fields["category"]
@@ -87,7 +87,7 @@ class TestViews:
         assert Client().get("/search/", {"page": "x"}).status_code == 404
 
     @pytest.mark.django_db(transaction=True)
-    def test_async_html_view(self):
+    def test_an_async_view_renders_html(self):
         import asyncio
 
         async def get():
@@ -97,7 +97,18 @@ class TestViews:
         assert response.status_code == 200
         assert "<li>Django search</li>" in response.content.decode()
 
-    def test_json_view(self):
+    @pytest.mark.django_db(transaction=True)
+    def test_an_async_view_suggests_a_correction_when_nothing_is_found(self):
+        import asyncio
+
+        async def get(text):
+            return await AsyncClient().get("/async/search/", {"q": text})
+
+        response = asyncio.run(get("serch"))
+        assert str(response.context["suggestion"]) == "search"
+        assert asyncio.run(get("search")).context["suggestion"] is None
+
+    def test_a_json_view_returns_hits_facets_and_errors(self):
         data = Client().get("/search.json", {"q": "search", "category": "dev"}).json()
         assert data["total"] == 2
         labels = {item["value"]: item["label"] for item in data["facets"]["category"]}
@@ -166,7 +177,7 @@ class TestFacetValues:
         _, data = self.values("/search.json", sift_facet="category", sift_facet_q="ho")
         assert [v["value"] for v in data["values"]] == ["home"]
 
-    def test_async(self):
+    def test_async_views_search_facet_values(self):
         for url in ("/async/facet-values/", "/async/search/"):
             response = Client().get(
                 url, {"sift_facet": "category", "sift_facet_q": "ho"}
@@ -241,7 +252,7 @@ class TestAutocomplete:
         assert Client().get("/autocomplete/", {"q": "x" * 101}).status_code == 400
 
     @pytest.mark.django_db(transaction=True)
-    def test_async_suggestions(self):
+    def test_an_async_autocomplete_view_suggests(self):
         import asyncio
 
         async def get():

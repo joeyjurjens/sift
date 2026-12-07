@@ -281,7 +281,7 @@ class Search[I: "Index"]:
         options = Snippets() if snippets is True else snippets or None
         return self._with(highlight=names, snippets=options)
 
-    def page(self, number: int, size: int | None = None) -> Self:
+    def page(self, number: int, *, size: int | None = None) -> Self:
         if number < 1:
             raise ValueError("Page numbers start at 1.")
         return self._with(page=number, page_size=size or self.spec.page_size)
@@ -475,7 +475,7 @@ class Search[I: "Index"]:
         self, field: Field[Any], prefix: str, *, size: int = 10
     ) -> list["Bucket"]:
         self._require_flag(field.name, "facetable")
-        spec = await self._arewritten()
+        spec = await self.arewritten()
         return await self.get_backend().afacet_values(
             self.stored_index(), spec, self._stored(field.name), prefix, size
         )
@@ -511,7 +511,7 @@ class Search[I: "Index"]:
         return self._with(dimension_keys=tuple(sorted(picked.items())))
 
     def language(self, code: str | None) -> Self:
-        """Read translated fields (``sift.translated``) in ``code``, e.g.
+        """Read translated fields (``python_sift.schema.translations``) in ``code``, e.g.
         "nl" or "nl-BE", instead of the active language; one the field
         hasn't falls back to its default."""
         return self._with(language=code)
@@ -524,7 +524,7 @@ class Search[I: "Index"]:
         """The spec as the backend will see it, after rewriters."""
         return rewrite(self.stored_index(), self.spec, self.get_backend())
 
-    async def _arewritten(self) -> SearchSpec:
+    async def arewritten(self) -> SearchSpec:
         return await arewrite(self.stored_index(), self.spec, self.get_backend())
 
     def pick_within(self, *fields: type[Object]) -> Self:
@@ -560,14 +560,14 @@ class Search[I: "Index"]:
         plan = picking.plan(self)
         backend = self.get_backend()
         if plan is not None:
-            counts = plan.counts(await plan.counting._arewritten())
+            counts = plan.counts(await plan.counting.arewritten())
             index = self.stored_index()
             main, *found = await asyncio.gather(
                 plan.main.aexecute(),
                 *(backend.aexecute(index, count.spec) for count in counts),
             )
             return picking.merge(main, zip(counts, found, strict=True))
-        spec = await self._arewritten()
+        spec = await self.arewritten()
         return self._annotate(
             await backend.aexecute(self.stored_index(), spec), backend.alias
         )

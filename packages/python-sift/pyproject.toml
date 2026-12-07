@@ -43,6 +43,10 @@ openai = ["openai>=1.40"]
 # The conformance suite and service fixtures for testing backends.
 testing = ["pytest>=9", "testcontainers>=4.15"]
 
+[project.entry-points.pytest11]
+# The fixtures in python_sift.testing.fixtures, without pytest_plugins.
+sift = "python_sift.testing.fixtures"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

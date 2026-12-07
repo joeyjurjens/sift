@@ -49,7 +49,7 @@ def test_combines_with_text_and_other_filters(search):
     ]
 
 
-def test_values_stay_bound(search):
+def test_queryset_values_stay_bound_parameters(search):
     tricky = Article.objects.filter(title="x' OR '1'='1")
     assert search.filter(sift.in_queryset(tricky)).execute().total == 0
     percent = Article.objects.filter(title__startswith="100%")

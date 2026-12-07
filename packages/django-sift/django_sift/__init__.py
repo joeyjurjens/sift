@@ -1,10 +1,10 @@
 """Everything in ``python_sift``, plus the Django pieces; ``import django_sift as sift``.
 
 Through the alias, sift's modules work as they do on ``python_sift`` itself
-(``sift.schema.translations``, ``sift.query.cursor``), except the names
-django-sift has its own modules for: ``backends``, ``checks``,
-``configuration`` and ``indexing`` are django-sift's. Import python_sift's with
-``from python_sift import indexing``.
+(``sift.schema.translations``, ``sift.query.cursor``). Where django-sift has
+a module of the same name (``backends``, ``checks``, ``configuration``,
+``indexing``), it offers everything python-sift's does and adds Django's
+parts.
 """
 
 import importlib

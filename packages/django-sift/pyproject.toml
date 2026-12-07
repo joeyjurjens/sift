@@ -47,6 +47,10 @@ solr = ["python-sift[solr]==0.1.0"]
 drf = ["djangorestframework>=3.16"]
 filters = ["django-filter>=25"]
 
+[project.entry-points.pytest11]
+# The reset_search fixture in django_sift.testing.fixtures.
+django_sift = "django_sift.testing.fixtures"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

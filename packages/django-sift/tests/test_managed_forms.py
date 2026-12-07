@@ -408,7 +408,7 @@ def test_showing_wins_when_picked_values_disagree():
     assert both.fields["tags"].label == "Topics"
 
 
-def test_rules_are_checked():
+def test_rules_that_name_nothing_or_change_nothing_are_refused():
     with pytest.raises(changes.ChangeError, match="no entry 'nope'"):
         save_rules(rule("nope", show="hide"))
     with pytest.raises(changes.ChangeError, match="locked"):

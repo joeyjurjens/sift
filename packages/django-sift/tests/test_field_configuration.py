@@ -235,7 +235,7 @@ def test_the_backends_see_added_fields(settings):
     assert titles(search) == ["Django search"]
 
 
-def test_default_form_defaults():
+def test_the_default_form_follows_the_index_fields():
     form = default_form(ArticleIndex)()
     assert list(form.fields)[:2] == ["q", "category"]
     assert form.fields["views"].label == "Views", "numbers are ranges"

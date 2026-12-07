@@ -74,6 +74,24 @@ class IndexingConformance(ConformanceBase):
         assert ids(search) == ["2"]
 
     @pytest.mark.usefixtures("changes_places")
+    def test_an_async_aborted_rebuild_leaves_the_index_alone(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.INDEXING_ATOMIC_REBUILD)
+        index = ConformancePlaceIndex
+
+        rebuild = backend.start_rebuild(index)
+        document = index.prepare({**PLACES[0], "id": 9})
+
+        async def abort() -> None:
+            await rebuild.aupsert([document])
+            await rebuild.aabort()
+
+        asyncio.run(abort())
+        assert search.execute().total == 4
+        backend.start_rebuild(index).abort()  # refused if the first still ran
+
+    @pytest.mark.usefixtures("changes_places")
     def test_a_second_rebuild_is_refused_while_one_runs(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

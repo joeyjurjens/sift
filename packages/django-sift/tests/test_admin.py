@@ -226,7 +226,7 @@ def test_curating_needs_its_permissions():
     assert "Pin to top" not in viewer.get(SEARCH, {"q": "search"}).content.decode()
 
 
-def test_permissions():
+def test_viewing_and_running_jobs_need_their_permissions():
     outsider = staff_client("outsider")
     assert outsider.get("/admin/django_sift/searchindex/").status_code == 403
     viewer = staff_client("viewer", "view_indexjob")

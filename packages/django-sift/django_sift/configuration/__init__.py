@@ -9,6 +9,10 @@ code changes under an override, or an added field no longer fits the code
 (its source was removed, a code field took its name), ``drift.notices()``
 says so for the admin, and the provider leaves the broken parts out rather than
 failing searches.
+
+Everything ``python_sift.configuration`` offers is here too, so
+``sift.configuration`` means the same with ``import python_sift as sift``
+and ``import django_sift as sift``.
 """
 
 import dataclasses
@@ -18,10 +22,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from django.db import transaction
-
 from django_sift.configuration.loading import VersionedLoader
 from python_sift import configuration, params
+from python_sift.configuration import *  # noqa: F403
 from python_sift.configuration import (
     FIELD_TYPES,
     AddedField,
@@ -444,5 +447,4 @@ def connect() -> None:
 
 
 def _changed(sender: Any, **kwargs: Any) -> None:
-    # After commit, so no process reloads the old rows under the new version.
-    transaction.on_commit(loader.invalidate)
+    loader.changed()

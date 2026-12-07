@@ -40,9 +40,17 @@ class BackendHandler:
         # integrations, since the store (e.g. Django's cache) lives there.
         self.cache_factory: Callable[[Mapping[str, Any]], ResultCache] | None = None
 
-    def configure(self, config: BackendConfig | Callable[[], BackendConfig]) -> None:
+    def configure(
+        self, config: BackendConfig | Callable[[], BackendConfig] | None
+    ) -> None:
         self.close_all()
         self._source = config
+
+    @property
+    def source(self) -> BackendConfig | Callable[[], BackendConfig] | None:
+        """What ``configure()`` was given, to put back later (as the test
+        fixtures do)."""
+        return self._source
 
     @property
     def settings(self) -> BackendConfig:
@@ -123,11 +131,6 @@ class BackendHandler:
             except Exception:  # noqa: BLE001, S112 - unusable backends support nothing
                 continue
         return found
-
-    def all(self, *, initialized_only: bool = False) -> list[BaseBackend]:
-        if initialized_only:
-            return list(self._backends.values())
-        return [self[alias] for alias in self.settings]
 
     def close_all(self) -> None:
         with self._lock:

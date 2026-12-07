@@ -1,11 +1,8 @@
 """Meilisearch runs the shared suite plus its own mapping tests."""
 
-from collections.abc import Iterator
-
 import pytest
 
 import python_sift as sift
-from python_sift.backends.base.handler import backends
 from python_sift.backends.meilisearch import MeilisearchBackend
 from python_sift.exceptions import DocumentError, UnsupportedFeature
 from python_sift.query import cursor
@@ -20,13 +17,8 @@ pytestmark = pytest.mark.containers
 
 class TestMeilisearchBackend(BackendConformance):
     @pytest.fixture
-    def alias(self, search_backends, meilisearch_url) -> Iterator[str]:
-        search_backends["engine"] = {
-            "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
-            "OPTIONS": {"url": meilisearch_url, "index_prefix": "sift_test_"},
-        }
-        backends.close_all()
-        yield "engine"
+    def alias(self, meilisearch_backend: str) -> str:
+        return meilisearch_backend
 
     def test_native_hook_receives_the_query_parameters(self, search) -> None:
         def only_cabins(params):
@@ -46,18 +38,14 @@ class TestMeilisearchBackend(BackendConformance):
         ]
         assert hooked.facet_values(kind, "ap") == []
 
-    def test_text_combinations_are_refused(self, search) -> None:
-        with pytest.raises(UnsupportedFeature):
-            search.query(sift.Match("sea") | sift.Match("cabin")).execute()
-
-    def test_sort_then_relevance(self, search) -> None:
+    def test_relevance_can_only_follow_a_sort(self, search) -> None:
         index = ConformancePlaceIndex
         ordered = search.query("sea").order_by(index.price.asc())
         assert [hit.id for hit in ordered.execute()] == ["1", "4", "2"]
         with pytest.raises(UnsupportedFeature):
             search.query("sea").order_by(sift.score.desc(), index.price.asc()).execute()
 
-    def test_pinned_pages(self, search) -> None:
+    def test_pinned_documents_lead_the_first_page_only(self, search) -> None:
         pinned = search.query(sift.Pinned(("3", "2"), sift.Match("sea")))
         first = [hit.id for hit in pinned.page(1, size=3).execute()]
         second = pinned.page(2, size=3).execute()
@@ -111,7 +99,7 @@ class TestMeilisearchBackend(BackendConformance):
         backend.delete(index, ["ab"]).wait()
         assert "Ab" in [hit.id for hit in search.execute()]
 
-    def test_settings(self, backend) -> None:
+    def test_setup_writes_the_index_settings(self, backend) -> None:
         assert isinstance(backend, MeilisearchBackend)
         settings = backend.client.index(
             backend.index_uid(ConformancePlaceIndex)
@@ -120,25 +108,3 @@ class TestMeilisearchBackend(BackendConformance):
         assert settings["rankingRules"][0] == "sort"
         assert "sift_n_listed" in settings["sortableAttributes"]
         assert "_geo" in settings["filterableAttributes"]
-
-    def test_native_synonyms(self, backend, search) -> None:
-        from python_sift.query.synonyms import parse
-
-        assert (
-            backend.features.support(sift.Feature.TEXT_SYNONYMS) is sift.Support.NATIVE
-        )
-        backend.set_synonyms(ConformancePlaceIndex, parse(["hut, cabin"]))
-        try:
-            assert [hit.id for hit in search.query("hut").execute()] == ["3"]
-            strict = sift.Match("forest hut", operator=sift.Operator.AND)
-            assert [hit.id for hit in search.query(strict).execute()] == ["3"]
-        finally:
-            backend.set_synonyms(ConformancePlaceIndex, parse([]))
-
-    def test_native_stopwords(self, backend, search) -> None:
-        backend.set_stopwords(ConformancePlaceIndex, frozenset({"the", "in"}))
-        try:
-            found = [hit.id for hit in search.query("cabin in the").execute()]
-            assert found == ["3"]
-        finally:
-            backend.set_stopwords(ConformancePlaceIndex, frozenset())

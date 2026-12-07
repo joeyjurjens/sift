@@ -14,6 +14,10 @@ backend with ``OPTIONS["behave_like"]`` checks as production's engine.
 Whether the engines answer is asked only by ``manage.py check --deploy``:
 every other ``check`` (each ``runserver`` start, each ``migrate``) would
 otherwise wait on the network.
+
+Everything ``python_sift.checks`` offers is here too, so ``sift.checks``
+means the same with ``import python_sift as sift`` and ``import django_sift
+as sift``.
 """
 
 from collections import defaultdict
@@ -27,6 +31,7 @@ from django_sift.forms.managed import default_form, forms_for
 from python_sift import checks as sift_checks
 from python_sift.backends.base.handler import backends
 from python_sift.backends.base.health import Issue, Level
+from python_sift.checks import *  # noqa: F403
 from python_sift.exceptions import SiftError
 from python_sift.query.search import Search
 from python_sift.registry import registry

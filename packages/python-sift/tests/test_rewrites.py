@@ -61,7 +61,7 @@ class TestSynonyms:
         assert expand(Match("i-pod"), self.rules) == Match("ipod")
         assert expand(Match("ipod"), self.rules) == Match("ipod")
 
-    def test_multi_word_terms(self):
+    def test_synonyms_can_have_several_words(self):
         assert expand(Match("hotels nyc"), self.rules) == Match("hotels new york nyc")
         assert expand(Match("new york"), self.rules) == Match("new york nyc")
 
@@ -84,13 +84,13 @@ class TestSynonyms:
         unchanged = Match("radio")
         assert expand(unchanged, self.rules) is unchanged
 
-    def test_bad_rules(self):
+    def test_a_rule_without_words_is_refused(self):
         with pytest.raises(InvalidRule):
             parse(["=> tv"])
 
 
 class TestCurations:
-    def test_exact_and_contains(self):
+    def test_curations_match_exactly_or_by_containing(self):
         pin = Curation("cheap tv", pinned=("7",))
         assert pin.matches(("cheap", "tv")) and not pin.matches(
             ("cheap", "tv", "stand")
@@ -153,7 +153,7 @@ class TestPipeline:
         assert [hit.id for hit in results][:2] == ["3", "1"]
         assert "2" not in [hit.id for hit in results]
 
-    def test_without_rewrites(self):
+    def test_without_rewrites_skips_the_rules(self):
         assert PlaceIndex.search("hut").without_rewrites().execute().total == 0
 
 
@@ -172,7 +172,7 @@ class TestStopwords:
         only = Match("the a")
         assert remove(only, self.words) is only
 
-    def test_parse(self):
+    def test_stopword_lists_split_on_commas_and_whitespace(self):
         from python_sift.query.stopwords import parse
 
         assert parse("The, a\nof  and") == frozenset({"the", "a", "of", "and"})
@@ -236,6 +236,9 @@ def test_using_rules_again_replaces_them_instead_of_applying_both():
     synonyms.rules.use(lambda index: second)
     try:
         assert PlaceIndex.search("hut").rewritten().query == Match("hut shack")
+        assert asyncio.run(PlaceIndex.search("hut").arewritten()).query == Match(
+            "hut shack"
+        )
         assert rewrite.rewriters.count(synonyms.rules) == 1
     finally:
         synonyms.rules.source = None

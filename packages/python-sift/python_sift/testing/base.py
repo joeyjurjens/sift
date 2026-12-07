@@ -6,7 +6,7 @@ from collections.abc import Iterator, Mapping, Sequence
 import pytest
 
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.features import Feature
+from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.handler import backends
 from python_sift.query.search import Search
 from python_sift.schema.index import Index
@@ -33,10 +33,19 @@ async def aids[I: Index](search: Search[I]) -> list[str]:
     return [hit.id for hit in await search.aexecute()]
 
 
-def requires(backend: BaseBackend, *features: Feature) -> None:
-    missing = [feature for feature in features if not backend.features.has(feature)]
+def requires(backend: BaseBackend, *features: Feature, native: bool = False) -> None:
+    """Skip unless ``backend`` has ``features``; with ``native``, only when
+    the engine does them itself rather than sift emulating them."""
+
+    def has(feature: Feature) -> bool:
+        if native:
+            return backend.features.support(feature) is Support.NATIVE
+        return backend.features.has(feature)
+
+    missing = [feature for feature in features if not has(feature)]
     if missing:
-        pytest.skip(f"{backend.alias} doesn't support {', '.join(missing)}")
+        how = "natively " if native else ""
+        pytest.skip(f"{backend.alias} doesn't {how}support {', '.join(missing)}")
 
 
 class Loaded:

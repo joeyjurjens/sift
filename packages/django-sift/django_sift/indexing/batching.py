@@ -78,6 +78,16 @@ class Throttle[Key: Hashable]:
         finally:
             connections.close_all()  # this thread's connections only
 
+    def discard(self) -> None:
+        """Drop every pending batch unwritten, and close every window (between
+        tests)."""
+        with self._lock:
+            for timer in self._timers.values():
+                timer.cancel()
+            self._timers.clear()
+            self._pending.clear()
+            self._open_until.clear()
+
     def drain(self) -> None:
         """Write every pending batch now (e.g. before shutting down, or in tests)."""
         with self._lock:
