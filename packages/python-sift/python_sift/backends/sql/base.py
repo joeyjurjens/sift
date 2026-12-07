@@ -19,6 +19,7 @@ from sqlalchemy.sql.selectable import TableValuedAlias
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.compiler import Compiler, handles
+from python_sift.backends.base.health import Issue, unreachable
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.sql.connection import EngineConnection, SqlConnection
 from python_sift.display import highlight
@@ -527,6 +528,17 @@ class SqlBackend(BaseBackend):
 
     def prepare(self, connection: SqlConnection) -> None:
         """Set up a new connection, e.g. register SQL functions."""
+
+    def check(self) -> list[Issue]:
+        try:
+            self.run(sa.select(sa.literal(1)))
+        except Exception as exc:  # noqa: BLE001 - any failure means unreachable
+            # Named by its alias, not its URL, which may hold the password.
+            database = (
+                f"The {self.dialect_name} database of search backend {self.alias!r}"
+            )
+            return [unreachable(database, exc)]
+        return []
 
     def close(self) -> None:
         connection = self._connection

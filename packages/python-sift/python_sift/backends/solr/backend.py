@@ -10,7 +10,7 @@ import httpx
 from python_sift.backends.base import variants
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature, Features, WriteVisibility
-from python_sift.backends.base.health import Issue, Level
+from python_sift.backends.base.health import Issue, unreachable, without_credentials
 from python_sift.backends.base.loops import PerLoop
 from python_sift.backends.base.steps import Exchange, aconverse, converse
 from python_sift.backends.base.writes import Rebuild, WriteResult
@@ -603,11 +603,5 @@ class SolrBackend(BaseBackend):
         try:
             self._call("GET", "/admin/info/system", params={"wt": "json"})
         except (httpx.HTTPError, BackendError) as error:
-            return [
-                Issue(
-                    Level.WARNING,
-                    f"Solr at {self.url} is unreachable: {error}",
-                    id="sift.W010",
-                )
-            ]
+            return [unreachable(f"Solr at {without_credentials(self.url)}", error)]
         return []

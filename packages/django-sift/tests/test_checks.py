@@ -59,6 +59,57 @@ def test_engines_are_asked_whether_they_answer_only_on_deploy_checks(monkeypatch
     assert asked and any(message.id == "django_sift.W010" for message in found)
 
 
+def test_deploy_checks_ask_sql_databases_whether_they_answer(settings):
+    from python_sift.backends.base.handler import backends
+
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "on_django": {
+            "BACKEND": "django_sift.backends.sqlite.SQLiteBackend",
+            "OPTIONS": {"database": "default"},
+        },
+        "elsewhere": {
+            "BACKEND": "python_sift.backends.sqlite.SQLiteBackend",
+            "OPTIONS": {"url": "sqlite:////nonexistent-sift-directory/search.db"},
+        },
+    }
+    backends.close_all()
+    try:
+        found = django_checks.check_backends_reachable()
+    finally:
+        backends.close_all()
+    assert [(m.id, m.msg.split("]")[0]) for m in found] == [
+        ("django_sift.W010", "[elsewhere")
+    ]
+
+
+def test_deploy_checks_report_a_django_database_that_doesnt_answer(
+    settings, monkeypatch
+):
+    from django.db import OperationalError
+
+    from django_sift.backends.connection import DjangoConnection
+    from python_sift.backends.base.handler import backends
+
+    def down(self, statement):
+        raise OperationalError("the database went away")
+
+    settings.SEARCH_BACKENDS = {
+        "on_django": {
+            "BACKEND": "django_sift.backends.sqlite.SQLiteBackend",
+            "OPTIONS": {"database": "default"},
+        }
+    }
+    monkeypatch.setattr(DjangoConnection, "execute", down)
+    backends.close_all()
+    try:
+        found = django_checks.check_backends_reachable()
+    finally:
+        backends.close_all()
+    assert [message.id for message in found] == ["django_sift.W010"]
+    assert "went away" in found[0].msg
+
+
 def test_each_search_form_is_checked():
     names = [what for what, _ in django_checks.search_forms(_article_index())]
     assert "search page 'testapp.articles'" in names

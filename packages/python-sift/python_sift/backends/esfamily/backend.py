@@ -29,6 +29,7 @@ from python_sift.backends.base.features import (
     Limits,
     WriteVisibility,
 )
+from python_sift.backends.base.health import Issue, unreachable, without_credentials
 from python_sift.backends.base.steps import Call, Offload, Steps, arun, run
 from python_sift.backends.base.writes import (
     AliasRebuild,
@@ -89,6 +90,9 @@ class Client(Protocol):
 
     @property
     def close(self) -> Any: ...
+
+    @property
+    def info(self) -> Any: ...
 
 
 class AsyncClient(Protocol):
@@ -223,6 +227,15 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
     def client(self) -> C:
         """The native client, for anything sift doesn't cover."""
         return self.clients.sync
+
+    def check(self) -> list[Issue]:
+        try:
+            self.client.info()
+        except Exception as exc:  # noqa: BLE001 - any failure means unreachable
+            engine = type(self).__name__.removesuffix("Backend")
+            hosts = ", ".join(without_credentials(host) for host in self.hosts)
+            return [unreachable(f"{engine} at {hosts}", exc)]
+        return []
 
     @property
     def async_client(self) -> A:

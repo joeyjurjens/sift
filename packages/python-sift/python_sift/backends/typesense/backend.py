@@ -11,7 +11,7 @@ from typesense.exceptions import ObjectNotFound
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from python_sift.backends.base.features import Feature, Features, Limits
-from python_sift.backends.base.health import Issue, Level
+from python_sift.backends.base.health import Issue, unreachable
 from python_sift.backends.base.loops import PerLoop
 from python_sift.backends.base.steps import Exchange, aconverse, converse
 from python_sift.backends.base.writes import Rebuild, WriteResult
@@ -510,13 +510,7 @@ class TypesenseBackend(BaseBackend):
         try:
             self.client.operations.is_healthy()
         except Exception as exc:  # noqa: BLE001 - any failure means unreachable
-            return [
-                Issue(
-                    Level.WARNING,
-                    f"Typesense at {', '.join(self.nodes)} is unreachable: {exc}",
-                    id="sift.W010",
-                )
-            ]
+            return [unreachable(f"Typesense at {', '.join(self.nodes)}", exc)]
         return []
 
     def close(self) -> None:

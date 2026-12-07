@@ -143,3 +143,44 @@ def test_meilisearch_analyses_text_per_language_without_stemming():
     assert any(
         issue.id == "sift.W102" and "doesn't stem" in issue.message for issue in found
     )
+
+
+UNREACHABLE = {
+    "python_sift.backends.elasticsearch.ElasticsearchBackend": {
+        "hosts": ["http://elastic:secret@127.0.0.1:9"],
+        "client": {"max_retries": 0},
+    },
+    "python_sift.backends.opensearch.OpenSearchBackend": {
+        "hosts": ["http://elastic:secret@127.0.0.1:9"],
+        "client": {"max_retries": 0},
+    },
+    "python_sift.backends.postgres.PostgresBackend": {
+        "url": "postgresql+psycopg://sift:secret@127.0.0.1:9/sift"
+    },
+    "python_sift.backends.sqlite.SQLiteBackend": {
+        "url": "sqlite:////nonexistent-sift-directory/search.db"
+    },
+}
+
+
+@pytest.mark.parametrize("path", list(UNREACHABLE))
+def test_a_backend_whose_engine_doesnt_answer_says_so(path):
+    configured = {"engine": {"BACKEND": path, "OPTIONS": UNREACHABLE[path]}}
+    backend = BackendHandler(configured)["engine"]
+    try:
+        issues = backend.check()
+    finally:
+        backend.close()
+    assert [issue.id for issue in issues] == ["sift.W010"]
+    assert "unreachable" in issues[0].message
+    assert "secret" not in issues[0].message, "no credentials in messages"
+
+
+def test_a_reachable_sql_backend_reports_nothing():
+    configured = {
+        "engine": {
+            "BACKEND": "python_sift.backends.sqlite.SQLiteBackend",
+            "OPTIONS": {"url": "sqlite://"},
+        }
+    }
+    assert BackendHandler(configured)["engine"].check() == []

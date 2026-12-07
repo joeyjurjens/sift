@@ -17,7 +17,7 @@ from python_sift.backends.base.features import (
     Limits,
     WriteVisibility,
 )
-from python_sift.backends.base.health import Issue, Level
+from python_sift.backends.base.health import Issue, unreachable, without_credentials
 from python_sift.backends.base.loops import PerLoop
 from python_sift.backends.base.steps import Exchange, aconverse, converse
 from python_sift.backends.base.writes import Rebuild, WriteResult
@@ -439,13 +439,7 @@ class MeilisearchBackend(BaseBackend):
         try:
             self.client.health()
         except Exception as exc:  # noqa: BLE001 - any failure means unreachable
-            return [
-                Issue(
-                    Level.WARNING,
-                    f"Meilisearch at {self.url} is unreachable: {exc}",
-                    id="sift.W010",
-                )
-            ]
+            return [unreachable(f"Meilisearch at {without_credentials(self.url)}", exc)]
         return []
 
     def close(self) -> None:

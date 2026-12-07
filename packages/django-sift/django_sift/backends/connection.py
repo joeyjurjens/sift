@@ -137,7 +137,7 @@ class DjangoDatabase(SqlBackend):
                     id=self.check_id,
                 )
             ]
-        return []
+        return super().check()
 
 
 @FilterCompiler.register(orm.InQueryset)

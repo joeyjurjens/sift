@@ -108,6 +108,11 @@ class SearchingConformance(ConformanceBase):
         assert asyncio.run(search_then_close()) == 4
         assert asyncio.run(search.aexecute()).total == 4
 
+    def test_a_backend_that_answers_reports_no_issues(
+        self, backend: BaseBackend
+    ) -> None:
+        assert backend.check() == []
+
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

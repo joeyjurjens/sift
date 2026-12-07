@@ -104,7 +104,7 @@ Django only, in `django_sift.orm`. `sift.in_queryset()` on a search engine got m
 | `django_sift.W101` | Warning | A field has an analyzer, but the backend can't apply analyzers per field. |
 | `django_sift.W102` | Warning | A field has a `language`, but the backend doesn't stem words in that language. |
 
-`python manage.py check --deploy` also asks each engine whether it answers. An engine that doesn't answer is reported as `django_sift.W010`. The Meilisearch, Typesense and Solr backends implement this check.
+`python manage.py check --deploy` also asks each engine whether it answers. An engine that doesn't answer is reported as `django_sift.W010`. Every built-in backend except the memory backend implements this check. Elasticsearch and OpenSearch ask the cluster for its info, Meilisearch and Typesense ask for their health, Solr asks for its system info, and PostgreSQL and SQLite run `SELECT 1`. Messages leave out user names and passwords, and the SQL backends name their alias rather than their database URL.
 
 ## See also
 
