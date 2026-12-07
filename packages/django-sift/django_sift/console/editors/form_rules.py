@@ -30,7 +30,7 @@ class RuleForm(forms.Form):
         label=_("is"),
         max_length=200,
         required=False,
-        help_text=_("The value, as stored, e.g. “shoes”."),
+        help_text=_("The value, as stored, e.g. “travel”."),
     )
     name = forms.ChoiceField(
         label=_("then"), required=False, help_text=_("The entry it changes.")

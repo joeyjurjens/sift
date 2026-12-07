@@ -153,9 +153,9 @@ From then on it's an ordinary, typed sift index. You can add variants, value gro
 
 ## The console in Wagtail's admin
 
-With `django_sift_wagtail` installed, the [search console](search-console.md) appears in Wagtail's menu as **Search console**. It lives at `sift/` under Wagtail's admin URL, which is `/admin/sift/` with Wagtail's default URL configuration. It uses Wagtail's theme and Wagtail's login. The permissions are the same as in the Django admin.
+With `django_sift_wagtail` installed, the [search console](search-console.md) appears in Wagtail's menu as **Search console**. It lives at `sift/` under Wagtail's admin URL, which is `/admin/sift/` with Wagtail's default URL configuration. It uses Wagtail's header, breadcrumbs, theme and login. The permissions are the same as in the Django admin. Links to the Django admin's lists of index jobs and pending changes are left out, because Wagtail editors may not have access to the Django admin.
 
-The search pages generated for these indexes leave out ids, relations and Wagtail's bookkeeping fields (`path`, `depth` and `translation_key`). Searches can still filter on those fields.
+The search pages generated for these indexes leave out ids, relations and Wagtail's bookkeeping fields, such as `path`, `depth`, `locked`, `show_in_menus` and `translation_key`. The console's result cards leave them out too, and show them in the full document. Searches can still filter on those fields.
 
 ## Listings without `search_fields`
 

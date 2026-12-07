@@ -76,8 +76,8 @@ class StopwordsForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 3, "spellcheck": "false"}),
         help_text=gettext_lazy(
             "Separated by spaces, commas or new lines, e.g. “the, a, of, and”. Case "
-            "is ignored. PostgreSQL's text search already leaves out its "
-            "language's stopwords."
+            "is ignored. Engines that analyse text by language may already leave "
+            "out that language's stopwords."
         ),
     )
 

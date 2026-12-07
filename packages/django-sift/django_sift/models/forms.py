@@ -157,7 +157,7 @@ class FormRule(models.Model):
     """An entry of a managed search form adjusted on some pages only: when
     the visitor picked a value, or the page is about it (a category page).
 
-    "When category is shoes, show size first and hide wattage" is two rules.
+    "When topic is travel, show region first and hide author" is two rules.
     The form's settings (``FormSetting``) stay the default; a rule changes
     an entry only where it applies, so a size filter hidden everywhere can
     show on shoe pages alone.
@@ -190,7 +190,7 @@ class FormRule(models.Model):
         max_length=200,
         help_text=_(
             "The value it applies for, as stored (the value in URLs), e.g. "
-            "“shoes”. Several picked values apply the rules of each."
+            "“travel”. Several picked values apply the rules of each."
         ),
     )
     name = models.CharField(

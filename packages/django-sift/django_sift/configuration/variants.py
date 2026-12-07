@@ -125,7 +125,7 @@ register(
         "text",
         analyzer="standard",
         flags={"searchable": True},
-        example=("Kettle, steel", "steel"),
+        example=("Rome, Italy", "italy"),
         fits=lambda declared: declared.element.type_name == "keyword",
     )
 )
@@ -135,7 +135,7 @@ register(
         _("In another language"),
         _(
             "The text searched with another language's stemming and stopwords, "
-            "e.g. Dutch shoppers on an English catalogue."
+            "e.g. Dutch visitors searching English texts."
         ),
         "_",
         "text",

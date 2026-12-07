@@ -82,8 +82,7 @@ class StopwordList(models.Model):
         help_text=_(
             "The words to leave out of searches, separated by spaces, commas or new "
             "lines, e.g. “the, a, of, and”. Case is ignored. Phrase searches keep "
-            "every word, and a search made only of these words is kept as typed. "
-            "PostgreSQL's text search already leaves out its language's stopwords."
+            "every word, and a search made only of these words is kept as typed."
         ),
     )
     enabled = models.BooleanField(
@@ -132,7 +131,7 @@ class Curation(models.Model):
         max_length=200,
         blank=True,
         help_text=_(
-            "The search text this curation is for, e.g. “summer sale”. Case and "
+            "The search text this curation is for, e.g. “opening hours”. Case and "
             "punctuation are ignored. Empty: pages without search text, such as "
             "a category page (with “where”), or every listing."
         ),
@@ -142,16 +141,16 @@ class Curation(models.Model):
         max_length=100,
         blank=True,
         help_text=_(
-            "Only where the results are narrowed to one value of this field, by "
-            "the page (a category page) or a ticked filter, e.g. “category”. "
-            "Empty: wherever the search is."
+            "Only where the results are narrowed to one value of a field, by the "
+            "page (a category page) or a ticked filter: pick the field, then type "
+            "its value. Empty: wherever the search is."
         ),
     )
     when_value = models.CharField(
         _("where value"),
         max_length=200,
         blank=True,
-        help_text=_("The field's value, as stored, e.g. “shoes”."),
+        help_text=_("The field's value, as stored, e.g. “travel”."),
     )
     redirect = models.CharField(
         _("redirect to"),
@@ -223,8 +222,8 @@ class Curation(models.Model):
 
     @property
     def described(self) -> str:
-        """What it's for, in words: “summer sale”, “category: shoes”,
-        “summer sale · category: shoes”, or “pages without search text”."""
+        """What it's for, in words: “opening hours”, “topic: travel”,
+        “opening hours · topic: travel”, or “pages without search text”."""
         from python_sift.text.words import words
 
         parts = [f"“{self.query}”"] if words(self.query) else []
