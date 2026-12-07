@@ -129,6 +129,8 @@ class BaseBackend:
                 self.require(Feature.FACET_DISJUNCTIVE)
         if spec.highlight:
             self.require(Feature.RESULTS_HIGHLIGHT)
+        if spec.native:
+            self.require(Feature.REQUEST_HOOKS)
         if any(sort.origin is not None for sort in spec.sort):
             self.require(Feature.SORT_GEO_DISTANCE)
         if spec.boosts:

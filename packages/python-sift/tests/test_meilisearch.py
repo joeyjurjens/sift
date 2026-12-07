@@ -35,6 +35,17 @@ class TestMeilisearchBackend(BackendConformance):
         results = search.native(only_cabins).execute()
         assert [hit.id for hit in results] == ["3"]
 
+    def test_native_hooks_narrow_facet_value_searches_too(self, search) -> None:
+        def only_cabins(params):
+            return {**params, "filter": 'kind = "cabin"'}
+
+        kind = ConformancePlaceIndex.kind
+        hooked = search.native(only_cabins)
+        assert [(b.value, b.count) for b in hooked.facet_values(kind, "c")] == [
+            ("cabin", 1)
+        ]
+        assert hooked.facet_values(kind, "ap") == []
+
     def test_text_combinations_are_refused(self, search) -> None:
         with pytest.raises(UnsupportedFeature):
             search.query(sift.Match("sea") | sift.Match("cabin")).execute()

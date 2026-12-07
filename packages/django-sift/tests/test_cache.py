@@ -77,8 +77,12 @@ def test_cache_is_shared_across_backend_instances(cached_backend):
 def test_opting_out_and_native_hooks_skip_the_cache(cached_backend):
     for _ in range(2):
         PlaceIndex.search("sea").cache(False).execute()
-        PlaceIndex.search("sea").native(lambda request: request).execute()
-    assert len(cached_backend) == 4
+    assert len(cached_backend) == 2
+    # Memory refuses hooks, so ask the backend directly what it would cache.
+    backend = sift.search_backends["default"]
+    assert backend.cache is not None
+    hooked = PlaceIndex.search("sea").native(lambda request: request)
+    assert backend._cache_for(hooked.spec) is None
 
 
 def test_per_search_timeout(monkeypatch):

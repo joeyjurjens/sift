@@ -314,6 +314,7 @@ class PostgresBackend(SqlBackend):
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
                 Feature.RESULTS_HIGHLIGHT,
+                Feature.REQUEST_HOOKS,
                 Feature.INDEXING_ATOMIC_REBUILD,
                 Feature.PAGINATION_CURSOR,
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,

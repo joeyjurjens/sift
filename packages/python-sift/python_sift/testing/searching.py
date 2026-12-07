@@ -121,6 +121,7 @@ class SearchingConformance(ConformanceBase):
             Feature.FACET_STATS: search.facet(index.price.stats()),
             Feature.RESULTS_HIGHLIGHT: search.query("sea").highlight(index.title),
             Feature.VECTOR_NEAREST: search.query(index.embedding.nearest((1, 0, 0))),
+            Feature.REQUEST_HOOKS: search.native(lambda request: request),
         }
         for feature, probe in probes.items():
             if not backend.features.has(feature):

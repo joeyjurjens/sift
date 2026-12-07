@@ -111,6 +111,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.FACET_TERMS,
                 Feature.FACET_SEARCH,
                 Feature.RESULTS_HIGHLIGHT,
+                Feature.REQUEST_HOOKS,
                 Feature.INDEXING_ATOMIC_REBUILD,
                 Feature.VECTOR_NEAREST,
                 Feature.VECTOR_HYBRID,
@@ -368,11 +369,12 @@ class MeilisearchBackend(BaseBackend):
         Its matching is typo tolerant; values without a word starting with
         ``prefix`` are dropped, so results agree with other backends.
         """
+        if spec.native or index.get_field(field).element.type_name not in TEXT_TYPES:
+            # Hooks edit the main query, which the facet search doesn't send.
+            return super()._facet_values(index, spec, field, prefix, size)
         search_plan = self.plan(index, spec)
         common = search_plan.common
-        if index.get_field(field).element.type_name not in TEXT_TYPES or (
-            "vector" in common or "hybrid" in common
-        ):
+        if "vector" in common or "hybrid" in common:
             return super()._facet_values(index, spec, field, prefix, size)
         params: Json = {
             key: common[key]

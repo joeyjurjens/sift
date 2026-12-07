@@ -107,6 +107,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.FACET_TERMS,
                 Feature.FACET_SEARCH,
                 Feature.RESULTS_HIGHLIGHT,
+                Feature.REQUEST_HOOKS,
                 Feature.INDEXING_ATOMIC_REBUILD,
                 Feature.VECTOR_NEAREST,
                 Feature.VECTOR_HYBRID,
@@ -438,7 +439,8 @@ class TypesenseBackend(BaseBackend):
     ) -> list[Bucket]:
         """Typesense's ``facet_query``, within the search's query and filters."""
         inner = index.get_field(field).element
-        if inner.type_name not in TEXT_TYPES:
+        if spec.native or inner.type_name not in TEXT_TYPES:
+            # Hooks edit the main query, which the facet query doesn't send.
             return super()._facet_values(index, spec, field, prefix, size)
         query: Json = {
             **self.plan(index, spec).counting(),

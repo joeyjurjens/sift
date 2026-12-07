@@ -57,6 +57,7 @@ Notes after a mark describe limits, such as "one geo field". "with `fuzzy`" mean
 | Feature | Memory | PostgreSQL | SQLite | Elasticsearch | OpenSearch | Meilisearch | Typesense | Solr |
 |---|---|---|---|---|---|---|---|---|
 | Highlighting, snippets | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `native()` hooks | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Cursors | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | – | ✓ |
 | `scan()` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (needs `order_by()` with text) | – | ✓ |
 | Snapshots | – | – | – | ✓ | ✓ | – | – | – |

@@ -8,6 +8,7 @@ from python_sift import indexing
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
 from python_sift.backends.memory import MemoryBackend
+from python_sift.exceptions import UnsupportedFeature
 from python_sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
 
 
@@ -35,6 +36,12 @@ class TestMemoryBackend(BackendConformance):
         weeks = [b.value for b in results.facets[index.listed].buckets]
         assert weeks[0] == dt.date(2026, 1, 5)
         assert all(week.weekday() == 0 for week in weeks)
+
+    def test_native_hooks_are_refused_rather_than_skipped(self, search):
+        called = []
+        with pytest.raises(UnsupportedFeature, match="request.hooks"):
+            search.native(called.append).execute()
+        assert called == []
 
     def test_features_as_data(self, backend):
         features = backend.features.as_dict()

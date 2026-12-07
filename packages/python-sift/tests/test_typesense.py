@@ -33,6 +33,17 @@ class TestTypesenseBackend(BackendConformance):
 
         assert [hit.id for hit in search.native(only_cabins).execute()] == ["3"]
 
+    def test_native_hooks_narrow_facet_value_searches_too(self, search) -> None:
+        def only_cabins(params):
+            return {**params, "filter_by": "kind:=cabin"}
+
+        kind = ConformancePlaceIndex.kind
+        hooked = search.native(only_cabins)
+        assert [(b.value, b.count) for b in hooked.facet_values(kind, "c")] == [
+            ("cabin", 1)
+        ]
+        assert hooked.facet_values(kind, "ap") == []
+
     def test_negations_are_pushed_down(self, search) -> None:
         index = ConformancePlaceIndex
         hits = search.exclude((index.price > 100) & (index.kind == "apartment"))

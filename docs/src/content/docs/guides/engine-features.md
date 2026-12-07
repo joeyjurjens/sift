@@ -60,7 +60,9 @@ What the hook receives depends on the backend:
 | Solr | The JSON request body, as a dict |
 | PostgreSQL, SQLite | An `SqlRequest`, with the lists `where` and `order_by`, the `score` expression, `limit` and `offset`, over the documents table `request.table` |
 
-The memory backend has no request to edit, and doesn't run hooks.
+The memory backend has no request to edit, so a search with a hook raises `UnsupportedFeature` there.
+
+On Meilisearch and Typesense, a hook edits the main query. A facet value search (`facet_values()`) with a hook counts the values from the main query, so the hook narrows those counts too.
 
 This Elasticsearch hook keeps articles from the last 30 days and drops weak matches:
 

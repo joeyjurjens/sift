@@ -70,6 +70,14 @@ def test_a_backend_behaving_like_another_refuses_what_that_one_cant_do():
     assert configured.like is not None
 
 
+def test_a_stand_in_refuses_native_hooks_of_the_engine_it_imitates():
+    # Meilisearch takes hooks, but memory has no request to run them on.
+    like = handler(behave_like=MEILISEARCH)["dev"]
+    with pytest.raises(UnsupportedFeature, match="request.hooks") as refused:
+        like.validate(Titled.search().native(lambda params: params).spec, Titled)
+    assert refused.value.like == ""
+
+
 def test_behave_like_must_name_a_backend():
     with pytest.raises(InvalidBackend, match="behave_like"):
         handler(behave_like="python_sift.schema.fields.TextField")["dev"]

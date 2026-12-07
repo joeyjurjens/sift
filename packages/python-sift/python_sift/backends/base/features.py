@@ -63,6 +63,10 @@ class Feature(StrEnum):
     """Cursors also work for searches ordered by relevance (score)."""
     PAGINATION_SNAPSHOT = "pagination.snapshot"
     """Paging over a point-in-time view of the index (``snapshot()``)."""
+    REQUEST_HOOKS = "request.hooks"
+    """``Search.native()`` hooks: code that adjusts the engine's compiled
+    request. Backends without one (memory) refuse them rather than search
+    without the hook."""
     INDEXING_ATOMIC_REBUILD = "indexing.atomic_rebuild"
     INDEXING_NATIVE_VARIANTS = "indexing.native_variants"
     """The engine fills text variants (``Field(variant_of=...)``) from their
