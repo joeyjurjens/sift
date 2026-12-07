@@ -50,7 +50,7 @@ from sift.backends.sql.base import (
     TextPart,
 )
 from sift.display import highlight
-from sift.exceptions import ConfigurationError
+from sift.exceptions import ConfigurationError, DocumentError
 from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.query.nodes import (
     Autocomplete,
@@ -102,6 +102,16 @@ class Vector(UserDefinedType[Any]):
 
     def get_col_spec(self, **kw: Any) -> str:
         return "vector" if self.dims is None else f"vector({self.dims})"
+
+
+def _has_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, Mapping):
+        return any(_has_nul(key) or _has_nul(item) for key, item in value.items())
+    if isinstance(value, list | tuple):
+        return any(_has_nul(item) for item in value)
+    return False
 
 
 def _key(name: str) -> Any:
@@ -594,6 +604,21 @@ class PostgresBackend(SqlBackend):
             if found is not None and found.postgres:
                 return found.postgres
         return self.config
+
+    def check_document(self, index: type["Index"], doc: Document) -> None:
+        """PostgreSQL's text and jsonb can't hold the NUL character."""
+        if "\x00" in doc.id:
+            raise DocumentError(
+                f"The {index._meta.name} document id {doc.id!r} has a NUL "
+                "character (\\x00), which PostgreSQL can't store. Use ids without one."
+            )
+        for name, value in doc.data.items():
+            if _has_nul(value):
+                raise DocumentError(
+                    f"{index._meta.name}.{name} of document {doc.id!r} has a NUL "
+                    "character (\\x00), which PostgreSQL can't store in text or "
+                    "JSON. Remove it from the value, e.g. in prepare()."
+                )
 
     @staticmethod
     def _text(value: Any) -> str:

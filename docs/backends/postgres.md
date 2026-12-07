@@ -46,6 +46,8 @@ One table holds every index: `index_name`, `doc_id`, `data` (the document as JSO
 - per index, partial expression indexes for each `sortable` field and each `filterable` number or date field, for ranges and sorting;
 - with `vectors`, a partial HNSW index per vector field.
 
+PostgreSQL's `text` and `jsonb` can't hold the NUL character (`\x00`): a document with one in its id or any value raises `DocumentError`, naming the field, before any document of the batch is written. Remove it in `prepare()` (or wherever your documents come from).
+
 ## Text matching and ranking
 
 | Query | Compiled to |

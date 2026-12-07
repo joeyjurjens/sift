@@ -2059,6 +2059,26 @@ class BackendConformance:
         backend.delete(index, ["short", long_id]).wait()
         assert sorted(ids(tricky)) == sorted(TRICKY)
 
+    def test_nul_characters_round_trip_or_are_refused_before_writing(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        """PostgreSQL can't store the NUL character in text or JSON."""
+        index = ConformanceTrickyIndex
+        value = "nul\x00byte"
+        batch = [
+            index.prepare({"id": "fine", "title": "fine", "label": "fine"}),
+            index.prepare({"id": "nul", "title": "nul", "label": value}),
+        ]
+        try:
+            backend.upsert(index, batch).wait()
+        except DocumentError as refusal:
+            assert "NUL" in str(refusal) and "label" in str(refusal)
+            assert "fine" not in ids(tricky), "nothing of the batch is written"
+        else:
+            found = {hit.id: hit.doc.label for hit in tricky.execute()}
+            assert found["nul"] == value and found["fine"] == "fine"
+            assert ids(tricky.filter(index.label == value)) == ["nul"]
+
     def test_keyword_values_past_the_engines_term_limit_are_kept(
         self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
     ) -> None:
