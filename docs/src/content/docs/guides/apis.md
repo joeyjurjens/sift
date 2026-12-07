@@ -36,19 +36,47 @@ The `published` range reads `published_min` and `published_max`. A date or datet
 In a view, parse the request, run the search, and return the JSON. This example uses FastAPI:
 
 ```python
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 
-app = FastAPI()
+import python_sift as sift
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    await sift.search_backends.aclose_all()
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.get("/search")
-def search(request: Request):
+async def search(request: Request):
     parsed = ArticleSearch.parse(request.query_params)
+    results = await parsed.search().aexecute()
+    return await parsed.ato_json(results, fields=["title", "section"])
+```
+
+`to_json()` returns the hits, the total, paging, the facets with their labels, the errors, and a "did you mean" suggestion when nothing was found. The suggestion costs an extra request to the engine, so async code should use `ato_json()`, which awaits it. You must name the document fields to publish in `fields`. Nothing else from the documents is sent.
+
+Backends open their connections on first use. `search_backends.aclose_all()` closes them, including the async clients of the running event loop. Call it when the application shuts down, as the lifespan above does.
+
+The same endpoint in Flask:
+
+```python
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.get("/search")
+def search():
+    parsed = ArticleSearch.parse(request.args)
     results = parsed.search().execute()
     return parsed.to_json(results, fields=["title", "section"])
 ```
-
-`to_json()` returns the hits, the total, paging, the facets with their labels, the errors, and a "did you mean" suggestion when nothing was found. You must name the document fields to publish in `fields`. Nothing else from the documents is sent.
 
 To narrow the search for the current user, pass a scoped search to `parsed.search()`. The parameters then narrow it further:
 
@@ -73,13 +101,13 @@ See [Security](security.md#scope-searches-per-user).
 
 A `Buckets` value is the range's bounds, such as `..50`, `50..100` or `4..`. Dates are written the same way, as in `2026-01-01..`. The URLs stay readable, and they keep working when you rename a bucket.
 
-`Page` stops at `max_results` (page × page size), so a request can't make the backend scan arbitrarily deep. Use `Cursor` for deep paging. `Cursor(snapshot=60)` pages over a [snapshot](searching.md#snapshots) kept open for 60 seconds between pages. Each first page opens a snapshot, so rate-limit an endpoint that uses one.
+`Page` stops at `max_results` (page × page size), so a request can't make the backend scan arbitrarily deep. Use `Cursor` for deep paging. `Cursor` needs a secret to sign cursors with. django-sift sets one from `SECRET_KEY`. Without Django, call `python_sift.query.cursor.set_secret(key)` at startup, or the parameter raises `ConfigurationError`. `Cursor(snapshot=60)` pages over a [snapshot](searching.md#snapshots) kept open for 60 seconds between pages. Each first page opens a snapshot, so rate-limit an endpoint that uses one.
 
 The Django form fields wrap these parameters and share their names: `QueryField`, `FacetField`, `RangeField`, `PeriodField` and `SortField`. See [Search pages](search-pages.md#form-fields).
 
 ### Invalid input
 
-An invalid parameter is left out of the search. The others still apply, so one bad filter doesn't break the page. The problems are in `parsed.errors`, a dict of `ParamError` lists keyed by parameter name. Each error has a `code` and a message.
+An invalid parameter is left out of the search, as if it wasn't given. The others still apply, so one bad filter doesn't break the page. A malformed or forged cursor is an invalid parameter too, so the search starts at the first page. A cursor made for another sort can only be found when the search is built, and `parsed.search()` raises `ParamError` for it. The problems are in `parsed.errors`, a dict of `ParamError` lists keyed by parameter name. Each error has a `code` and a message.
 
 To answer with a 400 response instead, parse with `strict=True`. It raises `python_sift.exceptions.InvalidParams` when any parameter is invalid:
 

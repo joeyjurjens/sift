@@ -71,6 +71,7 @@ SEARCH_INDEXING = {"mode": "on_commit", "batch_window": 0.5}
 | `batch_window` | `0.5` | The number of seconds over which bursts of changes are grouped and written together. `0` writes each change straight away. |
 | `task_backend` | Django's default task backend | In task mode, the task backend to enqueue on. |
 | `queue_name` | The task backend's default queue | In task mode, the queue to use. |
+| `schedule` | Not set | In task mode, the dotted path of a function `fn(using)` called after a commit instead of enqueueing a Django task, such as one that queues a Celery task. `None` leaves pending changes to `sift flush`. See [Background workers](../guides/keeping-in-sync.md#background-workers). |
 
 ### `SEARCH_THROTTLE`
 

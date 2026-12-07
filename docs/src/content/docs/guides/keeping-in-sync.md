@@ -89,6 +89,8 @@ django-sift reacts to these changes:
 - saves and deletes of models in `Meta.related`, which re-index the documents that include them,
 - many-to-many changes.
 
+A many-to-many change, such as `article.topics.add(topic)`, re-indexes the objects at both ends of the link, the article and the topic. It also re-indexes documents whose `Meta.related` path goes through that relation. Other articles of the topic aren't re-indexed, because their documents didn't change. If an index reads a many-to-many relation further away, declare the path to it in `Meta.related`, such as `{Topic: "article__topics"}` on an author index. Many-to-many changes that no index reads cost nothing.
+
 Before writing a changed object, django-sift reads it again through `get_queryset()`. If the object no longer belongs in the index, because it was deleted or unpublished, its document is removed.
 
 ### Choosing when changes are written
@@ -117,7 +119,7 @@ Batching applies to `on_commit` and `inline` mode. A timer thread writes each ba
 
 ### Task mode
 
-Task mode needs Django's tasks framework, which is in Django 6 and later and in the `django-tasks` backport for earlier versions. It works as follows:
+By default, task mode runs on Django's tasks framework, which is in Django 6 and later and in the `django-tasks` backport for earlier versions. To use another worker, such as Celery, see [Background workers](#background-workers). Task mode works as follows:
 
 1. A save records the changed object in the `PendingChange` table, in the same transaction. A rolled-back save leaves nothing behind. A committed one survives restarts and outages.
 2. A task writes pending changes in batches.
@@ -126,12 +128,13 @@ Task mode needs Django's tasks framework, which is in Django 6 and later and in 
 
 `python manage.py sift flush` writes pending changes immediately. Add `--include-waiting` to also write changes that are waiting for a retry. Running it from cron is a good safety net, especially with a task backend that can't schedule tasks for later.
 
-Two more keys of `SEARCH_INDEXING` apply to task mode:
+These keys of `SEARCH_INDEXING` also apply to task mode:
 
 | Key | Default | Meaning |
 |---|---|---|
 | `task_backend` | Django's default | The task backend to enqueue on |
 | `queue_name` | the task backend's default | The queue to use |
+| `schedule` | not set | The dotted path of a function `fn(using)` that is called after a commit instead of enqueueing a Django task. `None` leaves the pending changes to `sift flush`. |
 
 The admin lists each index's pending changes and failures, with their errors. It also has a **Retry now** action.
 
@@ -142,7 +145,101 @@ The admin lists each index's pending changes and failures, with their errors. It
 ```python
 from python_sift import indexing
 
-indexing.update(ArticleIndex, Article.objects.filter(pk__in=changed_ids))
+indexing.refresh(ArticleIndex, [str(pk) for pk in changed_ids])
+```
+
+`refresh()` reads the objects again through the index's queryset. Objects that no longer belong in it, such as unpublished articles, are removed from the index. `indexing.update()` with a queryset would only add or replace documents.
+
+## Background workers
+
+A write to the search engine during a request makes the request wait, and an engine outage can fail it. A background worker can do the writing instead. Queue the ids of the objects that changed, and have the worker call `indexing.refresh()`. It loads the objects with the index's `load_objects()`, writes the ones it finds and removes the others. A plain `Index` needs a `load_objects()` method for this. `ModelIndex` has one.
+
+Task queues pass arguments as plain values, so pass the index's registered name rather than the class. The worker process must import the module that registers the index.
+
+### Celery
+
+```python
+from celery import shared_task
+
+from python_sift import indexing
+
+
+@shared_task(autoretry_for=(Exception,), retry_backoff=True)
+def refresh_documents(index_name: str, ids: list[str]) -> None:
+    indexing.refresh(index_name, ids)
+
+
+# After saving an article:
+refresh_documents.delay("articles", [str(article.id)])
+```
+
+### RQ
+
+RQ can enqueue `indexing.refresh` itself:
+
+```python
+from redis import Redis
+from rq import Queue
+
+from python_sift import indexing
+
+queue = Queue(connection=Redis())
+queue.enqueue(indexing.refresh, "articles", [str(article.id)])
+```
+
+### FastAPI
+
+FastAPI's `BackgroundTasks` run in the same process after the response is sent. A change is lost if the process stops first, so use a task queue where every change must reach the index.
+
+```python
+from fastapi import BackgroundTasks, FastAPI
+
+from python_sift import indexing
+
+app = FastAPI()
+
+
+@app.put("/articles/{article_id}")
+async def save_article(article_id: int, background_tasks: BackgroundTasks):
+    ...  # save the article
+    background_tasks.add_task(indexing.arefresh, ArticleIndex, [str(article_id)])
+```
+
+### Django with Celery
+
+In Django, [task mode](#task-mode) records changes in the same transaction as the save, so none are lost. Set `schedule` to a function that queues a Celery task, and have the task call `flush_outbox()`:
+
+```python
+# settings.py
+SEARCH_INDEXING = {"mode": "task", "schedule": "myproject.search.schedule_flush"}
+```
+
+```python
+# myproject/search.py
+from celery import shared_task
+
+from django_sift.indexing import flush_outbox
+
+
+@shared_task
+def flush_search_outbox(using: str) -> None:
+    flush_outbox(using=using)
+
+
+def schedule_flush(using: str) -> None:
+    flush_search_outbox.apply_async(args=[using], countdown=1)
+```
+
+The function is called after every commit that records changes, with the alias of the database they were written to. The `countdown` lets a burst of saves be written together. A change whose write failed waits for the next flush, so also run `flush_search_outbox` periodically, for example every minute with Celery beat. `flush_outbox(include_waiting=True)` also retries changes that are still backing off.
+
+With a `schedule` function, django-sift doesn't need Django's tasks framework.
+
+### Django with cron only
+
+With `"schedule": None`, nothing is queued after a commit. Changes wait in the outbox until `sift flush` runs, for example every minute from cron:
+
+```
+* * * * * cd /srv/site && python manage.py sift flush
 ```
 
 ## See also

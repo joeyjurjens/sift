@@ -218,7 +218,7 @@ A cursor only works with the sort it came from. Using it with another sort raise
 
 A cursor holds the last hit's sort values in compressed form, in at most 32,768 characters. Sort values tens of kilobytes long don't fit. Reading `next_cursor` then raises `InvalidCursor`, and you need to page by number instead.
 
-Cursors are signed, so a forged cursor is refused. django-sift signs them with your `SECRET_KEY`. Without Django, call `python_sift.query.cursor.set_secret(key)` at startup.
+Cursors are signed, so a forged cursor is refused. django-sift signs them with your `SECRET_KEY`. Without Django, call `python_sift.query.cursor.set_secret(key)` at startup. A `Cursor` parameter of [`SearchParams`](apis.md#parameters) refuses to work until a secret is set.
 
 Cursors work on every backend except Typesense. Meilisearch can't continue a relevance order, so a cursor search there needs an `order_by()` on fields.
 

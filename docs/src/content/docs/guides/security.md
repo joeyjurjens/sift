@@ -178,7 +178,7 @@ Cursors are opaque to clients. Their values are type-checked before any backend 
 
 django-sift signs cursors with a key derived from `SECRET_KEY`, so it only accepts cursors your site issued. Changing `SECRET_KEY` makes outstanding cursors fail with a 404 response.
 
-Without Django, call `python_sift.query.cursor.set_secret(key)` at startup to sign cursors.
+Without Django, call `python_sift.query.cursor.set_secret(key)` at startup to sign cursors. Until you do, a `Cursor` parameter of `SearchParams` raises `ConfigurationError`, because unsigned cursors would let a client choose the sort values sent to the engine.
 
 ## Admin permissions
 
