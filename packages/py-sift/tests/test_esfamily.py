@@ -7,15 +7,15 @@ from typing import Any
 
 import pytest
 
-import sift
-from sift.backends.base.handler import backends
-from sift.backends.elasticsearch import ElasticsearchBackend
-from sift.backends.esfamily import query as es
-from sift.backends.esfamily.backend import ESFamilyBackend
-from sift.backends.esfamily.mapping import MAX_KEYWORD_CHARACTERS, analysis_for
-from sift.backends.opensearch import OpenSearchBackend
-from sift.exceptions import InvalidCursor
-from sift.testing import BackendConformance, ConformancePlaceIndex
+import py_sift as sift
+from py_sift.backends.base.handler import backends
+from py_sift.backends.elasticsearch import ElasticsearchBackend
+from py_sift.backends.esfamily import query as es
+from py_sift.backends.esfamily.backend import ESFamilyBackend
+from py_sift.backends.esfamily.mapping import MAX_KEYWORD_CHARACTERS, analysis_for
+from py_sift.backends.opensearch import OpenSearchBackend
+from py_sift.exceptions import InvalidCursor
+from py_sift.testing import BackendConformance, ConformancePlaceIndex
 
 pytestmark = pytest.mark.containers
 
@@ -140,7 +140,7 @@ class ESFamilyConformance(BackendConformance):
 
 
 class TestElasticsearchBackend(ESFamilyConformance):
-    backend_path = "sift.backends.elasticsearch.ElasticsearchBackend"
+    backend_path = "py_sift.backends.elasticsearch.ElasticsearchBackend"
     url_fixture = "elasticsearch_url"
 
     def only_cabins(self, request: Any) -> Any:
@@ -150,7 +150,7 @@ class TestElasticsearchBackend(ESFamilyConformance):
 
 
 class TestOpenSearchBackend(ESFamilyConformance):
-    backend_path = "sift.backends.opensearch.OpenSearchBackend"
+    backend_path = "py_sift.backends.opensearch.OpenSearchBackend"
     url_fixture = "opensearch_url"
 
     def test_hybrid_runs_as_an_opensearch_hybrid_query(self, search) -> None:
@@ -274,8 +274,8 @@ def test_dsl_analyzers_define_their_own_settings(family: str) -> None:
 
 
 def test_two_analyzers_sharing_a_name_are_refused() -> None:
-    from sift.exceptions import ConfigurationError
-    from sift.text.analysis import PRESETS, Analyzer, Step
+    from py_sift.exceptions import ConfigurationError
+    from py_sift.text.analysis import PRESETS, Analyzer, Step
 
     class ClashIndex(sift.Index):
         title = sift.TextField(analyzer=PRESETS["names"])
@@ -293,9 +293,9 @@ class TestDSLAnalyzersOnTheEngine:
     def engine(self, request, search_backends):
         url = request.getfixturevalue(f"{request.param}_url")
         path = (
-            "sift.backends.elasticsearch.ElasticsearchBackend"
+            "py_sift.backends.elasticsearch.ElasticsearchBackend"
             if request.param == "elasticsearch"
-            else "sift.backends.opensearch.OpenSearchBackend"
+            else "py_sift.backends.opensearch.OpenSearchBackend"
         )
         search_backends["engine"] = {
             "BACKEND": path,

@@ -50,10 +50,10 @@ from modelsearch.backends.base import (
 from django_sift.indexes import ModelIndex
 from django_sift.indexing.settings import IndexingMode, indexing_mode
 from django_sift_modelsearch import filters, indexes
-from sift import indexing
-from sift.exceptions import UnsupportedFeature
-from sift.query.facets import TermsFacet
-from sift.query.nodes import (
+from py_sift import indexing
+from py_sift.exceptions import UnsupportedFeature
+from py_sift.query.facets import TermsFacet
+from py_sift.query.nodes import (
     And,
     Autocomplete,
     FieldBoost,
@@ -65,7 +65,7 @@ from sift.query.nodes import (
     Or,
     Phrase,
 )
-from sift.query.search import Search
+from py_sift.query.search import Search
 
 CANDIDATES = 1000
 

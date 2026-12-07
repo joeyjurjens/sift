@@ -6,8 +6,8 @@ description: Connect sift to another search engine.
 A backend subclasses `sift.BaseBackend`, declares what it supports, and implements a few hooks that talk to the engine. sift's public methods (`execute`, `upsert`, `delete`, rebuilds, caching, embedding) wrap those hooks, so the backend only translates.
 
 ```python
-import sift
-from sift import Feature, Features
+import py_sift as sift
+from py_sift import Feature, Features
 
 
 class MyEngineBackend(sift.BaseBackend):

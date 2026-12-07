@@ -21,9 +21,9 @@ from django_sift.console.base import console_search
 from django_sift.console.previews.value_groups import raw_values
 from django_sift.forms import FacetField
 from django_sift.forms.managed import default_form
-from sift.display.looks import first
-from sift.schema.grouping import Grouping
-from sift.schema.index import Index
+from py_sift.display.looks import first
+from py_sift.schema.grouping import Grouping
+from py_sift.schema.index import Index
 
 logger = logging.getLogger(__name__)
 

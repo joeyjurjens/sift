@@ -46,11 +46,11 @@ from rest_framework.views import APIView
 from django_sift.forms import SearchForm
 from django_sift.searching import SearchRequest, suggestion_for
 from django_sift.throttling import SearchRateThrottle
-from sift.exceptions import InvalidCursor
-from sift.params import MAX_TEXT_LENGTH
-from sift.query.search import Search
-from sift.results import Results
-from sift.schema.index import Index
+from py_sift.exceptions import InvalidCursor
+from py_sift.params import MAX_TEXT_LENGTH
+from py_sift.query.search import Search
+from py_sift.results import Results
+from py_sift.schema.index import Index
 
 ALL_FIELDS = "__all__"
 
@@ -217,7 +217,7 @@ class SearchCursorPagination(SearchPagination):
 
 
 def form_parameters(form_class: type[SearchForm]) -> list[dict[str, Any]]:
-    """OpenAPI query parameters for a search form's fields (from ``sift.params``)."""
+    """OpenAPI query parameters for a search form's fields (from ``py_sift.params``)."""
     return form_class.params().openapi()
 
 

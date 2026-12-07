@@ -1,9 +1,9 @@
 import pytest
 
-import sift
-from sift import indexing
-from sift.exceptions import ConfigurationError
-from sift.schema.embedders import CachedEmbedder, FunctionEmbedder, embed_documents
+import py_sift as sift
+from py_sift import indexing
+from py_sift.exceptions import ConfigurationError
+from py_sift.schema.embedders import CachedEmbedder, FunctionEmbedder, embed_documents
 
 WORDS = ("sea", "forest", "city")
 calls: list[list[str]] = []
@@ -138,8 +138,8 @@ def test_documents_keep_their_text_until_written():
 def test_opensearch_searches_and_writes_never_deploy_a_model(monkeypatch):
     """Deploying waits up to minutes; only setup() may, never a search or a
     write (or an event loop would block on it)."""
-    from sift.backends.opensearch import OpenSearchBackend
-    from sift.testing import ConformanceStoryIndex
+    from py_sift.backends.opensearch import OpenSearchBackend
+    from py_sift.testing import ConformanceStoryIndex
 
     backend = OpenSearchBackend("engine", {})
     asked: list[str] = []

@@ -20,7 +20,7 @@ Configured with ``SEARCH_INDEXING``:
 - ``{"mode": "inline"}``: flush during the signal, before the transaction
   commits.
 - ``{"mode": "off"}``: don't track; index with ``manage.py sift update`` or
-  ``sift.indexing`` yourself.
+  ``py_sift.indexing`` yourself.
 
 ``"batch_window"`` (seconds, default 0.5; 0 turns it off) coalesces bursts:
 an isolated change is written immediately, changes during the following
@@ -61,8 +61,8 @@ from django_sift.indexing.settings import (
     indexing_mode,
 )
 from django_sift.indexing.sync import sync
-from sift.registry import registry
-from sift.schema.index import Index
+from py_sift.registry import registry
+from py_sift.schema.index import Index
 
 logger = logging.getLogger(__name__)
 

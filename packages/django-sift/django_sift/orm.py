@@ -29,8 +29,8 @@ from typing import Any
 from django.db.models import QuerySet, TextField
 from django.db.models.functions import Cast
 
-from sift.exceptions import SiftError
-from sift.query.nodes import And, DocumentIds, Node, Not, Or
+from py_sift.exceptions import SiftError
+from py_sift.query.nodes import And, DocumentIds, Node, Not, Or
 
 FAMILY = "django-database"
 """The node family of the Django database backends."""
@@ -132,7 +132,7 @@ def _resolved(node: Any) -> Any:
 
 def resolve(index: Any, spec: Any, backend: Any) -> Any:
     """For backends that can't run SQL: querysets as their ids (registered
-    in ``apps.ready`` as a resolver, see ``sift.query.rewrite``)."""
+    in ``apps.ready`` as a resolver, see ``py_sift.query.rewrite``)."""
     from dataclasses import replace
 
     if backend.accepts(FAMILY) or not any(

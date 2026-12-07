@@ -8,7 +8,7 @@ Mature full-text search with native multi-select facets, function-query boosts, 
 ```python
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "sift.backends.solr.SolrBackend",
+        "BACKEND": "py_sift.backends.solr.SolrBackend",
         "OPTIONS": {"url": "http://localhost:8983/solr", "index_prefix": "myproject_"},
     },
 }

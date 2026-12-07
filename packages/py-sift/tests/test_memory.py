@@ -3,12 +3,12 @@ from dataclasses import replace
 
 import pytest
 
-import sift
-from sift import indexing
-from sift.backends.base.features import Feature
-from sift.backends.base.handler import backends
-from sift.backends.memory import MemoryBackend
-from sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
+import py_sift as sift
+from py_sift import indexing
+from py_sift.backends.base.features import Feature
+from py_sift.backends.base.handler import backends
+from py_sift.backends.memory import MemoryBackend
+from py_sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
 
 
 class TestMemoryBackend(BackendConformance):

@@ -8,7 +8,7 @@ Fast, typo-tolerant search with native pinning, range facets and grouping.
 ```python
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "sift.backends.typesense.TypesenseBackend",
+        "BACKEND": "py_sift.backends.typesense.TypesenseBackend",
         "OPTIONS": {"nodes": ["http://localhost:8108"], "api_key": "..."},
     },
 }

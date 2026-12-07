@@ -97,7 +97,7 @@ Conditions added in a hook narrow the hits, totals and facets. A hook only works
 Engine query nodes put engine features into sift's query tree. They compile only on their engine and raise `UnsupportedFeature` elsewhere:
 
 ```python
-from sift.backends.esfamily import query as es
+from py_sift.backends.esfamily import query as es
 
 ArticleIndex.search(
     es.FunctionScore(

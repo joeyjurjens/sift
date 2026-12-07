@@ -1,0 +1,154 @@
+"""Query rewriting: transforms applied to every search before it runs.
+
+Rewriters receive the index, the ``SearchSpec`` and the backend that will run
+it, and return a (possibly) new spec; synonyms and curations are built on
+this. Because rewriting happens before the backend sees the search, it works
+the same on every backend (a rewriter may leave out what a backend does
+natively, like synonyms on Meilisearch), and the result cache keys on the
+rewritten search, so changing a rule changes which entries are used.
+"""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
+
+from py_sift.backends.base.features import Feature, Support
+
+if TYPE_CHECKING:
+    from py_sift.backends.base.base import BaseBackend
+    from py_sift.query.search import SearchSpec
+    from py_sift.schema.index import Index
+
+type Rewriter = Callable[[type["Index"], "SearchSpec", "BaseBackend"], "SearchSpec"]
+
+type Blocking = Callable[[Callable[[], "SearchSpec"]], Awaitable["SearchSpec"]]
+
+
+async def _in_thread(work: Callable[[], "SearchSpec"]) -> "SearchSpec":
+    return await asyncio.to_thread(work)
+
+
+run_blocking: Blocking = _in_thread
+"""How async searches run rewriters and resolvers, which may read a
+database: in a worker thread here. A framework whose database connections
+belong to a thread sets its own (django-sift: ``sync_to_async``)."""
+
+rewriters: list[Rewriter] = []
+
+resolvers: list[Rewriter] = []
+"""Run on every search, ``without_rewrites()`` too: they make nodes the
+backend can't take into ones it can (an integration's own filter, such as
+django-sift's queryset, into document ids on a search engine). Unlike
+rewriters (synonyms, curations), the search means the same afterwards."""
+
+
+def register_rewriter(rewriter: Rewriter) -> Rewriter:
+    if rewriter not in rewriters:
+        rewriters.append(rewriter)
+    return rewriter
+
+
+def register_resolver(resolver: Rewriter) -> Rewriter:
+    """Run ``resolver`` on every search before the backend sees it; see
+    ``resolvers``."""
+    if resolver not in resolvers:
+        resolvers.append(resolver)
+    return resolver
+
+
+class RuleSource[R]:
+    """Where one kind of rule (synonyms, stopwords, curations) comes from,
+    and the rewriter applying them: a ``Rewriter`` itself.
+
+    ``source`` gives an index's rules; django-sift points it at the admin's.
+    ``use()`` sets it and registers the rewriter once, so using it again
+    replaces the rules instead of applying two sets. Backends that do this
+    kind of rule themselves (``native``) are left to it: they get the rules
+    through ``for_index()`` when they set an index up.
+    """
+
+    def __init__(
+        self,
+        empty: R,
+        apply: Callable[[type["Index"], "SearchSpec", R], "SearchSpec"],
+        *,
+        native: Feature | None = None,
+    ) -> None:
+        self.empty = empty
+        self.apply = apply
+        self.native = native
+        self.source: Callable[[type["Index"]], R] | None = None
+
+    def for_index(self, index: type["Index"]) -> R:
+        return self.source(index) if self.source is not None else self.empty
+
+    def use(self, source: Callable[[type["Index"]], R]) -> None:
+        """Apply ``source(index)``'s rules to every search, without Django."""
+        self.source = source
+        register_rewriter(self)
+
+    def __call__(
+        self, index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+    ) -> "SearchSpec":
+        if self.source is None or (
+            self.native is not None
+            and backend.features.support(self.native) is Support.NATIVE
+        ):
+            return spec
+        found = self.source(index)
+        return self.apply(index, spec, found) if found else spec
+
+
+def rewrite(
+    index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+) -> "SearchSpec":
+    from py_sift.query import localize
+
+    # Always: translated fields are read in the search's language, and
+    # normalized fields compared with normalized values.
+    spec = localize.normalize(
+        index, localize.localize(index, _user_syntax(spec, backend))
+    )
+    for resolver in resolvers:
+        spec = resolver(index, spec, backend)
+    if not spec.rewrite:
+        return spec
+    for rewriter in rewriters:
+        spec = rewriter(index, spec, backend)
+    return spec
+
+
+async def arewrite(
+    index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+) -> "SearchSpec":
+    """``rewrite`` from async code: off the event loop (``run_blocking``)
+    when rewriters or resolvers are registered."""
+    if rewriters or resolvers:
+        return await run_blocking(lambda: rewrite(index, spec, backend))
+    return rewrite(index, spec, backend)
+
+
+def _user_syntax(spec: "SearchSpec", backend: "BaseBackend") -> "SearchSpec":
+    """Parse ``UserQuery`` into a query tree, unless the engine reads it itself.
+
+    Done before other rewriters, so synonyms and stopwords see the words.
+    """
+    from dataclasses import replace
+
+    from py_sift.backends.base.features import Feature
+    from py_sift.query import syntax
+    from py_sift.query.nodes import Everything, Node, UserQuery, transform
+
+    if backend.features.has(Feature.TEXT_USER_SYNTAX) or spec.query is None:
+        return spec
+
+    def expand(node: Node) -> Node:
+        if not isinstance(node, UserQuery):
+            return node
+        # Nothing searchable typed ("!!!"): it finds what no text would.
+        return syntax.to_node(syntax.parse(node.text), node.fields) or Everything()
+
+    query = transform(spec.query, expand)
+    if isinstance(spec.query, UserQuery) and isinstance(query, Everything):
+        return replace(spec, query=None)
+    return replace(spec, query=query)

@@ -4,10 +4,10 @@ a language."""
 
 import pytest
 
-import sift
-from sift import indexing
-from sift.backends.base.handler import backends
-from sift.schema import translations
+import py_sift as sift
+from py_sift import indexing
+from py_sift.backends.base.handler import backends
+from py_sift.schema import translations
 
 
 class Product:

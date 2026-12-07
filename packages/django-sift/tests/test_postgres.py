@@ -5,9 +5,9 @@ from django.db import connections
 
 import pytest
 
-from sift.backends.base.handler import backends
-from sift.backends.sql.base import SqlRequest
-from sift.testing import BackendConformance, ConformancePlaceIndex
+from py_sift.backends.base.handler import backends
+from py_sift.backends.sql.base import SqlRequest
+from py_sift.testing import BackendConformance, ConformancePlaceIndex
 
 pytestmark = pytest.mark.containers
 

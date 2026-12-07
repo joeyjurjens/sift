@@ -4,12 +4,12 @@ from dataclasses import replace
 
 import pytest
 
-from sift import indexing
-from sift.backends.base.handler import backends
-from sift.exceptions import InvalidCursor, UnsupportedFeature
-from sift.query import cursor, range_selection
-from sift.query.cursor import Snapshot
-from sift.testing import PLACES, ConformancePlaceIndex
+from py_sift import indexing
+from py_sift.backends.base.handler import backends
+from py_sift.exceptions import InvalidCursor, UnsupportedFeature
+from py_sift.query import cursor, range_selection
+from py_sift.query.cursor import Snapshot
+from py_sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex
 

@@ -109,9 +109,9 @@ In Django, edit them in the search console: each keyword field has a **Value gro
 In code:
 
 ```python
-from sift import configuration
-from sift.configuration import IndexSettings
-from sift.schema.grouping import Grouping, ValueGroup
+from py_sift import configuration
+from py_sift.configuration import IndexSettings
+from py_sift.schema.grouping import Grouping, ValueGroup
 
 colours = Grouping(
     (

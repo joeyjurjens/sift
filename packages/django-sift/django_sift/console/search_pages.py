@@ -34,7 +34,7 @@ from django_sift.console.editors.form_rules import RuleEditor
 from django_sift.forms import FacetField, QueryField, SortField
 from django_sift.forms.managed import ManagedForm, forms_for, managed_form, trying
 from django_sift.models import FormSetting
-from sift.exceptions import SiftError
+from py_sift.exceptions import SiftError
 
 
 def _code_path(managed: ManagedForm) -> str:

@@ -12,8 +12,8 @@ from django_sift.configuration import drift
 from django_sift.console import access
 from django_sift.console.hosts import Host
 from django_sift.console.status import backend_statuses
-from sift.registry import registry
-from sift.schema.index import Index
+from py_sift.registry import registry
+from py_sift.schema.index import Index
 
 NAV = (
     ("overview", "detail", "Overview"),

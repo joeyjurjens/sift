@@ -8,7 +8,7 @@ The two share a query language and most of sift's implementation. Each backend a
 ```python
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "sift.backends.elasticsearch.ElasticsearchBackend",  # or ...opensearch.OpenSearchBackend
+        "BACKEND": "py_sift.backends.elasticsearch.ElasticsearchBackend",  # or ...opensearch.OpenSearchBackend
         "OPTIONS": {
             "hosts": ["http://localhost:9200"],
             "index_prefix": "myproject-",
@@ -59,7 +59,7 @@ Each sift index is an alias (`<prefix><index name>`) pointing at a physical inde
 Text fields use the `standard` analyzer: Unicode tokenizing and lowercasing, no stemming, no stopwords. Three ways to change that:
 
 1. `language="nl"` on the field uses the language's built-in analyzer.
-2. An `analyzer` from `sift.text.analysis`, or one picked in the search console, becomes a custom analyzer named `sift_<name>` (plus `sift_<name>_search` when searches skip steps).
+2. An `analyzer` from `py_sift.text.analysis`, or one picked in the search console, becomes a custom analyzer named `sift_<name>` (plus `sift_<name>_search` when searches skip steps).
 3. Engine `options`, with the client's DSL helpers. sift adds their definitions to the index's `analysis` settings:
 
 ```python
@@ -132,7 +132,7 @@ BM25, the engine's default. sift doesn't change it. Per field, `options={"elasti
 | Similarity (BM25 parameters, boolean) | Field `options` or `index_settings` |
 | Multi-fields, `copy_to`, `index_options`, `norms` | Field `options`. Query a sub-field with `native()` or `RawQuery`. |
 | Shards, replicas, refresh interval | `index_settings` |
-| Function score, decay, field value factor | `boost()`, or `FunctionScore`, `decay()`, `field_value_factor()` from `sift.backends.esfamily.query` |
+| Function score, decay, field value factor | `boost()`, or `FunctionScore`, `decay()`, `field_value_factor()` from `py_sift.backends.esfamily.query` |
 | Script score, rescoring, runtime fields, `min_score` | `native()` or `RawQuery` |
 | Aggregations beyond facets | `native()`; results in `results.raw` |
 | Collapse `inner_hits`, nested `inner_hits` | `native()` |

@@ -5,10 +5,10 @@ from django.core.cache import cache
 import pytest
 
 import django_sift as sift
-from sift import indexing
-from sift.backends.base.handler import BackendHandler
-from sift.backends.memory import MemoryBackend
-from sift.testing import PLACES, ConformancePlaceIndex
+from py_sift import indexing
+from py_sift.backends.base.handler import BackendHandler
+from py_sift.backends.memory import MemoryBackend
+from py_sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex
 
@@ -17,7 +17,7 @@ PlaceIndex = ConformancePlaceIndex
 def cached_backend(settings, monkeypatch):
     settings.SEARCH_BACKENDS = {
         "default": {
-            "BACKEND": "sift.backends.memory.MemoryBackend",
+            "BACKEND": "py_sift.backends.memory.MemoryBackend",
             "CACHE": {"ALIAS": "default", "TIMEOUT": 300},
         }
     }
@@ -106,7 +106,7 @@ def test_async_searches_use_the_cache_too(cached_backend):
 
 def test_cache_setting_needs_an_integration():
     handler = BackendHandler(
-        {"x": {"BACKEND": "sift.backends.memory.MemoryBackend", "CACHE": {}}}
+        {"x": {"BACKEND": "py_sift.backends.memory.MemoryBackend", "CACHE": {}}}
     )
     with pytest.raises(sift.InvalidBackend, match="no cache integration"):
         handler["x"]

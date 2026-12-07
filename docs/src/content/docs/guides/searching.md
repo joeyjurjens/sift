@@ -6,7 +6,7 @@ description: Text queries, filters, sorting, pagination, highlighting and result
 A search starts from the index and runs when you call `.execute()`:
 
 ```python
-import sift
+import py_sift as sift
 
 results = (
     ArticleIndex.search("climate policy")
@@ -70,7 +70,7 @@ ArticleIndex.search(sift.UserQuery('climate "carbon tax" -opinion'))
 | `-opinion`, `-"press release"` | Not this word or phrase |
 | `cabin or cottage` | Either word |
 
-Anything else is read as plain words, so no input can break a search. Meilisearch and Typesense read quotes and `-` themselves, but can't express `or`; there a query with `or` matches any of the words. In forms, `QueryField(syntax=True)` and `sift.params.Query(syntax=True)` turn it on.
+Anything else is read as plain words, so no input can break a search. Meilisearch and Typesense read quotes and `-` themselves, but can't express `or`; there a query with `or` matches any of the words. In forms, `QueryField(syntax=True)` and `py_sift.params.Query(syntax=True)` turn it on.
 
 ## Filters
 
@@ -170,7 +170,7 @@ more = search.page(1, size=20).after(first.next_cursor).execute()
 - `next_cursor` is an opaque string, `None` after the last page.
 - A cursor only works with the sort it came from. Another sort raises `InvalidCursor`.
 - A cursor holds the last hit's sort values, compressed, in at most 32,768 characters. If they don't fit (sort values tens of kilobytes long), `next_cursor` raises `InvalidCursor`: page by number instead.
-- django-sift signs cursors with your `SECRET_KEY`, so forged ones are refused. Without Django, call `sift.query.cursor.set_secret(key)` at startup.
+- django-sift signs cursors with your `SECRET_KEY`, so forged ones are refused. Without Django, call `py_sift.query.cursor.set_secret(key)` at startup.
 - Cursors work everywhere except Typesense. Meilisearch can't continue a relevance order, so there a cursor search needs an `order_by()` on fields.
 - A cursor continues from the index as it is now. Documents added or removed in the meantime can appear or vanish between pages.
 

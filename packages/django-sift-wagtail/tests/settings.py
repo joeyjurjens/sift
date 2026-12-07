@@ -33,7 +33,7 @@ STATIC_URL = "/static/"
 WAGTAIL_SITE_NAME = "sift test site"
 WAGTAILADMIN_BASE_URL = "http://testserver"
 
-SEARCH_BACKENDS = {"default": {"BACKEND": "sift.backends.memory.MemoryBackend"}}
+SEARCH_BACKENDS = {"default": {"BACKEND": "py_sift.backends.memory.MemoryBackend"}}
 # Saves are indexed as they happen (tests run in transactions).
 SEARCH_INDEXING = {"mode": "inline", "batch_window": 0}
 WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}

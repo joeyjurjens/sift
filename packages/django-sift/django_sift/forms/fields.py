@@ -1,4 +1,4 @@
-"""The search fields: each wraps a py-sift parameter (``sift.params``),
+"""The search fields: each wraps a py-sift parameter (``py_sift.params``),
 which converts, validates and applies the value, and adds a Django widget,
 a label and error messages."""
 
@@ -13,13 +13,13 @@ from django.utils.functional import Promise
 from django.utils.translation import gettext as _
 
 from django_sift import widgets as sift_widgets
-from sift import params
-from sift.exceptions import FieldError, ParamError
-from sift.query.nodes import FieldBoost
-from sift.query.search import Search
-from sift.query.sorting import Sort
-from sift.results import Bucket, Results
-from sift.schema.fields import Field, Filterable, Ordered
+from py_sift import params
+from py_sift.exceptions import FieldError, ParamError
+from py_sift.query.nodes import FieldBoost
+from py_sift.query.search import Search
+from py_sift.query.sorting import Sort
+from py_sift.results import Bucket, Results
+from py_sift.schema.fields import Field, Filterable, Ordered
 
 type Labels = Mapping[Any, str] | Callable[[Any], str]
 
@@ -42,7 +42,7 @@ def _invalid(error: ParamError) -> ValidationError:
 class QueryField(SearchInput, forms.CharField):
     """Free-text input. ``fields`` limits and weights where text is matched;
     ``profile`` names the search profile it's read with instead
-    (``sift.query.profiles``; default ``main``).
+    (``py_sift.query.profiles``; default ``main``).
 
     ``autocomplete_url`` (e.g. ``reverse_lazy("article-autocomplete")``) is
     rendered as ``data-autocomplete-url`` for front-end code to use.

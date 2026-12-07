@@ -8,8 +8,8 @@ catching one of these mistakes, CI fails.
 import datetime as dt
 from typing import assert_type
 
-import sift
-from sift.query.nodes import Compare
+import py_sift as sift
+from py_sift.query.nodes import Compare
 
 
 class Maker(sift.Object):

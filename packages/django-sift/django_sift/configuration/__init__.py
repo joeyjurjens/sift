@@ -1,7 +1,7 @@
 """Index configuration from the admin: ``FieldConfig`` rows and the rest.
 
-The rows become ``sift.configuration`` settings, so every index's
-effective fields follow the admin (see ``sift.configuration``). Like the
+The rows become ``py_sift.configuration`` settings, so every index's
+effective fields follow the admin (see ``py_sift.configuration``). Like the
 search rules, they're cached per process by a ``VersionedLoader``.
 
 Code stays the default: a setting only overrides what it sets. When the
@@ -21,25 +21,25 @@ from typing import TYPE_CHECKING, Any
 from django.db import transaction
 
 from django_sift.configuration.loading import VersionedLoader
-from sift import configuration, params
-from sift.configuration import (
+from py_sift import configuration, params
+from py_sift.configuration import (
     FIELD_TYPES,
     AddedField,
     FieldSettings,
     IndexSettings,
     ProfileSettings,
 )
-from sift.exceptions import ConfigurationError
-from sift.query.profiles import Matching, Searched
-from sift.schema.fields import Field, Ordered, TextField, VectorField
-from sift.schema.grouping import Grouping
-from sift.schema.objects import ElementsField
-from sift.text.analysis import PRESETS
+from py_sift.exceptions import ConfigurationError
+from py_sift.query.profiles import Matching, Searched
+from py_sift.schema.fields import Field, Ordered, TextField, VectorField
+from py_sift.schema.grouping import Grouping
+from py_sift.schema.objects import ElementsField
+from py_sift.text.analysis import PRESETS
 
 if TYPE_CHECKING:
     from typing_extensions import TypeIs
 
-    from sift.schema.index import Index
+    from py_sift.schema.index import Index
 
 VERSION_KEY = "sift:configuration:version"
 
@@ -253,7 +253,7 @@ def trying_profile(
 
 def provider(index: type["Index"]) -> IndexSettings | None:
     """The admin's settings for ``index``, without parts that no longer fit.
-    A partition (``sift.schema.partitions``) has its index's settings."""
+    A partition (``py_sift.schema.partitions``) has its index's settings."""
     index = index._partition_of or index
     settings = loader.get().settings.get(index._meta.name)
     tried = _trying_profile.get()
@@ -283,7 +283,7 @@ def value_looks(index_name: str, field: str) -> dict[str, dict[str, str]]:
 
 
 def stored_looks(index_name: str, field: str) -> tuple[Any, ...]:
-    """The admin's looks for a field, as ``sift.display.looks`` looks; kinds no
+    """The admin's looks for a field, as ``py_sift.display.looks`` looks; kinds no
     longer registered are left out."""
     from django_sift.configuration.looks import KINDS, SOURCES
 

@@ -3,11 +3,11 @@ from decimal import Decimal
 
 import pytest
 
-import sift
-from sift import configuration
-from sift.configuration import AddedField, FieldSettings, IndexSettings, coerce
-from sift.exceptions import ConfigurationError
-from sift.schema.attributes import Attributes, sample
+import py_sift as sift
+from py_sift import configuration
+from py_sift.configuration import AddedField, FieldSettings, IndexSettings, coerce
+from py_sift.exceptions import ConfigurationError
+from py_sift.schema.attributes import Attributes, sample
 
 
 class LampIndex(sift.Index):
@@ -138,8 +138,8 @@ def test_sample_lists_keys_with_examples_and_a_guessed_type():
 
 
 def test_text_searches_read_a_configured_main_profile():
-    from sift.query.nodes import FieldBoost, Match
-    from sift.query.profiles import Searched
+    from py_sift.query.nodes import FieldBoost, Match
+    from py_sift.query.profiles import Searched
 
     class NoteIndex(sift.Index):
         title = sift.TextField()

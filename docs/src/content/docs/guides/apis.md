@@ -8,7 +8,7 @@ description: Turn request parameters into a safe search in any framework, and se
 `sift.SearchParams` declares what a search endpoint accepts. It reads only those parameters, converts each value to its field's type, and enforces limits. It works with Flask, FastAPI, Starlette, Django, or a plain dict:
 
 ```python
-import sift
+import py_sift as sift
 
 
 class ArticleSearch(sift.SearchParams):

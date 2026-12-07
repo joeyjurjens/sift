@@ -23,17 +23,17 @@ from django.utils import timezone
 from asgiref.sync import sync_to_async
 
 from django_sift.configuration.loading import VersionedLoader
-from sift.backends.base.features import Feature, Support
-from sift.exceptions import InvalidRule
-from sift.query import curation, stopwords
-from sift.query.synonyms import Synonyms, expand, parse
-from sift.text.words import words
+from py_sift.backends.base.features import Feature, Support
+from py_sift.exceptions import InvalidRule
+from py_sift.query import curation, stopwords
+from py_sift.query.synonyms import Synonyms, expand, parse
+from py_sift.text.words import words
 
 if TYPE_CHECKING:
     from django_sift.models import Curation
-    from sift.backends.base.base import BaseBackend
-    from sift.query.search import SearchSpec
-    from sift.schema.index import Index
+    from py_sift.backends.base.base import BaseBackend
+    from py_sift.query.search import SearchSpec
+    from py_sift.schema.index import Index
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +222,7 @@ def apply(
 
 
 async def run_blocking(work: Callable[[], "SearchSpec"]) -> "SearchSpec":
-    """Rewriting for an async search (``sift.query.rewrite.run_blocking``):
+    """Rewriting for an async search (``py_sift.query.rewrite.run_blocking``):
     the rules and queryset filters are read with the ORM, whose connections
     belong to a thread, so it runs as any ORM call from async code does."""
     return await sync_to_async(work)()
@@ -259,8 +259,8 @@ def push_synonyms() -> None:
 
 
 def _push(native: Any, push: Any) -> None:
-    from sift.backends.base.handler import backends
-    from sift.registry import registry
+    from py_sift.backends.base.handler import backends
+    from py_sift.registry import registry
 
     for index in registry:
         for alias in index._meta.backends:

@@ -4,11 +4,11 @@ from collections.abc import Iterator
 
 import pytest
 
-import sift
-from sift.backends.base.handler import backends
-from sift.backends.typesense import TypesenseBackend
-from sift.exceptions import SiftError, UnsupportedFeature
-from sift.testing import BackendConformance, ConformancePlaceIndex
+import py_sift as sift
+from py_sift.backends.base.handler import backends
+from py_sift.backends.typesense import TypesenseBackend
+from py_sift.exceptions import SiftError, UnsupportedFeature
+from py_sift.testing import BackendConformance, ConformancePlaceIndex
 
 pytestmark = pytest.mark.containers
 
@@ -17,7 +17,7 @@ class TestTypesenseBackend(BackendConformance):
     @pytest.fixture
     def alias(self, search_backends, typesense_url) -> Iterator[str]:
         search_backends["engine"] = {
-            "BACKEND": "sift.backends.typesense.TypesenseBackend",
+            "BACKEND": "py_sift.backends.typesense.TypesenseBackend",
             "OPTIONS": {
                 "nodes": [typesense_url],
                 "api_key": "sift-test",
@@ -83,7 +83,7 @@ class TestTypesenseBackend(BackendConformance):
         assert backend.alias_target(alias) == before
 
     def test_native_synonyms(self, backend, search) -> None:
-        from sift.query.synonyms import parse
+        from py_sift.query.synonyms import parse
 
         assert (
             backend.features.support(sift.Feature.TEXT_SYNONYMS) is sift.Support.NATIVE

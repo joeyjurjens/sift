@@ -1,4 +1,4 @@
-from sift.display.highlight import END, START, Snippets, fragments, snippet
+from py_sift.display.highlight import END, START, Snippets, fragments, snippet
 
 
 def marked(text: str, *words: str) -> str:

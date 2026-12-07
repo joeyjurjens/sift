@@ -1,8 +1,8 @@
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from sift.exceptions import ConfigurationError
-from sift.schema.index import Index, IndexOptions
+from py_sift.exceptions import ConfigurationError
+from py_sift.schema.index import Index, IndexOptions
 
 if TYPE_CHECKING:
     from django.db.models import Model, QuerySet
@@ -59,7 +59,7 @@ class ModelIndex(Index, abstract=True):
     @classmethod
     def translated_class(cls) -> type | None:
         """The model: the translation source says which of its fields are
-        translated (``sift.schema.translations``)."""
+        translated (``py_sift.schema.translations``)."""
         return cls.get_model()
 
     @classmethod

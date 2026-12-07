@@ -84,7 +84,7 @@ title = sift.TextField(boost=3, autocomplete=True, language="nl")
 | `language` | the backend's | Analyse the text in this language: stemming and stopwords, so "fietsen" finds "fiets" |
 | `analyzer` | `None` | A custom analysis recipe, on Elasticsearch, OpenSearch and Solr |
 
-Languages are two-letter codes. `sift.text.languages.LANGUAGES` lists them: `ar`, `da`, `de`, `en`, `es`, `fi`, `fr`, `hu`, `it`, `nl`, `no`, `pt`, `ro`, `ru`, `sv`, `tr`. Changing a field's language needs a rebuild.
+Languages are two-letter codes. `py_sift.text.languages.LANGUAGES` lists them: `ar`, `da`, `de`, `en`, `es`, `fi`, `fr`, `hu`, `it`, `nl`, `no`, `pt`, `ro`, `ru`, `sv`, `tr`. Changing a field's language needs a rebuild.
 
 How each engine applies `language`:
 
@@ -102,12 +102,12 @@ How each engine applies `language`:
 An analyzer is the recipe that turns text into searchable words: split, lowercase, remove accents, stem. On Elasticsearch, OpenSearch and Solr, a text field can have its own:
 
 ```python
-from sift.text.analysis import PRESETS
+from py_sift.text.analysis import PRESETS
 
 sku_words = sift.TextField(analyzer=PRESETS["product_codes"])
 ```
 
-The presets are `standard`, `names`, `language`, `search_as_you_type`, `exact_insensitive` and `product_codes`. You can also build your own `sift.text.analysis.Analyzer`. `backend.explain(analyzer, text)` shows the words after each step.
+The presets are `standard`, `names`, `language`, `search_as_you_type`, `exact_insensitive` and `product_codes`. You can also build your own `py_sift.text.analysis.Analyzer`. `backend.explain(analyzer, text)` shows the words after each step.
 
 In Django, the search console has an **Analyzers** section where you try, copy and edit analyzers, and pick one per field. See [Search console](search-console.md#analyzers).
 
@@ -172,7 +172,7 @@ Added fields have no class attribute. Reach them by name:
 ProductIndex.search().filter(color="red").facet(ProductIndex.field("color").terms())
 ```
 
-Without Django, `sift.configuration.use(provider)` sets where this configuration comes from. `provider(index)` returns an `IndexSettings` with field overrides (`FieldSettings`) and added fields (`AddedField`).
+Without Django, `py_sift.configuration.use(provider)` sets where this configuration comes from. `provider(index)` returns an `IndexSettings` with field overrides (`FieldSettings`) and added fields (`AddedField`).
 
 ## Next
 

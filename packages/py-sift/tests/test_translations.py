@@ -3,10 +3,10 @@ language, with the default language as a fallback."""
 
 import pytest
 
-import sift
-from sift.backends.base.handler import backends
-from sift.exceptions import ConfigurationError
-from sift.schema import translations
+import py_sift as sift
+from py_sift.backends.base.handler import backends
+from py_sift.exceptions import ConfigurationError
+from py_sift.schema import translations
 
 
 class Shop(sift.Index):

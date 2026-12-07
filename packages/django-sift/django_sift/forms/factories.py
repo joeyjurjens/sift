@@ -14,9 +14,9 @@ from django_sift.forms.fields import (
     SortField,
 )
 from django_sift.forms.form import SearchForm
-from sift import params
-from sift.params import SearchParams
-from sift.schema.index import Index
+from py_sift import params
+from py_sift.params import SearchParams
+from py_sift.schema.index import Index
 
 
 def formfield_for(param: params.Param[Any]) -> forms.Field | None:

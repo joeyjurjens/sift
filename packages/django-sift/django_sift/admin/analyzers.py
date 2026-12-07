@@ -9,7 +9,7 @@ from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext_lazy as _
 
 from django_sift.models import Analyzer, AnalyzerStep
-from sift.text.analysis import FILTERS, PRESETS, TOKENIZERS
+from py_sift.text.analysis import FILTERS, PRESETS, TOKENIZERS
 
 
 class AnalyzerStepInline(admin.TabularInline):

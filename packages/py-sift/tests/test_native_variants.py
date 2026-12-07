@@ -3,12 +3,12 @@ OpenSearch and Solr are sent (the document carries the value once)."""
 
 import json
 
-import sift
-from sift.backends.base import variants
-from sift.backends.elasticsearch import ElasticsearchBackend
-from sift.backends.esfamily.mapping import concrete_name
-from sift.backends.solr.schema import copy_fields_for, to_solr
-from sift.testing import TITLED, ConformanceTitledIndex
+import py_sift as sift
+from py_sift.backends.base import variants
+from py_sift.backends.elasticsearch import ElasticsearchBackend
+from py_sift.backends.esfamily.mapping import concrete_name
+from py_sift.backends.solr.schema import copy_fields_for, to_solr
+from py_sift.testing import TITLED, ConformanceTitledIndex
 
 
 class Shapes(sift.Index):

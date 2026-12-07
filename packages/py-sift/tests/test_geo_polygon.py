@@ -1,9 +1,9 @@
 import pytest
 
-from sift import GeoPoint, indexing
-from sift.exceptions import FieldError
-from sift.schema.fields import MAX_POLYGON_POINTS
-from sift.testing import PLACES, ConformancePlaceIndex
+from py_sift import GeoPoint, indexing
+from py_sift.exceptions import FieldError
+from py_sift.schema.fields import MAX_POLYGON_POINTS
+from py_sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex
 SQUARE = [GeoPoint(53, 4), GeoPoint(53, 6), GeoPoint(51, 6), GeoPoint(51, 4)]

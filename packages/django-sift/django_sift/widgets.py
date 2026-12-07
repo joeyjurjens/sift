@@ -1,5 +1,5 @@
 """How a facet shows its values: checkboxes, one box for yes/no, a
-dropdown. Colours and images set for values (``sift.display.looks``) show beside
+dropdown. Colours and images set for values (``py_sift.display.looks``) show beside
 the labels of whichever widget lists them. Each is a Django widget with a template for the whole facet
 (``{{ field.as_field_group }}``), so pages render any facet with one line,
 and a project can override a widget's templates or register its own.
@@ -20,9 +20,9 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
-from sift.display.looks import COLOUR, IMAGE, SYMBOL
-from sift.results import Bucket
-from sift.schema.fields import Field
+from py_sift.display.looks import COLOUR, IMAGE, SYMBOL
+from py_sift.results import Bucket
+from py_sift.schema.fields import Field
 
 if TYPE_CHECKING:
     from django_sift.forms import FacetField
@@ -122,7 +122,7 @@ class FacetWidget(Protocol):
     """One value's markup, also sent for values a search box finds; None
     when the widget can't add values (a dropdown)."""
     shows: ClassVar[tuple[str, ...]]
-    """The kinds of look (``sift.display.looks``) shown beside each label."""
+    """The kinds of look (``py_sift.display.looks``) shown beside each label."""
     options_form: ClassVar[type[forms.Form] | None]
     """The widget's options as a form (``clean_options``); None for none."""
     searchable: bool
@@ -170,7 +170,7 @@ class Checkboxes(forms.CheckboxSelectMultiple):
     option_template: ClassVar[str | None] = "sift/widgets/option.html"
     """One value's markup, also sent for values a search box finds."""
     shows: ClassVar[tuple[str, ...]] = (COLOUR, IMAGE, SYMBOL)
-    """The kinds of look (``sift.display.looks``) shown beside each label."""
+    """The kinds of look (``py_sift.display.looks``) shown beside each label."""
     options_form: ClassVar[type[forms.Form] | None] = ListOptions
     visible: int | None = None
     search: str = "auto"

@@ -3,10 +3,10 @@ or stray spaces, on every engine."""
 
 import pytest
 
-import sift
-from sift.backends.base.handler import backends
-from sift.exceptions import ConfigurationError
-from sift.text.normalizers import INSENSITIVE
+import py_sift as sift
+from py_sift.backends.base.handler import backends
+from py_sift.exceptions import ConfigurationError
+from py_sift.text.normalizers import INSENSITIVE
 
 
 class People(sift.Index):

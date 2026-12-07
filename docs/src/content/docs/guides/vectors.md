@@ -6,7 +6,7 @@ description: Find documents by meaning instead of by shared words, and mix both.
 Text search finds documents that share words with the query. "Quiet place by the sea" doesn't find "Peaceful beach house", because no word matches. Vector search finds it, because the meaning is close.
 
 ```python
-from sift.schema.embedders import SentenceTransformerEmbedder
+from py_sift.schema.embedders import SentenceTransformerEmbedder
 
 
 class RentalIndex(sift.ModelIndex):
@@ -53,7 +53,7 @@ There are three ways.
 An embedder turns text into vectors when documents are indexed and when you search with `nearest_text()`:
 
 ```python
-from sift.schema.embedders import CachedEmbedder, SentenceTransformerEmbedder
+from py_sift.schema.embedders import CachedEmbedder, SentenceTransformerEmbedder
 
 embedder = CachedEmbedder(SentenceTransformerEmbedder("all-MiniLM-L6-v2"))
 

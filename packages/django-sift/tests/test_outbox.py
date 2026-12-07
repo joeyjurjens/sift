@@ -21,7 +21,7 @@ pytestmark = pytest.mark.django_db
 IMMEDIATE = {"default": {"BACKEND": "django.tasks.backends.immediate.ImmediateBackend"}}
 DEFERRING = {"default": {"BACKEND": "django.tasks.backends.dummy.DummyBackend"}}
 BROKEN = {"default": {"BACKEND": "nowhere.Backend"}}
-MEMORY = {"default": {"BACKEND": "sift.backends.memory.MemoryBackend"}}
+MEMORY = {"default": {"BACKEND": "py_sift.backends.memory.MemoryBackend"}}
 
 
 @pytest.fixture(autouse=True)

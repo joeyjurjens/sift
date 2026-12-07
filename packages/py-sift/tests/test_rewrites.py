@@ -4,12 +4,12 @@ from dataclasses import replace
 
 import pytest
 
-import sift
-from sift import indexing
-from sift.exceptions import InvalidRule
-from sift.query import curation, rewrite
-from sift.query.curation import Curation, MatchType
-from sift.query.nodes import (
+import py_sift as sift
+from py_sift import indexing
+from py_sift.exceptions import InvalidRule
+from py_sift.query import curation, rewrite
+from py_sift.query.curation import Curation, MatchType
+from py_sift.query.nodes import (
     And,
     DocumentIds,
     Everything,
@@ -20,8 +20,8 @@ from sift.query.nodes import (
     Pinned,
     UserQuery,
 )
-from sift.query.synonyms import expand, parse
-from sift.testing import PLACES, ConformancePlaceIndex
+from py_sift.query.synonyms import expand, parse
+from py_sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex
 
@@ -161,26 +161,26 @@ class TestStopwords:
     words = frozenset({"the", "a", "of"})
 
     def test_left_out_of_matches(self):
-        from sift.query.stopwords import remove
+        from py_sift.query.stopwords import remove
 
         assert remove(Match("the house of a cat"), self.words) == Match("house cat")
 
     def test_phrases_and_stopword_only_queries_are_kept(self):
-        from sift.query.stopwords import remove
+        from py_sift.query.stopwords import remove
 
         assert remove(sift.Phrase("the house"), self.words) == sift.Phrase("the house")
         only = Match("the a")
         assert remove(only, self.words) is only
 
     def test_parse(self):
-        from sift.query.stopwords import parse
+        from py_sift.query.stopwords import parse
 
         assert parse("The, a\nof  and") == frozenset({"the", "a", "of", "and"})
 
 
 def test_use_rules_without_django():
-    from sift.query import curation as curations
-    from sift.query import stopwords, synonyms
+    from py_sift.query import curation as curations
+    from py_sift.query import stopwords, synonyms
 
     indexing.update(PlaceIndex, PLACES)
     rules = synonyms.parse(["hut, cabin"])
@@ -198,7 +198,7 @@ def test_use_rules_without_django():
 
 
 def test_using_rules_again_replaces_them_instead_of_applying_both():
-    from sift.query import synonyms
+    from py_sift.query import synonyms
 
     first = synonyms.parse(["hut, cabin"])
     second = synonyms.parse(["hut, shack"])
@@ -212,7 +212,7 @@ def test_using_rules_again_replaces_them_instead_of_applying_both():
 
 
 def test_picked_facets_count_from_one_rewrite_however_many_facets():
-    from sift.testing import PRODUCTS, ConformanceProductIndex
+    from py_sift.testing import PRODUCTS, ConformanceProductIndex
 
     indexing.update(ConformanceProductIndex, PRODUCTS)
     variants = ConformanceProductIndex.variants

@@ -51,13 +51,13 @@ from django_sift.searching import (
     suggestion_for,
 )
 from django_sift.throttling import ThrottleMixin
-from sift.exceptions import InvalidCursor
-from sift.query.nodes import Autocomplete
-from sift.query.search import Search
-from sift.query.spelling import Suggestion
-from sift.results import Bucket, Results
-from sift.schema.fields import Field
-from sift.schema.index import Index
+from py_sift.exceptions import InvalidCursor
+from py_sift.query.nodes import Autocomplete
+from py_sift.query.search import Search
+from py_sift.query.spelling import Suggestion
+from py_sift.results import Bucket, Results
+from py_sift.schema.fields import Field
+from py_sift.schema.index import Index
 
 ALL_FIELDS = "__all__"
 

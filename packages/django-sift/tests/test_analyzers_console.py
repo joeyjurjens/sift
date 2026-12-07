@@ -9,7 +9,7 @@ import pytest
 
 from django_sift import configuration
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
-from sift.backends.base.handler import backends
+from py_sift.backends.base.handler import backends
 from tests.test_analyzers import prefixes
 
 pytestmark = pytest.mark.django_db

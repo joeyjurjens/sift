@@ -1,6 +1,6 @@
 """The console's field list with object and nested fields."""
 
-import sift
+import py_sift as sift
 from django_sift import configuration
 from django_sift.console.fields import FieldList, FieldSummary
 

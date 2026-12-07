@@ -1,0 +1,274 @@
+"""Text search: matching, phrases, autocomplete, suggestions, analysis and highlights."""
+
+import asyncio
+from collections.abc import Iterator
+
+import pytest
+
+from py_sift.backends.base.base import BaseBackend
+from py_sift.backends.base.features import Feature
+from py_sift.display.highlight import Snippets
+from py_sift.query import rewrite, stopwords, synonyms
+from py_sift.query.nodes import Autocomplete, Fuzzy, Match, Operator, Phrase, UserQuery
+from py_sift.query.search import Search
+from py_sift.testing.base import ConformanceBase, Loaded, ids, requires
+from py_sift.testing.documents import (
+    DUTCH,
+    PLACES,
+    TYPED,
+    ConformanceDutchIndex,
+    ConformancePlaceIndex,
+    ConformanceTitledIndex,
+    ConformanceTypingIndex,
+)
+from py_sift.text.analysis import PRESETS
+
+
+class TextConformance(ConformanceBase):
+    @pytest.fixture
+    def synonym_rules(self, backend: BaseBackend) -> Iterator[None]:
+        """ "flat" a synonym of "apartment", "quiet" a stopword; then the
+        rules as they were, set up again."""
+        previous = synonyms.rules.source, stopwords.rules.source
+        registered = list(rewrite.rewriters)
+        parsed = synonyms.parse(["flat, apartment"])
+        synonyms.rules.use(lambda _: parsed)
+        stopwords.rules.use(lambda _: frozenset({"quiet"}))
+        try:
+            yield
+        finally:
+            synonyms.rules.source, stopwords.rules.source = previous
+            rewrite.rewriters[:] = registered
+            backend.setup(ConformancePlaceIndex)
+
+    def test_text_match_uses_field_boosts(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        found = ids(search.query("sea"))
+        assert set(found) == {"1", "2", "4"}
+        assert found[0] == "4", "a title match (boost 3) must outrank body matches"
+
+    def test_text_match_limited_to_fields(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        index = ConformancePlaceIndex
+        assert ids(search.query("sea", fields=[index.title])) == ["4"]
+
+    def test_user_syntax_reads_words_phrases_and_exclusions(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+
+        def found(text: str) -> list[str]:
+            return sorted(ids(search.query(UserQuery(text))))
+
+        assert found("sea garden") == ["1"], "all words"
+        assert found("sea -apartment") == ["1", "2"], "-word excludes"
+        assert found('"sea view"') == ["4"], "quotes make a phrase"
+        if not backend.features.has(Feature.TEXT_USER_SYNTAX):
+            assert found("cabin or loft") == ["2", "3"], "or joins neighbours"
+
+    def test_a_phrase_matches_its_words_in_order(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_PHRASE)
+        assert ids(search.query(Phrase("sea view"))) == ["4"]
+
+    def test_phrases_stay_within_one_field(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_PHRASE)
+        index = ConformancePlaceIndex
+        # "City loft" then "Modern loft in the city": "loft modern" spans both.
+        assert ids(search.query(Phrase("loft modern"))) == []
+        fields = (index.title.boosted(1), index.body.boosted(1))
+        assert ids(search.query(Phrase("loft modern", fields=fields))) == []
+
+    def test_all_words_may_be_in_different_fields(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        index = ConformancePlaceIndex
+        # "seaside" is only in a title, "garden" only in bodies.
+        both = Match("seaside garden", operator=Operator.AND)
+        assert ids(search.query(both)) == ["1"]
+        fields = (index.title.boosted(1), index.body.boosted(1))
+        explicit = Match("seaside garden", operator=Operator.AND, fields=fields)
+        assert ids(search.query(explicit)) == ["1"]
+        if backend.features.has(Feature.TEXT_AUTOCOMPLETE):
+            typed = Autocomplete("seaside gard", fields=fields)
+            assert ids(search.query(typed)) == ["1"]
+
+    def test_autocomplete_matches_prefixes_of_the_last_word(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_AUTOCOMPLETE)
+        assert ids(search.query(Autocomplete("cott"))) == ["1"]
+        assert ids(search.query(Autocomplete("fo"))) == ["3"]
+        assert ids(search.query(Autocomplete("sea vi"))) == ["4"]
+        assert ids(search.query(Autocomplete("cabin sea"))) == []
+
+    def test_autocomplete_highlights_the_completed_word(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_AUTOCOMPLETE, Feature.RESULTS_HIGHLIGHT)
+        index = ConformancePlaceIndex
+        hit = (
+            search.query(Autocomplete("cott")).highlight(index.title).execute().hits[0]
+        )
+        (fragment,) = hit.highlights["title"]
+        assert "<mark>cott" in fragment.lower()
+
+    def test_fuzzy_matches_misspellings(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_FUZZY)
+        assert ids(search.query(Fuzzy("cotage")))[0] == "1"
+
+    def test_spelling_suggestions_correct_unknown_words(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_SUGGEST)
+        suggestion = search.suggest("cotage by the sea")
+        assert suggestion is not None
+        assert suggestion.text == "cottage by the sea"
+        assert suggestion.corrections == {"cotage": "cottage"}
+        assert str(search.suggest("Forrest cabin")) == "forest cabin"
+        assert search.suggest("forest cabin") is None
+        assert search.suggest("xyzzy") is None, "nothing close: no suggestion"
+
+    def test_spelling_suggestions_run_async_too(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_SUGGEST)
+
+        async def suggest() -> list[str | None]:
+            texts = ["cotage by the sea", "forest cabin"]
+            found = [await search.asuggest(text) for text in texts]
+            return [str(suggestion) if suggestion else None for suggestion in found]
+
+        assert asyncio.run(suggest()) == ["cottage by the sea", None]
+
+    def test_similar_documents_share_words_and_follow_filters(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        index = ConformancePlaceIndex
+        similar = ids(search.similar_to("4"))  # "Sea view apartment"
+        assert similar and "4" not in similar
+        assert set(similar) <= {"1", "2", "3"}
+        assert "1" in similar or "2" in similar, "the other sea places"
+        narrowed = ids(search.similar_to("4").filter(index.kind == "apartment"))
+        assert narrowed == ["2"]
+
+    @pytest.mark.usefixtures("synonym_rules")
+    def test_synonyms_widen_and_stopwords_drop_words(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Native engines get the rules on setup; the others, rewritten queries."""
+        backend.setup(ConformancePlaceIndex)  # pushes the rules to native engines
+        assert ids(search.query("flat")) == ["4"], "flat finds apartments"
+        both = Match("quiet cabin", operator=Operator.AND)
+        assert ids(search.query(both)) == ["3"], "quiet is left out"
+
+    def test_profiles_choose_the_fields_a_search_reads(
+        self, backend: BaseBackend, titled: Search[ConformanceTitledIndex]
+    ) -> None:
+        """Profiles choose what a kind of search reads: the main one the
+        title and tag words, the typing one prefixes of the title."""
+        requires(backend, Feature.TEXT_MATCH, Feature.TEXT_AUTOCOMPLETE)
+        index = ConformanceTitledIndex
+        steel = titled.query("steel").execute()
+        assert [hit.id for hit in steel] == ["kettle"], "main reads tag words"
+        assert not titled.query("cop").execute().total, "main: whole words"
+        typed = titled.query("cop", profile=index.typing).execute()
+        assert sorted(hit.id for hit in typed) == ["kettle", "pan"]
+        by_name = titled.query("cop", profile="typing").execute()
+        assert by_name.total == 2
+        # Mixed: the title as words and its variant as you type, on every
+        # engine (one query over both, where an engine takes one).
+        either = titled.query("kettle", profile=index.either).execute()
+        assert sorted(hit.id for hit in either) == ["kettle", "stand"]
+        started = titled.query("cop", profile=index.either).execute()
+        assert sorted(hit.id for hit in started) == ["kettle", "pan"]
+
+    def test_text_is_stemmed_in_its_language(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        """Dutch stemming: "katten" (cats) finds "kat" (cat). (Stemmers
+        differ per engine: PostgreSQL's keeps "fietsen" and "fiets" apart.)"""
+        requires(backend, Feature.TEXT_LANGUAGE, Feature.TEXT_STEMMING)
+        dutch = loaded.ensure(backend, ConformanceDutchIndex, DUTCH)
+        assert [hit.id for hit in dutch.query("katten").execute()] == ["cat"]
+
+    def test_custom_analyzers_store_prefixes_but_search_whole_words(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        """Prefixes are stored, not searched: "lam" finds lamp, not lantern."""
+        requires(backend, Feature.TEXT_ANALYZERS)
+        search = loaded.ensure(backend, ConformanceTypingIndex, TYPED)
+        assert [hit.id for hit in search.query("lam").execute()] == ["lamp"]
+        assert sorted(hit.id for hit in search.query("la").execute()) == [
+            "lamp",
+            "lantern",
+        ]
+        stages = backend.explain(PRESETS["search_as_you_type"], "Lamp")
+        assert stages[-1].tokens == ("la", "lam", "lamp")
+        searched = backend.explain(
+            PRESETS["search_as_you_type"], "Lamp", searching=True
+        )
+        assert searched[-1].tokens == ("lamp",)
+
+    def test_preset_examples_hold(self, backend: BaseBackend) -> None:
+        """The admin shows each preset's example; the engine must agree."""
+        requires(backend, Feature.TEXT_ANALYZERS)
+        for preset in PRESETS.values():
+            assert preset.example is not None, f"{preset.name} has no example"
+            stored, query = preset.example
+            kept = set(backend.explain(preset, stored)[-1].tokens)
+            searched = backend.explain(preset, query, searching=True)[-1].tokens
+            assert set(searched) <= kept, (preset.name, searched, kept)
+
+    def test_highlights_mark_the_matched_words(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.RESULTS_HIGHLIGHT)
+        index = ConformancePlaceIndex
+        hit = search.query("cabin").highlight(index.title).execute().hits[0]
+        assert any("<mark>cabin</mark>" in f.lower() for f in hit.highlights["title"])
+
+    @pytest.mark.usefixtures("changes_places")
+    def test_highlight_snippets_cut_long_text_around_the_match(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.RESULTS_HIGHLIGHT)
+        index = ConformancePlaceIndex
+        body = "quiet words " * 40 + "a hidden lake nearby " + "more words " * 40
+        backend.upsert(
+            index, [index.prepare({**PLACES[2], "id": 6, "body": body})]
+        ).wait()
+        results = search.query("lake").highlight(
+            index.body, snippets=Snippets(size=60, count=2)
+        )
+        hit = next(hit for hit in results.execute() if hit.id == "6")
+        (fragment,) = hit.highlights["body"]
+        assert "<mark>lake</mark>" in fragment.lower()
+        assert fragment.startswith("…") and fragment.endswith("…")
+        assert len(fragment) < 100
+
+    @pytest.mark.usefixtures("changes_places")
+    def test_highlights_escape_indexed_markup(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.RESULTS_HIGHLIGHT)
+        index = ConformancePlaceIndex
+        hostile = {**PLACES[2], "id": 5, "title": "<img src=x onerror=alert(1)> cabin"}
+        backend.upsert(index, [index.prepare(hostile)]).wait()
+        results = search.query("cabin").filter(index.price == 90)
+        hit = next(h for h in results.highlight(index.title).execute() if h.id == "5")
+        (fragment,) = hit.highlights["title"]
+        assert "<img" not in fragment
+        assert "&lt;img" in fragment
+        assert "<mark>cabin</mark>" in fragment.lower()

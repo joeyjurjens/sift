@@ -2,11 +2,11 @@
 
 import pytest
 
-from sift.backends.base.histograms import MAX_BUCKETS
-from sift.backends.hosted.numbers import histogram_buckets
-from sift.exceptions import UnsupportedFeature
-from sift.query.facets import HistogramFacet
-from sift.schema.fields import FloatField
+from py_sift.backends.base.histograms import MAX_BUCKETS
+from py_sift.backends.hosted.numbers import histogram_buckets
+from py_sift.exceptions import UnsupportedFeature
+from py_sift.query.facets import HistogramFacet
+from py_sift.schema.fields import FloatField
 
 
 def test_bucket_edges_come_out_as_written():

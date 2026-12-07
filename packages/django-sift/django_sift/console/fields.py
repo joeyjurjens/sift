@@ -25,14 +25,14 @@ from django_sift.configuration.looks import can_have_looks
 from django_sift.console import access, display, variant_preview
 from django_sift.console.base import IndexPage, pending_fields
 from django_sift.models import Analyzer, FieldConfig
-from sift import configuration as sift_configuration
-from sift.backends.base.features import Feature
-from sift.backends.base.handler import backends
-from sift.query.profiles import AUTOCOMPLETE
-from sift.schema.attributes import sample
-from sift.schema.fields import Field, ListField, TextField
-from sift.text.analysis import PRESETS
-from sift.text.languages import LANGUAGES
+from py_sift import configuration as sift_configuration
+from py_sift.backends.base.features import Feature
+from py_sift.backends.base.handler import backends
+from py_sift.query.profiles import AUTOCOMPLETE
+from py_sift.schema.attributes import sample
+from py_sift.schema.fields import Field, ListField, TextField
+from py_sift.text.analysis import PRESETS
+from py_sift.text.languages import LANGUAGES
 
 FLAGS = {
     "searchable": (_("Searched"), _("Text searches look in it.")),
@@ -140,8 +140,8 @@ class FieldList(IndexPage):
         return self.respond(request, context)
 
     def _grouped(self, summaries: list[FieldSummary]) -> list[FieldSummary]:
-        """Fields stored once per language (``sift.schema.translations``) or per key
-        (``sift.schema.dimensions``) as one row under their declared name, listing
+        """Fields stored once per language (``py_sift.schema.translations``) or per key
+        (``py_sift.schema.dimensions``) as one row under their declared name, listing
         the stored ones; each keeps its own page and settings."""
         fields = self.index.get_fields()
         found: list[FieldSummary] = []

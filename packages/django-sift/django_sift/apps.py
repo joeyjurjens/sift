@@ -22,9 +22,9 @@ class SiftConfig(AppConfig):
         )
         from django_sift.configuration import rewrites
         from django_sift.indexing import tracking
-        from sift.backends.base.handler import backends
-        from sift.query import cursor, rewrite, stopwords, synonyms
-        from sift.query.rewrite import register_resolver, register_rewriter
+        from py_sift.backends.base.handler import backends
+        from py_sift.query import cursor, rewrite, stopwords, synonyms
+        from py_sift.query.rewrite import register_resolver, register_rewriter
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
         # The project's i18n package, so translated fields follow it.
@@ -35,7 +35,7 @@ class SiftConfig(AppConfig):
         install()
         # Language partitions prepare documents with their language active,
         # so translated model fields give that language's value.
-        from sift.schema import partitions
+        from py_sift.schema import partitions
 
         partitions.activate = translation.override
         # Only cursors this site issued are accepted (see sift.query.cursor).

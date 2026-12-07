@@ -6,9 +6,9 @@ from django.db import transaction
 
 from django_sift.configuration.changes.base import ChangeError, check_name
 from django_sift.models import ProfileField, SearchProfile
-from sift.exceptions import ConfigurationError
-from sift.query.profiles import Matching, Profile, Searched
-from sift.schema.index import Index
+from py_sift.exceptions import ConfigurationError
+from py_sift.query.profiles import Matching, Profile, Searched
+from py_sift.schema.index import Index
 
 
 @dataclass

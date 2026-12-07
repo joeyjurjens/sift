@@ -16,7 +16,7 @@ INSTALLED_APPS = [
 
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "sift.backends.meilisearch.MeilisearchBackend",
+        "BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend",
         "OPTIONS": {...},
     }
 }

@@ -3,11 +3,11 @@ import re
 
 import pytest
 
-import sift
-from sift import indexing
-from sift.backends.base.facet_values import value_matches
-from sift.backends.esfamily.compiler import word_prefix_pattern
-from sift.testing import PLACES, ConformancePlaceIndex
+import py_sift as sift
+from py_sift import indexing
+from py_sift.backends.base.facet_values import value_matches
+from py_sift.backends.esfamily.compiler import word_prefix_pattern
+from py_sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex
 

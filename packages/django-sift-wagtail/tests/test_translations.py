@@ -9,9 +9,9 @@ from wagtail.models import Locale
 
 import django_sift as sift
 from django_sift_wagtail.translations import WagtailLocales
-from sift import indexing
-from sift.schema import translations
-from sift.schema.translations import Combined
+from py_sift import indexing
+from py_sift.schema import translations
+from py_sift.schema.translations import Combined
 from tests.wagtailapp.models import Notice
 
 pytestmark = pytest.mark.django_db

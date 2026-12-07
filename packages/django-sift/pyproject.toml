@@ -58,7 +58,7 @@ testpaths = ["tests"]
 # leaves an event loop running that breaks asyncio.run() in later tests.
 addopts = "--strict-markers -m 'not browser'"
 markers = [
-    "containers: needs a service from sift.testing.services (Docker/Podman, or SIFT_TEST_<NAME>_URL)",
+    "containers: needs a service from py_sift.testing.services (Docker/Podman, or SIFT_TEST_<NAME>_URL)",
     "browser: drives a real browser with Playwright (run `playwright install chromium` once)",
 ]
 filterwarnings = ["ignore:.*is deprecated on v30:DeprecationWarning:typesense"]

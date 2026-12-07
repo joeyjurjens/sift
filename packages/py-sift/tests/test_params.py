@@ -2,11 +2,11 @@ import datetime as dt
 
 import pytest
 
-import sift
-from sift import indexing
-from sift.exceptions import ConfigurationError
-from sift.params import Cursor, Facet, Page, Period, Query, Range, Sort
-from sift.testing import (
+import py_sift as sift
+from py_sift import indexing
+from py_sift.exceptions import ConfigurationError
+from py_sift.params import Cursor, Facet, Page, Period, Query, Range, Sort
+from py_sift.testing import (
     PLACES,
     PRODUCTS,
     ConformancePlaceIndex,
@@ -194,7 +194,7 @@ def test_decimals_of_absurd_magnitude_are_refused():
 class TestSignedCursors:
     @pytest.fixture(autouse=True)
     def secret(self):
-        from sift.query import cursor
+        from py_sift.query import cursor
 
         cursor.set_secret("test-secret")
         yield
@@ -219,7 +219,7 @@ class TestSignedCursors:
     def test_tampered_cursors_are_refused(self):
         import json
 
-        from sift.query import cursor
+        from py_sift.query import cursor
 
         feed = self.feed()
         issued = feed.parse({}).search().execute().next_cursor
@@ -234,7 +234,7 @@ class TestSignedCursors:
 def test_unsigned_cursors_with_wrong_types_are_refused():
     import json
 
-    from sift.query import cursor
+    from py_sift.query import cursor
 
     class Feed(sift.SearchParams):
         sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
@@ -280,8 +280,8 @@ def test_text_with_search_syntax():
 
 
 def test_cursor_param_can_start_a_snapshot():
-    from sift.query.cursor import Snapshot
-    from sift.testing import ConformancePlaceIndex
+    from py_sift.query.cursor import Snapshot
+    from py_sift.testing import ConformancePlaceIndex
 
     param = sift.params.Cursor(size=5, snapshot=30)
     search = param.apply(ConformancePlaceIndex.search(), None)

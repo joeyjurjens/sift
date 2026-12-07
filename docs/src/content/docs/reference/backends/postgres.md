@@ -18,7 +18,7 @@ SEARCH_BACKENDS = {
 sift.search_backends.configure(
     {
         "default": {
-            "BACKEND": "sift.backends.postgres.PostgresBackend",
+            "BACKEND": "py_sift.backends.postgres.PostgresBackend",
             "OPTIONS": {"url": "postgresql+psycopg://user:pass@host/db"},
         }
     }

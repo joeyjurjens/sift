@@ -36,13 +36,13 @@ from django.utils.datastructures import MultiValueDict
 
 from django_sift import configuration, widgets
 from django_sift.forms.fields import BoundsField, FacetField, QueryField, RangeField
-from sift import configuration as sift_configuration
-from sift import params
-from sift.configuration import grouped_name
-from sift.exceptions import ConfigurationError, FieldError
-from sift.params import SearchParams
-from sift.schema.fields import Field, Filterable
-from sift.schema.index import Index
+from py_sift import configuration as sift_configuration
+from py_sift import params
+from py_sift.configuration import grouped_name
+from py_sift.exceptions import ConfigurationError, FieldError
+from py_sift.params import SearchParams
+from py_sift.schema.fields import Field, Filterable
+from py_sift.schema.index import Index
 
 if TYPE_CHECKING:
     from django_sift.forms.form import SearchForm

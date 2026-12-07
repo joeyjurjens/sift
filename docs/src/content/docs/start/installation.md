@@ -64,12 +64,12 @@ pip install "py-sift[meilisearch]"
 Configure the backends once at startup:
 
 ```python
-import sift
+import py_sift as sift
 
 sift.search_backends.configure(
     {
         "default": {
-            "BACKEND": "sift.backends.meilisearch.MeilisearchBackend",
+            "BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend",
             "OPTIONS": {"url": "http://localhost:7700", "api_key": "..."},
         },
     }

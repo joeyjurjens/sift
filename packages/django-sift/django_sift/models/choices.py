@@ -8,24 +8,24 @@ if TYPE_CHECKING:
 
 
 def _language_choices() -> list[tuple[str, str]]:
-    from sift.text.languages import LANGUAGES
+    from py_sift.text.languages import LANGUAGES
 
     return [(code, language.name) for code, language in LANGUAGES.items()]
 
 
 def _tokenizer_choices() -> list[tuple[str, str]]:
-    from sift.text.analysis import TOKENIZERS
+    from py_sift.text.analysis import TOKENIZERS
 
     return [(name, kind.label) for name, kind in TOKENIZERS.items()]
 
 
 def _step_choices() -> list[tuple[str, str]]:
-    from sift.text.analysis import FILTERS
+    from py_sift.text.analysis import FILTERS
 
     return [(name, kind.label) for name, kind in FILTERS.items()]
 
 
 def _preset_choices() -> list[tuple[str, str]]:
-    from sift.text.analysis import PRESETS
+    from py_sift.text.analysis import PRESETS
 
     return [(name, preset.label) for name, preset in PRESETS.items()]

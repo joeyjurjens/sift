@@ -63,7 +63,7 @@ The admin lists each index's pending changes, failures with their errors, and a 
 `QuerySet.update()`, `bulk_create()`, `bulk_update()` and raw SQL send no signals. Re-index those objects yourself:
 
 ```python
-from sift import indexing
+from py_sift import indexing
 
 indexing.update(ArticleIndex, Article.objects.filter(pk__in=changed_ids))
 ```
@@ -93,10 +93,10 @@ You can also rebuild from the admin. The index page runs it as a job with progre
 
 ## Write documents yourself
 
-`sift.indexing` writes to every backend in `Meta.backends`, or to the aliases you pass with `using=`. Use it for plain indexes, scripts, and changes syncing can't see:
+`py_sift.indexing` writes to every backend in `Meta.backends`, or to the aliases you pass with `using=`. Use it for plain indexes, scripts, and changes syncing can't see:
 
 ```python
-from sift import indexing
+from py_sift import indexing
 
 indexing.setup(EventIndex)  # create storage; idempotent
 indexing.update(EventIndex)  # everything from get_documents()

@@ -8,15 +8,15 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.pool import StaticPool
 
-from sift.backends.base.handler import backends
-from sift.backends.postgres import PostgresBackend
-from sift.backends.sql.base import SqlRequest
-from sift.exceptions import ConfigurationError
-from sift.query.nodes import Match, Operator, Similarity
-from sift.query.ranking import Boost
-from sift.schema.fields import IntegerField, KeywordField, VectorField
-from sift.schema.index import Index
-from sift.testing import (
+from py_sift.backends.base.handler import backends
+from py_sift.backends.postgres import PostgresBackend
+from py_sift.backends.sql.base import SqlRequest
+from py_sift.exceptions import ConfigurationError
+from py_sift.query.nodes import Match, Operator, Similarity
+from py_sift.query.ranking import Boost
+from py_sift.schema.fields import IntegerField, KeywordField, VectorField
+from py_sift.schema.index import Index
+from py_sift.testing import (
     PLACES,
     BackendConformance,
     ConformanceDutchIndex,
@@ -32,7 +32,7 @@ class TestSQLiteEngine(BackendConformance):
             "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
         )
         search_backends["sql"] = {
-            "BACKEND": "sift.backends.sqlite.SQLiteBackend",
+            "BACKEND": "py_sift.backends.sqlite.SQLiteBackend",
             "OPTIONS": {"engine": engine},
         }
         backends.close_all()
@@ -80,7 +80,7 @@ def test_a_rebuild_on_a_fresh_database_creates_the_tables(
 ) -> None:
     """``start_rebuild`` promises callers needn't run ``setup()`` first."""
     search_backends["fresh"] = {
-        "BACKEND": "sift.backends.sqlite.SQLiteBackend",
+        "BACKEND": "py_sift.backends.sqlite.SQLiteBackend",
         "OPTIONS": {"engine": sa.create_engine("sqlite://", poolclass=StaticPool)},
     }
     backends.close_all()
@@ -99,7 +99,7 @@ class TestPostgresEngine(BackendConformance):
     ) -> Iterator[str]:
         url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
         search_backends["sql"] = {
-            "BACKEND": "sift.backends.postgres.PostgresBackend",
+            "BACKEND": "py_sift.backends.postgres.PostgresBackend",
             "OPTIONS": {
                 "url": url,
                 "fuzzy": True,
@@ -115,7 +115,7 @@ class TestPostgresEngine(BackendConformance):
     ) -> None:
         url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
         search_backends["tuned"] = {
-            "BACKEND": "sift.backends.postgres.PostgresBackend",
+            "BACKEND": "py_sift.backends.postgres.PostgresBackend",
             "OPTIONS": {
                 "url": url,
                 "vectors": True,
@@ -168,7 +168,7 @@ class TestPostgresEngine(BackendConformance):
 
 def test_wrong_database_is_refused(search_backends: dict[str, Any]) -> None:
     search_backends["sql"] = {
-        "BACKEND": "sift.backends.postgres.PostgresBackend",
+        "BACKEND": "py_sift.backends.postgres.PostgresBackend",
         "OPTIONS": {"url": "sqlite://"},
     }
     with pytest.raises(ConfigurationError, match="postgresql"):
@@ -179,7 +179,7 @@ def test_wrong_database_is_refused(search_backends: dict[str, Any]) -> None:
 def test_postgres_analyze_shows_stemming_and_stopwords(search_backends, postgres_url):
     url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
     search_backends["pg"] = {
-        "BACKEND": "sift.backends.postgres.PostgresBackend",
+        "BACKEND": "py_sift.backends.postgres.PostgresBackend",
         "OPTIONS": {"url": url, "table": "sift_engine"},
     }
     backends.close_all()
@@ -193,7 +193,7 @@ def test_postgres_analyze_shows_stemming_and_stopwords(search_backends, postgres
 def postgres(search_backends: dict[str, Any], postgres_url: str) -> PostgresBackend:
     url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
     search_backends["pg"] = {
-        "BACKEND": "sift.backends.postgres.PostgresBackend",
+        "BACKEND": "py_sift.backends.postgres.PostgresBackend",
         "OPTIONS": {"url": url, "vectors": True, "table": "sift_engine_checks"},
     }
     backends.close_all()
@@ -275,7 +275,7 @@ class TestPostgresAsyncEngine(BackendConformance):
     ) -> Iterator[str]:
         url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
         search_backends["sql"] = {
-            "BACKEND": "sift.backends.postgres.PostgresBackend",
+            "BACKEND": "py_sift.backends.postgres.PostgresBackend",
             "OPTIONS": {
                 "url": url,
                 "async_url": url,
@@ -290,7 +290,7 @@ class TestPostgresAsyncEngine(BackendConformance):
     def test_async_searches_use_the_async_engine(self, backend, search) -> None:
         import asyncio
 
-        from sift.backends.sql.connection import EngineConnection
+        from py_sift.backends.sql.connection import EngineConnection
 
         connection = backend.connection
         assert isinstance(connection, EngineConnection)

@@ -27,11 +27,11 @@ from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
 from django_sift.console.preview import _title_field
 from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
-from sift.configuration import ProfileSettings
-from sift.exceptions import InvalidRule, SiftError
-from sift.query import stopwords
-from sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
-from sift.query.synonyms import parse
+from py_sift.configuration import ProfileSettings
+from py_sift.exceptions import InvalidRule, SiftError
+from py_sift.query import stopwords
+from py_sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
+from py_sift.query.synonyms import parse
 
 ALL = "all"
 

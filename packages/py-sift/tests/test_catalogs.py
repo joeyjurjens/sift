@@ -1,8 +1,8 @@
 """Customer catalogs on one shared index: products list their selections,
 and a customer's searches are filtered to its own."""
 
-import sift
-from sift.backends.base.handler import backends
+import py_sift as sift
+from py_sift.backends.base.handler import backends
 
 
 class Products(sift.Index):

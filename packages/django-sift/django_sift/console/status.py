@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django_sift.configuration import drift
-from sift.schema.index import Index
+from py_sift.schema.index import Index
 
 
 @dataclass

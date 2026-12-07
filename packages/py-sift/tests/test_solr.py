@@ -5,20 +5,20 @@ from collections.abc import Iterator
 
 import pytest
 
-import sift
-from sift.backends.base.handler import backends
-from sift.backends.solr.schema import MANAGED, schema_for
-from sift.backends.solr.values import solr_name
-from sift.exceptions import BackendError, InvalidCursor, UnsupportedFeature
-from sift.query import cursor
-from sift.testing import (
+import py_sift as sift
+from py_sift.backends.base.handler import backends
+from py_sift.backends.solr.schema import MANAGED, schema_for
+from py_sift.backends.solr.values import solr_name
+from py_sift.exceptions import BackendError, InvalidCursor, UnsupportedFeature
+from py_sift.query import cursor
+from py_sift.testing import (
     PLACES,
     PRODUCTS,
     BackendConformance,
     ConformancePlaceIndex,
     ConformanceProductIndex,
 )
-from sift.text.analysis import PRESETS
+from py_sift.text.analysis import PRESETS
 
 pytestmark = pytest.mark.containers
 
@@ -27,7 +27,7 @@ class TestSolrBackend(BackendConformance):
     @pytest.fixture
     def alias(self, search_backends, solr_url) -> Iterator[str]:
         search_backends["engine"] = {
-            "BACKEND": "sift.backends.solr.SolrBackend",
+            "BACKEND": "py_sift.backends.solr.SolrBackend",
             "OPTIONS": {"url": solr_url, "index_prefix": "sift_test_"},
         }
         backends.close_all()

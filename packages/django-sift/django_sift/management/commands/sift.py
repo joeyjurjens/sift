@@ -5,12 +5,12 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError
 
 from django_sift.configuration import drift
-from sift import indexing
-from sift.backends.base.features import Feature
-from sift.backends.base.handler import backends
-from sift.exceptions import RebuildRunning, RegistryError
-from sift.registry import registry
-from sift.schema.index import Index
+from py_sift import indexing
+from py_sift.backends.base.features import Feature
+from py_sift.backends.base.handler import backends
+from py_sift.exceptions import RebuildRunning, RegistryError
+from py_sift.registry import registry
+from py_sift.schema.index import Index
 
 ACTIONS = {
     "status": "Show each index, its backends and document counts.",
@@ -71,7 +71,7 @@ class Command(BaseCommand):
                     help=(
                         "Check every backend as if it behaved like this engine "
                         "(a backend's dotted path), e.g. "
-                        "sift.backends.elasticsearch.ElasticsearchBackend."
+                        "py_sift.backends.elasticsearch.ElasticsearchBackend."
                     ),
                 )
                 action.add_argument(
@@ -113,8 +113,8 @@ class Command(BaseCommand):
 
     def check_searches(self, options: dict[str, Any]) -> None:
         from django_sift.checks import find_issues
-        from sift.backends.base.handler import BackendHandler
-        from sift.backends.base.health import Level
+        from py_sift.backends.base.handler import BackendHandler
+        from py_sift.backends.base.health import Level
 
         settings = dict(backends.settings)
         if options["aliases"]:

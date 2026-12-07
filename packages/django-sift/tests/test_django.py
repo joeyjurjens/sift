@@ -5,7 +5,7 @@ from django.core import checks
 import pytest
 
 import django_sift as sift
-from sift import indexing
+from py_sift import indexing
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
@@ -76,14 +76,14 @@ def test_results_to_json():
 
 
 def test_search_backends_handler_is_not_shadowed_by_the_backends_package():
-    import sift.backends.memory  # noqa: F401 - makes the package an attribute
-    from sift.backends.base.handler import BackendHandler
+    import py_sift.backends.memory  # noqa: F401 - makes the package an attribute
+    from py_sift.backends.base.handler import BackendHandler
 
     assert isinstance(sift.search_backends, BackendHandler)
 
 
 def test_the_alias_reaches_sift_modules_django_sift_does_not_have():
-    core = importlib.import_module("sift")
+    core = importlib.import_module("py_sift")
     assert sift.schema is core.schema
     assert sift.query is core.query
     assert sift.text is core.text

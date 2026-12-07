@@ -32,8 +32,8 @@ from django_sift.models import (
     SearchReformulation,
     SuggestedSearch,
 )
-from sift.exceptions import SiftError
-from sift.text.words import words
+from py_sift.exceptions import SiftError
+from py_sift.text.words import words
 
 REFORMULATIONS_MIN = 2
 """How often a pair happened before Insights shows it."""

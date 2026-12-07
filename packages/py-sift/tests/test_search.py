@@ -8,12 +8,12 @@ from dataclasses import dataclass
 
 import pytest
 
-import sift
-from sift import indexing
-from sift.exceptions import DocumentError
-from sift.query.evaluate import PredicateCompiler
-from sift.query.lookups import lookups
-from sift.query.nodes import (
+import py_sift as sift
+from py_sift import indexing
+from py_sift.exceptions import DocumentError
+from py_sift.query.evaluate import PredicateCompiler
+from py_sift.query.lookups import lookups
+from py_sift.query.nodes import (
     And,
     AnyOf,
     Compare,
@@ -25,8 +25,8 @@ from sift.query.nodes import (
     Range,
     StartsWith,
 )
-from sift.registry import Registry
-from sift.testing import PLACES, ConformancePlaceIndex
+from py_sift.registry import Registry
+from py_sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex
 
@@ -119,7 +119,7 @@ class TestValidation:
             PlaceIndex.search(sift.Phrase("sea view"), fields=[PlaceIndex.title])
 
     def test_engine_nodes_are_refused_by_other_backends(self):
-        from sift.backends.esfamily import query as es
+        from py_sift.backends.esfamily import query as es
 
         with pytest.raises(sift.UnsupportedFeature, match="only works on esfamily"):
             PlaceIndex.search(es.RawQuery({"match_all": {}})).execute()
@@ -247,7 +247,7 @@ class TestRegistry:
 
 
 def test_async_hybrid_searches_run_both_sides_at_once():
-    from sift.query import hybrid
+    from py_sift.query import hybrid
 
     indexing.update(PlaceIndex, PLACES)
     backend = PlaceIndex.search().get_backend()

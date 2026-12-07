@@ -3,11 +3,11 @@ from types import SimpleNamespace
 
 import pytest
 
-import sift
-from sift.backends.elasticsearch import ElasticsearchBackend
-from sift.exceptions import ConfigurationError, DocumentError, FieldError
-from sift.query.nodes import Within
-from sift.results import document_json
+import py_sift as sift
+from py_sift.backends.elasticsearch import ElasticsearchBackend
+from py_sift.exceptions import ConfigurationError, DocumentError, FieldError
+from py_sift.query.nodes import Within
+from py_sift.results import document_json
 
 
 class Author(sift.Object):

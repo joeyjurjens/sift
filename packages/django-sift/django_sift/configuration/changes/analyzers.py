@@ -7,8 +7,8 @@ from django.db import transaction
 
 from django_sift.configuration.changes.base import ChangeError
 from django_sift.models import Analyzer, AnalyzerStep
-from sift.text.analysis import FILTERS, TOKENIZERS, Step
-from sift.text.analysis import Analyzer as Spec
+from py_sift.text.analysis import FILTERS, TOKENIZERS, Step
+from py_sift.text.analysis import Analyzer as Spec
 
 
 def analyzer_steps(steps: list[dict[str, Any]]) -> list[AnalyzerStep]:

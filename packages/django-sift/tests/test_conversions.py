@@ -10,7 +10,7 @@ import pytest
 
 from django_sift.analytics import conversions
 from django_sift.models import SearchConversion
-from sift import indexing
+from py_sift import indexing
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 

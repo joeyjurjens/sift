@@ -1,6 +1,6 @@
 """The kinds of look the admin can set per value: a label, a colour, an
 image. Each kind says how its data is checked and entered, and which core
-look (``sift.display.looks``) it becomes; storage is one row per value and kind
+look (``py_sift.display.looks``) it becomes; storage is one row per value and kind
 (``models.ValueLook``), so a new kind needs no new table or column.
 
 A project adds a kind with ``register(LookKind(...))``; widgets that draw
@@ -16,8 +16,8 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.utils.translation import gettext_lazy as _
 
-from sift.display import looks as core
-from sift.schema.fields import Field
+from py_sift.display import looks as core
+from py_sift.schema.fields import Field
 
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 

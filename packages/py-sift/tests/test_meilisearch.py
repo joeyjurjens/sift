@@ -4,12 +4,12 @@ from collections.abc import Iterator
 
 import pytest
 
-import sift
-from sift.backends.base.handler import backends
-from sift.backends.meilisearch import MeilisearchBackend
-from sift.exceptions import DocumentError, UnsupportedFeature
-from sift.query import cursor
-from sift.testing import (
+import py_sift as sift
+from py_sift.backends.base.handler import backends
+from py_sift.backends.meilisearch import MeilisearchBackend
+from py_sift.exceptions import DocumentError, UnsupportedFeature
+from py_sift.query import cursor
+from py_sift.testing import (
     PLACES,
     BackendConformance,
     ConformancePlaceIndex,
@@ -22,7 +22,7 @@ class TestMeilisearchBackend(BackendConformance):
     @pytest.fixture
     def alias(self, search_backends, meilisearch_url) -> Iterator[str]:
         search_backends["engine"] = {
-            "BACKEND": "sift.backends.meilisearch.MeilisearchBackend",
+            "BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend",
             "OPTIONS": {"url": meilisearch_url, "index_prefix": "sift_test_"},
         }
         backends.close_all()
@@ -72,7 +72,7 @@ class TestMeilisearchBackend(BackendConformance):
             nearest.order_by(index.price.asc()).execute()
 
     def test_list_fields_tokenize_in_their_language(self, backend) -> None:
-        from sift.backends.meilisearch.schema import settings_for
+        from py_sift.backends.meilisearch.schema import settings_for
 
         class NotesIndex(sift.Index):
             tags = sift.ListField(sift.TextField(language="nl"))
@@ -111,7 +111,7 @@ class TestMeilisearchBackend(BackendConformance):
         assert "_geo" in settings["filterableAttributes"]
 
     def test_native_synonyms(self, backend, search) -> None:
-        from sift.query.synonyms import parse
+        from py_sift.query.synonyms import parse
 
         assert (
             backend.features.support(sift.Feature.TEXT_SYNONYMS) is sift.Support.NATIVE

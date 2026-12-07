@@ -11,7 +11,7 @@ from wagtail.models import Page, Site
 from journal.forms import PageIndex
 from journal.models import ArticlePage, Author, Category, JournalIndexPage
 from journal.sift import AuthorIndex, CategoryIndex
-from sift import indexing
+from py_sift import indexing
 
 from ._journal_text import AUTHORS, CATEGORIES, DRAFTS, SECTIONS, Section
 

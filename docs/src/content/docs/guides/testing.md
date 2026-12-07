@@ -7,7 +7,7 @@ For most tests, use the memory backend and write changes inline:
 
 ```python
 # settings/test.py
-SEARCH_BACKENDS = {"default": {"BACKEND": "sift.backends.memory.MemoryBackend"}}
+SEARCH_BACKENDS = {"default": {"BACKEND": "py_sift.backends.memory.MemoryBackend"}}
 SEARCH_INDEXING = {"mode": "inline", "batch_window": 0}
 ```
 
@@ -38,7 +38,7 @@ Clear the memory backend between tests so documents don't leak from one test to 
 
 ```python
 import pytest
-import sift
+import py_sift as sift
 
 
 @pytest.fixture(autouse=True)
@@ -59,8 +59,8 @@ The memory and SQLite backends support more than Meilisearch or Typesense do. A 
 ```python
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "sift.backends.memory.MemoryBackend",
-        "OPTIONS": {"behave_like": "sift.backends.meilisearch.MeilisearchBackend"},
+        "BACKEND": "py_sift.backends.memory.MemoryBackend",
+        "OPTIONS": {"behave_like": "py_sift.backends.meilisearch.MeilisearchBackend"},
     },
 }
 ```
@@ -95,9 +95,9 @@ Neither `behave_like` nor `sift check` catches everything: an engine can accept 
 ```python
 # conftest.py
 import pytest
-import sift
+import py_sift as sift
 
-pytest_plugins = ["sift.testing.fixtures"]
+pytest_plugins = ["py_sift.testing.fixtures"]
 
 
 @pytest.fixture
@@ -105,7 +105,7 @@ def meilisearch(meilisearch_url):
     sift.search_backends.configure(
         {
             "default": {
-                "BACKEND": "sift.backends.meilisearch.MeilisearchBackend",
+                "BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend",
                 "OPTIONS": {"url": meilisearch_url, "index_prefix": "test-"},
             }
         }
@@ -119,7 +119,7 @@ The fixtures are `postgres_url`, `elasticsearch_url`, `opensearch_url`, `meilise
 On engines where writes become visible later (Elasticsearch, OpenSearch, Solr, Meilisearch), wait for them before searching:
 
 ```python
-from sift import indexing
+from py_sift import indexing
 
 for result in indexing.update(ArticleIndex, [article]):
     result.wait()

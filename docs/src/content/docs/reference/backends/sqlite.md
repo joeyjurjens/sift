@@ -18,7 +18,7 @@ SEARCH_BACKENDS = {
 sift.search_backends.configure(
     {
         "default": {
-            "BACKEND": "sift.backends.sqlite.SQLiteBackend",
+            "BACKEND": "py_sift.backends.sqlite.SQLiteBackend",
             "OPTIONS": {"url": "sqlite:///search.db"},
         }
     }

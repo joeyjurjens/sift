@@ -2,9 +2,9 @@ import asyncio
 
 import pytest
 
-import sift
-from sift import indexing
-from sift.testing import PLACES, ConformancePlaceIndex
+import py_sift as sift
+from py_sift import indexing
+from py_sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex
 

@@ -6,7 +6,7 @@ from typing import Any
 import django_sift as sift
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, SortField
 from django_sift.views import SearchView
-from sift import params
+from py_sift import params
 
 
 class RentalIndex(sift.Index):

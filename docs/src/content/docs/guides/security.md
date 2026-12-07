@@ -132,7 +132,7 @@ def client_address(request):
 
 ## Cursors
 
-Cursors are opaque to clients, and their values are type-checked before any backend sees them. django-sift signs them with a key derived from `SECRET_KEY`, so only cursors your site issued are accepted. Rotating `SECRET_KEY` makes outstanding cursors fail with a 404. Without Django, call `sift.query.cursor.set_secret(key)` at startup.
+Cursors are opaque to clients, and their values are type-checked before any backend sees them. django-sift signs them with a key derived from `SECRET_KEY`, so only cursors your site issued are accepted. Rotating `SECRET_KEY` makes outstanding cursors fail with a 404. Without Django, call `py_sift.query.cursor.set_secret(key)` at startup.
 
 ## Admin permissions
 

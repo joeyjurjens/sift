@@ -15,9 +15,9 @@ from modelsearch.backends import get_search_backend
 
 from django_sift_modelsearch import indexes
 from django_sift_modelsearch.backend import SearchBackend
-from sift import indexing
-from sift.exceptions import UnsupportedFeature
-from sift.registry import registry
+from py_sift import indexing
+from py_sift.exceptions import UnsupportedFeature
+from py_sift.registry import registry
 from tests.shop.models import Brand, Ebook, Product
 
 pytestmark = pytest.mark.django_db

@@ -6,7 +6,7 @@ import pytest
 
 from django_sift.indexing import tracking
 from django_sift.indexing.batching import Throttle
-from sift.backends.memory import MemoryBackend
+from py_sift.backends.memory import MemoryBackend
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 

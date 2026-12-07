@@ -36,7 +36,7 @@ An index is separate from your model. One model can feed several indexes, and an
 A plain index for data that isn't in Django:
 
 ```python
-import sift
+import py_sift as sift
 
 
 class EventIndex(sift.Index):
@@ -152,7 +152,7 @@ class PublishedIndex(sift.ModelIndex, abstract=True):
 
 ## Registering
 
-`@sift.register` puts an index in `sift.registry`. The admin, `manage.py sift`, automatic syncing and admin-managed synonyms find indexes there. With Django, register indexes in your app's `sift.py`; django-sift imports every app's `sift.py` at startup.
+`@sift.register` puts an index in `py_sift.registry`. The admin, `manage.py sift`, automatic syncing and admin-managed synonyms find indexes there. With Django, register indexes in your app's `sift.py`; django-sift imports every app's `sift.py` at startup.
 
 You can search and index an unregistered index, but it won't be synced, listed in the admin or handled by `manage.py sift`.
 
@@ -176,7 +176,7 @@ sift creates storage itself, the way a search engine creates its own index. Inde
 
 - `python manage.py sift setup` creates storage and applies new fields in place where the engine can.
 - Where the engine can't change a field in place (a new type or language), `setup` raises `ConfigurationError` and tells you to run `python manage.py sift rebuild`.
-- Without Django, call `sift.indexing.setup(Index)`. The first write also sets up storage.
+- Without Django, call `py_sift.indexing.setup(Index)`. The first write also sets up storage.
 
 ## Next
 

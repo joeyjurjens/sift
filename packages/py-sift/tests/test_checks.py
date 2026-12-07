@@ -4,14 +4,14 @@ is known to run."""
 
 import pytest
 
-import sift
-from sift import checks
-from sift.backends.base.features import Feature, Features, Limits, Support
-from sift.backends.base.handler import BackendHandler
-from sift.exceptions import InvalidBackend, UnsupportedFeature
+import py_sift as sift
+from py_sift import checks
+from py_sift.backends.base.features import Feature, Features, Limits, Support
+from py_sift.backends.base.handler import BackendHandler
+from py_sift.exceptions import InvalidBackend, UnsupportedFeature
 
-MEMORY = "sift.backends.memory.MemoryBackend"
-MEILISEARCH = "sift.backends.meilisearch.MeilisearchBackend"
+MEMORY = "py_sift.backends.memory.MemoryBackend"
+MEILISEARCH = "py_sift.backends.meilisearch.MeilisearchBackend"
 
 
 class Titled(sift.Index):
@@ -72,7 +72,7 @@ def test_a_backend_behaving_like_another_refuses_what_that_one_cant_do():
 
 def test_behave_like_must_name_a_backend():
     with pytest.raises(InvalidBackend, match="behave_like"):
-        handler(behave_like="sift.schema.fields.TextField")["dev"]
+        handler(behave_like="py_sift.schema.fields.TextField")["dev"]
 
 
 def test_checks_find_searches_the_engine_would_refuse():
@@ -118,8 +118,8 @@ def test_a_stand_in_names_itself_for_what_it_cant_do_on_its_own():
     "path",
     [
         MEILISEARCH,
-        "sift.backends.typesense.TypesenseBackend",
-        "sift.backends.opensearch.OpenSearchBackend",
+        "py_sift.backends.typesense.TypesenseBackend",
+        "py_sift.backends.opensearch.OpenSearchBackend",
     ],
 )
 def test_engines_with_their_own_hybrid_search_declare_it_native(path):

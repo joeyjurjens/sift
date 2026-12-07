@@ -5,7 +5,7 @@ Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL, SQLite or i
 losing access to what each engine does best.
 
 ```python
-import sift
+import py_sift as sift
 
 
 class PlaceIndex(sift.Index):
@@ -15,7 +15,7 @@ class PlaceIndex(sift.Index):
 
 
 sift.search_backends.configure(
-    {"default": {"BACKEND": "sift.backends.meilisearch.MeilisearchBackend"}}
+    {"default": {"BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend"}}
 )
 results = (
     PlaceIndex.search("sea view")

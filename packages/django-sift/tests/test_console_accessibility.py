@@ -9,8 +9,8 @@ from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import Page
 
 from django_sift import configuration
-from sift import indexing
-from sift.backends.base.handler import backends
+from py_sift import indexing
+from py_sift.backends.base.handler import backends
 from tests.helpers import added_field
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex

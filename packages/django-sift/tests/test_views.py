@@ -5,7 +5,7 @@ from django.test import AsyncClient, Client, RequestFactory
 import pytest
 
 from django_sift.forms import FacetField
-from sift import indexing
+from py_sift import indexing
 from tests.testapp.forms import ArticleSearchForm
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
@@ -304,7 +304,7 @@ class TestSharedParams:
     """Forms and other frameworks share one definition through sift.params."""
 
     def test_form_for_a_params_class(self):
-        import sift
+        import py_sift as sift
         from django_sift.forms import FacetField, RangeField, form_for
 
         class ArticleParams(sift.SearchParams):
@@ -327,7 +327,7 @@ class TestSharedParams:
         assert titles(same.search().execute()) == ["Django search", "Search for food"]
 
     def test_each_form_field_is_named_after_the_param_it_wraps(self):
-        import sift
+        import py_sift as sift
         from django_sift.forms import formfield_for
 
         declared = [

@@ -46,7 +46,7 @@ The code reads like good modern Python:
 
 ### Sync and async
 
-Every entry point that waits on the network or the database works in both: search, indexing, views, backends. The logic is written once; sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both are tested. Where the waiting is spread through the logic, a step generator holds it once and yields what it waits on; `run()` and `arun()` in `sift.backends.base.steps` drive it by calling or awaiting.
+Every entry point that waits on the network or the database works in both: search, indexing, views, backends. The logic is written once; sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both are tested. Where the waiting is spread through the logic, a step generator holds it once and yields what it waits on; `run()` and `arun()` in `py_sift.backends.base.steps` drive it by calling or awaiting.
 
 ### Fast
 
@@ -54,7 +54,7 @@ Searches make as few engine requests as their features need, and the docs say wh
 
 ### Errors that help
 
-An error says what's wrong and what to do about it ("`price` isn't sortable: declare it `sortable=True`"). It raises a specific class from `sift.exceptions` (or the Django package's own), so callers can catch what they mean. Problems that can be found before production are found by `sift check` or Django's system checks.
+An error says what's wrong and what to do about it ("`price` isn't sortable: declare it `sortable=True`"). It raises a specific class from `py_sift.exceptions` (or the Django package's own), so callers can catch what they mean. Problems that can be found before production are found by `sift check` or Django's system checks.
 
 ### Public and private
 
@@ -75,7 +75,7 @@ Docstrings and comments explain why, what's surprising, or what a caller must kn
 
 ### Tests
 
-- Behaviour that must hold on every backend is in the shared conformance suite (`sift.testing`), run against each engine.
+- Behaviour that must hold on every backend is in the shared conformance suite (`py_sift.testing`), run against each engine.
 - A test's name is a sentence saying what holds.
 - No test depends on another's order or leftovers: each sets up what it needs.
 - Sync and async paths are both tested.

@@ -238,7 +238,7 @@ class ListingIndex(sift.ModelIndex):
 
 @pytest.fixture
 def listings():
-    from sift.registry import registry
+    from py_sift.registry import registry
 
     # Registered after startup: tracking follows it without connecting again.
     registry.register(ListingIndex)

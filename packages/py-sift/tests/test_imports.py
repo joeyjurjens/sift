@@ -2,32 +2,32 @@ import inspect
 import subprocess
 import sys
 
-import sift
-from sift import exceptions
+import py_sift as sift
+from py_sift import exceptions
 
 FRAMEWORK_AGNOSTIC = [
-    "sift",
-    "sift.indexing",
-    "sift.testing",
-    "sift.testing.fixtures",
-    "sift.backends.memory",
-    "sift.backends.esfamily.backend",
-    "sift.backends.esfamily.compiler",
-    "sift.backends.esfamily.mapping",
-    "sift.backends.esfamily.results",
-    "sift.backends.esfamily.query",
-    "sift.backends.elasticsearch",
-    "sift.backends.opensearch",
-    "sift.backends.meilisearch",
-    "sift.backends.typesense",
-    "sift.backends.solr",
-    "sift.backends.hosted.facets",
-    "sift.backends.hosted.numbers",
-    "sift.backends.hosted.text",
-    "sift.backends.sql.base",
-    "sift.backends.sql.connection",
-    "sift.backends.postgres",
-    "sift.backends.sqlite",
+    "py_sift",
+    "py_sift.indexing",
+    "py_sift.testing",
+    "py_sift.testing.fixtures",
+    "py_sift.backends.memory",
+    "py_sift.backends.esfamily.backend",
+    "py_sift.backends.esfamily.compiler",
+    "py_sift.backends.esfamily.mapping",
+    "py_sift.backends.esfamily.results",
+    "py_sift.backends.esfamily.query",
+    "py_sift.backends.elasticsearch",
+    "py_sift.backends.opensearch",
+    "py_sift.backends.meilisearch",
+    "py_sift.backends.typesense",
+    "py_sift.backends.solr",
+    "py_sift.backends.hosted.facets",
+    "py_sift.backends.hosted.numbers",
+    "py_sift.backends.hosted.text",
+    "py_sift.backends.sql.base",
+    "py_sift.backends.sql.connection",
+    "py_sift.backends.postgres",
+    "py_sift.backends.sqlite",
 ]
 
 

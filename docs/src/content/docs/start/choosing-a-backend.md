@@ -39,7 +39,7 @@ SEARCH_BACKENDS = {
         "OPTIONS": {"database": "default"},
     },
     "site": {
-        "BACKEND": "sift.backends.meilisearch.MeilisearchBackend",
+        "BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend",
         "OPTIONS": {"url": "http://localhost:7700", "api_key": "..."},
     },
 }
@@ -68,7 +68,7 @@ SEARCH_BACKENDS = {
         "BACKEND": "django_sift.backends.sqlite.SQLiteBackend",
         "OPTIONS": {
             "database": "default",
-            "behave_like": "sift.backends.meilisearch.MeilisearchBackend",
+            "behave_like": "py_sift.backends.meilisearch.MeilisearchBackend",
         },
     },
 }

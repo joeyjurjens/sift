@@ -5,10 +5,10 @@ from decimal import Decimal
 
 import pytest
 
-import sift
-from sift import indexing
-from sift.exceptions import ConfigurationError, InvalidSearch
-from sift.schema import dimensions
+import py_sift as sift
+from py_sift import indexing
+from py_sift.exceptions import ConfigurationError, InvalidSearch
+from py_sift.schema import dimensions
 
 
 class Product:

@@ -116,7 +116,7 @@ Some features cost extra on every backend:
 ## Checking support in code
 
 ```python
-import sift
+import py_sift as sift
 
 backend = sift.search_backends["default"]
 backend.features.has(sift.Feature.TEXT_FUZZY)  # True or False

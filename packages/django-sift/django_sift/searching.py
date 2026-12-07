@@ -12,8 +12,8 @@ from django.http import QueryDict
 from django_sift import analytics
 from django_sift.configuration import rewrites
 from django_sift.forms import FacetField, SearchForm
-from sift.query.spelling import Suggestion
-from sift.results import Bucket, Results
+from py_sift.query.spelling import Suggestion
+from py_sift.results import Bucket, Results
 
 TYPING = "sift_typing"
 """Set by sift.js on searches made while typing: those show results even

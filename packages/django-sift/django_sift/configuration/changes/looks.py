@@ -6,7 +6,7 @@ from django.db import transaction
 from django_sift.configuration.changes.base import ChangeError
 from django_sift.configuration.looks import KINDS, SOURCES, can_have_looks
 from django_sift.models import ValueLook, ValueLookSource
-from sift.schema.index import Index
+from py_sift.schema.index import Index
 
 
 def save_looks(

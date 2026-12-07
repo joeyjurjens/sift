@@ -1,0 +1,377 @@
+"""The engine-neutral query AST.
+
+Every way of expressing a query (typed field expressions, ``Q(**lookups)``,
+backend-specific helpers) produces these nodes; backends only ever compile
+nodes. Backend-specific nodes set ``family`` and are rejected by every other
+backend during validation.
+"""
+
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, fields, is_dataclass, replace
+from enum import StrEnum
+from typing import Any, ClassVar
+
+from py_sift.backends.base.features import Feature
+
+
+class Node:
+    requires: ClassVar[Feature | None] = None
+    family: ClassVar[str | None] = None
+
+    def __and__(self, other: "Node") -> "And":
+        left = self.children if isinstance(self, And) else (self,)
+        right = other.children if isinstance(other, And) else (other,)
+        return And(left + right)
+
+    def __or__(self, other: "Node") -> "Or":
+        left = self.children if isinstance(self, Or) else (self,)
+        right = other.children if isinstance(other, Or) else (other,)
+        return Or(left + right)
+
+    def __invert__(self) -> "Node":
+        return self.child if isinstance(self, Not) else Not(self)
+
+    def walk(self) -> Iterator["Node"]:
+        yield self
+
+
+@dataclass(frozen=True)
+class And(Node):
+    children: tuple[Node, ...]
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+
+@dataclass(frozen=True)
+class Or(Node):
+    children: tuple[Node, ...]
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+
+@dataclass(frozen=True)
+class Not(Node):
+    child: Node
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        yield from self.child.walk()
+
+
+@dataclass(frozen=True)
+class Within(Node):
+    """``child`` matched by one element of the nested field ``path``."""
+
+    requires = Feature.FILTER_NESTED
+    path: str
+    child: Node
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        yield from self.child.walk()
+
+
+class Comparison(StrEnum):
+    EQ = "eq"
+    NE = "ne"
+    GT = "gt"
+    GTE = "gte"
+    LT = "lt"
+    LTE = "lte"
+
+
+class Operator(StrEnum):
+    """How the terms of a text query combine."""
+
+    OR = "or"
+    AND = "and"
+
+
+@dataclass(frozen=True)
+class FieldBoost:
+    """A field to search in, with its relative importance."""
+
+    field: str
+    boost: float = 1.0
+
+
+@dataclass(frozen=True)
+class FieldNode(Node):
+    """A filter on a single index field, referenced by name so it serializes."""
+
+    field: str
+
+
+@dataclass(frozen=True)
+class Compare(FieldNode):
+    op: Comparison
+    value: Any
+
+
+@dataclass(frozen=True)
+class AnyOf(FieldNode):
+    values: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class Range(FieldNode):
+    gte: Any = None
+    lte: Any = None
+
+
+@dataclass(frozen=True)
+class Exists(FieldNode):
+    pass
+
+
+@dataclass(frozen=True)
+class StartsWith(FieldNode):
+    requires = Feature.FILTER_STARTSWITH
+    value: str
+
+
+@dataclass(frozen=True)
+class GeoDistance(FieldNode):
+    requires = Feature.FILTER_GEO
+    lat: float
+    lon: float
+    km: float
+
+
+@dataclass(frozen=True)
+class GeoBox(FieldNode):
+    """Points inside a box (a map view): ``top``/``bottom`` latitudes,
+    ``left``/``right`` longitudes. ``left`` > ``right`` crosses the 180th
+    meridian."""
+
+    requires = Feature.FILTER_GEO
+    top: float
+    left: float
+    bottom: float
+    right: float
+
+
+@dataclass(frozen=True)
+class GeoPolygon(FieldNode):
+    """Points inside a polygon: ``points`` are ``(lat, lon)`` corners in
+    order, the ring not closed (the last corner joins the first)."""
+
+    requires = Feature.FILTER_GEO_POLYGON
+    points: tuple[tuple[float, float], ...]
+
+    def edges(self) -> Iterator[tuple[tuple[float, float], tuple[float, float]]]:
+        for position, start in enumerate(self.points):
+            yield start, self.points[(position + 1) % len(self.points)]
+
+    def contains(self, lat: float, lon: float) -> bool:
+        """Ray casting: a point is inside if a ray from it crosses an odd
+        number of edges. Used by backends that compute geo themselves."""
+        inside = False
+        for (lat1, lon1), (lat2, lon2) in self.edges():
+            if (lat1 > lat) != (lat2 > lat):
+                crossing = (lon2 - lon1) * (lat - lat1) / (lat2 - lat1) + lon1
+                if lon < crossing:
+                    inside = not inside
+        return inside
+
+
+@dataclass(frozen=True)
+class TextNode(Node):
+    """Free-text matching. Empty ``fields`` means the index's searchable fields."""
+
+    text: str
+    fields: tuple[FieldBoost, ...] = ()
+
+
+@dataclass(frozen=True)
+class Match(TextNode):
+    requires = Feature.TEXT_MATCH
+    operator: Operator = Operator.OR
+
+
+@dataclass(frozen=True)
+class Phrase(TextNode):
+    requires = Feature.TEXT_PHRASE
+
+
+@dataclass(frozen=True)
+class Fuzzy(TextNode):
+    requires = Feature.TEXT_FUZZY
+    distance: int | None = None
+
+
+@dataclass(frozen=True)
+class Autocomplete(TextNode):
+    """Search-as-you-type: every word must match, the last one as a prefix.
+
+    Without ``fields`` it uses the index's ``TextField(autocomplete=True)``
+    fields, or all searchable fields if there are none.
+    """
+
+    requires = Feature.TEXT_AUTOCOMPLETE
+
+
+@dataclass(frozen=True)
+class UserQuery(TextNode):
+    """Text with the syntax people type into search boxes; see ``py_sift.query.syntax``."""
+
+
+@dataclass(frozen=True)
+class DocumentIds(Node):
+    """Documents with these ids; ``~DocumentIds(...)`` hides them."""
+
+    ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Everything(Node):
+    """Every document, equally relevant: what a search without text finds.
+
+    Only useful inside ``Pinned``, for pins on pages nobody typed into (a
+    category page, a landing page): ``Pinned(ids, Everything())`` puts
+    ``ids`` first and the rest after, in the search's order.
+    """
+
+
+@dataclass(frozen=True)
+class Pinned(Node):
+    """``ids`` first, in that order, then the results of ``query``.
+
+    Pinned documents appear even if they don't match ``query``. They lead
+    when results are ordered by relevance (the default with text).
+    """
+
+    requires = Feature.RANKING_PINNED
+    ids: tuple[str, ...]
+    query: Node
+
+    def __post_init__(self) -> None:
+        # A repeated id keeps its first place; engines reject or misrank repeats.
+        object.__setattr__(self, "ids", tuple(dict.fromkeys(self.ids)))
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        yield from self.query.walk()
+
+
+class Similarity(StrEnum):
+    """How vectors are compared; fixed per field, since engines index by it."""
+
+    COSINE = "cosine"
+    DOT_PRODUCT = "dot_product"
+    L2 = "l2"
+
+
+@dataclass(frozen=True)
+class Nearest(FieldNode):
+    """The ``k`` documents whose vectors are closest to ``vector``, closest first.
+
+    Filters narrow the candidates before the nearest are picked, so a
+    filtered search still finds up to ``k`` hits. Scores are the engine's
+    similarity: higher is closer, but the scale differs per backend.
+    """
+
+    requires = Feature.VECTOR_NEAREST
+    vector: tuple[float, ...]
+    k: int = 10
+
+
+@dataclass(frozen=True)
+class NearestText(FieldNode):
+    """The ``k`` documents closest to ``text``, once embedded.
+
+    Engines that embed the field themselves get the text; elsewhere the
+    field's Python embedder turns it into a ``Nearest`` before the search
+    runs (see ``py_sift.query.rewrite``).
+    """
+
+    requires = Feature.VECTOR_NEAREST
+    text: str
+    k: int = 10
+
+
+@dataclass(frozen=True)
+class Hybrid(Node):
+    """A text query and a vector query, their rankings fused into one.
+
+    ``semantic_ratio`` weighs the vector ranking: 0 is text only, 1 vector
+    only. Built with ``Search.hybrid()``.
+    """
+
+    text: Node
+    vector: Nearest | NearestText
+    semantic_ratio: float = 0.5
+
+    def walk(self) -> Iterator[Node]:
+        yield self
+        yield from self.text.walk()
+        yield from self.vector.walk()
+
+
+def transform(node: Node, change: Callable[[Node], Node]) -> Node:
+    """``node`` rebuilt bottom-up with ``change`` applied to every node in it.
+
+    Children are transformed first, then ``change`` sees their parent
+    rebuilt around them, so what it returns isn't descended into again.
+    Children are fields holding a node or a tuple of nodes, so every
+    container (``And``, ``Within``, ``Pinned``, ``Hybrid``, an engine's own)
+    is covered without being listed. Untouched parts stay the same objects.
+    """
+    # Every node class is a dataclass; the checks tell the type checker so.
+    if not is_dataclass(node) or isinstance(node, type):
+        return change(node)
+    changes: dict[str, Any] = {}
+    for item in fields(node):
+        value = getattr(node, item.name)
+        if isinstance(value, Node):
+            mapped = transform(value, change)
+            if mapped is not value:
+                changes[item.name] = mapped
+        elif isinstance(value, tuple) and value and isinstance(value[0], Node):
+            children = tuple(transform(child, change) for child in value)
+            if any(a is not b for a, b in zip(children, value, strict=True)):
+                changes[item.name] = children
+    return change(replace(node, **changes) if changes else node)
+
+
+def typed_text(node: Node | None) -> str | None:
+    """What the visitor typed, when ``node`` is just that text: a text node,
+    or the any-of a profile makes of one text matched several ways (words
+    and prefixes); ``None`` for anything else."""
+    if isinstance(node, TextNode):
+        return node.text
+    if isinstance(node, Or) and all(isinstance(c, TextNode) for c in node.children):
+        texts = {child.text for child in node.children if isinstance(child, TextNode)}
+        if len(texts) == 1:
+            return texts.pop()
+    return None
+
+
+def required(nodes: Iterable[Node]) -> Iterator[Node]:
+    """The filters every hit meets: ``nodes`` themselves and the parts of
+    their ands, not what sits under an or or a not (a hit may be there for
+    another reason)."""
+    for node in nodes:
+        if isinstance(node, And):
+            yield from required(node.children)
+        else:
+            yield node
+
+
+@dataclass(frozen=True)
+class SimilarTo(Node):
+    """Documents like ``ids``, by their text in ``fields`` (default: all searchable).
+
+    ``terms`` is how many of their words to search for. The documents
+    themselves are left out. Built with ``Search.similar_to()``.
+    """
+
+    ids: tuple[str, ...]
+    fields: tuple[FieldBoost, ...] = ()
+    terms: int = 12
