@@ -4,11 +4,11 @@
 {% block heading %}
 <a class="sift-back" href="{{ back_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "Relevance" %}</a>
 <h1>{% if key %}{% blocktranslate %}Search profile “{{ key }}”{% endblocktranslate %}{% if saved %} <span class="sift-badge sift-badge-accent">{% translate "set here" %}</span>{% elif in_code %} <span class="sift-badge">{% translate "from code" %}</span>{% endif %}{% else %}{% translate "New kind of search" %}{% endif %}</h1>
-<p>{% translate "The fields this kind of search looks in, how much a match in each counts, and how each matches. Try some text on the right to compare its results before and after." %}</p>
+<p>{% translate "The fields this kind of search looks in, how much a match in each counts, and how each matches. Try some text under “Compare” to see its results before and after." %}</p>
 {% endblock %}
 
 {% block page %}
-<div class="sift-builder" data-sift-profile data-preview-url="{{ preview_url }}">
+<div class="sift-builder sift-builder-wide" data-sift-profile data-preview-url="{{ preview_url }}">
   <form method="post" class="sift-builder-main" data-sift-dirty>{% csrf_token %}
     <input type="hidden" name="profile_key" value="{{ key|default:'' }}">
     {% if meta.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ meta.non_field_errors }}</div>{% endif %}
