@@ -29,5 +29,7 @@ def register_console_menu_item() -> MenuItem:
         _("Search console"),
         reverse(console.url_name("changelist")),
         icon_name="search",
-        order=10000,
+        # Right after Wagtail's content (pages 100 … snippets 500), above
+        # reports (9000) and settings (10000): editors use it day to day.
+        order=600,
     )

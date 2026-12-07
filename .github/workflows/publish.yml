@@ -24,18 +24,24 @@ jobs:
 
   # One job per package: a package whose PyPI trusted publisher isn't set up
   # yet fails on its own, and the others still publish. Re-run the failed job
-  # once its publisher exists; skip-existing makes re-runs safe.
+  # once its publisher exists; skip-existing makes re-runs safe. Each package
+  # has its own environment because PyPI allows one pending publisher per
+  # repository, workflow and environment.
   publish:
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi
+    environment: pypi-${{ matrix.project }}
     permissions:
       id-token: write
     strategy:
       fail-fast: false
       matrix:
-        # Wheel and sdist names start with the normalised project name.
-        package: [python_sift, django_sift, django_sift_modelsearch, django_sift_wagtail]
+        # files: wheel and sdist names start with the normalised project name.
+        include:
+          - { project: python-sift, files: python_sift }
+          - { project: django-sift, files: django_sift }
+          - { project: django-sift-modelsearch, files: django_sift_modelsearch }
+          - { project: django-sift-wagtail, files: django_sift_wagtail }
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -45,7 +51,7 @@ jobs:
       - name: Pick this package's files
         run: |
           mkdir dist
-          mv all/${{ matrix.package }}-[0-9]* dist/
+          mv all/${{ matrix.files }}-[0-9]* dist/
           ls dist
 
       - name: Publish to PyPI
