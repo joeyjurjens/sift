@@ -180,7 +180,9 @@ The built-in widgets are:
 | `"stars"` | Number fields shown as buckets, such as ratings | `out_of`: how many stars a rating is out of. The default is 5. |
 
 ```python
-brand = FacetField(ProductIndex.brand, widget_options={"visible": 5, "search": "always"})
+brand = FacetField(
+    ProductIndex.brand, widget_options={"visible": 5, "search": "always"}
+)
 ```
 
 `"auto"` shows the search box when the facet lists as many values as its `size` allows. The box needs sift.js. See [Facet search boxes](sift-js.md#facet-search-boxes).
@@ -286,7 +288,9 @@ class EventSearchView(SearchView):
     form_class = EventSearchForm
 
     def get_search(self, form):
-        return super().get_search(form).highlight(EventIndex.title, EventIndex.description)
+        return (
+            super().get_search(form).highlight(EventIndex.title, EventIndex.description)
+        )
 ```
 
 ### Category pages
@@ -302,7 +306,9 @@ The context doesn't filter the search. Filter it yourself in `get_base_search()`
 ```python
 class GenreSearchView(EventSearchView):
     def get_base_search(self):
-        return super().get_base_search().filter(EventIndex.genres == self.kwargs["genre"])
+        return (
+            super().get_base_search().filter(EventIndex.genres == self.kwargs["genre"])
+        )
 ```
 
 Set `form_context` on the view, or override `get_form_context()`, to add context the URL doesn't hold.

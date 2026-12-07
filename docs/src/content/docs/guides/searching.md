@@ -168,9 +168,7 @@ Lookups are checked against the index. Still, don't build them from arbitrary re
 ArticleIndex.search().order_by(ArticleIndex.published_at.desc())
 
 # By section, then by relevance within a section
-ArticleIndex.search("climate").order_by(
-    ArticleIndex.section.asc(), sift.score.desc()
-)
+ArticleIndex.search("climate").order_by(ArticleIndex.section.asc(), sift.score.desc())
 
 # Nearest first
 ListingIndex.search().order_by(

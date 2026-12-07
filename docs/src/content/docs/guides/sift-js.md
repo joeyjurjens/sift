@@ -125,7 +125,9 @@ When a [curation](relevance.md#curations) redirects a search, the response is `{
 A facet can have more values than it lists, such as hundreds of brands or authors. It can then show a search box that finds the values the list leaves out. You turn the box on with the facet's `widget_options`:
 
 ```python
-brand = FacetField(ProductIndex.brand, widget_options={"visible": 5, "search": "always"})
+brand = FacetField(
+    ProductIndex.brand, widget_options={"visible": 5, "search": "always"}
+)
 ```
 
 `visible` is how many values show before "Show more". `search` is `"auto"`, `"always"` or `"never"`. With `"auto"`, the default, the box shows when the facet lists as many values as its `size` allows. The box is hidden until sift.js runs it.
