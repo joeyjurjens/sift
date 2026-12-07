@@ -22,8 +22,9 @@ from django.utils.translation import gettext_lazy as _
 from django_sift import configuration
 from django_sift.configuration import changes, variants
 from django_sift.configuration.looks import can_have_looks
-from django_sift.console import access, display, variant_preview
+from django_sift.console import access, display
 from django_sift.console.base import IndexPage, pending_fields
+from django_sift.console.previews import variants as variant_previews
 from django_sift.models import Analyzer, FieldConfig
 from python_sift import configuration as sift_configuration
 from python_sift.backends.base.features import Feature
@@ -734,10 +735,10 @@ class FieldPage(IndexPage):
         return {
             "variants": found,
             "recipes": recipes,
-            "recipe_previews": variant_preview.preview(
+            "recipe_previews": variant_previews.preview(
                 self.index,
                 recipes,
-                variant_preview.samples(self.index, self.field_name, self.request),
+                variant_previews.samples(self.index, self.field_name, self.request),
             ),
             "variants_preview_url": self.host.url(
                 "field_variants", index_name, self.field_name
@@ -903,10 +904,10 @@ class FieldVariantsPreview(FieldPage):
     def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
         declared, _code, _added = self.loaded
         recipes = variants.recipes_for(declared)
-        previews = variant_preview.preview(
+        previews = variant_previews.preview(
             self.index,
             recipes,
-            variant_preview.samples(self.index, self.field_name, request),
+            variant_previews.samples(self.index, self.field_name, request),
             request.POST.get("q", ""),
         )
         return TemplateResponse(

@@ -35,7 +35,7 @@ from django_sift.console.merchandising import (
     Merchandising,
 )
 from django_sift.console.overview import Overview
-from django_sift.console.preview import Curate, Preview
+from django_sift.console.search_preview import Curate, Preview
 from django_sift.console.relevance import ProfilePage, ProfilePreview, Relevance
 from django_sift.console.search_pages import (
     SearchPageBuilder,

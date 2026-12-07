@@ -51,7 +51,7 @@ html[data-theme="dark"] .sift-console,
   --sift-series-2: #e76624;
 }
 @media (prefers-color-scheme: dark) {
-  html:not([data-theme="light"]) .sift-console {
+  html:not([data-theme="light"], .w-theme-light) .sift-console {
     --sift-ok-fg: #4ade80;
     --sift-warn-fg: #fbbf24;
     --sift-series-1: #338ced;
@@ -1543,12 +1543,32 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 .sift-variant-rows li { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
 
 .sift-console-wagtail {
-  padding: 0 1.5rem 2rem;
-  /* Wagtail's "active menu item" is its dark sidebar's: a light tint instead. */
-  --sift-selected: color-mix(in srgb, var(--sift-accent) 14%, transparent);
+  padding: 1.25rem 1.5rem 2rem;
+  /* Wagtail's "active menu item" colour is its sidebar's; the console's
+     sections sit on the page, so they take a field surface, which stands
+     out from the page in both themes. */
+  --sift-selected: var(--w-color-surface-field-inactive, #e4e4e4);
 }
-.sift-wagtail-crumbs ol { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; margin: 1rem 0; font-size: .875rem; }
-.sift-wagtail-crumbs li + li::before { content: "›"; margin-inline-end: .5rem; color: var(--sift-quiet); }
+/* Below Wagtail's sticky header. */
+.sift-console-wagtail .sift-app-side { top: 4.5rem; }
+/* Wagtail sizes every field for its edit forms (large text, full width,
+   content-box search boxes). The console's own sizes, at the specificity
+   of a bare element rule, so components still size their fields. */
+.sift-console.sift-console-wagtail :where(input:not([type=checkbox], [type=radio], [type=color], [type=range]), select, textarea) {
+  box-sizing: border-box;
+  width: auto;
+  max-width: 100%;
+  min-height: 2.25rem;
+  padding: .35rem .65rem;
+  font-size: .95rem;
+  line-height: 1.4;
+}
+.sift-console.sift-console-wagtail :where(select) {
+  padding-inline-end: 2rem;
+  background-position-x: calc(100% - 1rem), calc(100% - .625rem);
+  background-position-y: 50%, 50%;
+}
+.sift-console.sift-console-wagtail :where(textarea) { width: 100%; }
 
 /* Layout utilities, for the odd element a component doesn't place. */
 .sift-console .sift-inline { display: inline; }

@@ -54,7 +54,7 @@ class ResultCard:
     why: list[str] = field(default_factory=list)
 
 
-def _title_field(index: Any) -> str | None:
+def title_field(index: Any) -> str | None:
     fields = index.get_fields()
     for name in ("title", "name", "label", "headline"):
         if name in fields:
@@ -208,12 +208,15 @@ class Preview(IndexPage):
         return JsonResponse(facet_values_json(form, name, field, buckets))
 
     def _cards(self, results: Any, pinned: set[str]) -> list[ResultCard]:
-        title_field = _title_field(self.index)
+        title_name = title_field(self.index)
         fields = self.index.get_fields()
+        public = self.index.public_fields()
         cards = []
         for position, hit in enumerate(results.hits, start=1):
             data = hit.doc._data
-            title = _shown(data.get(title_field)) if title_field else ""
+            title = _shown(data.get(title_name)) if title_name else ""
+            # The fields visitors could see: not the index's internals (ids,
+            # an integration's bookkeeping), which the full document shows.
             facts = [
                 (
                     str(fields[name].label or name.replace("_", " ").capitalize()),
@@ -221,7 +224,8 @@ class Preview(IndexPage):
                 )
                 for name, value in data.items()
                 if name in fields
-                and name != title_field
+                and (name in public or fields[name].translated_from is not None)
+                and name != title_name
                 and not fields[name].grouped_from
                 and not isinstance(fields[name], TextField)
                 and value not in (None, "", [])
@@ -241,15 +245,15 @@ class Preview(IndexPage):
                 ResultCard(
                     id=hit.id,
                     title=title or hit.id,
-                    title_html=" … ".join(hit.highlights.get(title_field, ()))
-                    if title_field
+                    title_html=" … ".join(hit.highlights.get(title_name, ()))
+                    if title_name
                     else "",
                     score=hit.score,
                     position=position,
                     highlights={
                         name: list(parts)
                         for name, parts in hit.highlights.items()
-                        if name != title_field
+                        if name != title_name
                     },
                     facts=facts,
                     document=json.dumps(data, indent=2, default=str),
