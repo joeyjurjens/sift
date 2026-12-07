@@ -40,6 +40,14 @@ if TYPE_CHECKING:
 SPELLING_TERMS = 2000
 """Indexed words "did you mean" looks through per field, most frequent first."""
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+SCHEMALESS_PROCESSORS = ("remove-blank", "add-schema-fields")
+"""The ``_default`` configset's update processors that change what sift
+sends: the first drops empty strings, the second adds guessed fields."""
+_NO_OP_PROCESSOR: Json = {
+    "class": "solr.IgnoreFieldUpdateProcessorFactory",
+    "fieldName": "sift_no_such_field",
+}
+"""An update processor that does nothing: it drops a field no document has."""
 
 
 def _path(value: str) -> str:
@@ -228,8 +236,9 @@ class SolrBackend(BaseBackend):
 
         With the ``_default`` configset, SolrCloud gives the collection its
         own copy (``<name>.AUTOCREATED``), so its schema and managed lists
-        touch no other collection. A named ``configset`` is used as is, so
-        give each index its own.
+        touch no other collection, and its schemaless processors are switched
+        off. A named ``configset`` is used as is, so give each index its
+        own, without a schemaless update chain.
         """
         name = f"{self.alias_name(index)}__{uuid.uuid4().hex[:8]}"
         configset = (
@@ -244,15 +253,37 @@ class SolrBackend(BaseBackend):
             replicationFactor=self.replication_factor,
             **configset,
         )
-        # Only sift's fields: no guessed fields for anything else.
-        self._call(
-            "POST",
-            f"/{name}/config",
-            json={"set-user-property": {"update.autoCreateFields": "false"}},
-        )
+        if self.configset == "_default":
+            self._without_schemaless_processors(name)
         self.apply_schema(name, index)
         self._push_rules(name, index)
         return name
+
+    def _without_schemaless_processors(self, collection: str) -> None:
+        """Make the ``_default`` configset's schemaless processors do
+        nothing, so Solr indexes documents as sift sends them.
+
+        Its default update chain adds a guessed field for any value the
+        schema lacks, and drops empty strings (``remove-blank``). Setting
+        ``update.autoCreateFields`` to false doesn't switch the chain off on
+        Solr 9.8: the chain's ``default="${update.autoCreateFields:true}"``
+        is read before user properties are. A processor redefined through
+        the Config API replaces the configset's one of that name, also
+        inside the chain.
+        """
+        found = self._call("GET", f"/{collection}/config/updateProcessor")
+        defined = found.get("config", {}).get("updateProcessor", {})
+        commands = [
+            {"name": name, **_NO_OP_PROCESSOR}
+            for name in SCHEMALESS_PROCESSORS
+            if name in defined
+        ]
+        if commands:
+            self._call(
+                "POST",
+                f"/{collection}/config",
+                json={"update-updateprocessor": commands},
+            )
 
     def apply_schema(self, collection: str, index: type["Index"]) -> None:
         """Add the index's field types and fields; replace changed ones.

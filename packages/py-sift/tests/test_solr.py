@@ -9,7 +9,7 @@ import sift
 from sift.backends.base.handler import backends
 from sift.backends.solr.schema import MANAGED, schema_for
 from sift.backends.solr.values import solr_name
-from sift.exceptions import InvalidCursor, UnsupportedFeature
+from sift.exceptions import BackendError, InvalidCursor, UnsupportedFeature
 from sift.query import cursor
 from sift.testing import (
     PLACES,
@@ -118,6 +118,25 @@ class TestSolrBackend(BackendConformance):
         monkeypatch.setattr(backend, "_call", recording)
         backend.setup(index)
         assert changes == [], "Solr lists the types and fields as sift sent them"
+
+    def test_documents_are_indexed_as_sent_without_guessed_fields(
+        self, backend
+    ) -> None:
+        """The _default configset's schemaless chain would add a guessed
+        field for an unknown value and drop empty strings."""
+        index = ConformancePlaceIndex
+        (collection,) = backend._collections_of(index)
+        with pytest.raises(BackendError, match="unknown field"):
+            backend._call(
+                "POST",
+                f"/{collection}/update",
+                json=[{"id": "guessed", "sift_unknown": 5}],
+            )
+        listed = backend._call("GET", f"/{collection}/schema/fields")["fields"]
+        assert "sift_unknown" not in {spec["name"] for spec in listed}
+        backend.upsert(index, [index.prepare({**PLACES[0], "kind": ""})]).wait()
+        found = index.search().using(backend.alias).filter(index.kind == "")
+        assert [hit.id for hit in found.execute()] == ["1"]
 
     def test_analyzer_previews_leave_no_field_types_behind(self, backend) -> None:
         collection = backend.analysis_collection()

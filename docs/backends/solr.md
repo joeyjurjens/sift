@@ -17,7 +17,7 @@ Install with `pip install py-sift[solr]` (or `django-sift[solr]`). It talks to S
 |---|---|---|
 | `url` | `"http://localhost:8983/solr"` | Solr's base URL |
 | `index_prefix` | `""` | Prefix for alias and collection names |
-| `configset` | `"_default"` | The configset new collections start from. With `_default`, SolrCloud gives every collection its own copy (`<collection>.AUTOCREATED`, deleted with it), so sift's schema changes touch nothing else. A configset you name is used as is: give each index its own |
+| `configset` | `"_default"` | The configset new collections start from. With `_default`, SolrCloud gives every collection its own copy (`<collection>.AUTOCREATED`, deleted with it), so sift's schema changes touch nothing else, and sift switches off its schemaless processors (below). A configset you name is used as is: give each index its own, without a schemaless update chain (it would drop empty strings) |
 | `num_shards`, `replication_factor` | `1`, `1` | For new collections |
 | `commit_within` | `1000` | Milliseconds within which writes become searchable; `WriteResult.wait()` commits at once |
 | `client` | `{"timeout": 30}` | Extra `httpx.Client` options: `auth=`, `headers=`, `verify=`, ... |
@@ -30,7 +30,8 @@ Install with `pip install py-sift[solr]` (or `django-sift[solr]`). It talks to S
 
 Each sift index is an **alias** (`<prefix><name>`) pointing at a collection (`<alias>__<random>`). Rebuilds fill a new collection, then move the alias in one call. A second alias, `<alias>__rebuilding`, marks a running rebuild, so writes from every process reach the new collection too.
 
-- **Fields come from the index.** `setup` adds the index's fields through the Schema API, and replaces fields whose definition changed. Guessing fields for unknown values (`update.autoCreateFields`) is switched off.
+- **Fields come from the index.** `setup` adds the index's fields through the Schema API, and replaces fields whose definition changed.
+- **Documents are indexed as sent.** The `_default` configset's update chain is schemaless: it guesses a field for any unknown value and drops empty strings. Its `update.autoCreateFields` switch doesn't turn that off on Solr 9.8, so on a new collection sift redefines the chain's `remove-blank` and `add-schema-fields` processors (Config API, `update-updateprocessor`) as processors that do nothing. Empty strings are values you can filter and facet by, and a field the schema lacks is an error, never a guessed field.
 - **Documents are kept whole** as JSON in a stored-only `sift_source` field, so values come back exactly as indexed (decimals keep their precision). The typed fields next to it are for searching, filtering, faceting and sorting.
 - **Variants Solr fills.** A text variant (`title_words = TextField(variant_of="title")`) gets a `copyField` from its source, and is left out of documents and `sift_source`: the value is sent once, and hits get the variant back from the title's. Keyword variants (an empty value would become `""`) and normalized ones (Solr folds case and accents unlike Python) are sent by sift. Existing documents get it at the next `rebuild`.
 - **Limits.** A keyword value over 32766 bytes (UTF-8) is kept in `sift_source` but left out of its field, as Lucene refuses longer terms (and the document with them): it can't be filtered, faceted or sorted by.
@@ -101,4 +102,4 @@ Solr ranks with BM25. Text queries use `edismax` over the searched fields, combi
 |---|---|
 | **Native** | text queries and their combinations, user syntax, filters, geo (radius, box, polygon, distance sort), facets (terms, multi-select, ranges, stats), boosts, highlighting, collapse, vectors, cursors (`cursorMark`, any sort), `match()` on nested fields (block join), atomic rebuilds, "did you mean", `analyze()` |
 | **Emulated** | pinned results, histograms (two requests; numeric ones ≤ 100 buckets), facet value search, hybrid search, more like this |
-| **Unsupported** | snapshots; filtering by an empty string (the `_default` configset's update chain drops empty strings when indexing) |
+| **Unsupported** | snapshots |

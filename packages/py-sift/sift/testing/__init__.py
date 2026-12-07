@@ -1991,12 +1991,17 @@ class BackendConformance:
         backend.upsert(
             index, [index.prepare({"id": "empty", "title": "", "label": ""})]
         ).wait()
-        try:
-            found = ids(tricky.filter(index.label == ""))
-        except UnsupportedFeature as refusal:
-            assert "blank" in str(refusal)
-        else:
-            assert found == ["empty"]
+        for condition, expected in (
+            (index.label == "", ["empty"]),
+            (index.label.any_of([""]), ["empty"]),
+            (index.label.any_of(["", "c++"]), ["c++", "empty"]),
+        ):
+            try:
+                found = ids(tricky.filter(condition))
+            except UnsupportedFeature as refusal:
+                assert "blank" in str(refusal)
+            else:
+                assert sorted(found) == expected, condition
 
     def test_words_keep_their_combining_marks(
         self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]

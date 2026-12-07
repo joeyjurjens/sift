@@ -9,9 +9,10 @@
 
 Each index is a collection behind an alias (``<prefix><name>``), so rebuilds
 fill a new collection and swap the alias. sift manages the collection's
-fields through the Schema API, on the ``_default`` configset unless
-``configset`` names another; requests use the JSON Request API, with the
-JSON Query DSL for queries and filters and JSON Facets for facets.
+fields through the Schema API, on the ``_default`` configset (with its
+schemaless processors switched off) unless ``configset`` names another;
+requests use the JSON Request API, with the JSON Query DSL for queries and
+filters and JSON Facets for facets.
 
 Documents are kept whole, as JSON, in a stored-only ``sift_source`` field;
 the typed fields beside it are for searching, filtering, faceting and

@@ -52,18 +52,6 @@ TERMS_SEPARATOR = "\x00"
 """Splits values for the terms parser; values containing it are refused."""
 
 
-def _indexed(value: str) -> str:
-    """A value to compare indexed terms with; the empty string never is one."""
-    if not value:
-        raise UnsupportedFeature(
-            "filtering by the blank value ''",
-            backend="solr",
-            hint="Solr's _default configset drops empty strings when indexing "
-            "(its remove-blank update processor).",
-        )
-    return value
-
-
 class FilterCompiler(Compiler[Json]):
     """Filter nodes as JSON Query DSL objects."""
 
@@ -105,7 +93,7 @@ class FilterCompiler(Compiler[Json]):
         field = self.name(node.field)
         if node.op is Comparison.EQ:
             value = str(solr_value(self.index.get_field(node.field), node.value))
-            return {"term": {"f": field, "query": _indexed(value)}}
+            return {"term": {"f": field, "query": value}}
         if node.op is Comparison.NE:
             # Missing values count as "not equal", as in the search engines.
             return self.not_(Not(Compare(node.field, Comparison.EQ, node.value)))
@@ -128,7 +116,7 @@ class FilterCompiler(Compiler[Json]):
         # One terms query, not a clause per value: Solr caps boolean clauses.
         return self._terms(
             self.name(node.field),
-            [_indexed(str(solr_value(declared, value))) for value in node.values],
+            [str(solr_value(declared, value)) for value in node.values],
         )
 
     @handles(Range)
@@ -159,6 +147,9 @@ class FilterCompiler(Compiler[Json]):
     def _terms(self, field: str, values: list[str]) -> Json:
         if any(TERMS_SEPARATOR in value for value in values):
             raise UnsupportedFeature("values containing NUL characters", backend="solr")
+        if values == [""]:
+            # The terms parser reads an empty query as no values at all.
+            return {"term": {"f": field, "query": ""}}
         return {
             "terms": {
                 "f": field,
