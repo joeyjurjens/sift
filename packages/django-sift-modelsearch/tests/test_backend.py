@@ -12,13 +12,16 @@ from django.core.management import call_command
 import pytest
 from modelsearch import query as ms_query
 from modelsearch.backends import get_search_backend
+from modelsearch.backends.base import SearchFieldError
 
-from django_sift_modelsearch import indexes
+from django_sift_modelsearch import checks, indexes
 from django_sift_modelsearch.backend import SearchBackend
-from python_sift import indexing
+from python_sift import configuration, indexing
+from python_sift.configuration import FieldSettings, IndexSettings
 from python_sift.exceptions import UnsupportedFeature
+from python_sift.query.nodes import And, FieldBoost, Fuzzy
 from python_sift.registry import registry
-from tests.shop.models import Brand, Ebook, Product
+from tests.shop.models import Brand, Country, Ebook, Product
 
 pytestmark = pytest.mark.django_db
 
@@ -156,12 +159,6 @@ def test_modelsearchs_query_objects(products):
     assert titles(every) == ["Copper lamp", "Copper mining"]
 
 
-def test_a_boosted_query_is_refused_rather_than_searched_unboosted(products):
-    boosted = ms_query.Boost(ms_query.PlainText("copper"), 2.0)
-    with pytest.raises(UnsupportedFeature, match="weigh fields instead"):
-        titles(q(Product.objects).search(boosted))
-
-
 def test_the_querysets_filters_run_on_the_engine(products):
     found = q(Product.objects.filter(available=True, price__gte=20)).search("copper")
     assert found.query_compiler.exact
@@ -178,14 +175,6 @@ def test_what_the_engine_cant_apply_the_database_does(products):
     assert titles(found) == ["Copper lamp"]
     joined = q(Product.objects.filter(brand__name="Acme")).search("copper")
     assert not joined.query_compiler.exact and titles(joined) == ["Copper kettle"]
-    by_price = q(Product.objects.order_by("price")).search(
-        "copper", order_by_relevance=False
-    )
-    assert [item.title for item in by_price] == [
-        "Copper mining",
-        "Copper lamp",
-        "Copper kettle",
-    ], "the queryset's own ordering"
 
 
 def test_results_page_count_facet_and_score(products):
@@ -204,8 +193,6 @@ def test_autocomplete_and_fields(products):
     ]
     only = q(Product.objects).search("bright", fields=["description"])
     assert titles(only) == ["Copper lamp"]
-    with pytest.raises(ValueError, match="doesn't search"):
-        q(Product.objects).search("bright", fields=["price"])
 
 
 def test_the_rebuild_command_rebuilds_through_sift(products):
@@ -263,4 +250,175 @@ def test_a_made_index_and_its_results_can_be_pickled_for_a_results_cache(product
         "Copper kettle",
         "Copper lamp",
         "Copper mining",
+    ]
+
+
+def test_a_related_sub_fields_boost_is_kept():
+    fields = made(Product).get_fields()
+    assert fields["brand_name"].boost == 3
+    assert getattr(fields["brand_name"], "autocomplete"), "one field for both entries"
+
+
+def test_nested_related_fields_are_read_through_both_relations(products):
+    holland = Country.objects.create(name="Holland")
+    products["kettle"].brand.country = holland
+    products["kettle"].brand.save()
+    index = made(Product)
+    assert index.get_field("brand_country_name").searchable
+    indexing.rebuild(index)
+    assert titles(q(Product.objects).search("holland")) == ["Copper kettle"]
+
+
+def query_of(results: Any) -> Any:
+    return results.query_compiler.search.spec.query
+
+
+def test_fields_keep_their_boosts(products):
+    found = q(Product.objects).search("copper", fields=["title", "description"])
+    assert query_of(found).fields == (
+        FieldBoost("title", 2.0),
+        FieldBoost("description", 1.0),
+    )
+
+
+def test_fields_keep_a_boost_changed_in_the_admin(products):
+    index = made(Product)
+    before = configuration.provider
+    configuration.use(
+        lambda found: (
+            IndexSettings(fields={"description": FieldSettings(boost=4.0)})
+            if found is index
+            else None
+        )
+    )
+    try:
+        found = q(Product.objects).search("copper", fields=["description"])
+        assert query_of(found).fields == (FieldBoost("description", 4.0),)
+    finally:
+        configuration.use(before)
+
+
+def test_an_unknown_field_raises_modelsearchs_error(products):
+    with pytest.raises(SearchFieldError) as raised:
+        q(Product.objects).search("bright", fields=["price"])
+    assert raised.value.field_name == "price"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        ms_query.Boost(ms_query.PlainText("copper"), 2.0),
+        ms_query.PlainText("copper", boost=2.0),
+        ms_query.Boost(ms_query.PlainText("copper"), 2.0)
+        | ms_query.Boost(ms_query.PlainText("bright"), 2.0),
+        ms_query.Boost(ms_query.PlainText("copper"), 3.0)
+        & ~ms_query.PlainText("water"),
+    ],
+    ids=["top level", "plain text", "every branch alike", "beside a not"],
+)
+def test_a_boost_that_keeps_the_order_is_dropped(products, query):
+    assert titles(q(Product.objects).search(query))
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        ms_query.Boost(ms_query.PlainText("copper"), 2.0) | ms_query.PlainText("lamp"),
+        ms_query.PlainText("copper", boost=2.0) | ms_query.PlainText("lamp"),
+    ],
+    ids=["boost", "plain text"],
+)
+def test_a_boost_weighing_one_branch_against_another_is_refused(products, query):
+    with pytest.raises(UnsupportedFeature, match="one part of a query"):
+        titles(q(Product.objects).search(query))
+
+
+def test_a_fuzzy_query_keeps_its_operator(products):
+    every = q(Product.objects).search(ms_query.Fuzzy("coper kettle", operator="and"))
+    assert query_of(every) == And((Fuzzy("coper"), Fuzzy("kettle")))
+    some = q(Product.objects).search(ms_query.Fuzzy("coper kettle"))
+    assert query_of(some) == Fuzzy("coper kettle")
+
+
+def test_ordering_by_sortable_fields_runs_on_the_engine(products):
+    by_price = q(Product.objects.order_by("-price")).search(
+        "copper", order_by_relevance=False
+    )
+    assert by_price.query_compiler.exact
+    assert [item.title for item in by_price] == [
+        "Copper kettle",
+        "Copper lamp",
+        "Copper mining",
+    ]
+    assert by_price.count() == 3
+
+
+def test_ordering_by_a_field_the_index_cant_sort_runs_in_the_database(products):
+    by_description = q(Product.objects.order_by("description")).search(
+        "copper", order_by_relevance=False
+    )
+    assert not by_description.query_compiler.exact
+    assert [item.title for item in by_description] == [
+        "Copper mining",
+        "Copper kettle",
+        "Copper lamp",
+    ]
+
+
+def model_search_index(name: str, base: Any) -> Any:
+    """An index the project registered for Product, as its sift.py would."""
+    import django_sift as sift
+
+    meta = type("Meta", (), {"model": Product, "name": name})
+    return type(
+        f"{name}_index",
+        (base,),
+        {"title": sift.TextField(searchable=True), "Meta": meta},
+    )
+
+
+@pytest.fixture
+def registered():
+    added: list[Any] = []
+
+    def register(index: Any) -> Any:
+        registry.register(index)
+        added.append(index)
+        return index
+
+    yield register
+    for index in added:
+        registry.unregister(index)
+
+
+def test_a_modelsearch_index_wins_over_a_plain_model_index_registered_first(
+    registered,
+):
+    import django_sift as sift
+
+    registered(model_search_index("plain_products", sift.ModelIndex))
+    owned = registered(model_search_index("owned_products", indexes.ModelSearchIndex))
+    assert indexes.index_for(Product) is owned
+    assert indexes.index_for(Ebook) is owned
+    assert checks.check_indexes() == []
+
+
+def test_two_modelsearch_indexes_for_one_model_are_an_error(registered):
+    registered(model_search_index("first_products", indexes.ModelSearchIndex))
+    registered(model_search_index("second_products", indexes.ModelSearchIndex))
+    assert [error.id for error in checks.check_indexes()] == ["sift_modelsearch.E001"]
+
+
+def test_a_plain_model_index_serving_an_indexed_model_is_a_warning(registered):
+    import django_sift as sift
+
+    plain = registered(model_search_index("plain_products", sift.ModelIndex))
+    assert indexes.index_for(Product) is plain
+    assert [error.id for error in checks.check_indexes()] == ["sift_modelsearch.W001"]
+
+
+def test_search_auto_update_off_while_sift_tracks_changes_is_a_warning(monkeypatch):
+    monkeypatch.setattr(Product, "search_auto_update", False, raising=False)
+    assert [warning.id for warning in checks.check_auto_update()] == [
+        "sift_modelsearch.W002"
     ]

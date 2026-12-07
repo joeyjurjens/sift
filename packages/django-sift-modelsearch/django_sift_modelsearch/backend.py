@@ -11,31 +11,36 @@ and in Wagtail the admin's page search and listings, choosers, snippets
 and the API. With this one, they search sift's index for the model
 (``indexes.index_for``: the project's, or one made from ``search_fields``)
 on sift's engines, with what sift's console sets up: synonyms, curations,
-stopwords, analytics.
+stopwords and field boosts. They aren't recorded in sift's analytics,
+which records the searches made through sift's own views.
 
 How a search runs:
 
 - The query (text, or modelsearch's ``PlainText``, ``Phrase``, ``Fuzzy``,
-  ``And``/``Or``/``Not``, ``MatchAll``) becomes sift's (``Boost`` raises
-  ``UnsupportedFeature``: sift boosts fields, not queries); ``fields=`` names
-  the searched fields as ``search_fields`` does; ``autocomplete()``
+  ``And``/``Or``/``Not``, ``MatchAll``, ``Boost``) becomes sift's. sift
+  weighs fields, not parts of a query: a boost that weighs one branch
+  against another raises ``UnsupportedFeature``, others don't change the
+  order and are dropped. ``fields=`` names the searched fields as
+  ``search_fields`` does, each keeping its boost; ``autocomplete()``
   matches the last word as a prefix.
 - The queryset's filters become sift filters where they mean the same
-  (``filters``), and the engine pages the results: counts and pages are
-  exact.
-- Otherwise (a filter sift can't express, or ordering by the queryset's
-  own fields) the engine finds the candidates, up to ``CANDIDATES`` (1000;
-  250 on Typesense, its largest page) in relevance order, and the database
-  applies the queryset to them: every filter honoured, the queryset's
-  ordering kept; only matches past the candidates are left out.
+  (``filters``), and its ordering the engine's where each field is a
+  sortable one of the index. The engine then pages the results: counts
+  and pages are exact.
+- Otherwise (a filter sift can't express, or ordering by a field the index
+  can't sort by) the engine finds the candidates, up to ``CANDIDATES``
+  (1000; 250 on Typesense, its largest page) in relevance order, and the
+  database applies the queryset to them: every filter honoured, the
+  queryset's ordering kept; only matches past the candidates are left out.
 
 Options: ``CANDIDATES``, and ``USING`` (a sift backend alias; default:
 each index's first).
 """
 
 from collections import OrderedDict
-from typing import Any
+from typing import Any, cast
 
+from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 from django.db.models import Case, IntegerField, Value, When
 
@@ -45,6 +50,7 @@ from modelsearch.backends.base import (
     BaseSearchBackend,
     BaseSearchResults,
     EmptySearchResults,
+    SearchFieldError,
 )
 
 from django_sift.indexes import ModelIndex
@@ -66,6 +72,7 @@ from python_sift.query.nodes import (
     Phrase,
 )
 from python_sift.query.search import Search
+from python_sift.query.sorting import Sort
 
 CANDIDATES = 1000
 
@@ -97,7 +104,7 @@ class Plan:
         text = _query_node(index, query, fields, operator, autocomplete)
         if text is not None:
             search = search.query(text)
-        self.exact = order_by_relevance or queryset.query.order_by == ()
+        self.exact = True
         try:
             found = filters.translate(queryset, self._field_name)
         except filters.Untranslatable:
@@ -108,13 +115,37 @@ class Plan:
             self.exact = False
         else:
             found = (*found, *types)
-        self.search: Search[Any] = search.filter(*found) if found else search
+        if found:
+            search = search.filter(*found)
         self.queryset_ordered = not order_by_relevance and bool(queryset.query.order_by)
         if self.queryset_ordered:
-            self.exact = False
+            sorts = self._sorts()
+            if sorts is None:
+                self.exact = False
+            else:
+                search = search.order_by(*sorts)
+        self.search: Search[Any] = search
 
     def _field_name(self, target: models.Field[Any, Any]) -> str:
         return indexes.queryset_field(self.index, target)
+
+    def _sorts(self) -> tuple[Sort, ...] | None:
+        """The queryset's ordering as the engine's, when every field in it
+        is a sortable field of the index; None when the database must order."""
+        sorts = []
+        for item in self.queryset.query.order_by:
+            if not isinstance(item, str):
+                return None
+            name = item.removeprefix("-")
+            try:
+                target = self.queryset.model._meta.get_field(name)
+                field = self._field_name(cast(models.Field[Any, Any], target))
+            except (FieldDoesNotExist, filters.Untranslatable):
+                return None
+            if field == filters.PK or not self.index.get_field(field).sortable:
+                return None
+            sorts.append(Sort(field, descending=item.startswith("-")))
+        return tuple(sorts)
 
     def _types(self) -> tuple[Node, ...] | None:
         """Only the queryset model's documents; None when the index can't
@@ -219,69 +250,93 @@ def _query_node(
     operator: str | None,
     autocomplete: bool,
 ) -> Node | None:
-    """modelsearch's query (text or query objects) as a sift text query."""
+    """modelsearch's query (text or query objects) as a sift text query.
+
+    sift weighs fields, not parts of a query. A boost that multiplies every
+    score alike (on the whole query, or the same on each branch) doesn't
+    change the order, so it's dropped; one that weighs a branch against
+    another has no equivalent and is refused."""
     boosts = _fields(index, fields)
     op = Operator.AND if (operator or "").lower() == "and" else Operator.OR
 
-    def convert(item: Any) -> Node | None:
+    def convert(item: Any) -> tuple[Node | None, float | None]:
+        """The node and the weight modelsearch gives its score; None for
+        parts that don't score (``Not``, ``MatchAll``)."""
         if isinstance(item, str):
             if autocomplete:
-                return Autocomplete(item, fields=boosts)
-            return Match(item, fields=boosts, operator=op)
+                return Autocomplete(item, fields=boosts), 1.0
+            return Match(item, fields=boosts, operator=op), 1.0
         if isinstance(item, ms_query.MatchAll):
-            return None
+            return None, None
         if isinstance(item, ms_query.PlainText):
-            item_op = Operator.AND if item.operator == "and" else Operator.OR
+            weight = float(item.boost)
             if autocomplete:
-                return Autocomplete(item.query_string, fields=boosts)
-            return Match(item.query_string, fields=boosts, operator=item_op)
+                return Autocomplete(item.query_string, fields=boosts), weight
+            item_op = Operator.AND if item.operator == "and" else Operator.OR
+            return Match(item.query_string, fields=boosts, operator=item_op), weight
         if isinstance(item, ms_query.Phrase):
-            return Phrase(item.query_string, fields=boosts)
+            return Phrase(item.query_string, fields=boosts), 1.0
         if isinstance(item, ms_query.Fuzzy):
-            return Fuzzy(item.query_string, fields=boosts)
+            words = item.query_string.split()
+            if item.operator == "and" and len(words) > 1:
+                # Every word must match, each within its own typo distance.
+                return And(tuple(Fuzzy(word, fields=boosts) for word in words)), 1.0
+            return Fuzzy(item.query_string, fields=boosts), 1.0
         if isinstance(item, ms_query.Boost):
-            # sift weighs fields, not parts of a query, and several engines
-            # only rank fields relative to each other: no exact equivalent.
-            raise UnsupportedFeature(
-                "Boost",
-                backend="django_sift_modelsearch.backend",
-                hint=(
-                    "sift can't boost part of a query; weigh fields instead, "
-                    "with SearchField(boost=...) or a field's boost in the admin."
-                ),
-            )
+            node, weight = convert(item.subquery)
+            return node, None if weight is None else weight * item.boost
         if isinstance(item, ms_query.And | ms_query.Or):
-            parts = [part for sub in item.subqueries if (part := convert(sub))]
+            converted = [convert(sub) for sub in item.subqueries]
+            parts = [node for node, _ in converted if node is not None]
+            weights = {weight for _, weight in converted if weight is not None}
+            if len(weights) > 1:
+                raise UnsupportedFeature(
+                    "Boost",
+                    backend="django_sift_modelsearch.backend",
+                    hint=(
+                        "sift can't weigh one part of a query against another; "
+                        "weigh fields instead, with SearchField(boost=...) or a "
+                        "field's boost in the search console."
+                    ),
+                )
             joined = And if isinstance(item, ms_query.And) else Or
-            return (
-                joined(tuple(parts))
-                if len(parts) > 1
-                else (parts[0] if parts else None)
-            )
+            if len(parts) > 1:
+                node = joined(tuple(parts))
+            else:
+                node = parts[0] if parts else None
+            return node, (weights.pop() if weights else None)
         if isinstance(item, ms_query.Not):
-            inner = convert(item.subquery)
-            return Not(inner) if inner is not None else None
+            inner, _ = convert(item.subquery)
+            return (Not(inner) if inner is not None else None), None
         raise TypeError(f"Can't search with {item!r}.")
 
-    return convert(query)
+    return convert(query)[0]
 
 
 def _fields(index: type[ModelIndex], names: list[str] | None) -> tuple[FieldBoost, ...]:
-    """``fields=`` as ``search_fields`` names them, as the index's fields."""
+    """``fields=`` as ``search_fields`` names them, as the index's fields,
+    each with its boost (the code's, or the one set in the search console)."""
     if not names:
         return ()
     spec = getattr(index, "spec", None)
     mapping = spec.text if spec is not None else {}
+    declared = index.get_fields()
     found = []
     for name in names:
         target = mapping.get(name, name)
-        declared = index.get_fields().get(target)
-        if declared is None or not declared.searchable:
-            raise ValueError(
-                f"Can't search {name}: {index._meta.name} doesn't search it."
+        field = declared.get(target)
+        if field is None or not field.searchable:
+            raise SearchFieldError(
+                f"Can't search {name}: {index._meta.name} doesn't search it. "
+                f"Searched fields: {', '.join(sorted(mapping) or _searched(declared))}.",
+                field_name=name,
             )
-        found.append(FieldBoost(target, 1.0))
+        found.append(FieldBoost(target, getattr(field, "boost", None) or 1.0))
     return tuple(found)
+
+
+def _searched(declared: Any) -> list[str]:
+    return sorted(name for name, field in declared.items() if field.searchable)
 
 
 class SearchResults(BaseSearchResults):

@@ -1,19 +1,21 @@
 """The sift index that serves a model's modelsearch searches.
 
 A sift index registered for the model wins: the project's own definition,
-with whatever sift offers. Otherwise one is made from what the model
-already tells modelsearch, its ``search_fields``, so a project switching
-to sift rewrites nothing:
+with whatever sift offers (one built on ``ModelSearchIndex`` over a plain
+``ModelIndex``; the system checks report a tie). Otherwise one is made
+from what the model already tells modelsearch, its ``search_fields``, so
+a project switching to sift rewrites nothing:
 
 - ``SearchField(name, boost=)`` becomes searchable text with that boost,
   ``AutocompleteField(name)`` text found as you type (the same field when
-  both name it);
+  both name it, with the highest boost);
 - ``FilterField(name)`` a field filtered and sorted on, typed after the
   model field (numbers, dates, yes/no, else keywords); one also searched
   as text gets a keyword variant, ``<name>_filter``;
 - ``RelatedFields(name, [...])`` its sub-fields over the related objects,
-  ``<name>_<sub>`` (and ``<name>_<sub>_filter`` for one both searched and
-  filtered, as tags often are).
+  ``<name>_<sub>`` with their boosts (and ``<name>_<sub>_filter`` for one
+  both searched and filtered, as tags often are); a ``RelatedFields``
+  inside it gives ``<name>_<inner>_<sub>``.
 
 Like modelsearch, a model and every indexed model inheriting from it share
 one index (a Wagtail site's pages are one index), each document holding
@@ -110,17 +112,28 @@ def family(root: type[models.Model]) -> list[type[models.Model]]:
     ]
 
 
+def registered_indexes(model: type[models.Model]) -> list[type[ModelIndex]]:
+    """The sift indexes the project registered for ``model`` itself, best
+    first: for a model modelsearch indexes, those built on
+    ``ModelSearchIndex``, which index and load its subclasses as
+    modelsearch does. The system checks report a tie."""
+    found = [
+        index
+        for index in registry
+        if isinstance(index, type)
+        and issubclass(index, ModelIndex)
+        and not getattr(index, "generated_from_search_fields", False)
+        and index.options().model is model
+    ]
+    if is_indexed(model):
+        found.sort(key=lambda index: not issubclass(index, ModelSearchIndex))
+    return found
+
+
 def registered_for(model: type[models.Model]) -> type[ModelIndex] | None:
-    """A sift index the project registered for ``model`` itself."""
-    for index in registry:
-        if (
-            isinstance(index, type)
-            and issubclass(index, ModelIndex)
-            and not getattr(index, "generated_from_search_fields", False)
-            and index.options().model is model
-        ):
-            return index
-    return None
+    """The sift index the project registered for ``model`` itself, if any."""
+    found = registered_indexes(model)
+    return found[0] if found else None
 
 
 _made: dict[type[models.Model], "type[MadeIndex]"] = {}
@@ -209,6 +222,33 @@ def _join(value: Any) -> Any:
     return value
 
 
+class Searched:
+    """The ``SearchField`` and ``AutocompleteField`` entries of one name: one
+    sift text field for them all, with the highest boost among them."""
+
+    def __init__(self, entry: ms.SearchField | ms.AutocompleteField) -> None:
+        self.entry = entry
+        """The entry that reads the value, a ``SearchField`` when there is one."""
+        self.boost: float | None = None
+        self.autocomplete = False
+
+    def add(self, entry: ms.SearchField | ms.AutocompleteField) -> None:
+        if isinstance(entry, ms.SearchField):
+            self.entry = entry
+            if entry.boost:
+                self.boost = max(self.boost or 0, entry.boost)
+        else:
+            self.autocomplete = True
+
+    def options(self) -> dict[str, Any]:
+        options: dict[str, Any] = {"null": True, "searchable": True}
+        if self.boost:
+            options["boost"] = self.boost
+        if self.autocomplete:
+            options["autocomplete"] = True
+        return options
+
+
 class Spec:
     """What the index is made of, worked out from ``search_fields``: the
     fields to declare, how each reads its value, and how modelsearch's
@@ -226,36 +266,23 @@ class Spec:
         """``FilterField`` name and attname → sift field."""
         self.internal: set[str] = {TYPES}
         """Fields kept out of generated forms: ids, relations, bookkeeping."""
-        searched: dict[str, dict[str, Any]] = {}
+        searched: dict[str, Searched] = {}
         filtered: dict[str, tuple[type[models.Model], ms.FilterField]] = {}
-        related: dict[str, tuple[type[models.Model], ms.RelatedFields]] = {}
+        related: dict[str, ms.RelatedFields] = {}
         for model in family(root):
             for entry in cast(Any, model).get_search_fields():
                 name = entry.field_name
                 if isinstance(entry, ms.RelatedFields):
-                    related.setdefault(name, (model, entry))
+                    related.setdefault(name, entry)
                 elif isinstance(entry, ms.FilterField):
                     filtered.setdefault(name, (model, entry))
                 elif isinstance(entry, ms.SearchField | ms.AutocompleteField):
-                    found = searched.setdefault(
-                        name, {"boost": None, "autocomplete": False, "entry": entry}
-                    )
-                    if isinstance(entry, ms.SearchField):
-                        found["searchable"] = True
-                        if entry.boost:
-                            found["boost"] = max(found["boost"] or 0, entry.boost)
-                        found["entry"] = entry
-                    else:
-                        found["autocomplete"] = True
+                    searched.setdefault(name, Searched(entry)).add(entry)
         for name, found in searched.items():
-            options = {"null": True, "searchable": True}
-            if found["boost"]:
-                options["boost"] = found["boost"]
-            if found["autocomplete"]:
-                options["autocomplete"] = True
-            self._declare(name, "TextField", options)
-            entry = found["entry"]
-            self.readers[name] = lambda obj, entry=entry: _join(entry.get_value(obj))
+            self._declare(name, "TextField", found.options())
+            self.readers[name] = lambda obj, entry=found.entry: _join(
+                entry.get_value(obj)
+            )
             self.text[name] = name
         for name, (model, entry) in filtered.items():
             internal = entry.get_type(model)
@@ -268,40 +295,45 @@ class Spec:
             )
             self.filters[name] = target
             self.filters[entry.get_attname(model)] = target
-        for name, (model, entry) in related.items():
-            searched_subs = {
-                sub.field_name
-                for sub in entry.fields
-                if isinstance(sub, ms.SearchField | ms.AutocompleteField)
-            }
-            for sub in entry.fields:
-                target = f"{name}_{sub.field_name}"
-                searchable = isinstance(sub, ms.SearchField | ms.AutocompleteField)
-                if searchable:
-                    # Searched and found as you type: one field for both.
-                    earlier = self.fields.get(target)
-                    options = {"null": True, "searchable": True}
-                    if isinstance(sub, ms.AutocompleteField) or getattr(
-                        earlier, "autocomplete", False
-                    ):
-                        options["autocomplete"] = True
-                    self._declare(target, "TextField", options)
-                    self.text[f"{name}__{sub.field_name}"] = target
-                else:
-                    # Also searched (tags, an author's name): a keyword copy,
-                    # as for the model's own fields.
-                    if sub.field_name in searched_subs:
-                        target = f"{target}_filter"
-                    self._declare(
-                        target, "ListField", {"filterable": True, "facetable": True}
-                    )
-                self.readers[target] = (
-                    lambda obj, entry=entry, sub=sub, text=searchable: _related(
-                        entry, sub, obj, text
-                    )
-                )
+        for entry in related.values():
+            self._related((entry,))
         self._declare(TYPES, "ListField", {"filterable": True})
         self.readers[TYPES] = lambda obj: types_of(obj, root)
+
+    def _related(self, path: tuple[ms.RelatedFields, ...]) -> None:
+        """The sub-fields of the last ``RelatedFields`` in ``path``, read over
+        the objects ``path`` leads to: ``<name>_<sub>``, and deeper for one
+        inside it (``<name>_<inner>_<sub>``)."""
+        names = [entry.field_name for entry in path]
+        searched: dict[str, Searched] = {}
+        for sub in path[-1].fields:
+            if isinstance(sub, ms.SearchField | ms.AutocompleteField):
+                searched.setdefault(sub.field_name, Searched(sub)).add(sub)
+        for name, found in searched.items():
+            target = "_".join((*names, name))
+            self._declare(target, "TextField", found.options())
+            self.text["__".join((*names, name))] = target
+            self.readers[target] = lambda obj, sub=found.entry: (
+                _join([_join(value) for value in _related_values(path, sub, obj)])
+                or None
+            )
+        for sub in path[-1].fields:
+            if isinstance(sub, ms.RelatedFields):
+                self._related((*path, sub))
+            elif isinstance(sub, ms.FilterField):
+                target = "_".join((*names, sub.field_name))
+                # Also searched (tags, an author's name): a keyword copy, as
+                # for the model's own fields.
+                if sub.field_name in searched:
+                    target = f"{target}_filter"
+                self._declare(
+                    target, "ListField", {"filterable": True, "facetable": True}
+                )
+                self.readers[target] = lambda obj, sub=sub: [
+                    str(filters.plain_value(value, strict=False))
+                    for value in _related_values(path, sub, obj)
+                    if value not in (None, "")
+                ]
 
     def _declare(self, name: str, kind: str, options: dict[str, Any]) -> None:
         """Declare a field, keeping it as code too."""
@@ -325,22 +357,24 @@ def _is_reference(model: type[models.Model], name: str) -> bool:
     return bool(field.is_relation or getattr(field, "primary_key", False))
 
 
-def _related(entry: ms.RelatedFields, sub: Any, obj: Any, text: bool) -> Any:
-    try:
-        value = entry.get_value(obj)
-    except FieldDoesNotExist:
-        # Another type sharing the index (a Wagtail page type without this
-        # relation): nothing to read, as for its other types' own fields.
-        value = None
-    if value is None:
-        return None if text else []
-    items: Iterable[Any] = value.all() if hasattr(value, "all") else [value]
-    values = [sub.get_value(item) for item in items]
-    if text:
-        return _join([_join(v) for v in values])
-    return [
-        str(filters.plain_value(v, strict=False)) for v in values if v not in (None, "")
-    ]
+def _related_values(
+    path: tuple[ms.RelatedFields, ...], sub: Any, obj: Any
+) -> list[Any]:
+    """``sub``'s values on the objects ``path`` leads to from ``obj``."""
+    items: list[Any] = [obj]
+    for entry in path:
+        found: list[Any] = []
+        for item in items:
+            try:
+                value = entry.get_value(item)
+            except FieldDoesNotExist:
+                # Another type sharing the index (a Wagtail page type without
+                # this relation): nothing to read, as for its other fields.
+                continue
+            if value is not None:
+                found.extend(value.all() if hasattr(value, "all") else [value])
+        items = found
+    return [sub.get_value(item) for item in items]
 
 
 def types_of(obj: Any, root: type[models.Model]) -> list[str]:

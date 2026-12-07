@@ -10,6 +10,7 @@ from django.core.management import call_command
 from django.test import Client
 
 import pytest
+from modelsearch.backends.base import SearchFieldError
 from wagtail.models import Page
 from wagtail.search.backends import get_search_backend
 
@@ -150,7 +151,7 @@ def test_autocomplete_and_fields(pages):
     assert titles(q(BlogPage.objects).search("bright", fields=["body"])) == [
         "Copper lamp"
     ]
-    with pytest.raises(ValueError, match="doesn't search"):
+    with pytest.raises(SearchFieldError, match="doesn.t search"):
         q(BlogPage.objects).search("bright", fields=["slug_unknown"])
 
 
