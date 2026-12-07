@@ -81,7 +81,9 @@ def encode(
         data["p"] = [snapshot.id, snapshot.keep_alive]
     if _secret is not None:
         data["h"] = _signature(data["k"], fingerprint, data.get("p"))
-    payload = json.dumps(data, separators=(",", ":"))
+    # Not ASCII-escaped: \uXXXX would make non-Latin sort values six
+    # times longer, past what decode() accepts.
+    payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
     return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
 
 
