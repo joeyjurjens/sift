@@ -194,6 +194,7 @@ def test_a_schedule_function_is_called_on_commit_instead_of_a_django_task(
     settings, django_capture_on_commit_callbacks
 ):
     from django.tasks import task_backends
+    from django.tasks.backends.dummy import DummyBackend
 
     settings.TASKS = DEFERRING
     settings.SEARCH_INDEXING = {
@@ -204,7 +205,9 @@ def test_a_schedule_function_is_called_on_commit_instead_of_a_django_task(
     with django_capture_on_commit_callbacks(execute=True):
         Article.objects.create(title="Alpha", category="dev")
     assert scheduled == ["default"]
-    assert not task_backends["default"].results
+    backend = task_backends["default"]
+    assert isinstance(backend, DummyBackend)
+    assert not backend.results
     assert titles() == []
 
     report = indexing.flush_outbox(using="default")  # what the worker runs
@@ -216,12 +219,15 @@ def test_a_schedule_of_none_leaves_the_outbox_to_sift_flush(
     settings, django_capture_on_commit_callbacks
 ):
     from django.tasks import task_backends
+    from django.tasks.backends.dummy import DummyBackend
 
     settings.TASKS = DEFERRING
     settings.SEARCH_INDEXING = {"mode": "task", "schedule": None}
     with django_capture_on_commit_callbacks(execute=True):
         Article.objects.create(title="Alpha", category="dev")
-    assert not task_backends["default"].results
+    backend = task_backends["default"]
+    assert isinstance(backend, DummyBackend)
+    assert not backend.results
     assert PendingChange.objects.count() == 1
     call_command("sift", "flush", stdout=StringIO())
     assert titles() == ["Alpha"]

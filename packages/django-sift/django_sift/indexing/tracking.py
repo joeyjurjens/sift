@@ -45,6 +45,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from django.apps import apps
+from django.core.exceptions import FieldDoesNotExist
 from django.db import models, transaction
 from django.db.models.fields.reverse_related import ManyToManyRel
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
@@ -104,14 +105,19 @@ def record(instance: models.Model, using: str, *, itself: bool = True) -> None:
     ``itself=False`` records only the dependents, for pre_delete: the object's
     own removal is recorded by post_delete.
     """
-    mode = indexing_mode()
-    if mode is IndexingMode.OFF:
+    if indexing_mode() is IndexingMode.OFF:
         return
     affected = list(dependents_of(instance))
     if itself:
         affected += [(index, instance) for index in indexes_for(type(instance))]
+    _record(affected, using)
+
+
+def _record(affected: list[tuple[type[ModelIndex], Any]], using: str) -> None:
+    """Record ``affected`` (index, object) pairs and schedule their flush."""
     if not affected:
         return
+    mode = indexing_mode()
     if mode is IndexingMode.TASK:
         _record_in_outbox(affected, using)
         return
@@ -207,6 +213,22 @@ def _on_m2m_changed(
     using: str,
     **kwargs: Any,
 ) -> None:
+    """Re-index the documents a changed link is part of: those of the two
+    ends themselves, and those whose ``Meta.related`` path crosses this
+    relation. Not the dependents of either end: their data didn't change,
+    and ``article.topics.add(topic)`` mustn't re-index every article of
+    the topic."""
+    if action not in ("pre_clear", "post_add", "post_remove", "post_clear"):
+        return
+    if indexing_mode() is IndexingMode.OFF:
+        return
+    crossings = {
+        index: found
+        for index in _model_indexes()
+        if (found := _crossings(index, sender))
+    }
+    if not crossings and not (indexes_for(type(instance)) or indexes_for(model)):
+        return  # e.g. User.groups: no index reads it
     if action == "pre_clear":
         # post_clear has no pk_set: note what's being cleared while it's there.
         cleared = _cleared()
@@ -214,16 +236,61 @@ def _on_m2m_changed(
             _linked(sender, instance, reverse, model, using)
         )
         return
-    if action not in ("post_add", "post_remove", "post_clear"):
-        return
-    record(instance, using)
-    # The other side of the relation changed too, e.g. topic.articles.add().
     if action == "post_clear":
         others = _cleared().pop((sender, id(instance)), [])
     else:
-        others = model._base_manager.using(using).filter(pk__in=pk_set or ())
-    for other in others:
-        record(other, using)
+        others = list(model._base_manager.using(using).filter(pk__in=pk_set or ()))
+    ends = [instance, *others]
+    affected = [(index, end) for end in ends for index in indexes_for(type(end))]
+    owners, targets = (others, [instance]) if reverse else ([instance], others)
+    for index, found in crossings.items():
+        manager = index.get_model()._base_manager.using(using)
+        for prefix, side in found:
+            objs = {"owner": owners, "target": targets, "both": ends}[side]
+            if not objs:
+                continue
+            if prefix:
+                lookup = {f"{prefix}__in": [obj.pk for obj in objs]}
+                affected += [(index, obj) for obj in manager.filter(**lookup)]
+            else:
+                affected += [
+                    (index, obj) for obj in objs if isinstance(obj, index.get_model())
+                ]
+    _record(affected, using)
+
+
+def _crossings(
+    index: type[ModelIndex], through: type[models.Model]
+) -> set[tuple[str, str]]:
+    """Where ``index``'s ``Meta.related`` paths cross the many-to-many
+    relation of ``through``: the lookup from the index's model to the end
+    the path enters it from, and which end that is ("owner" declares the
+    field, "target" is the other; "both" for a model related to itself)."""
+    found: set[tuple[str, str]] = set()
+    for path in index.options().related.values():
+        current: Any = index.get_model()
+        parts = path.split("__")
+        for step, name in enumerate(parts):
+            try:
+                field = current._meta.get_field(name)
+            except FieldDoesNotExist:
+                break
+            if field.many_to_many:
+                forward = isinstance(field, models.ManyToManyField)
+                relation = field.remote_field if forward else field
+                if getattr(relation, "through", None) is through:
+                    owner = field.model if forward else field.related_model
+                    target = field.related_model if forward else field.model
+                    side = (
+                        "both"
+                        if owner is target
+                        else ("owner" if forward else "target")
+                    )
+                    found.add(("__".join(parts[:step]), side))
+            current = field.related_model
+            if current is None:
+                break
+    return found
 
 
 def _cleared() -> dict[tuple[type[models.Model], int], list[models.Model]]:

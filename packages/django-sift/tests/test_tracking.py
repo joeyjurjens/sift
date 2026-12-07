@@ -259,3 +259,156 @@ def test_deleting_a_through_row_reindexes_its_ends(
     with django_capture_on_commit_callbacks(execute=True):
         ListingAmenity.objects.filter(listing=listing).delete()
     assert not list(found.execute())
+
+
+class TopicIndex(sift.ModelIndex):
+    """Topics with the titles of their articles: reads the relation from
+    the other side than ArticleIndex does."""
+
+    name = sift.TextField()
+    articles = sift.ListField(sift.KeywordField(), filterable=True)
+
+    class Meta:
+        model = Topic
+        name = "tracking_topics"
+        related = {Article: "article"}
+
+    def prepare_articles(self, obj: Topic) -> list[str]:
+        return [article.title for article in obj.article_set.all()]  # ty: ignore[missing-attribute] - Django's reverse accessor
+
+
+class AuthorIndex(sift.ModelIndex):
+    """Authors with the topics they write about: the relation is a step
+    further along the path."""
+
+    name = sift.TextField()
+    topics = sift.ListField(sift.KeywordField(), filterable=True)
+
+    class Meta:
+        model = Author
+        name = "tracking_authors"
+        related = {Article: "article", Topic: "article__topics"}
+
+    def prepare_topics(self, obj: Author) -> list[str]:
+        return sorted(
+            {
+                topic.name
+                for article in obj.article_set.all()  # ty: ignore[missing-attribute] - Django's reverse accessor
+                for topic in article.topics.all()
+            }
+        )
+
+
+@pytest.fixture
+def synced(monkeypatch) -> dict[str, set[str]]:
+    """The primary keys each index re-synced, per index name."""
+    from django_sift.indexing import tracking
+
+    seen: dict[str, set[str]] = {}
+    original = tracking.sync
+
+    def sync(name, changes, *, using):
+        seen.setdefault(name, set()).update(changes)
+        original(name, changes, using=using)
+
+    monkeypatch.setattr(tracking, "sync", sync)
+    return seen
+
+
+@pytest.fixture
+def topics_and_authors():
+    from python_sift.registry import registry
+
+    registry.register(TopicIndex)
+    registry.register(AuthorIndex)
+    yield
+    registry.unregister(TopicIndex)
+    registry.unregister(AuthorIndex)
+
+
+def topic_with_articles(count: int) -> Topic:
+    topic = Topic.objects.create(name="search")
+    for number in range(count):
+        Article.objects.create(title=f"Old {number}", category="dev").topics.add(topic)
+    return topic
+
+
+def test_adding_a_link_reindexes_only_the_linked_article(
+    synced, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        topic = topic_with_articles(3)
+        article = Article.objects.create(title="New", category="dev")
+    synced.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        article.topics.add(topic)
+    assert synced == {"testapp.article": {str(article.pk)}}
+    assert indexed(topics="search") == ["New", "Old 0", "Old 1", "Old 2"]
+
+
+def test_adding_from_the_reverse_side_reindexes_only_the_linked_article(
+    synced, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        topic = topic_with_articles(3)
+        article = Article.objects.create(title="New", category="dev")
+    synced.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        topic.article_set.add(article)  # ty: ignore[missing-attribute] - Django's reverse accessor
+    assert synced == {"testapp.article": {str(article.pk)}}
+    with django_capture_on_commit_callbacks(execute=True):
+        topic.article_set.remove(article)  # ty: ignore[missing-attribute] - Django's reverse accessor
+    assert indexed(topics="search") == ["Old 0", "Old 1", "Old 2"]
+
+
+def test_an_index_reading_the_relation_from_the_other_side_follows_both_directions(
+    topics_and_authors, synced, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        other = Topic.objects.create(name="other")
+        article = Article.objects.create(title="New", category="dev")
+        article.topics.add(other)
+        topic = Topic.objects.create(name="search")
+    synced.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        article.topics.add(topic)
+    assert synced["tracking_topics"] == {str(topic.pk)}
+    found = TopicIndex.search().filter(articles="New").execute()
+    assert sorted(hit.doc.name for hit in found) == ["other", "search"]
+    with django_capture_on_commit_callbacks(execute=True):
+        topic.article_set.remove(article)  # ty: ignore[missing-attribute] - Django's reverse accessor
+    found = TopicIndex.search().filter(articles="New").execute()
+    assert [hit.doc.name for hit in found] == ["other"]
+
+
+def test_a_link_further_along_a_related_path_reindexes_who_reaches_it(
+    topics_and_authors, synced, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        topic = topic_with_articles(0)
+        bystander = Author.objects.create(name="Bea")
+        theirs = Article.objects.create(title="Hers", category="dev", author=bystander)
+        theirs.topics.add(topic)
+        ada = Author.objects.create(name="Ada")
+        article = Article.objects.create(title="New", category="dev", author=ada)
+    synced.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        topic.article_set.add(article)  # ty: ignore[missing-attribute] - Django's reverse accessor
+    assert synced["tracking_authors"] == {str(ada.pk)}
+    found = AuthorIndex.search().filter(topics="search").execute()
+    assert sorted(hit.doc.name for hit in found) == ["Ada", "Bea"]
+
+
+@pytest.mark.parametrize("mode", ["on_commit", "off"])
+def test_many_to_many_changes_no_index_reads_cost_no_queries(settings, mode):
+    from django.contrib.auth.models import Group, User
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    user = User.objects.create(username="ada")
+    group = Group.objects.create(name="editors")
+    settings.SEARCH_INDEXING = {"mode": mode}
+    with CaptureQueriesContext(connection) as queries:
+        user.groups.add(group)
+    tables = " ".join(query["sql"] for query in queries)
+    assert '"auth_group"' not in tables and '"auth_user"' not in tables
