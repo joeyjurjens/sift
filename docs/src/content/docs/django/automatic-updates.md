@@ -3,13 +3,7 @@ title: Automatic updates
 description: How django-sift updates model indexes when objects change, when it writes the changes, and how to hand them to a background worker.
 ---
 
-Model indexes update themselves. When you save or delete an object, its document follows. This page covers what triggers an update, when changes are written, task mode and background workers, and changes that Django doesn't signal. Writing documents by hand works as described in [Writing documents](../guides/writing-documents.md).
-
-```python
-article.title = "Climate policy, explained"
-article.save()  # ArticleIndex is updated after the transaction commits
-```
-
+Model indexes update themselves. When you save or delete an object, its document follows. This page covers what triggers an update, when changes are written, task mode and background workers, changes that Django doesn't signal, and pausing updates during a bulk import. Writing documents by hand works as described in [Writing documents](../guides/writing-documents.md).
 
 ```python
 article.title = "Climate policy, explained"
@@ -47,7 +41,7 @@ In `on_commit` and `inline` mode, a search outage never breaks a save. The error
 
 ## Batching bursts of changes
 
-Saving many objects one by one, as an import or a loop does, would send one write per save. `batch_window` groups these writes. The first change is written at once and opens a window of `batch_window` seconds, 0.5 by default. Changes made during the window are written together when it ends. A loop of 1,000 saves becomes a handful of writes. Set `batch_window` to `0` to write every change on its own.
+Saving many objects one by one, as an import or a loop does, would send one write per save. `batch_window` groups these writes. The first change is written at once and opens a window of `batch_window` seconds, 0.5 by default. Changes made during the window are written together when it ends. A loop of 1,000 saves becomes a handful of writes. Set `batch_window` to `0` to write every change on its own. For a large import, [pausing automatic updates](#pausing-automatic-updates) and indexing once at the end is cheaper still.
 
 Batching applies to `on_commit` and `inline` mode. A timer thread writes each batch. A management command waits for pending batches before it exits.
 
@@ -118,6 +112,50 @@ indexing.refresh(ArticleIndex, [str(pk) for pk in changed_ids])
 ```
 
 [`refresh()`](../guides/writing-documents.md#writing-documents) reads the objects again through the index's queryset. Objects that no longer belong in it, such as unpublished articles, are removed from the index. `indexing.update()` with a queryset would only add or replace documents.
+
+## Pausing automatic updates
+
+A bulk import or a data migration can save thousands of objects, and each save records a change. To index the objects once at the end instead, pause automatic updates with `indexing.paused()`:
+
+```python
+from django_sift import indexing
+
+with indexing.paused():
+    imported = import_listings(csv_file)  # creates and saves Listing objects
+
+indexing.update(
+    ListingIndex,
+    Listing.objects.filter(pk__in=imported),
+    batch_size=1000,
+    progress=lambda count: print(f"indexed {count} more"),
+)
+```
+
+Inside the block, saves, deletes and many-to-many changes aren't recorded, whatever the mode. In task mode nothing goes to the outbox. Changes recorded before the block are written as usual, and tracking resumes when the block ends.
+
+To pause only some indexes, pass their classes. The other indexes keep following changes:
+
+```python
+with indexing.paused(ListingIndex, HostIndex):
+    ...
+```
+
+The pause holds in the thread or async task that entered it, and in code that task calls through `sync_to_async`. Other requests and workers keep updating the index while it lasts. Pauses can be nested.
+
+`update()` only adds or replaces documents. If the import also deleted or unpublished objects, pass their ids to `refresh()`, which removes the documents of objects that are gone or no longer in the queryset:
+
+```python
+indexing.refresh(ListingIndex, [str(pk) for pk in changed_ids], batch_size=1000)
+```
+
+When too much changed to list, index the whole index from the command line instead:
+
+```bash
+python manage.py sift update --index rentals.listing --batch-size 1000
+python manage.py sift rebuild --index rentals.listing --batch-size 1000
+```
+
+`sift update` adds or replaces every document. `sift rebuild` also drops the documents of objects that are gone. See [Management commands](../reference/django/management-commands.md#update).
 
 ## Rebuilding
 

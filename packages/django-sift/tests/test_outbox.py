@@ -279,3 +279,12 @@ def test_a_flush_leaves_rows_changed_after_it_started_to_the_next_one(
     assert outbox.flush().synced == 1
     assert len(calls) == 1
     assert PendingChange.objects.count() == 1
+
+
+def test_paused_changes_never_reach_the_outbox(django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        with indexing.paused():
+            Article.objects.create(title="Alpha", category="dev")
+            assert not PendingChange.objects.exists()
+    assert titles() == []
+    assert not PendingChange.objects.exists()
