@@ -2019,6 +2019,20 @@ class BackendConformance:
                 found = [b.value for b in tricky.facet_values(index.label, first)]
                 assert found == [text], first
 
+    def test_long_queries_find_documents_with_every_word(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        """SQLite joins a lookup per word it must find; it allows 64 joins."""
+        index = ConformanceTrickyIndex
+        words = [f"word{n}" for n in range(80)]
+        text = " ".join(words)
+        backend.upsert(
+            index, [index.prepare({"id": "wordy", "title": text, "label": "wordy"})]
+        ).wait()
+        assert ids(tricky.query(Match(text, operator=Operator.AND))) == ["wordy"]
+        if backend.features.has(Feature.TEXT_AUTOCOMPLETE):
+            assert ids(tricky.query(Autocomplete(text[:-1]))) == ["wordy"]
+
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

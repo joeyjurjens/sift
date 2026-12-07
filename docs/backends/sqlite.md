@@ -39,9 +39,9 @@ Your Python's SQLite needs FTS5. Most builds have it, and `setup` says so if you
 
 | Query | Compiled to |
 |---|---|
-| `Match` | the words quoted, joined with `OR`, or with `AND` for `Operator.AND` |
+| `Match` | the words (letters, digits and combining marks) quoted, joined with `OR`; with `Operator.AND`, one lookup per word, intersected (`INTERSECT`), so every word is found in any of the fields and long queries stay within SQLite's 64 joins |
 | `Phrase` | an FTS5 phrase `"…"` |
-| `Autocomplete` | all words, the last as a prefix (`"pol"*`) |
+| `Autocomplete` | all words, the last as a prefix (`"pol"*`), intersected like `Operator.AND` |
 | `Fuzzy` | unsupported |
 
 **What sift chooses, and what you can change:**

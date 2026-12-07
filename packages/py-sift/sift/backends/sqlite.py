@@ -28,7 +28,7 @@ a Django database instead.
 import datetime as dt
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from itertools import batched
 from typing import TYPE_CHECKING, Any
 
@@ -76,6 +76,8 @@ if TYPE_CHECKING:
 _FIELDS = 64
 # SQLite caps the number of parameters per statement.
 _DELETE_BATCH = 500
+# SQLite caps the selects in one compound select (SQLITE_MAX_COMPOUND_SELECT).
+_COMPOUND_SELECTS = 500
 
 
 def _distance_km(lat1: Any, lon1: Any, lat2: float, lon2: float) -> float | None:
@@ -146,7 +148,25 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         super().__init__(backend, index, candidates)
         self.joins: list[sa.Subquery] = []
 
-    def _subquery(self, fields: tuple[FieldBoost, ...], expression: str) -> TextPart:
+    def _matching(
+        self, fts: Any, fields: tuple[FieldBoost, ...], expression: str
+    ) -> list[Condition]:
+        """FTS rows of the index's ``fields`` matching ``expression``."""
+        return [
+            fts.c.content.op("MATCH", is_comparison=True)(expression),
+            fts.c.index_name == self.index._meta.name,
+            fts.c.field.in_([boost.field for boost in fields]),
+        ]
+
+    def _subquery(
+        self,
+        fields: tuple[FieldBoost, ...],
+        expression: str,
+        *,
+        within: Sequence[sa.Select[Any] | sa.CompoundSelect[Any]] = (),
+    ) -> TextPart:
+        """A joined subquery scoring the documents ``expression`` matches,
+        kept to the documents each of ``within`` finds."""
         if not fields:
             return self.empty()
         fts = self.backend.fts
@@ -158,9 +178,8 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         subquery = (
             sa.select(fts.c.doc_id, sa.func.sum(-fts.c.rank * boosts).label("score"))
             .where(
-                fts.c.content.op("MATCH", is_comparison=True)(expression),
-                fts.c.index_name == self.index._meta.name,
-                fts.c.field.in_([boost.field for boost in fields]),
+                *self._matching(fts, fields, expression),
+                *(fts.c.doc_id.in_(found) for found in within),
             )
             .group_by(fts.c.doc_id)
             .subquery(f"t{len(self.joins)}")
@@ -173,16 +192,25 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         )
 
     def _every_term(self, fields: tuple[FieldBoost, ...], terms: list[str]) -> TextPart:
-        """Documents with every term, each in any of ``fields``."""
+        """Documents with every term, each in any of ``fields``.
+
+        One joined subquery scores the terms together, kept to the documents
+        found by an INTERSECT of a lookup per term: a joined subquery per term
+        would stop at SQLite's 64 tables in a join.
+        """
         if len(terms) == 1:
             return self._subquery(fields, terms[0])
-        part = self.combine([self._subquery(fields, term) for term in terms], sa.and_)
-        if part.highlight is None:
-            return part
-        either = " OR ".join(terms)
-        return TextPart(
-            part.condition, part.rank, lambda name: self._highlight(name, either)
-        )
+        lookups = []
+        for term in terms:
+            fts = self.backend.fts.alias()
+            lookups.append(
+                sa.select(fts.c.doc_id).where(*self._matching(fts, fields, term))
+            )
+        within = [
+            sa.intersect(*lookups[start : start + _COMPOUND_SELECTS])
+            for start in range(0, len(lookups), _COMPOUND_SELECTS)
+        ]
+        return self._subquery(fields, " OR ".join(terms), within=within)
 
     def _highlight(self, name: str, expression: str) -> Expr:
         fts, table = self.backend.fts, self.backend.table

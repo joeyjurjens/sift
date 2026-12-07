@@ -12,7 +12,7 @@ from sift.backends.base.handler import backends
 from sift.backends.postgres import PostgresBackend
 from sift.backends.sql.base import SqlRequest
 from sift.exceptions import ConfigurationError
-from sift.query.nodes import Similarity
+from sift.query.nodes import Match, Operator, Similarity
 from sift.query.ranking import Boost
 from sift.schema.fields import IntegerField, KeywordField, VectorField
 from sift.schema.index import Index
@@ -55,6 +55,23 @@ class TestSQLiteEngine(BackendConformance):
     def test_request_shows_the_sql(self, backend, search) -> None:
         request = backend.request(ConformancePlaceIndex, search.query("sea").spec)
         assert "MATCH" in request["sql"]
+
+    def test_every_word_of_a_long_query_must_match(self, backend, search) -> None:
+        """Past SQLite's 64 joins, and its 500 selects to a compound one."""
+        index = ConformancePlaceIndex
+        words = [f"word{n}" for n in range(600)]
+        wordy = {**PLACES[0], "id": "wordy", "title": " ".join(words[:300])}
+        wordy["body"] = " ".join(words[300:])
+        backend.upsert(index, [index.prepare(wordy)]).wait()
+        for count in (80, 600):
+            text = " ".join(words[:count])
+            every = Match(text, operator=Operator.AND)
+            assert [hit.id for hit in search.query(every).execute()] == ["wordy"]
+            missing = Match(f"{text} absent", operator=Operator.AND)
+            assert search.query(missing).execute().total == 0
+        highlighted = search.query(Match("word1 word400", operator=Operator.AND))
+        hit = highlighted.highlight(index.title, index.body).execute().hits[0]
+        assert hit.highlights
 
 
 @pytest.mark.containers
