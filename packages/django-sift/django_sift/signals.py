@@ -16,7 +16,8 @@ is one receiver; a project can connect its own::
         )
 
 Each is sent with ``sender``, the index class searched, and ``request``,
-Django's ``HttpRequest`` (also from DRF views). Receivers run during the
+Django's ``HttpRequest`` (also from DRF views). A view with
+``send_search_signals = False`` sends none of them. Receivers run during the
 request, so keep them quick, or hand the work to a task queue.
 """
 
