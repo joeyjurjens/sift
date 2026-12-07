@@ -16,7 +16,12 @@ class Feature(StrEnum):
     TEXT_FUZZY = "text.fuzzy"
     TEXT_AUTOCOMPLETE = "text.autocomplete"
     TEXT_LANGUAGE = "text.language"
-    """Text fields analysed in their own ``language`` (stemming per field)."""
+    """Text fields analysed in their own ``language``: split into words and
+    normalised the way that language needs."""
+    TEXT_STEMMING = "text.stemming"
+    """Words in a field's ``language`` also match their other forms
+    ("katten" finds "kat"); engines with ``TEXT_LANGUAGE`` but not this
+    match words as written."""
     TEXT_ANALYZERS = "text.analyzers"
     """Custom analyzers (``sift.text.analysis``) on text fields, and previews of them."""
     TEXT_ANALYZE = "text.analyze"
@@ -65,8 +70,10 @@ class Feature(StrEnum):
     ``sift.backends.base.variants``. Without it, sift fills them when indexing."""
     VECTOR_NEAREST = "vector.nearest"
     VECTOR_HYBRID = "vector.hybrid"
-    """Text and vector relevance mixed; sift fuses the two searches on
-    backends that can run both but not together."""
+    """Text and vector relevance mixed. Native on engines with hybrid search
+    of their own, which still leave some searches to sift (see each
+    backend's ``native_hybrid``); sift fuses the two searches on backends
+    that can run both but not together."""
 
 
 class Support(StrEnum):

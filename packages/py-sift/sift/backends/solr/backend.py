@@ -115,6 +115,7 @@ class SolrBackend(BaseBackend):
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
+                Feature.TEXT_STEMMING,
                 Feature.TEXT_ANALYZERS,
                 Feature.INDEXING_NATIVE_VARIANTS,
                 Feature.TEXT_USER_SYNTAX,

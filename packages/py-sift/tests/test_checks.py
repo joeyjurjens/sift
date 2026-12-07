@@ -112,3 +112,26 @@ def test_a_stand_in_names_itself_for_what_it_cant_do_on_its_own():
         like.require(Feature.PAGINATION_SNAPSHOT)
     assert refused.value.like == ""
     assert "search backend 'dev'" in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        MEILISEARCH,
+        "sift.backends.typesense.TypesenseBackend",
+        "sift.backends.opensearch.OpenSearchBackend",
+    ],
+)
+def test_engines_with_their_own_hybrid_search_declare_it_native(path):
+    backend = BackendHandler({"engine": {"BACKEND": path}})["engine"]
+    assert backend.features.support(Feature.VECTOR_HYBRID) is Support.NATIVE
+
+
+def test_meilisearch_analyses_text_per_language_without_stemming():
+    backend = BackendHandler({"dev": {"BACKEND": MEILISEARCH}})["dev"]
+    assert backend.features.support(Feature.TEXT_LANGUAGE) is Support.NATIVE
+    assert not backend.features.has(Feature.TEXT_STEMMING)
+    found = checks.check([Titled], {"dev": backend}.__getitem__)
+    assert any(
+        issue.id == "sift.W102" and "doesn't stem" in issue.message for issue in found
+    )

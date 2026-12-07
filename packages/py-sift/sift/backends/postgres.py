@@ -298,6 +298,7 @@ class PostgresBackend(SqlBackend):
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
+                Feature.TEXT_STEMMING,
                 Feature.RANKING_PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,

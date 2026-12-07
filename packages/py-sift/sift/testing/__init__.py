@@ -1502,7 +1502,7 @@ class BackendConformance:
     def test_text_in_its_language(self, backend: BaseBackend, alias: str) -> None:
         """Dutch stemming: "katten" (cats) finds "kat" (cat). (Stemmers
         differ per engine: PostgreSQL's keeps "fietsen" and "fiets" apart.)"""
-        _requires(backend, Feature.TEXT_LANGUAGE)
+        _requires(backend, Feature.TEXT_LANGUAGE, Feature.TEXT_STEMMING)
         index = ConformanceDutchIndex
         backend.setup(index)
         backend.clear(index).wait()

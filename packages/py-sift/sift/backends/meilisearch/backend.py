@@ -93,6 +93,8 @@ class MeilisearchBackend(BaseBackend):
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,
+                # localizedAttributes: words split per language, not stemmed.
+                Feature.TEXT_LANGUAGE,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_GEO_POLYGON,
@@ -102,6 +104,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.RESULTS_HIGHLIGHT,
                 Feature.INDEXING_ATOMIC_REBUILD,
                 Feature.VECTOR_NEAREST,
+                Feature.VECTOR_HYBRID,
                 Feature.TEXT_SYNONYMS,
                 Feature.TEXT_STOPWORDS,
                 Feature.PAGINATION_CURSOR,

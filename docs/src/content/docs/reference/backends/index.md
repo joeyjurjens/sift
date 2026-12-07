@@ -15,7 +15,8 @@ Each backend declares what it supports. sift uses an engine's own feature where 
 | Combined text queries (`a \| b`) | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
 | Typo tolerance (`Fuzzy`) | – | with `fuzzy` | – | ✓ | ✓ | ✓ always on | ✓ always on | ✓ |
 | Search box syntax (`UserQuery`) | E | E | E | E | E | ✓ (no `or`) | ✓ (no `or`) | ✓ |
-| Per-field `language` | – | ✓ | – | ✓ | ✓ | tokenization only | ✓ | ✓ |
+| Per-field `language` | – | ✓ | – | ✓ | ✓ | ✓ word splitting | ✓ | ✓ |
+| Stemming in that language | – | ✓ | – | ✓ | ✓ | – | ✓ | ✓ |
 | Custom analyzers | – | – | – | ✓ | ✓ | – | – | ✓ |
 | `backend.analyze()` | – | ✓ | – | ✓ | ✓ | – | – | ✓ |
 | Synonyms | E | E | E | E | E | ✓ | ✓ | ✓ |
@@ -110,7 +111,7 @@ Some features cost extra on every backend:
 | Typesense | The vector side is `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor | sift fuses |
 | OpenSearch | `semantic_ratio` strictly between 0 and 1, without sorting, cursors, collapsing or boosts | sift fuses |
 
-`backend.features.support(Feature.VECTOR_HYBRID)` reports `EMULATED` for these backends, because fusion is what they fall back to.
+`backend.features.support(Feature.VECTOR_HYBRID)` reports `NATIVE` for these backends, though sift still fuses the searches in the right-hand column.
 
 ## Checking support in code
 

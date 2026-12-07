@@ -83,7 +83,7 @@ Be careful overriding the settings sift generates (`searchableAttributes`, `filt
 | **Text variants** | Copied when indexing | Larger documents |
 | **Hybrid search** | Native (`hybrid.semanticRatio`) for text plus a vector without `order_by()` or a cursor; otherwise fused by sift | Fused: two searches |
 | **Unsupported** | `match()` on nested fields; combined text queries (`a \| b`); `boost()`; cursors over relevance or distance; cursors over pinned searches; pinning vector results; sorting vector searches; snapshots; custom analyzers | |
-| **Native** | Text, typo tolerance, search box syntax (no `or`), filters, geo, synonyms, stopwords, collapse (`distinct`), cursors over field sorts, facet value search, vectors (cosine only) | |
+| **Native** | Text, typo tolerance, search box syntax (no `or`), per-field `language` (words split for it, not stemmed), filters, geo, synonyms, stopwords, collapse (`distinct`), cursors over field sorts, facet value search, vectors (cosine only) | |
 
 ## Engine features and how to reach them
 

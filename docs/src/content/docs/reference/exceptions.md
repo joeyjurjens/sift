@@ -38,7 +38,7 @@ except sift.UnsupportedFeature as error:
 | Id | Level | Means |
 |---|---|---|
 | `django_sift.E101` | Error | A search the project runs would be refused by its backend |
-| `django_sift.W101`, `W102` | Warning | An analyzer or a field language the engine ignores |
+| `django_sift.W101`, `W102` | Warning | An analyzer or a field language the engine ignores, or doesn't stem |
 
 `python manage.py check --deploy` also asks each engine whether it answers.
 

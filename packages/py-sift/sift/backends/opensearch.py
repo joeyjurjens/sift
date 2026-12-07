@@ -153,10 +153,11 @@ class OpenSearchBackend(ESFamilyBackend[OpenSearch, AsyncOpenSearch]):
     not_found = NotFoundError
     bad_request = RequestError
     text_compiler = OpenSearchTextCompiler
-    # Pins are emulated with constant scores.
+    # Pins are emulated with constant scores; hybrid search is the engine's.
     features = replace(
         ESFamilyBackend.features,
-        supported=ESFamilyBackend.features.supported - {Feature.RANKING_PINNED},
+        supported=(ESFamilyBackend.features.supported - {Feature.RANKING_PINNED})
+        | {Feature.VECTOR_HYBRID},
         emulated=ESFamilyBackend.features.emulated | {Feature.RANKING_PINNED},
     )
 

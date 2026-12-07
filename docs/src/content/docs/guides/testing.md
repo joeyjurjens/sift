@@ -84,7 +84,7 @@ DJANGO_SETTINGS_MODULE=project.settings.production python manage.py sift check
 python manage.py sift check --like sift.backends.elasticsearch.ElasticsearchBackend
 ```
 
-Errors (`django_sift.E101`: a search the backend would refuse) make it exit non-zero. Warnings (`W101`, `W102`: an analyzer or a field language the engine ignores) are worth reading; `--strict` fails on them too. `python manage.py check` runs the same checks as system checks, tagged `search`.
+Errors (`django_sift.E101`: a search the backend would refuse) make it exit non-zero. Warnings (`W101`, `W102`: an analyzer or a field language the engine ignores, or doesn't stem) are worth reading; `--strict` fails on them too. `python manage.py check` runs the same checks as system checks, tagged `search`.
 
 ## Test against the real engine
 

@@ -156,6 +156,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
+                Feature.TEXT_STEMMING,
                 Feature.TEXT_ANALYZERS,
                 Feature.INDEXING_NATIVE_VARIANTS,
                 Feature.RANKING_PINNED,

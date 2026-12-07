@@ -60,13 +60,19 @@ def check_index(index: type["Index"], backend: BaseBackend) -> list[Issue]:
                 )
             )
         if getattr(inner, "language", None) and not backend.features.has(
-            Feature.TEXT_LANGUAGE
+            Feature.TEXT_STEMMING
         ):
+            ignored = (
+                f"{where} is in {inner.language!r}, but {backend.alias!r} can't "
+                "analyse fields in their own language."
+                if not backend.features.has(Feature.TEXT_LANGUAGE)
+                else f"{where} is in {inner.language!r}; {backend.alias!r} splits "
+                "its words for that language but doesn't stem them."
+            )
             issues.append(
                 Issue(
                     Level.WARNING,
-                    f"{where} is in {inner.language!r}, but {backend.alias!r} can't "
-                    "analyse fields in their own language.",
+                    ignored,
                     hint="Its words match as written, without stemming.",
                     id="sift.W102",
                 )

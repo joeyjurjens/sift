@@ -161,8 +161,10 @@ class Search[I: "Index"]:
 
         ``semantic_ratio`` weighs the vector side (0 is text only, 1 vector
         only). Filters apply to both. Engines with hybrid search of their
-        own (Meilisearch, Typesense) run it natively; elsewhere sift fuses
-        the two rankings with reciprocal rank fusion.
+        own (OpenSearch, Meilisearch, Typesense) run it natively, apart from
+        the searches theirs can't take (see "Native hybrid search" in the
+        backends reference); elsewhere sift fuses the two rankings with
+        reciprocal rank fusion.
         """
         if not 0 <= semantic_ratio <= 1:
             raise ValueError("semantic_ratio is between 0 and 1.")
