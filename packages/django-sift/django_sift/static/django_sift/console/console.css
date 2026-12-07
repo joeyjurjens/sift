@@ -2570,3 +2570,113 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
   width: auto;
   cursor: pointer;
 }
+
+/* Search preview: a result in three lines: title, snippet, a few facts. */
+.sift-console .sift-result {
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+  padding: 0.8rem 0.5rem 0.8rem 0;
+  align-items: start;
+}
+.sift-console .sift-result:hover {
+  background: color-mix(in srgb, var(--sift-surface) 60%, transparent);
+}
+.sift-console .sift-result-title {
+  font-size: 0.98rem;
+}
+.sift-console .sift-result-snippet {
+  margin-top: 0.15rem;
+  color: var(--sift-text);
+}
+.sift-console .sift-result-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1.1rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  font-size: 0.82rem;
+}
+.sift-console .sift-result-line div {
+  display: inline-flex;
+  gap: 0.3rem;
+  min-width: 0;
+  max-width: 16rem;
+}
+.sift-console .sift-result-line dt,
+.sift-console .sift-result-line dd {
+  margin: 0;
+  padding: 0;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.sift-console .sift-result-line dt {
+  color: var(--sift-quiet);
+  white-space: nowrap;
+}
+.sift-console .sift-result-line dd {
+  color: var(--sift-loud);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sift-console .sift-result-more {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+}
+.sift-console .sift-result-more .sift-result-facts {
+  margin: 0.5rem 0;
+}
+.sift-console .sift-result-actions {
+  flex-direction: row;
+}
+.sift-console .sift-icon-action.sift-icon-action-on {
+  color: var(--sift-link);
+  border-color: currentColor;
+}
+.sift-console .sift-result-pinned {
+  background: linear-gradient(90deg, var(--sift-info-bg), transparent 60%);
+}
+
+.sift-console .sift-result-title mark,
+.sift-console .sift-result-title em {
+  font-style: normal;
+  background: var(--sift-warn-bg);
+  color: var(--sift-loud);
+}
+
+/* A card that opens from its "Add …" button. */
+.sift-console details.sift-add-card > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem var(--sift-pad);
+  cursor: pointer;
+  list-style: none;
+}
+.sift-console details.sift-add-card > summary::-webkit-details-marker {
+  display: none;
+}
+.sift-console details.sift-add-card:not([open]) {
+  background: none;
+  border-style: dashed;
+}
+.sift-console [data-sift-formset] > .sift-btn {
+  margin-top: var(--sift-space-3);
+}
+.sift-console [data-sift-formset] > .sift-empty-state {
+  margin: 0;
+  padding: 1.25rem;
+}
+
+.sift-card > header .sift-intro {
+  margin: 0.2rem 0 0;
+  color: var(--sift-quiet);
+  font-size: 0.9rem;
+}
+.sift-rules:not(:has(tbody tr)) {
+  display: none;
+}
+.sift-console .sift-preview-about input {
+  width: 6.5rem;
+}
