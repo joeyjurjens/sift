@@ -2,17 +2,17 @@
 {% load i18n %}
 
 {% block heading %}<h1>{% translate "Analyzers" %}</h1>
-<p>{% translate "Analyzers decide which searches find which text: whether “running” finds “run”, whether “Zoë” finds “zoe”, whether “wd40” finds “WD-40”. Each text field uses one, and you pick it on the field's page." %}</p>
+<p>{% translate "Whether “running” finds “run”, “Zoë” finds “zoe”, or “wd40” finds “WD-40”. A text field's page picks its analyzer." %}</p>
 {% if ignoring %}<p class="sift-sub">{% blocktranslate with engines=ignoring|capfirst %}{{ engines }} doesn't use analyzers: fields stored there are matched its own way.{% endblocktranslate %}</p>{% endif %}
 {% endblock %}
 
-{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% translate "New analyzer" %}</a>{% endif %}{% endblock %}
+{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% include "sift/console/icon.html" with name="plus" %}{% translate "New analyzer" %}</a>{% endif %}{% endblock %}
 
 {% block page %}
 <section class="sift-card" aria-labelledby="sift-try-title" data-sift-analyzer-try data-try-url="{{ try_url }}">
   <header>
     <h2 id="sift-try-title">{% translate "Try it" %}</h2>
-    <p>{% translate "Type some text and a search for it, and see whether each analyzer lets the search find the text." %}</p>
+    <p>{% translate "Some text, a search for it, and whether each analyzer lets the search find it." %}</p>
   </header>
   <div class="sift-card-body">
     <form method="get" class="sift-analyzer-try" data-sift-try-form>{% csrf_token %}
@@ -82,7 +82,7 @@
     </table>
   </div>
   {% else %}
-  <div class="sift-card-body"><p class="sift-sub">{% translate "None yet. Copy a built-in one to change it, or start a new one." %}</p></div>
+  <p class="sift-empty-state">{% translate "None yet. Copy a built-in one to change it, or start a new one." %}</p>
   {% endif %}
 </section>
 {% endblock %}

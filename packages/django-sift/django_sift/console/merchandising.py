@@ -103,6 +103,9 @@ class CurationForm(forms.ModelForm):
                 attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"
             ),
             "match_type": forms.RadioSelect,
+            "enabled": forms.CheckboxInput(
+                attrs={"role": "switch", "class": "sift-switch"}
+            ),
         }
 
     def __init__(
@@ -119,7 +122,7 @@ class CurationForm(forms.ModelForm):
                 choices=[
                     ("", gettext_lazy("Wherever the search is")),
                     *(
-                        (name, name)
+                        (name, declared.display_label)
                         for name, declared in index.public_fields().items()
                         if declared.filterable and declared.type_name == "keyword"
                     ),

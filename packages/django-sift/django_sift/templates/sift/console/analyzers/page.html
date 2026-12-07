@@ -3,7 +3,8 @@
 
 {% block heading %}
 <a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All analyzers" %}</a>
-<h1>{% if analyzer.pk %}{{ analyzer.label|default:analyzer.name }} <span class="sift-badge">{{ analyzer.name }}</span>{% else %}{% translate "New analyzer" %}{% endif %}</h1>
+<h1>{% if analyzer.pk %}{{ analyzer.label|default:analyzer.name }}{% else %}{% translate "New analyzer" %}{% endif %}</h1>
+{% if analyzer.pk %}<p class="sift-meta"><code>{{ analyzer.name }}</code></p>{% endif %}
 <p>{% translate "Text is cut into words, then each step changes the words in order. The try-out shows what your unsaved steps make of some text and a search." %}</p>
 {% endblock %}
 

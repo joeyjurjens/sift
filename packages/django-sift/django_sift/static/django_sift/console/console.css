@@ -14,7 +14,7 @@
   --sift-border: var(--border-color, var(--w-color-border-field-default, #ccc));
   --sift-hairline: var(--hairline-color, var(--w-color-border-furniture, #e8e8e8));
   /* The admin's darker brand colour: white text on it stays readable. */
-  --sift-accent: var(--secondary, var(--w-color-primary, #417690));
+  --sift-accent: var(--secondary, var(--w-color-surface-button-default, #417690));
   --sift-accent-fg: var(--primary-fg, var(--w-color-white, #fff));
   --sift-link: var(--link-fg, var(--w-color-text-link-default, #417893));
   --sift-selected: var(--selected-bg, var(--w-color-surface-menu-item-active, #e4e4e4));
@@ -382,7 +382,7 @@ html[data-theme="dark"] .sift-console,
   left: 0;
   height: 3px;
   width: 0;
-  background: var(--secondary, var(--w-color-primary, #417690));
+  background: var(--secondary, var(--w-color-surface-button-default, #417690));
   opacity: 0;
   transition: width 2s cubic-bezier(0.1, 0.7, 0.3, 1), opacity 0.3s;
 }
@@ -2679,4 +2679,30 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
 }
 .sift-console .sift-preview-about input {
   width: 6.5rem;
+}
+
+.sift-console .sift-help-block > summary {
+  cursor: pointer;
+  color: var(--sift-link);
+  font-size: 0.875rem;
+}
+.sift-console .sift-help-block > p {
+  margin: 0.5rem auto 0;
+  max-width: 40rem;
+  text-align: start;
+  font-size: 0.85rem;
+}
+
+.sift-empty-state + .sift-card,
+.sift-empty-state + section {
+  margin-top: var(--sift-gap);
+}
+
+/* A switch or a weight stays beside its label, however narrow the page. */
+.sift-row:not(:has(.sift-row-control-wide)) {
+  flex-wrap: nowrap;
+}
+.sift-row:not(:has(.sift-row-control-wide)) > .sift-row-control {
+  flex: none;
+  max-width: 60%;
 }

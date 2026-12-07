@@ -14,7 +14,6 @@ from django_sift.forms.managed import ManagedForm
 from django_sift.models import FormRule
 
 
-
 class RuleForm(forms.Form):
     when = forms.CharField(
         label=_("When"),

@@ -13,14 +13,14 @@ what needs attention first.{% endcomment %}
 {% endif %}
 {% endblock %}
 
-{% block heading %}<h1>{% translate "Search indexes" %}</h1><p>{% translate "What each index holds and how it's doing on its backends. Open one to change its fields and search pages, or to try searches." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Search indexes" %}</h1><p>{% translate "Every index and how it's doing. Open one to change what it stores and how it searches." %}</p>{% endblock %}
 
 {% block page %}
 {% for index in indexes %}
 <section class="sift-card sift-index-card" aria-labelledby="index-{{ forloop.counter }}">
   <header class="sift-card-head-row">
     <div>
-      <h2 id="index-{{ forloop.counter }}"><a href="{{ index.url }}">{{ index.name }}</a></h2>
+      <h2 id="index-{{ forloop.counter }}"><a class="sift-index-name" href="{{ index.url }}">{{ index.name }}</a></h2>
       <p>{% if index.description %}{{ index.description }}{% endif %}{% if index.source %}{% if index.description %} · {% endif %}{% blocktranslate with source=index.source %}from {{ source }}{% endblocktranslate %}{% endif %}</p>
     </div>
     {% if index.attention %}<span class="sift-status sift-status-warn">{% translate "Needs attention" %}</span>{% else %}<span class="sift-status sift-status-ok">{% translate "Up to date" %}</span>{% endif %}

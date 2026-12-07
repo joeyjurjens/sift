@@ -1,11 +1,12 @@
 {% extends "sift/console/index.html" %}
 {% load i18n %}
 
-{% block heading %}<h1>{% translate "Merchandising" %}</h1><p>{% translate "Hand-picked results: documents pinned to the top, or hidden, for a search, any search containing it, or a category's pages; and searches sent to a page. Now or on a schedule. Changes apply at once." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Merchandising" %}</h1><p>{% translate "Results you pick by hand: pinned to the top or hidden for a search or a category's pages. Changes apply at once." %}</p>{% endblock %}
 
-{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% translate "New curation" %}</a>{% endif %}{% endblock %}
+{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% include "sift/console/icon.html" with name="plus" %}{% translate "New curation" %}</a>{% endif %}{% endblock %}
 
 {% block page %}
+{% if rows %}
 <section class="sift-card">
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
@@ -23,11 +24,15 @@
           <td><span class="sift-sub sift-sub-inline">{% if c.active_from or c.active_until %}{% if c.active_from %}{% blocktranslate with day=c.active_from|date:"j M Y H:i" %}from {{ day }}{% endblocktranslate %}{% endif %}{% if c.active_until %} {% blocktranslate with day=c.active_until|date:"j M Y H:i" %}until {{ day }}{% endblocktranslate %}{% endif %}{% else %}{% translate "Always" %}{% endif %}</span></td>
           <td>{% include "sift/console/merchandising/status.html" with status=row.status %}</td>
         </tr>
-      {% endwith %}{% empty %}
-        <tr><td colspan="4" class="sift-empty">{% if with_insights %}{% translate "No curations yet. Pin results straight from the search preview, from Insights, or start a new one here." %}{% else %}{% translate "No curations yet. Pin results straight from the search preview, or start a new one here." %}{% endif %}</td></tr>
-      {% endfor %}
+      {% endwith %}{% endfor %}
       </tbody>
     </table>
   </div>
 </section>
+{% else %}
+<div class="sift-empty-state">
+  <p>{% if with_insights %}{% translate "No curations yet. Pin results from the search preview or from Insights, or start one here." %}{% else %}{% translate "No curations yet. Pin results from the search preview, or start one here." %}{% endif %}</p>
+  {% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% translate "New curation" %}</a>{% endif %}
+</div>
+{% endif %}
 {% endblock %}

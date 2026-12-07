@@ -55,7 +55,7 @@
           </div>
         </details>
       </div>
-      {% if not in_background %}<p class="sift-sub">{% translate "Jobs run while the page loads, as no task worker is set up." %}</p>{% endif %}
+      {% if not in_background %}<p class="sift-sub sift-note">{% translate "Jobs run while the page loads, as no task worker is set up." %}</p>{% endif %}
       {% endif %}
       {% if card.capabilities %}
       <details class="sift-capabilities">
@@ -100,6 +100,7 @@
 
 <section class="sift-card" aria-labelledby="sift-jobs">
   <header><h2 id="sift-jobs">{% translate "Recent jobs" %}</h2><p>{% translate "Set-ups, updates and rebuilds, from here or the command line." %}</p></header>
+  {% if jobs %}
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
       <thead><tr><th scope="col">{% translate "Job" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Documents" %}</th><th scope="col">{% translate "By" %}</th><th scope="col">{% translate "When" %}</th></tr></thead>
@@ -112,11 +113,10 @@
           <td>{% if job.requested_by %}{{ job.requested_by.get_username }}{% else %}<span class="sift-sub sift-sub-inline">{% translate "system" %}</span>{% endif %}</td>
           <td>{{ job.created_at|ago }}{% if job.duration is not None %}<span class="sift-sub">{{ job.duration|floatformat:1 }} s</span>{% endif %}</td>
         </tr>
-      {% empty %}
-        <tr><td colspan="5" class="sift-empty">{% translate "No jobs yet." %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
+  {% else %}<p class="sift-empty-state">{% translate "No jobs yet. Set up, update or rebuild above, or run sift's commands." %}</p>{% endif %}
 </section>
 {% endblock %}

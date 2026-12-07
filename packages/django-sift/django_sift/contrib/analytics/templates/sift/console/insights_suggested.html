@@ -1,0 +1,25 @@
+{% load i18n %}<section class="sift-card" aria-labelledby="sift-suggested-title" id="suggested">
+  <header>
+    <h2 id="sift-suggested-title">{% translate "Suggested as people type" %}</h2>
+    <div class="sift-intro">{% blocktranslate with n=suggested.min_visitors %}Searches at least {{ n }} visitors made that mostly found something. Hide one, or add your own.{% endblocktranslate %}{% include "sift/console/help.html" with label=_("suggestions") text=_("Search text can be personal, so a search few people made never reaches others.") %}</div>
+  </header>
+  <div class="sift-card-body">
+    <ul class="sift-doc-list">
+      {% for item in suggested.added %}<li><span class="sift-doc-title">{{ item.query }}<span class="sift-sub">{% translate "added here" %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ item.query }}"><button class="sift-btn" name="action" value="reset">{% translate "Remove" %}</button></form>{% endif %}</li>{% endfor %}
+      {% for row in suggested.popular %}<li><span class="sift-doc-title">{{ row.query }}<span class="sift-sub">{% blocktranslate count count=row.visitors %}{{ count }} visitor{% plural %}{{ count }} visitors{% endblocktranslate %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ row.query }}"><button class="sift-btn" name="action" value="hide">{% translate "Hide" %}</button></form>{% endif %}</li>{% endfor %}
+      {% if not suggested.added and not suggested.popular %}<li class="sift-sub">{% translate "Nothing is searched often enough to suggest yet." %}</li>{% endif %}
+    </ul>
+    {% if suggested.hidden %}
+    <details><summary>{% blocktranslate count count=suggested.hidden|length %}{{ count }} hidden{% plural %}{{ count }} hidden{% endblocktranslate %}</summary>
+      <ul class="sift-doc-list">{% for item in suggested.hidden %}<li><span class="sift-doc-title">{{ item.query }}</span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ item.query }}"><button class="sift-btn" name="action" value="reset">{% translate "Suggest again" %}</button></form>{% endif %}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+    {% if can_suggest %}
+    <form method="post" class="sift-inline-pair">{% csrf_token %}
+      <label class="sift-visually-hidden" for="sift-suggest-add">{% translate "A search to suggest" %}</label>
+      <input type="text" id="sift-suggest-add" class="sift-suggest-add" name="query" maxlength="200" placeholder="{% translate 'A search to suggest, e.g. opening hours' %}" required>
+      <button class="sift-btn" name="action" value="add">{% translate "Suggest it" %}</button>
+    </form>
+    {% endif %}
+  </div>
+</section>

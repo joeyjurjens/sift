@@ -1,11 +1,11 @@
 {% extends "sift/console/index.html" %}
 {% load i18n %}
 
-{% block heading %}<h1>{% translate "Insights" %}</h1><p>{% translate "What visitors search for, and where search lets them down. Searches that found nothing come first: each is searched again now, so you see whether it's been fixed." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Insights" %}</h1><p>{% translate "What visitors search for, and where search lets them down." %}</p>{% endblock %}
 
 {% block actions %}{% if not not_allowed %}
 <nav class="sift-segmented sift-periods" aria-label="{% translate 'Period' %}">
-  {% for period in periods %}<a href="{{ period.url }}"{% if period.current %} aria-current="page"{% endif %}>{% blocktranslate count count=period.days %}Last {{ count }} day{% plural %}Last {{ count }} days{% endblocktranslate %}</a>{% endfor %}
+  {% for period in periods %}<a class="sift-seg" href="{{ period.url }}"{% if period.current %} aria-current="page"{% endif %}>{% blocktranslate count count=period.days %}Last {{ count }} day{% plural %}Last {{ count }} days{% endblocktranslate %}</a>{% endfor %}
 </nav>
 {% endif %}{% endblock %}
 
@@ -15,6 +15,12 @@
   <p><strong>{% translate "Insights show what visitors typed, which can be personal." %}</strong></p>
   <p class="sift-sub">{% translate "They need the permission “Can view recorded search”; ask whoever manages accounts." %}</p>
 </div>
+{% elif not recorded and not reformulations and not leading %}
+<div class="sift-empty-state">
+  <p><strong>{% translate "No searches recorded yet." %}</strong></p>
+  <p>{% translate "Once visitors search, this page shows what they look for, what found nothing and what they clicked." %}</p>
+</div>
+{% include "sift/console/insights_suggested.html" %}
 {% else %}
 
 <div class="sift-tiles">
@@ -58,8 +64,9 @@
 <section class="sift-card" aria-labelledby="sift-empty-title">
   <header>
     <h2 id="sift-empty-title">{% translate "Searches that found nothing" %}</h2>
-    <p>{% translate "Most often first. A synonym helps when visitors use other words than your documents (“film” for movie); curating a search pins results for it; and some show what's missing from your site." %}</p>
+    <div class="sift-intro">{% translate "Most often first, each searched again now to see whether it's fixed." %}{% include "sift/console/help.html" with label=_("searches that found nothing") text=_("A synonym helps when visitors use other words than your documents, like “film” for movie. Curating a search pins results for it. Some show what's missing from your site.") %}</div>
   </header>
+  {% if empty %}
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
       <thead><tr>
@@ -88,19 +95,19 @@
             {% if row.curate_url %}<a class="sift-btn" href="{{ row.curate_url }}">{% translate "Curate" %}</a>{% endif %}
           </td>
         </tr>
-      {% empty %}
-        <tr><td colspan="4" class="sift-empty">{% if recorded %}{% translate "Every search in this period found something." %}{% else %}{% translate "No searches recorded yet." %}{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
+  {% else %}<p class="sift-empty-state">{% translate "Every search in this period found something." %}</p>{% endif %}
 </section>
 
 <section class="sift-card" aria-labelledby="sift-next-title">
   <header>
     <h2 id="sift-next-title">{% translate "What people search next" %}</h2>
-    <p>{% translate "A search followed by another from the same visitor, soon after: what they tried when the first didn't give them what they wanted. Where the first found nothing, a synonym from it to the second fixes it for everyone." %}</p>
+    <div class="sift-intro">{% translate "What visitors tried when a search didn't give them what they wanted." %}{% include "sift/console/help.html" with label=_("what people search next") text=_("A search followed soon after by another from the same visitor. Where the first found nothing, a synonym from it to the second fixes it for everyone.") %}</div>
   </header>
+  {% if reformulations %}
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
       <thead><tr><th scope="col">{% translate "First" %}</th><th scope="col">{% translate "Then" %}</th><th scope="col">{% translate "Times" %}</th><th scope="col">{% translate "First found nothing" %}</th><th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th></tr></thead>
@@ -113,45 +120,21 @@
           <td>{% if item.zero_share is None %}<span class="sift-sub">—</span>{% else %}{{ item.zero_share }}%{% endif %}</td>
           <td class="sift-row-actions">{% if item.synonym_url %}<a class="sift-btn" href="{{ item.synonym_url }}">{% translate "Make a synonym" %}</a>{% endif %}</td>
         </tr>
-      {% empty %}
-        <tr><td colspan="5" class="sift-empty">{% translate "Nothing yet. sift.js on the search page sends the search before; pairs show here once they happen twice." %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
+  {% else %}<p class="sift-empty-state">{% translate "Nothing yet: a pair shows once visitors make it twice." %}</p>{% endif %}
 </section>
 
-<section class="sift-card" aria-labelledby="sift-suggested-title" id="suggested">
-  <header>
-    <h2 id="sift-suggested-title">{% translate "Suggested as people type" %}</h2>
-    <p>{% blocktranslate with n=suggested.min_visitors %}The autocomplete suggests searches that at least {{ n }} visitors made in the retention period and that mostly found something. Search text can be personal, so a search few people made never reaches others. Hide one that shouldn't be suggested, or add your own.{% endblocktranslate %}</p>
-  </header>
-  <div class="sift-card-body">
-    <ul class="sift-doc-list">
-      {% for item in suggested.added %}<li><span class="sift-doc-title">{{ item.query }}<span class="sift-sub">{% translate "added here" %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ item.query }}"><button class="sift-btn" name="action" value="reset">{% translate "Remove" %}</button></form>{% endif %}</li>{% endfor %}
-      {% for row in suggested.popular %}<li><span class="sift-doc-title">{{ row.query }}<span class="sift-sub">{% blocktranslate count count=row.visitors %}{{ count }} visitor{% plural %}{{ count }} visitors{% endblocktranslate %}</span></span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ row.query }}"><button class="sift-btn" name="action" value="hide">{% translate "Hide" %}</button></form>{% endif %}</li>{% endfor %}
-      {% if not suggested.added and not suggested.popular %}<li class="sift-sub">{% translate "Nothing is searched often enough to suggest yet." %}</li>{% endif %}
-    </ul>
-    {% if suggested.hidden %}
-    <details><summary>{% blocktranslate count count=suggested.hidden|length %}{{ count }} hidden{% plural %}{{ count }} hidden{% endblocktranslate %}</summary>
-      <ul class="sift-doc-list">{% for item in suggested.hidden %}<li><span class="sift-doc-title">{{ item.query }}</span>{% if can_suggest %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="query" value="{{ item.query }}"><button class="sift-btn" name="action" value="reset">{% translate "Suggest again" %}</button></form>{% endif %}</li>{% endfor %}</ul>
-    </details>
-    {% endif %}
-    {% if can_suggest %}
-    <form method="post" class="sift-inline-pair">{% csrf_token %}
-      <label class="sift-visually-hidden" for="sift-suggest-add">{% translate "A search to suggest" %}</label>
-      <input type="text" id="sift-suggest-add" class="sift-suggest-add" name="query" maxlength="200" placeholder="{% translate 'A search to suggest, e.g. opening hours' %}" required>
-      <button class="sift-btn" name="action" value="add">{% translate "Suggest it" %}</button>
-    </form>
-    {% endif %}
-  </div>
-</section>
+{% include "sift/console/insights_suggested.html" %}
 
 <section class="sift-card" aria-labelledby="sift-top-title">
   <header>
     <h2 id="sift-top-title">{% translate "Most searched" %}</h2>
-    <p>{% translate "What visitors look for most. Worth checking that the first results are the right ones; curate a search to pin the best. A low click-through, or clicks far down, says the best results aren't on top." %}</p>
+    <div class="sift-intro">{% translate "Worth checking that their first results are the right ones." %}{% include "sift/console/help.html" with label=_("most searched") text=_("A low click-through, or clicks far down the results, says the best results aren't on top. Curate the search to pin them.") %}</div>
   </header>
+  {% if top %}
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
       <thead><tr>
@@ -176,19 +159,19 @@
           <td>{% if row.conversion_rate is None %}<span class="sift-sub">—</span>{% else %}<span title="{% for kind, count in row.conversions.items %}{{ count }} {{ kind }}{% if not forloop.last %}, {% endif %}{% endfor %}">{{ row.conversion_rate }}%</span>{% endif %}{% if row.below_average %}<span class="sift-sub sift-warn-text">{% translate "under half the usual rate" %}</span>{% endif %}</td>
           <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a>{% if row.curate_url %}<a class="sift-btn" href="{{ row.curate_url }}">{% translate "Curate" %}</a>{% endif %}</td>
         </tr>
-      {% empty %}
-        <tr><td colspan="8" class="sift-empty">{% translate "No searches recorded in this period." %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
+  {% else %}<p class="sift-empty-state">{% translate "No searches recorded in this period." %}</p>{% endif %}
 </section>
 
 <section class="sift-card" aria-labelledby="sift-leading-title">
   <header>
     <h2 id="sift-leading-title">{% translate "What searches lead to" %}</h2>
-    <p>{% translate "The searches whose results visitors went on to buy, book or sign up for (whatever your site counts as a conversion), most first. Searched often with few conversions, in the table above, is worth a look at its first results." %}</p>
+    <div class="sift-intro">{% translate "Searches whose results visitors went on to buy, book or sign up for." %}</div>
   </header>
+  {% if leading %}
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
       <thead><tr>
@@ -209,12 +192,13 @@
           <td>{% if row.value %}{{ row.value|floatformat:2 }}{% else %}<span class="sift-sub">—</span>{% endif %}</td>
           <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a></td>
         </tr>
-      {% empty %}
-        <tr><td colspan="6" class="sift-empty">{% blocktranslate %}No conversions recorded in this period. Mark results with <code>data-sift-hit</code> so clicks are remembered, then call <code>django_sift.contrib.analytics.conversions.record(request, obj, "purchase")</code> when a visitor buys, books or signs up; a button on a result marked <code>data-sift-convert="add_to_cart"</code> counts at once.{% endblocktranslate %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
+  {% else %}<div class="sift-empty-state"><p>{% translate "No conversions recorded in this period." %}</p>
+    <details class="sift-help-block"><summary>{% translate "How to record them" %}</summary><p>{% blocktranslate %}Mark results with <code>data-sift-hit</code> so clicks are remembered, then call <code>django_sift.contrib.analytics.conversions.record(request, obj, "purchase")</code> when a visitor buys, books or signs up. A button on a result marked <code>data-sift-convert="add_to_cart"</code> counts at once.{% endblocktranslate %}</p></details>
+  </div>{% endif %}
 </section>
 {% endif %}
 {% endblock %}
