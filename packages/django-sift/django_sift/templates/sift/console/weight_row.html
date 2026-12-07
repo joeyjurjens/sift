@@ -1,0 +1,11 @@
+{% load i18n %}{% comment %}One field of the main search on the Relevance page: its name, its
+weight, and a remove button (the formset's DELETE box). A row added on
+the page (`new`) picks its field.{% endcomment %}<tr>
+  <th scope="row">
+    {% if new %}<label class="sift-visually-hidden" for="{{ form.field.id_for_label }}">{% translate "Field" %}</label>{{ form.field }}
+    {% else %}{{ form.field.as_hidden }}<span class="sift-entry-label">{{ label }}</span>{% if match %} <span class="sift-sub sift-sub-inline">{{ match|lower }}</span>{% endif %}{% endif %}
+    {{ form.match.as_hidden }}{{ form.field.errors }}
+  </th>
+  <td>{% include "sift/console/weight.html" with field=form.boost %}{{ form.boost.errors }}</td>
+  <td class="sift-row-actions"><label class="sift-icon-action sift-danger-action sift-remove" title="{% translate 'Remove' %}">{{ form.DELETE }}{% include "sift/console/icon.html" with name="trash" %}<span class="sift-visually-hidden">{% if label %}{% blocktranslate %}Remove {{ label }}{% endblocktranslate %}{% else %}{% translate "Remove this field" %}{% endif %}</span></label></td>
+</tr>

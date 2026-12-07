@@ -1,38 +1,29 @@
-// A search profile's page: rows of fields are added in place, and some text
-// tried on the right shows its results as saved and with the changes, side
-// by side. Without JavaScript, the page saves one new row at a time.
+// A search profile's page: some text tried on the right shows its results
+// as saved and with the changes, side by side, from the first moment (the
+// box starts with a sample search) and as the fields change. Rows are added
+// by the console's "Add a field" button.
 (() => {
   "use strict";
 
   window.sift.start("[data-sift-profile]", (page) => {
     const form = page.querySelector("form[data-sift-dirty]");
-    const rows = form.querySelector("[data-sift-entries]");
-    const template = form.querySelector("template[data-sift-entry-template]");
-    const total = form.querySelector("[name=entries-TOTAL_FORMS]");
-    const add = form.querySelector("[data-sift-add-entry]");
     const input = page.querySelector("[data-sift-try]");
     const preview = page.querySelector("[data-sift-profile-preview]");
 
-    if (add && template) {
-      add.hidden = false;
-      add.addEventListener("click", () => {
-        const index = Number(total.value);
-        const row = document.createElement("tbody");
-        row.innerHTML = template.innerHTML.replaceAll("__prefix__", String(index));
-        rows.append(...row.children);
-        total.value = String(index + 1);
-        rows.lastElementChild.querySelector("select")?.focus();
-      });
-    }
-
-    const refresh = () =>
-      window.sift.fragment(preview, page.dataset.previewUrl, () => {
-        const body = new FormData(form);
-        body.set("try", input.value);
-        return body;
-      });
-    input.addEventListener("input", refresh);
-    form.addEventListener("change", refresh);
-    form.addEventListener("input", refresh);
+    const refresh = (delay = 300) =>
+      window.sift.fragment(
+        preview,
+        page.dataset.previewUrl,
+        () => {
+          const body = new FormData(form);
+          body.set("try", input.value);
+          return body;
+        },
+        { delay },
+      );
+    input.addEventListener("input", () => refresh());
+    form.addEventListener("change", () => refresh());
+    form.addEventListener("input", () => refresh());
+    refresh(0);
   });
 })();
