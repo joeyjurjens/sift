@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING, Any
 
 from sift.backends.hosted import facets
 from sift.backends.hosted.numbers import Span
+from sift.backends.hosted.text import finds_nothing
 from sift.backends.meilisearch.compiler import FilterCompiler, text_query
 from sift.backends.meilisearch.values import (
     ID_FIELD,
+    KEY_FIELD,
     Json,
     all_of,
     attribute,
@@ -84,7 +86,7 @@ def keyset(keys: Sequence[SortKey], values: Sequence[Any]) -> str:
             f"({name} {'<' if descending else '>'} {literal(value)} OR {missing(name)})"
         )
         clauses.append(" AND ".join([*equal, later]))
-    return " OR ".join(f"({clause})" for clause in clauses) or f"{ID_FIELD} NOT EXISTS"
+    return " OR ".join(f"({clause})" for clause in clauses) or f"{KEY_FIELD} NOT EXISTS"
 
 
 @dataclass(frozen=True)
@@ -144,6 +146,8 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
     filters = FilterCompiler(index, alias)
     text = text_query(index, spec.query, alias)
     base = [filters.compile(node) for node in spec.filters]
+    if finds_nothing(spec.query):
+        base.append(f"{KEY_FIELD} NOT EXISTS")
     chosen = facets.selections(spec, filters.compile)
     narrowed = all_of([*base, *chosen.values()])
     common: Json = {"indexUid": uid, "q": text.q, **text.params}
@@ -158,7 +162,7 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
     keys = sort_for(index, spec, alias)
     if keys or spec.query is None:
         # A total order, for cursors; by relevance there is none.
-        keys.append((ID_FIELD, False))
+        keys.append((KEY_FIELD, False))
     by_distance = any(item.origin is not None for item in spec.sort)
     if by_distance and spec.after is not None:
         raise UnsupportedFeature(
@@ -193,7 +197,7 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
             if item.field != SCORE and item.origin is None
         ]
         main["attributesToRetrieve"] = list(
-            dict.fromkeys([*spec.fields, *sorted_by, ID_FIELD])
+            dict.fromkeys([*spec.fields, *sorted_by, ID_FIELD, KEY_FIELD])
         )
     if spec.highlight:
         main["attributesToHighlight"] = list(spec.highlight)

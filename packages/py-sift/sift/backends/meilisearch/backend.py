@@ -22,7 +22,7 @@ from sift.backends.meilisearch.compiler import FilterCompiler
 from sift.backends.meilisearch.planning import Plan, RangeCounting, plan
 from sift.backends.meilisearch.results import matched_texts, parse_results
 from sift.backends.meilisearch.schema import engine_embedded, settings_for, to_meili
-from sift.backends.meilisearch.values import ID_FIELD, Json, attribute
+from sift.backends.meilisearch.values import KEY_FIELD, Json, attribute
 from sift.exceptions import BackendError
 from sift.query import stopwords, synonyms
 from sift.query.nodes import DocumentIds, Hybrid, TextNode
@@ -180,7 +180,7 @@ class MeilisearchBackend(BaseBackend):
         """The server's default ranking rules; their names changed across versions."""
         if self._ranking_rules is None:
             probe = f"{self.index_prefix}sift_probe_{uuid.uuid4().hex[:8]}"
-            self.wait(self.client.create_index(probe, {"primaryKey": ID_FIELD}))
+            self.wait(self.client.create_index(probe, {"primaryKey": KEY_FIELD}))
             try:
                 self._ranking_rules = self.client.index(probe).get_ranking_rules()
             finally:
@@ -189,7 +189,7 @@ class MeilisearchBackend(BaseBackend):
 
     def create_index(self, index: type["Index"], uid: str) -> None:
         if not self.index_exists(uid):
-            self.wait(self.client.create_index(uid, {"primaryKey": ID_FIELD}))
+            self.wait(self.client.create_index(uid, {"primaryKey": KEY_FIELD}))
         settings = {
             **settings_for(index, self.ranking_rules()),
             "synonyms": synonyms.pairs(synonyms.rules.for_index(index)),
@@ -221,7 +221,7 @@ class MeilisearchBackend(BaseBackend):
         if not docs:
             return WriteResult(self.alias, 0)
         task = self.client.index(uid).add_documents(
-            [to_meili(index, doc) for doc in docs], primary_key=ID_FIELD
+            [to_meili(index, doc) for doc in docs], primary_key=KEY_FIELD
         )
         return WriteResult(
             self.alias, len(docs), waiter=lambda timeout: self.wait(task, timeout)

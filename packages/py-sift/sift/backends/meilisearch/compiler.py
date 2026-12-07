@@ -5,13 +5,14 @@ from typing import TYPE_CHECKING, Any
 
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.hosted.numbers import NUMERIC_SHADOW, number
-from sift.backends.hosted.text import profile_parts
+from sift.backends.hosted.text import plain_text, profile_parts
 from sift.backends.meilisearch.schema import embedder
 from sift.backends.meilisearch.values import (
-    ID_FIELD,
+    KEY_FIELD,
     Json,
     all_of,
     attribute,
+    document_key,
     geo_field,
     literal,
 )
@@ -71,7 +72,14 @@ class FilterCompiler(Compiler[str]):
         inner = self.index.get_field(name).element
         if inner.type_name in NUMERIC_SHADOW:
             return literal(number(inner, value))
-        return literal(inner.to_json(value))
+        encoded = inner.to_json(value)
+        if encoded == "":
+            raise UnsupportedFeature(
+                "filtering by the blank value ''",
+                backend=self.alias,
+                hint="Meilisearch doesn't index empty strings as filter values.",
+            )
+        return literal(encoded)
 
     def _geo(self, name: str) -> None:
         if name != geo_field(self.index):
@@ -117,7 +125,7 @@ class FilterCompiler(Compiler[str]):
             for symbol, value in ((">=", node.gte), ("<=", node.lte))
             if value is not None
         ]
-        return " AND ".join(bounds) or f"{ID_FIELD} EXISTS"
+        return " AND ".join(bounds) or f"{KEY_FIELD} EXISTS"
 
     @handles(Exists)
     def exists(self, node: Exists) -> str:
@@ -151,8 +159,9 @@ class FilterCompiler(Compiler[str]):
     @handles(DocumentIds)
     def document_ids(self, node: DocumentIds) -> str:
         if not node.ids:
-            return f"{ID_FIELD} NOT EXISTS"
-        return f"{ID_FIELD} IN [{', '.join(literal(doc_id) for doc_id in node.ids)}]"
+            return f"{KEY_FIELD} NOT EXISTS"
+        keys = ", ".join(literal(document_key(doc_id)) for doc_id in node.ids)
+        return f"{KEY_FIELD} IN [{keys}]"
 
     @handles(TextNode)
     def text(self, node: TextNode) -> str:
@@ -259,12 +268,13 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
         )
     if isinstance(node, Phrase):
         return TextQuery(f'"{node.text.replace(chr(34), " ")}"', params)
+    text = plain_text(node.text)
     if isinstance(node, Autocomplete):
         # The last word is matched as a prefix; every word must match.
-        return TextQuery(node.text, {**params, "matchingStrategy": "all"})
+        return TextQuery(text, {**params, "matchingStrategy": "all"})
     strategy = (
         "all" if isinstance(node, Match) and node.operator is Operator.AND else "last"
     )
     # A trailing space stops Meilisearch from matching the last word as a prefix.
-    q = node.text if isinstance(node, Fuzzy) else f"{node.text} "
+    q = text if isinstance(node, Fuzzy) else f"{text} "
     return TextQuery(q, {**params, "matchingStrategy": strategy})

@@ -83,10 +83,21 @@ class TestMeilisearchBackend(BackendConformance):
         localized = settings_for(NotesIndex, [])["localizedAttributes"]
         assert localized == [{"attributePatterns": ["tags"], "locales": ["nld"]}]
 
-    def test_invalid_ids_are_refused(self, backend) -> None:
+    def test_ids_too_long_for_a_key_are_refused(self, backend) -> None:
         index = ConformancePlaceIndex
-        with pytest.raises(ValueError, match="Meilisearch ids"):
-            backend.upsert(index, [index.prepare({**PLACES[0], "id": "a/b"})])
+        place = index.prepare({**PLACES[0], "id": "/" * 200})  # 600 characters
+        with pytest.raises(UnsupportedFeature, match="document id"):
+            backend.upsert(index, [place])
+
+    def test_ids_differing_in_case_stay_apart(self, backend, search) -> None:
+        index = ConformancePlaceIndex
+        places = [index.prepare({**PLACES[0], "id": key}) for key in ("Ab", "ab")]
+        backend.upsert(index, places).wait()
+        assert [
+            hit.id for hit in search.filter(sift.DocumentIds(("Ab",))).execute()
+        ] == ["Ab"]
+        backend.delete(index, ["ab"]).wait()
+        assert "Ab" in [hit.id for hit in search.execute()]
 
     def test_settings(self, backend) -> None:
         assert isinstance(backend, MeilisearchBackend)

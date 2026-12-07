@@ -1,9 +1,11 @@
 """Names and values as Meilisearch filters and sorts them."""
 
+import unicodedata
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from sift.backends.hosted.numbers import NUMBER_PREFIX, NUMERIC_SHADOW
+from sift.exceptions import UnsupportedFeature
 from sift.schema.fields import GeoPointField
 
 if TYPE_CHECKING:
@@ -12,6 +14,13 @@ if TYPE_CHECKING:
 type Json = dict[str, Any]
 
 ID_FIELD = "sift_id"
+KEY_FIELD = "sift_key"
+"""The primary key, also what id filters and sorting use: the id spelled
+in characters Meilisearch neither refuses in a key nor folds in a filter
+(``document_key``)."""
+MAX_FACET_BYTES = 468
+"""Meilisearch filters and facets by a string's first 468 bytes (milli's
+``MAX_FACET_VALUE_LENGTH``)."""
 GEO_FIELD = "_geo"
 GEOJSON_FIELD = "_geojson"
 
@@ -28,6 +37,41 @@ def geo_field(index: type["Index"]) -> str | None:
     )
 
 
+def document_key(doc_id: str) -> str:
+    """A document id as a Meilisearch key. Keys may only hold a-z, A-Z,
+    0-9, ``-`` and ``_``, and filters compare strings without case, so
+    everything but a-z, 0-9 and ``-`` becomes ``_`` and its UTF-8 bytes in
+    hex: ``Ab_`` is ``_41b_5f``."""
+    key = "".join(
+        char
+        if char in _KEY_CHARACTERS
+        else "".join(f"_{byte:02x}" for byte in char.encode())
+        for char in doc_id
+    )
+    if not key or len(key) > MAX_FACET_BYTES:
+        raise UnsupportedFeature(
+            f"the document id {doc_id[:40]!r}{'...' if len(doc_id) > 40 else ''}",
+            backend="meilisearch",
+            hint=f"Meilisearch keys documents by 1 to {MAX_FACET_BYTES} characters; "
+            "this id is empty or too long once its other characters are spelled "
+            "out. Override get_document_id().",
+        )
+    return key
+
+
+_KEY_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+
+def _facet_string(text: str) -> str:
+    """A string as Meilisearch filters compare it: past its first 468 bytes
+    (normalised) a stored value is cut off, so a longer one is cut the same
+    way; shorter ones are left for Meilisearch to normalise."""
+    normalized = unicodedata.normalize("NFKD", text.strip()).lower().encode()
+    if len(normalized) <= MAX_FACET_BYTES:
+        return text
+    return normalized[:MAX_FACET_BYTES].decode(errors="ignore")
+
+
 def attribute(index: type["Index"], name: str) -> str:
     """The attribute filters and sorting use for a field."""
     if index.get_field(name).element.type_name in NUMERIC_SHADOW:
@@ -36,12 +80,17 @@ def attribute(index: type["Index"], name: str) -> str:
 
 
 def literal(value: Any) -> str:
-    """A value in a filter expression."""
+    """A value in a filter expression. In double quotes, the parser undoes
+    ``\\"``, then Rust-style escapes, so backslashes are doubled."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, int | float):
+    if isinstance(value, int):
         return repr(value)
-    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    if isinstance(value, float):
+        # Quoted: "1e+20" isn't one word to the filter parser, and Meilisearch
+        # reads quoted numbers as numbers.
+        return f'"{value!r}"'
+    escaped = _facet_string(str(value)).replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
 

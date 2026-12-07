@@ -23,13 +23,13 @@ Fast, typo-tolerant search with very little tuning.
 
 ## How your index is stored
 
-`setup` creates the index (primary key `sift_id`) and sets:
+`setup` creates the index (primary key `sift_key`) and sets:
 
 | Setting | From |
 |---|---|
 | `searchableAttributes` | searchable fields, **ordered by boost**, highest first |
-| `filterableAttributes` | filterable and facetable fields (plus `sift_id`, `_geo` and `_geojson`) |
-| `sortableAttributes` | sortable fields (plus `sift_id` and `_geo`) |
+| `filterableAttributes` | filterable and facetable fields (plus `sift_key`, `_geo` and `_geojson`) |
+| `sortableAttributes` | sortable fields (plus `sift_key` and `_geo`) |
 | `rankingRules` | the server's default rules, with `sort` moved first |
 | `synonyms`, `stopWords` | the admin-managed synonym rules and stopword lists (django-sift), or `sift.query.synonyms` / `sift.query.stopwords` sources |
 | `embedders` | a `userProvided` embedder per vector field |
@@ -38,7 +38,9 @@ Some values are also stored in hidden attributes:
 - **Dates, datetimes and decimals** get numeric `sift_n_<field>` attributes, so they filter and sort as numbers.
 - **The first geo field** is stored as `_geo`, and as a GeoJSON point in `_geojson` for polygon filters. Meilisearch has one geo point per document, so geo filters and sorting on other geo fields raise `UnsupportedFeature`. Documents indexed before polygon support lack `_geojson`; rebuild the index to filter them by polygon.
 
-Document ids may only contain `a-z A-Z 0-9 - _`.
+**Document ids** can be any text. The id is stored in `sift_id`; the primary key is `sift_key`, the id spelled in `a-z 0-9 -` with every other character (capitals and `_` included) as `_` plus its UTF-8 bytes in hex: `Ab_` is `_41b_5f`. Meilisearch only takes `a-z A-Z 0-9 - _` in a key, and compares strings in filters without case, so id filters and the cursor tie-break use the key, and ids that differ only in case stay apart. An id longer than 468 characters once spelled out raises `UnsupportedFeature`.
+
+**String filters** compare values the way Meilisearch does: without case and surrounding spaces, and by their first 468 bytes. Filtering by an empty string raises `UnsupportedFeature`, since Meilisearch doesn't index empty strings as filter values.
 
 ## Text matching and ranking
 

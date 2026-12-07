@@ -1,9 +1,36 @@
 """Text queries on the hosted engines, which take one query string per search."""
 
+import re
 from collections.abc import Iterable
 
 from sift.query import spelling
-from sift.query.nodes import Node, Or, TextNode
+from sift.query.nodes import Node, Or, TextNode, UserQuery
+from sift.text.words import WORD
+
+# Quotes (phrases), a leading "-" (excluded words) and a lone "*" (match all).
+_QUERY_SYNTAX = re.compile(r'"|(?<!\S)-+|(?<!\S)\*+(?!\S)')
+
+
+def plain_text(text: str) -> str:
+    """``text`` with the query syntax both engines read in their one query
+    string taken out, so it's searched as words: Meilisearch and Typesense
+    read ``"..."`` as a phrase and ``-word`` as a word to exclude, and
+    Typesense reads ``*`` as every document."""
+    return _QUERY_SYNTAX.sub(" ", text)
+
+
+def finds_nothing(node: Node | None) -> bool:
+    """Whether a text query has no words to match: the engines would take
+    its query string as no query at all and match everything; the other
+    backends match nothing. Typed search syntax without words is still no
+    query, as everywhere."""
+    parts = profile_parts(node) if node is not None else None
+    text = parts[0] if parts else node
+    return (
+        isinstance(text, TextNode)
+        and not isinstance(text, UserQuery)
+        and WORD.search(plain_text(text.text)) is None
+    )
 
 
 def profile_parts(node: Node) -> list[TextNode] | None:

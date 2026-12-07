@@ -1,6 +1,5 @@
 """An index as Meilisearch settings, and documents as Meilisearch stores them."""
 
-import re
 from typing import TYPE_CHECKING
 
 from sift.backends.hosted.numbers import NUMBER_PREFIX, NUMERIC_SHADOW, numbers
@@ -8,8 +7,10 @@ from sift.backends.meilisearch.values import (
     GEO_FIELD,
     GEOJSON_FIELD,
     ID_FIELD,
+    KEY_FIELD,
     Json,
     attribute,
+    document_key,
     geo_field,
 )
 from sift.schema.fields import VectorField
@@ -19,7 +20,6 @@ from sift.text import languages
 if TYPE_CHECKING:
     from sift.schema.index import Index
 
-_VALID_ID = re.compile(r"^[A-Za-z0-9_-]{1,511}$")
 
 DEFAULT_EMBEDDER: Json = {"source": "huggingFace", "model": "BAAI/bge-small-en-v1.5"}
 """What ``options={"meilisearch": {"embedder": True}}`` uses: a small local
@@ -69,8 +69,8 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     # Meilisearch ranks matches in earlier attributes higher; a stable sort
     # keeps declaration order among equal boosts.
     searchable = sorted(index.searchable_fields(), key=lambda boost: -boost.boost)
-    filterable = {ID_FIELD}
-    sortable = {ID_FIELD}
+    filterable = {KEY_FIELD}
+    sortable = {KEY_FIELD}
     for name, declared in fields.items():
         if declared.filterable or declared.facetable:
             filterable.add(name)
@@ -107,12 +107,11 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
 
 
 def to_meili(index: type["Index"], doc: Document) -> Json:
-    if not _VALID_ID.match(doc.id):
-        raise ValueError(
-            f"Meilisearch ids may only contain a-z, A-Z, 0-9, - and _ (up to 511 "
-            f"characters); {doc.id!r} doesn't. Override get_document_id()."
-        )
-    body = {**index.to_json(doc.data), ID_FIELD: doc.id}
+    body = {
+        **index.to_json(doc.data),
+        ID_FIELD: doc.id,
+        KEY_FIELD: document_key(doc.id),
+    }
     for name, declared in index.get_fields().items():
         if declared.element.type_name in NUMERIC_SHADOW:
             body[NUMBER_PREFIX + name] = numbers(declared, doc.data.get(name))
