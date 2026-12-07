@@ -17,6 +17,20 @@ from python_sift.backends.base.steps import Call, Offload, Steps, arun, run
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.schema.index import Document, Index
 
+__all__ = [
+    "Progress",
+    "aclear",
+    "adelete",
+    "arebuild",
+    "asetup",
+    "aupdate",
+    "clear",
+    "delete",
+    "rebuild",
+    "setup",
+    "update",
+]
+
 type Progress = Callable[[int], None]
 
 

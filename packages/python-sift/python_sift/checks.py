@@ -34,6 +34,15 @@ if TYPE_CHECKING:
     from python_sift.query.search import Search
     from python_sift.schema.index import Index
 
+__all__ = [
+    "SAMPLE",
+    "Searches",
+    "check",
+    "check_index",
+    "check_search",
+    "index_searches",
+]
+
 SAMPLE = "sample words"
 """The text checked searches look for; only its shape matters."""
 

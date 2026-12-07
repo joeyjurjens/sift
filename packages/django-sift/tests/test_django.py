@@ -95,6 +95,24 @@ def test_the_alias_gives_django_sifts_own_module_where_names_collide():
     assert sift.configuration is importlib.import_module("django_sift.configuration")
 
 
+@pytest.mark.parametrize("name", ["backends", "checks", "configuration", "indexing"])
+def test_django_sifts_same_named_modules_offer_everything_the_core_ones_do(name):
+    core = importlib.import_module(f"python_sift.{name}")
+    django = getattr(sift, name)
+    assert core.__all__
+    for public in core.__all__:
+        assert getattr(django, public) is getattr(core, public), public
+
+
+def test_the_alias_reaches_the_engines_through_backends():
+    from python_sift.backends.memory import MemoryBackend
+
+    assert sift.backends.memory.MemoryBackend is MemoryBackend
+    assert sift.backends.postgres is importlib.import_module(
+        "django_sift.backends.postgres"
+    )
+
+
 def test_the_alias_raises_attribute_error_for_unknown_names():
     with pytest.raises(AttributeError):
         sift.nothing_here  # noqa: B018
