@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any, cast
 
 from django.apps import apps
+from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
 from asgiref.sync import sync_to_async
@@ -324,7 +325,12 @@ def _is_reference(model: type[models.Model], name: str) -> bool:
 
 
 def _related(entry: ms.RelatedFields, sub: Any, obj: Any, text: bool) -> Any:
-    value = entry.get_value(obj)
+    try:
+        value = entry.get_value(obj)
+    except FieldDoesNotExist:
+        # Another type sharing the index (a Wagtail page type without this
+        # relation): nothing to read, as for its other types' own fields.
+        value = None
     if value is None:
         return None if text else []
     items: Iterable[Any] = value.all() if hasattr(value, "all") else [value]

@@ -10,11 +10,18 @@ class BlogPage(Page):
 
     body = RichTextField(blank=True)
     featured = models.BooleanField(default=False)
+    region = models.ForeignKey(
+        "site.Region", null=True, blank=True, on_delete=models.SET_NULL
+    )
 
     search_fields = [
         *Page.search_fields,
         index.SearchField("body"),
         index.FilterField("featured"),
+        # A relation only this page type has, searched and filtered.
+        index.RelatedFields(
+            "region", [index.SearchField("name"), index.FilterField("name")]
+        ),
     ]
 
 

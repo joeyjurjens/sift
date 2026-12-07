@@ -17,7 +17,7 @@ from django_sift_modelsearch import indexes
 from django_sift_modelsearch.backend import SearchBackend
 from sift import indexing
 from sift.registry import registry
-from tests.site.models import BlogPage, Notice, Product
+from tests.site.models import BlogPage, Notice, Product, Region
 
 pytestmark = pytest.mark.django_db
 
@@ -85,6 +85,26 @@ def test_pages_are_found_with_their_types(pages):
         "Copper lamp",
     ]
     assert titles(q(BlogPage.objects).search("water")) == ["Copper kettle"], "the body"
+
+
+def test_a_relation_of_one_page_type_is_searched_and_faceted(pages):
+    north = Region.objects.create(name="Northumbria")
+    pages["lamp"].region = north
+    pages["lamp"].save_revision().publish()
+    index = made(Page)
+    # Every page type's documents are built, also those without the relation.
+    indexing.rebuild(index)
+    assert titles(q(Page.objects).search("northumbria")) == ["Copper lamp"]
+    results = (
+        index.search()
+        .filter(index.region_name_filter == "Northumbria")
+        .facet(index.region_name_filter.terms())
+        .execute()
+    )
+    assert [hit.id for hit in results] == [str(pages["lamp"].pk)]
+    assert [
+        bucket.value for bucket in results.facets["region_name_filter"].buckets
+    ] == ["Northumbria"]
 
 
 def test_the_querysets_filters_run_on_the_engine(pages):
