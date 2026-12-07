@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import math
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -19,8 +20,14 @@ from typing import Any
 from sift.exceptions import InvalidCursor
 from sift.query.sorting import Sort
 
-MAX_CURSOR = 8192
-"""Characters; snapshot ids make cursors longer, but not this long."""
+MAX_CURSOR = 32768
+"""Characters a cursor may have. ``encode()`` refuses to make a longer one
+and ``decode()`` to read one, so every cursor sift issues can be read back."""
+MAX_SORT_VALUES = 32
+"""Values a cursor's sort key may have: one per sort field, plus the id."""
+MAX_PAYLOAD = 4 * MAX_CURSOR
+"""Bytes a cursor may hold once decompressed, so a small cursor can't
+inflate into a large one."""
 
 
 def sort_fingerprint(sort: Sequence[Sort], scored: bool) -> str:
@@ -82,28 +89,53 @@ def encode(
     if _secret is not None:
         data["h"] = _signature(data["k"], fingerprint, data.get("p"))
     # Not ASCII-escaped: \uXXXX would make non-Latin sort values six
-    # times longer, past what decode() accepts.
-    payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
-    return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+    # times longer.
+    payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()
+    token = _packed(payload)
+    if (
+        len(token) > MAX_CURSOR
+        or len(payload) > MAX_PAYLOAD
+        or len(data["k"]) > MAX_SORT_VALUES
+    ):
+        raise InvalidCursor(
+            f"The last hit's sort values don't fit in a cursor (at most "
+            f"{MAX_SORT_VALUES} values in {MAX_CURSOR} characters). Sort by fewer "
+            "or shorter values, or page by number instead of by cursor."
+        )
+    return token
+
+
+def _packed(payload: bytes) -> str:
+    """Compressed (raw deflate), so long sort values still make short cursors."""
+    packer = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+    packed = packer.compress(payload) + packer.flush()
+    return base64.urlsafe_b64encode(packed).decode().rstrip("=")
+
+
+def _unpacked(cursor: str) -> bytes:
+    padded = cursor + "=" * (-len(cursor) % 4)
+    unpacker = zlib.decompressobj(-zlib.MAX_WBITS)
+    payload = unpacker.decompress(base64.urlsafe_b64decode(padded), MAX_PAYLOAD)
+    if not unpacker.eof or unpacker.unconsumed_tail:
+        raise ValueError("Truncated or oversized cursor.")
+    return payload
 
 
 def decode(cursor: str) -> tuple[tuple[Any, ...], str, Snapshot | None]:
     if len(cursor) > MAX_CURSOR:
         raise InvalidCursor("Malformed cursor.")
     try:
-        padded = cursor + "=" * (-len(cursor) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
+        payload = json.loads(_unpacked(cursor))
         key, fingerprint = payload["k"], payload["s"]
         pit = payload.get("p")
         snapshot = None if pit is None else Snapshot(int(pit[1]), str(pit[0]))
-    except (ValueError, KeyError, TypeError, IndexError) as exc:
+    except (ValueError, KeyError, TypeError, IndexError, zlib.error) as exc:
         raise InvalidCursor("Malformed cursor.") from exc
     if (
         not isinstance(key, list)
         or not isinstance(fingerprint, str)
-        or len(key) > 32
+        or len(key) > MAX_SORT_VALUES
         or not all(_scalar(value) for value in key)
-        or any(isinstance(value, str) and len(value) > 1024 for value in key)
     ):
         raise InvalidCursor("Malformed cursor.")
     if _secret is not None:

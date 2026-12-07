@@ -217,26 +217,24 @@ class TestSignedCursors:
         assert [hit.id for hit in nxt] == ["2"]
 
     def test_tampered_cursors_are_refused(self):
-        import base64
         import json
+
+        from sift.query import cursor
 
         feed = self.feed()
         issued = feed.parse({}).search().execute().next_cursor
         assert issued is not None
-        payload = json.loads(
-            base64.urlsafe_b64decode(issued + "=" * (-len(issued) % 4))
-        )
+        payload = json.loads(cursor._unpacked(issued))
         for key in ([{"a": 1}, "x"], ["not a number", "3"], [10**6, "3"]):
-            forged = base64.urlsafe_b64encode(
-                json.dumps({**payload, "k": key}).encode()
-            ).decode()
+            forged = cursor._packed(json.dumps({**payload, "k": key}).encode())
             with pytest.raises(sift.ParamError):
                 feed.parse({"cursor": forged}).search()
 
 
 def test_unsigned_cursors_with_wrong_types_are_refused():
-    import base64
     import json
+
+    from sift.query import cursor
 
     class Feed(sift.SearchParams):
         sort = SortChoice({"price": ("Price", PlaceIndex.price.asc())})
@@ -247,10 +245,10 @@ def test_unsigned_cursors_with_wrong_types_are_refused():
 
     issued = Feed.parse({}).search().execute().next_cursor
     assert issued is not None
-    payload = json.loads(base64.urlsafe_b64decode(issued + "=" * (-len(issued) % 4)))
-    forged = base64.urlsafe_b64encode(
+    payload = json.loads(cursor._unpacked(issued))
+    forged = cursor._packed(
         json.dumps({**payload, "k": ["not a number", "3"]}).encode()
-    ).decode()
+    )
     with pytest.raises(sift.ParamError, match="Malformed cursor"):
         Feed.parse({"cursor": forged}).search().execute()
 

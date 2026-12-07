@@ -1,3 +1,5 @@
+import json
+import secrets
 from dataclasses import replace
 
 import pytest
@@ -30,13 +32,10 @@ def test_cursor_carries_the_snapshot(signed):
 
 
 def test_snapshot_id_is_signed(signed):
-    import base64
-    import json
-
     token = cursor.encode(["120", "1"], "abc", Snapshot(30, "pit-1"))
-    payload = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+    payload = json.loads(cursor._unpacked(token))
     payload["p"][0] = "someone-elses-pit"
-    forged = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+    forged = cursor._packed(json.dumps(payload).encode())
     with pytest.raises(InvalidCursor, match="issued"):
         cursor.decode(forged)
 
@@ -51,6 +50,38 @@ def test_keep_alive_is_bounded():
 def test_oversized_cursors_are_refused():
     with pytest.raises(InvalidCursor):
         cursor.decode("x" * (cursor.MAX_CURSOR + 1))
+
+
+@pytest.mark.parametrize("signing", [None, "test"])
+def test_cursors_decode_whatever_sort_values_they_were_encoded_with(signing):
+    cursor.set_secret(signing)
+    try:
+        fingerprint = cursor.sort_fingerprint((), False)
+        for key in (
+            ["x" * 5000, "東京" * 3000, "3"],
+            [secrets.token_urlsafe(20000), "3"],
+            [None, 1.5, True, "3"],
+        ):
+            token = cursor.encode(key, fingerprint)
+            assert len(token) <= cursor.MAX_CURSOR
+            assert cursor.decode(token) == (tuple(key), fingerprint, None)
+    finally:
+        cursor.set_secret(None)
+
+
+def test_sort_values_too_long_for_a_cursor_are_refused_when_encoding():
+    fingerprint = cursor.sort_fingerprint((), False)
+    with pytest.raises(InvalidCursor, match="page by number"):
+        cursor.encode([secrets.token_urlsafe(40000), "3"], fingerprint)
+    with pytest.raises(InvalidCursor, match="page by number"):
+        cursor.encode([*range(40), "3"], fingerprint)
+
+
+def test_cursors_that_inflate_past_the_limit_are_refused():
+    token = cursor._packed(b" " * (cursor.MAX_PAYLOAD * 2))
+    assert len(token) <= cursor.MAX_CURSOR
+    with pytest.raises(InvalidCursor):
+        cursor.decode(token)
 
 
 def test_after_restores_the_snapshot():
