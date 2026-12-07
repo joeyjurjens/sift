@@ -8,7 +8,7 @@ Give a backend a `CACHE` setting, and identical searches are served from Django'
 ```python
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "py_sift.backends.elasticsearch.ElasticsearchBackend",
+        "BACKEND": "python_sift.backends.elasticsearch.ElasticsearchBackend",
         "OPTIONS": {"hosts": ["http://localhost:9200"]},
         "CACHE": {"TIMEOUT": 60},
     },
@@ -49,7 +49,7 @@ So plan for *distinct searches × entry size*. 20,000 distinct searches an hour 
 Provide a store with `get` and `set` (and `aget` and `aset` for async), and tell sift how to build a cache from a backend's `CACHE` setting:
 
 ```python
-from py_sift.backends.base.cache import ResultCache
+from python_sift.backends.base.cache import ResultCache
 
 sift.search_backends.cache_factory = lambda config: ResultCache(
     store=MyRedisStore(),

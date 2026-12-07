@@ -37,8 +37,8 @@ from django.db import IntegrityError, models, transaction
 from django.db.models import F
 from django.utils import timezone
 
-from py_sift.query.spelling import typed_words
-from py_sift.results import Results
+from python_sift.query.spelling import typed_words
+from python_sift.results import Results
 
 logger = logging.getLogger(__name__)
 

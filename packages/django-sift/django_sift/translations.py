@@ -1,4 +1,4 @@
-"""Translation sources for Django projects (``py_sift.schema.translations``).
+"""Translation sources for Django projects (``python_sift.schema.translations``).
 
 django-sift picks the project's i18n package when it starts:
 ``SEARCH_TRANSLATIONS = "path.to.Source"`` (a class or an instance) if set,
@@ -8,7 +8,7 @@ django-sift-wagtail does for Wagtail's localized pages), combined, else the
 plain source: the site's ``LANGUAGES``, the request's language and columns
 per language (``title_nl``) for fields marked ``translate=True``. A package
 can also replace the source in its ``AppConfig.ready()``:
-``py_sift.schema.translations.register(MySource())``.
+``python_sift.schema.translations.register(MySource())``.
 """
 
 from collections.abc import Collection, Sequence
@@ -19,8 +19,8 @@ from django.conf import settings
 from django.utils import translation
 from django.utils.module_loading import import_string
 
-from py_sift.schema import translations
-from py_sift.schema.translations import Columns, Combined, TranslationSource
+from python_sift.schema import translations
+from python_sift.schema.translations import Columns, Combined, TranslationSource
 
 
 def site_languages() -> tuple[str, ...]:

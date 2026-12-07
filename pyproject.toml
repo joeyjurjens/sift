@@ -1,11 +1,11 @@
 # The workspace root: development tooling only. The published packages live
-# in packages/ (py-sift, django-sift) and are released together.
+# in packages/ (python-sift, django-sift) and are released together.
 
 [tool.uv.workspace]
 members = ["packages/*"]
 
 [tool.uv.sources]
-py-sift = { workspace = true }
+python-sift = { workspace = true }
 django-sift = { workspace = true }
 django-sift-modelsearch = { workspace = true }
 django-sift-wagtail = { workspace = true }
@@ -40,7 +40,7 @@ dev = [
     "django-sift-wagtail",
     "django-stubs>=6.1.2",
     "djangorestframework-stubs>=3.16",
-    "py-sift[sql,testing]",
+    "python-sift[sql,testing]",
     "ruff>=0.17.6",
     "tox>=4.67.17",
     "tox-uv>=1.37.10",
@@ -56,46 +56,46 @@ package = "skip"
 dependency_groups = ["test"]
 change_dir = "packages/django-sift"
 pass_env = ["SIFT_TEST_*", "SIFT_CONTAINER_RUNTIME", "DOCKER_HOST", "TESTCONTAINERS_*", "CI"]
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift"]
+deps = ["-e packages/python-sift[testing,sql]", "-e packages/django-sift"]
 commands = [
     ["pytest", { replace = "posargs", extend = true }],
     ["pytest", "-m", "browser", { replace = "posargs", extend = true }],
 ]
 
 [tool.tox.env.core]
-description = "py-sift, without Django"
-change_dir = "packages/py-sift"
-deps = ["-e packages/py-sift[testing,sql]"]
+description = "python-sift, without Django"
+change_dir = "packages/python-sift"
+deps = ["-e packages/python-sift[testing,sql]"]
 commands = [["pytest", { replace = "posargs", extend = true }]]
 
 [tool.tox.env.django52]
 description = "django-sift on Django 5.2 LTS"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=5.2,<5.3"]
+deps = ["-e packages/python-sift[testing,sql]", "-e packages/django-sift", "django>=5.2,<5.3"]
 
 [tool.tox.env.django60]
 description = "django-sift on Django 6.0"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=6.0,<6.1"]
+deps = ["-e packages/python-sift[testing,sql]", "-e packages/django-sift", "django>=6.0,<6.1"]
 
 [tool.tox.env.django61]
 description = "django-sift on Django 6.1 (current)"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "django>=6.1,<6.2"]
+deps = ["-e packages/python-sift[testing,sql]", "-e packages/django-sift", "django>=6.1,<6.2"]
 
 [tool.tox.env.siftmodelsearch]
 description = "django-sift-modelsearch, without Wagtail"
 change_dir = "packages/django-sift-modelsearch"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch"]
+deps = ["-e packages/python-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch"]
 commands = [["pytest", { replace = "posargs", extend = true }]]
 
 [tool.tox.env.siftwagtail]
 description = "django-sift-wagtail on the current Wagtail"
 change_dir = "packages/django-sift-wagtail"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch", "-e packages/django-sift-wagtail"]
+deps = ["-e packages/python-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch", "-e packages/django-sift-wagtail"]
 commands = [["pytest", { replace = "posargs", extend = true }]]
 
 [tool.tox.env.siftwagtail74]
 description = "django-sift-wagtail on the LTS releases: Wagtail 7.4 on Django 5.2"
 change_dir = "packages/django-sift-wagtail"
-deps = ["-e packages/py-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch", "-e packages/django-sift-wagtail", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
+deps = ["-e packages/python-sift[testing,sql]", "-e packages/django-sift", "-e packages/django-sift-modelsearch", "-e packages/django-sift-wagtail", "django>=5.2,<5.3", "wagtail>=7.4,<7.5"]
 commands = [["pytest", { replace = "posargs", extend = true }]]
 
 [tool.ty.src]
@@ -111,7 +111,7 @@ select = ["E", "F", "I", "T20", "BLE", "C4", "B006", "B904"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["py_sift", "django_sift", "django_sift_modelsearch", "django_sift_wagtail"]
+known-first-party = ["python_sift", "django_sift", "django_sift_modelsearch", "django_sift_wagtail"]
 section-order = [
     "future",
     "standard-library",

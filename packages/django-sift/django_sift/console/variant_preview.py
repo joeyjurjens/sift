@@ -15,11 +15,11 @@ from django.utils.translation import gettext as _
 
 from django_sift.configuration.variants import VariantRecipe
 from django_sift.console.base import console_search
-from py_sift.backends.base.features import Feature
-from py_sift.backends.base.handler import backends
-from py_sift.schema.index import Index
-from py_sift.text.analysis import PRESETS
-from py_sift.text.normalizers import Normalizer
+from python_sift.backends.base.features import Feature
+from python_sift.backends.base.handler import backends
+from python_sift.schema.index import Index
+from python_sift.text.analysis import PRESETS
+from python_sift.text.normalizers import Normalizer
 
 SAMPLES = 3
 """Values shown per recipe."""

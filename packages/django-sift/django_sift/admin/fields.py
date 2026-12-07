@@ -17,7 +17,7 @@ from django_sift import configuration
 from django_sift.configuration import changes
 from django_sift.configuration.changes import FLAGS
 from django_sift.models import FieldConfig
-from py_sift.registry import registry
+from python_sift.registry import registry
 
 
 def index_choices() -> list[tuple[str, str]]:

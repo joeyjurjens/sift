@@ -15,10 +15,10 @@ from django.http import HttpRequest
 
 from django_sift import configuration
 from django_sift.console.base import console_search
-from py_sift.query.facets import RangeFacet, StatsFacet
-from py_sift.query.nodes import Exists, Not
-from py_sift.schema.fields import Field
-from py_sift.schema.index import Index
+from python_sift.query.facets import RangeFacet, StatsFacet
+from python_sift.query.nodes import Exists, Not
+from python_sift.schema.fields import Field
+from python_sift.schema.index import Index
 
 STARS = 5
 

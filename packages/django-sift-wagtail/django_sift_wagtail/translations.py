@@ -1,5 +1,5 @@
 """Wagtail's localized pages and snippets as a translation source
-(``py_sift.schema.translations``): added to django-sift's sources when the app
+(``python_sift.schema.translations``): added to django-sift's sources when the app
 loads, so indexes of ``TranslatableMixin`` models store each object's
 language and searches find their language's objects."""
 

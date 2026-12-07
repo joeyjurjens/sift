@@ -10,11 +10,11 @@ import pytest
 
 from django_sift import checks as django_checks
 from django_sift import configuration
-from py_sift.backends.base.handler import BackendHandler
+from python_sift.backends.base.handler import BackendHandler
 
 pytestmark = pytest.mark.django_db
 
-MEILISEARCH = "py_sift.backends.meilisearch.MeilisearchBackend"
+MEILISEARCH = "python_sift.backends.meilisearch.MeilisearchBackend"
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +29,7 @@ def like_meilisearch() -> BackendHandler:
     return BackendHandler(
         {
             alias: {
-                "BACKEND": "py_sift.backends.memory.MemoryBackend",
+                "BACKEND": "python_sift.backends.memory.MemoryBackend",
                 "OPTIONS": {"behave_like": MEILISEARCH},
             }
             for alias in ("default", "secondary")
@@ -43,8 +43,8 @@ def test_the_project_passes_on_its_own_backends():
 
 
 def test_engines_are_asked_whether_they_answer_only_on_deploy_checks(monkeypatch):
-    from py_sift.backends.base.base import BaseBackend
-    from py_sift.backends.base.health import Issue, Level
+    from python_sift.backends.base.base import BaseBackend
+    from python_sift.backends.base.health import Issue, Level
 
     asked = []
 

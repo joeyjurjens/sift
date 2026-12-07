@@ -19,11 +19,11 @@ from django_sift.forms.fields import (
     SearchInput,
     SortField,
 )
-from py_sift import params
-from py_sift.params import SearchParams
-from py_sift.query.search import Search
-from py_sift.results import Results
-from py_sift.schema.index import Index
+from python_sift import params
+from python_sift.params import SearchParams
+from python_sift.query.search import Search
+from python_sift.results import Results
+from python_sift.schema.index import Index
 
 
 @dataclass(frozen=True)
@@ -61,7 +61,7 @@ class SearchForm(forms.Form):
 
     Facets on two or more sub-fields of a nested field pick within one
     element: "red" and "M" find a red M variant, and the counts follow
-    (``py_sift.query.picking``). ``Meta.pick_within`` lists the nested fields that do
+    (``python_sift.query.picking``). ``Meta.pick_within`` lists the nested fields that do
     (``[]``: none), and the admin can switch it per form.
     """
 

@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 
 import django_sift as sift
 from django_sift.contrib.filters import SearchFilterSet
-from py_sift import indexing
+from python_sift import indexing
 from tests.testapp.filters import ArticleFilterSet
 from tests.testapp.models import Article, Author
 from tests.testapp.sift import ArticleIndex

@@ -2,7 +2,7 @@
 the group it lands in, a preview of the facet visitors will see, and
 suggestions to start from.
 
-The server does the matching (``py_sift.schema.grouping``, as indexing does), so
+The server does the matching (``python_sift.schema.grouping``, as indexing does), so
 what the editor shows is what the index will hold.
 """
 
@@ -15,11 +15,11 @@ from django.http import HttpRequest
 
 from django_sift import configuration
 from django_sift.console.base import console_search
-from py_sift.display.looks import FAMILIES
-from py_sift.query.facets import TermsFacet
-from py_sift.schema.fields import ListField
-from py_sift.schema.grouping import Grouping, normalized
-from py_sift.schema.index import Index
+from python_sift.display.looks import FAMILIES
+from python_sift.query.facets import TermsFacet
+from python_sift.schema.fields import ListField
+from python_sift.schema.grouping import Grouping, normalized
+from python_sift.schema.index import Index
 
 MAX_VALUES = 1000
 MAX_DOCUMENTS = 2000

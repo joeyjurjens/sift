@@ -30,12 +30,12 @@ from django.db import models
 from django_filters import filters
 from django_filters.filterset import FilterSet
 
-from py_sift.query.lookups import Q
-from py_sift.query.nodes import And, Node, Not, Or
-from py_sift.query.search import Search
-from py_sift.query.sorting import Sort
-from py_sift.schema.fields import Field
-from py_sift.schema.index import Index
+from python_sift.query.lookups import Q
+from python_sift.query.nodes import And, Node, Not, Or
+from python_sift.query.search import Search
+from python_sift.query.sorting import Sort
+from python_sift.schema.fields import Field
+from python_sift.schema.index import Index
 
 
 def node_from_q(q: models.Q) -> Node | None:

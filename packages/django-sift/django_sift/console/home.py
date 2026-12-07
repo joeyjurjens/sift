@@ -15,7 +15,7 @@ from django_sift.console.base import ConsoleBase
 from django_sift.console.status import backend_statuses
 from django_sift.forms.managed import forms_for
 from django_sift.models import IndexJob, PendingChange
-from py_sift.registry import registry
+from python_sift.registry import registry
 
 ELSEWHERE = (
     ("searchquery", gettext_lazy("Recorded searches")),

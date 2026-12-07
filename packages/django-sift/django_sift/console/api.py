@@ -10,8 +10,8 @@ from django_sift import configuration
 from django_sift.configuration import changes
 from django_sift.console.base import IndexPage
 from django_sift.console.previews import buckets, value_groups
-from py_sift.exceptions import ConfigurationError, FieldError, SiftError
-from py_sift.schema.fields import Field
+from python_sift.exceptions import ConfigurationError, FieldError, SiftError
+from python_sift.schema.fields import Field
 
 
 class FieldEditorApi(IndexPage):

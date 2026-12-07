@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 
 class SearchProfile(models.Model):
-    """What one kind of search reads, set in the admin (``py_sift.query.profiles``):
+    """What one kind of search reads, set in the admin (``python_sift.query.profiles``):
     the fields it looks in, how much each counts and how each matches. It
     replaces the code's profile of the same key (``main`` for text search,
     ``autocomplete`` as you type) or adds one; deleting it goes back to the

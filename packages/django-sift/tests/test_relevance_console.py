@@ -124,7 +124,7 @@ def entries(*rows, extra: dict | None = None) -> dict:
 
 @pytest.fixture
 def articles(settings):
-    from py_sift import indexing
+    from python_sift import indexing
     from tests.testapp.models import Article
 
     settings.SEARCH_INDEXING = {"mode": "off"}

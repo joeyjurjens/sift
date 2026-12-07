@@ -1,0 +1,137 @@
+"""Catching what a backend can't do before a search runs into it: a backend
+behaving like production's engine, and checks over the searches a project
+is known to run."""
+
+import pytest
+
+import python_sift as sift
+from python_sift import checks
+from python_sift.backends.base.features import Feature, Features, Limits, Support
+from python_sift.backends.base.handler import BackendHandler
+from python_sift.exceptions import InvalidBackend, UnsupportedFeature
+
+MEMORY = "python_sift.backends.memory.MemoryBackend"
+MEILISEARCH = "python_sift.backends.meilisearch.MeilisearchBackend"
+
+
+class Titled(sift.Index):
+    title = sift.TextField(searchable=True)
+    title_typed = sift.TextField(variant_of="title", searchable=True)
+    body = sift.TextField(searchable=True, language="en")
+    tags = sift.KeywordField(filterable=True, facetable=True)
+    views = sift.IntegerField(filterable=True, sortable=True)
+
+    main = sift.Profile(
+        sift.Searched(title, boost=2),
+        sift.Searched(title_typed, match=sift.Matching.PREFIX),
+        sift.Searched(body, match=sift.Matching.FUZZY),
+    )
+
+    class Meta:
+        name = "checks_titled"
+        backends = ("dev",)
+
+
+def test_within_keeps_what_both_offer_at_the_lesser_level():
+    mine = Features(
+        supported=frozenset(
+            {Feature.TEXT_MATCH, Feature.TEXT_SYNONYMS, Feature.RESULTS_COLLAPSE}
+        ),
+        limits=Limits(max_total_hits=None, max_page_size=500),
+    )
+    theirs = Features(
+        supported=frozenset({Feature.TEXT_MATCH}),
+        emulated=frozenset({Feature.TEXT_SYNONYMS}),
+        limits=Limits(max_total_hits=1000),
+    )
+    both = mine.within(theirs)
+    assert both.support(Feature.TEXT_MATCH) is Support.NATIVE
+    assert both.support(Feature.TEXT_SYNONYMS) is Support.EMULATED
+    assert not both.has(Feature.RESULTS_COLLAPSE)
+    assert both.limits == Limits(max_total_hits=1000, max_page_size=500)
+
+
+def handler(**options) -> BackendHandler:
+    return BackendHandler({"dev": {"BACKEND": MEMORY, "OPTIONS": options}})
+
+
+def test_a_backend_behaving_like_another_refuses_what_that_one_cant_do():
+    plain = handler()["dev"]
+    like = handler(behave_like=MEILISEARCH)["dev"]
+    assert plain.features.has(Feature.RANKING_BOOST)
+    assert not like.features.has(Feature.RANKING_BOOST)
+    with pytest.raises(UnsupportedFeature, match="ranking.boost") as refused:
+        like.validate(Titled.search().boost(Titled.views).spec, Titled)
+    assert refused.value.like == "MeilisearchBackend"
+    assert "not supported by MeilisearchBackend" in str(refused.value)
+    assert "'dev' stands in for" in str(refused.value)
+    # Options that change what the engine can do: a mapping like a backend's.
+    configured = handler(behave_like={"BACKEND": MEILISEARCH, "OPTIONS": {}})["dev"]
+    assert configured.like is not None
+
+
+def test_behave_like_must_name_a_backend():
+    with pytest.raises(InvalidBackend, match="behave_like"):
+        handler(behave_like="python_sift.schema.fields.TextField")["dev"]
+
+
+def test_checks_find_searches_the_engine_would_refuse():
+    # Meilisearch can't tolerate typos in one field of a profile and not in others.
+    found = checks.check([Titled], handler(behave_like=MEILISEARCH).__getitem__)
+    errors = [issue for issue in found if issue.id == "sift.E101"]
+    assert errors and "profile 'main'" in errors[0].message
+    assert "text.fuzzy" in errors[0].message
+    assert all("checks_titled" in issue.message for issue in errors)
+
+
+def test_checks_report_field_settings_a_backend_ignores():
+    found = checks.check([Titled], handler().__getitem__)
+    assert any(
+        issue.id == "sift.W102" and "checks_titled.body" in issue.message
+        for issue in found
+    )
+
+
+def test_checks_take_more_searches():
+    def popular_first(index):
+        return [("results page", index.search().boost(index.views))]
+
+    found = checks.check(
+        [Titled],
+        handler(behave_like=MEILISEARCH).__getitem__,
+        searches=(popular_first,),
+    )
+    assert [issue.id for issue in found if "results page" in issue.message] == [
+        "sift.E101"
+    ]
+
+
+def test_a_stand_in_names_itself_for_what_it_cant_do_on_its_own():
+    like = handler(behave_like=MEILISEARCH)["dev"]
+    with pytest.raises(UnsupportedFeature) as refused:
+        like.require(Feature.PAGINATION_SNAPSHOT)
+    assert refused.value.like == ""
+    assert "search backend 'dev'" in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        MEILISEARCH,
+        "python_sift.backends.typesense.TypesenseBackend",
+        "python_sift.backends.opensearch.OpenSearchBackend",
+    ],
+)
+def test_engines_with_their_own_hybrid_search_declare_it_native(path):
+    backend = BackendHandler({"engine": {"BACKEND": path}})["engine"]
+    assert backend.features.support(Feature.VECTOR_HYBRID) is Support.NATIVE
+
+
+def test_meilisearch_analyses_text_per_language_without_stemming():
+    backend = BackendHandler({"dev": {"BACKEND": MEILISEARCH}})["dev"]
+    assert backend.features.support(Feature.TEXT_LANGUAGE) is Support.NATIVE
+    assert not backend.features.has(Feature.TEXT_STEMMING)
+    found = checks.check([Titled], {"dev": backend}.__getitem__)
+    assert any(
+        issue.id == "sift.W102" and "doesn't stem" in issue.message for issue in found
+    )

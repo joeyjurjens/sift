@@ -51,7 +51,7 @@ python manage.py migrate
 ## Without Django
 
 ```bash
-pip install "py-sift[meilisearch]"
+pip install "python-sift[meilisearch]"
 ```
 
 | Extra | Adds |
@@ -64,12 +64,12 @@ pip install "py-sift[meilisearch]"
 Configure the backends once at startup:
 
 ```python
-import py_sift as sift
+import python_sift as sift
 
 sift.search_backends.configure(
     {
         "default": {
-            "BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend",
+            "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
             "OPTIONS": {"url": "http://localhost:7700", "api_key": "..."},
         },
     }

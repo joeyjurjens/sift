@@ -1,7 +1,0 @@
-extend = "../../pyproject.toml"
-
-[lint]
-extend-select = ["TID251"]
-
-[lint.flake8-tidy-imports.banned-api]
-"django".msg = "py-sift must stay framework-agnostic; Django code belongs in django-sift."

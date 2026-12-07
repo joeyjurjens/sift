@@ -15,10 +15,10 @@ from django.utils.safestring import SafeString
 
 from django_sift.console.merchandising import IdLinesField
 from django_sift.models import Curation, SearchQuery, StopwordList, SynonymRule
-from py_sift.exceptions import InvalidRule
-from py_sift.query import stopwords
-from py_sift.query.synonyms import parse
-from py_sift.registry import registry
+from python_sift.exceptions import InvalidRule
+from python_sift.query import stopwords
+from python_sift.query.synonyms import parse
+from python_sift.registry import registry
 
 
 def index_choices(*, allow_all: bool) -> list[tuple[str, str]]:

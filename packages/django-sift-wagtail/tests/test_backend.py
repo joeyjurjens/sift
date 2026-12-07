@@ -15,8 +15,8 @@ from wagtail.search.backends import get_search_backend
 
 from django_sift_modelsearch import indexes
 from django_sift_modelsearch.backend import SearchBackend
-from py_sift import indexing
-from py_sift.registry import registry
+from python_sift import indexing
+from python_sift.registry import registry
 from tests.site.models import BlogPage, Notice, Product, Region
 
 pytestmark = pytest.mark.django_db

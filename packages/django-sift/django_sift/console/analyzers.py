@@ -26,11 +26,11 @@ from django_sift.configuration import changes, rewrites
 from django_sift.console import access
 from django_sift.console.base import ConsolePage
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
-from py_sift.backends.base.features import Feature, Support
-from py_sift.backends.base.handler import backends
-from py_sift.registry import registry
-from py_sift.text.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
-from py_sift.text.analysis import Analyzer as Spec
+from python_sift.backends.base.features import Feature, Support
+from python_sift.backends.base.handler import backends
+from python_sift.registry import registry
+from python_sift.text.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
+from python_sift.text.analysis import Analyzer as Spec
 
 MAX_TEXT = 500
 MAX_COMPARED = 3

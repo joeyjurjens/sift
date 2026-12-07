@@ -3,10 +3,10 @@ title: Exceptions
 description: The errors sift raises, what each means, and what to do.
 ---
 
-Every sift error subclasses `sift.SiftError`. They live in `py_sift.exceptions` and are all exported from `py_sift` (and so from `django_sift`).
+Every sift error subclasses `sift.SiftError`. They live in `python_sift.exceptions` and are all exported from `python_sift` (and so from `django_sift`).
 
 ```python
-import py_sift as sift
+import python_sift as sift
 
 try:
     results = search.execute()
@@ -21,7 +21,7 @@ except sift.UnsupportedFeature as error:
 | `DocumentError` | A document can't be built, such as `None` for a non-null field | Return a value, or declare the field `null=True` |
 | `ConfigurationError` | Something declared or configured can't work: an index, field options, value groups. Also raised by `setup` when storage can't change in place. | Read the message: it says what to change, or to rebuild |
 | `InvalidBackend` | An alias isn't configured, or its `BACKEND` can't be imported. A `ConfigurationError`. | Check `SEARCH_BACKENDS` |
-| `RegistryError` | Two indexes claim the same name, or an abstract index is registered | Rename, or use `py_sift.registry.replace()` |
+| `RegistryError` | Two indexes claim the same name, or an abstract index is registered | Rename, or use `python_sift.registry.replace()` |
 | `InvalidSearch` | A search combines things that can't run together, such as `order_by()` on a hybrid search, or cursors on a `MultiSearch`. Raised as the search is built. Also raised when a search must pick a partition or a dimension key and didn't. | Remove one of them, or pick: `.partition(...)`, `.for_keys(...)`; the message says which |
 | `InvalidCursor` | A cursor that's malformed, forged, from another sort, or past its snapshot's lifetime | Start again from the first page. Django views answer 404. |
 | `InvalidRule` | A synonym rule that can't be read | Fix the rule; the message quotes it |

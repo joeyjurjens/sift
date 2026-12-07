@@ -26,7 +26,7 @@ from django.db.models.expressions import Col
 from django.db.models.lookups import Lookup
 from django.db.models.sql.where import NothingNode, WhereNode
 
-from py_sift.query.nodes import (
+from python_sift.query.nodes import (
     And,
     AnyOf,
     Compare,

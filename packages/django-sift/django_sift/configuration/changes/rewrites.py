@@ -1,7 +1,7 @@
 """Changes to the search rules: synonyms and stopwords."""
 
 from django_sift.models import StopwordList, SynonymRule
-from py_sift.query import stopwords
+from python_sift.query import stopwords
 
 
 def delete_synonym(rule: SynonymRule) -> None:

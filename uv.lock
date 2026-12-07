@@ -18,7 +18,7 @@ members = [
     "django-sift",
     "django-sift-modelsearch",
     "django-sift-wagtail",
-    "py-sift",
+    "python-sift",
 ]
 
 [manifest.dependency-groups]
@@ -39,10 +39,10 @@ dev = [
     { name = "meilisearch", specifier = ">=0.43,<1" },
     { name = "opensearch-py", extras = ["async"], specifier = ">=3.0,<4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
-    { name = "py-sift", extras = ["sql", "testing"], editable = "packages/py-sift" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-django", specifier = ">=4.14.0" },
     { name = "pytest-playwright", specifier = ">=0.7" },
+    { name = "python-sift", extras = ["sql", "testing"], editable = "packages/python-sift" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "testcontainers", extras = ["postgres"], specifier = ">=4.15.0" },
@@ -700,7 +700,7 @@ version = "0.1.0"
 source = { editable = "packages/django-sift" }
 dependencies = [
     { name = "django" },
-    { name = "py-sift", extra = ["sql"] },
+    { name = "python-sift", extra = ["sql"] },
 ]
 
 [package.optional-dependencies]
@@ -708,22 +708,22 @@ drf = [
     { name = "djangorestframework" },
 ]
 elasticsearch = [
-    { name = "py-sift", extra = ["elasticsearch"] },
+    { name = "python-sift", extra = ["elasticsearch"] },
 ]
 filters = [
     { name = "django-filter" },
 ]
 meilisearch = [
-    { name = "py-sift", extra = ["meilisearch"] },
+    { name = "python-sift", extra = ["meilisearch"] },
 ]
 opensearch = [
-    { name = "py-sift", extra = ["opensearch"] },
+    { name = "python-sift", extra = ["opensearch"] },
 ]
 solr = [
-    { name = "py-sift", extra = ["solr"] },
+    { name = "python-sift", extra = ["solr"] },
 ]
 typesense = [
-    { name = "py-sift", extra = ["typesense"] },
+    { name = "python-sift", extra = ["typesense"] },
 ]
 
 [package.metadata]
@@ -731,12 +731,12 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-filter", marker = "extra == 'filters'", specifier = ">=25" },
     { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.16" },
-    { name = "py-sift", extras = ["elasticsearch"], marker = "extra == 'elasticsearch'", editable = "packages/py-sift" },
-    { name = "py-sift", extras = ["meilisearch"], marker = "extra == 'meilisearch'", editable = "packages/py-sift" },
-    { name = "py-sift", extras = ["opensearch"], marker = "extra == 'opensearch'", editable = "packages/py-sift" },
-    { name = "py-sift", extras = ["solr"], marker = "extra == 'solr'", editable = "packages/py-sift" },
-    { name = "py-sift", extras = ["sql"], editable = "packages/py-sift" },
-    { name = "py-sift", extras = ["typesense"], marker = "extra == 'typesense'", editable = "packages/py-sift" },
+    { name = "python-sift", extras = ["elasticsearch"], marker = "extra == 'elasticsearch'", editable = "packages/python-sift" },
+    { name = "python-sift", extras = ["meilisearch"], marker = "extra == 'meilisearch'", editable = "packages/python-sift" },
+    { name = "python-sift", extras = ["opensearch"], marker = "extra == 'opensearch'", editable = "packages/python-sift" },
+    { name = "python-sift", extras = ["solr"], marker = "extra == 'solr'", editable = "packages/python-sift" },
+    { name = "python-sift", extras = ["sql"], editable = "packages/python-sift" },
+    { name = "python-sift", extras = ["typesense"], marker = "extra == 'typesense'", editable = "packages/python-sift" },
 ]
 
 [[package]]
@@ -2511,57 +2511,6 @@ wheels = [
 ]
 
 [[package]]
-name = "py-sift"
-version = "0.1.0"
-source = { editable = "packages/py-sift" }
-
-[package.optional-dependencies]
-elasticsearch = [
-    { name = "elasticsearch", extra = ["async"] },
-]
-meilisearch = [
-    { name = "httpx" },
-    { name = "meilisearch" },
-]
-openai = [
-    { name = "openai" },
-]
-opensearch = [
-    { name = "opensearch-py", extra = ["async"] },
-]
-sentence-transformers = [
-    { name = "sentence-transformers" },
-]
-solr = [
-    { name = "httpx" },
-]
-sql = [
-    { name = "sqlalchemy" },
-]
-testing = [
-    { name = "pytest" },
-    { name = "testcontainers" },
-]
-typesense = [
-    { name = "typesense" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "elasticsearch", extras = ["async"], marker = "extra == 'elasticsearch'", specifier = ">=9.0,<10" },
-    { name = "httpx", marker = "extra == 'meilisearch'", specifier = ">=0.27" },
-    { name = "httpx", marker = "extra == 'solr'", specifier = ">=0.27" },
-    { name = "meilisearch", marker = "extra == 'meilisearch'", specifier = ">=0.43,<1" },
-    { name = "openai", marker = "extra == 'openai'", specifier = ">=1.40" },
-    { name = "opensearch-py", extras = ["async"], marker = "extra == 'opensearch'", specifier = ">=3.0,<4" },
-    { name = "pytest", marker = "extra == 'testing'", specifier = ">=9" },
-    { name = "sentence-transformers", marker = "extra == 'sentence-transformers'", specifier = ">=3" },
-    { name = "sqlalchemy", marker = "extra == 'sql'", specifier = ">=2.0.36" },
-    { name = "testcontainers", marker = "extra == 'testing'", specifier = ">=4.15" },
-    { name = "typesense", marker = "extra == 'typesense'", specifier = ">=2.2,<3" },
-]
-
-[[package]]
 name = "pydantic"
 version = "2.14.4"
 source = { registry = "https://pypi.org/simple" }
@@ -2779,6 +2728,57 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/74/26/2fbeedb218a787a5eea551c7532cac4e009f83d689dd2faa0d0353473f86/python_dotenv-1.2.4.tar.gz", hash = "sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0", size = 60824 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl", hash = "sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc", size = 23266 },
+]
+
+[[package]]
+name = "python-sift"
+version = "0.1.0"
+source = { editable = "packages/python-sift" }
+
+[package.optional-dependencies]
+elasticsearch = [
+    { name = "elasticsearch", extra = ["async"] },
+]
+meilisearch = [
+    { name = "httpx" },
+    { name = "meilisearch" },
+]
+openai = [
+    { name = "openai" },
+]
+opensearch = [
+    { name = "opensearch-py", extra = ["async"] },
+]
+sentence-transformers = [
+    { name = "sentence-transformers" },
+]
+solr = [
+    { name = "httpx" },
+]
+sql = [
+    { name = "sqlalchemy" },
+]
+testing = [
+    { name = "pytest" },
+    { name = "testcontainers" },
+]
+typesense = [
+    { name = "typesense" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "elasticsearch", extras = ["async"], marker = "extra == 'elasticsearch'", specifier = ">=9.0,<10" },
+    { name = "httpx", marker = "extra == 'meilisearch'", specifier = ">=0.27" },
+    { name = "httpx", marker = "extra == 'solr'", specifier = ">=0.27" },
+    { name = "meilisearch", marker = "extra == 'meilisearch'", specifier = ">=0.43,<1" },
+    { name = "openai", marker = "extra == 'openai'", specifier = ">=1.40" },
+    { name = "opensearch-py", extras = ["async"], marker = "extra == 'opensearch'", specifier = ">=3.0,<4" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=9" },
+    { name = "sentence-transformers", marker = "extra == 'sentence-transformers'", specifier = ">=3" },
+    { name = "sqlalchemy", marker = "extra == 'sql'", specifier = ">=2.0.36" },
+    { name = "testcontainers", marker = "extra == 'testing'", specifier = ">=4.15" },
+    { name = "typesense", marker = "extra == 'typesense'", specifier = ">=2.2,<3" },
 ]
 
 [[package]]

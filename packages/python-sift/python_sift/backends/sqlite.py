@@ -1,0 +1,564 @@
+"""SQLite full-text search with FTS5, on tables shared by every index
+(``pip install python-sift[sql]``).
+
+A documents table holds each prepared document as JSON; an FTS5 table holds
+one row per searchable field of each document, so text can be matched per
+field and ranked with BM25 times that field's boost. Filters, facets and
+sorting read the JSON with SQLite's JSON functions.
+
+The backend creates its tables in ``setup()``, so indexes never need
+migrations. Geo distance, histogram bucketing and vector scoring use small
+Python functions registered on each connection, so no optional SQLite math
+build is needed.
+
+    SEARCH_BACKENDS = {
+        "default": {
+            "BACKEND": "python_sift.backends.sqlite.SQLiteBackend",
+            "OPTIONS": {
+                "url": "sqlite:///search.db",   # or "engine": engine
+                "tokenize": "porter unicode61",  # FTS5 tokenizer
+            },
+        },
+    }
+
+With Django, use ``django_sift.backends.sqlite.SQLiteBackend``, which runs on
+a Django database instead.
+"""
+
+import datetime as dt
+import json
+import math
+from collections.abc import Mapping, Sequence
+from itertools import batched
+from typing import TYPE_CHECKING, Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import sqlite
+from sqlalchemy.schema import CreateTable
+from sqlalchemy.sql.selectable import TableValuedAlias
+
+from python_sift.backends.base import vectors
+from python_sift.backends.base.compiler import handles
+from python_sift.backends.base.features import Feature, Features
+from python_sift.backends.sql.base import (
+    NUMERIC,
+    Condition,
+    Expr,
+    SqlBackend,
+    SqlTextCompiler,
+    TextPart,
+)
+from python_sift.backends.sql.connection import SqlConnection
+from python_sift.display import highlight
+from python_sift.exceptions import ConfigurationError
+from python_sift.query import spelling
+from python_sift.query.facets import CalendarInterval, HistogramFacet
+from python_sift.query.nodes import (
+    Autocomplete,
+    FieldBoost,
+    Match,
+    Nearest,
+    Node,
+    Operator,
+    Phrase,
+    Similarity,
+)
+from python_sift.query.ranking import Boost
+from python_sift.schema.fields import Field, VectorField
+from python_sift.schema.index import Document
+from python_sift.text.words import WORD
+
+if TYPE_CHECKING:
+    from python_sift.schema.index import Index
+
+# FTS rows of a document get rowids ``document id * _FIELDS + field position``,
+# so a document's rows can be replaced by rowid range instead of a table scan.
+_FIELDS = 64
+# SQLite caps the number of parameters per statement.
+_DELETE_BATCH = 500
+# SQLite caps the selects in one compound select (SQLITE_MAX_COMPOUND_SELECT).
+_COMPOUND_SELECTS = 500
+
+
+def _distance_km(lat1: Any, lon1: Any, lat2: float, lon2: float) -> float | None:
+    if lat1 is None or lon1 is None:
+        return None
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi, dlambda = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = (
+        math.sin(dphi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    )
+    return 6371.0 * 2 * math.asin(math.sqrt(a))
+
+
+def _floor_bucket(value: Any, interval: float) -> float | None:
+    return None if value is None else math.floor(float(value) / interval) * interval
+
+
+def _vector_score(similarity: str, stored: str | None, query: str) -> float | None:
+    if stored is None:
+        return None
+    return vectors.score(Similarity(similarity), json.loads(stored), json.loads(query))
+
+
+def _boost(value: Any, weight: float, half_life: float | None, kind: str) -> float:
+    if value is None:
+        return 0.0
+    if kind == "date":
+        value = dt.date.fromisoformat(value)
+    elif kind == "datetime":
+        value = dt.datetime.fromisoformat(value)
+    return Boost("", weight, half_life).factor(value)
+
+
+def register_functions(dbapi_connection: Any) -> None:
+    dbapi_connection.create_function("sift_boost", 4, _boost)
+    dbapi_connection.create_function(
+        "sift_distance_km", 4, _distance_km, deterministic=True
+    )
+    dbapi_connection.create_function(
+        "sift_floor_bucket", 2, _floor_bucket, deterministic=True
+    )
+    dbapi_connection.create_function(
+        "sift_vector_score", 3, _vector_score, deterministic=True
+    )
+
+
+def _path(name: str) -> str:
+    # Quoted, so sub-field names like "author.name" are one key, not a path.
+    return f'$."{name}"'
+
+
+class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
+    """Text nodes as joined, scored FTS5 subqueries.
+
+    Each text node becomes a subquery ``(doc_id, score)`` that the main query
+    LEFT JOINs; boolean logic then works on whether a document has a row in
+    each subquery, and the rank is the sum of their scores.
+
+    The FTS table holds one row per field, so an FTS expression only sees
+    one field: words that must all match get a subquery each, so they may
+    be found in different fields.
+    """
+
+    def __init__(
+        self, backend: "SQLiteBackend", index: type["Index"], candidates: Condition
+    ) -> None:
+        super().__init__(backend, index, candidates)
+        self.joins: list[sa.Subquery] = []
+
+    def _matching(
+        self, fts: Any, fields: tuple[FieldBoost, ...], expression: str
+    ) -> list[Condition]:
+        """FTS rows of the index's ``fields`` matching ``expression``."""
+        return [
+            fts.c.content.op("MATCH", is_comparison=True)(expression),
+            fts.c.index_name == self.index._meta.name,
+            fts.c.field.in_([boost.field for boost in fields]),
+        ]
+
+    def _subquery(
+        self,
+        fields: tuple[FieldBoost, ...],
+        expression: str,
+        *,
+        within: Sequence[sa.Select[Any] | sa.CompoundSelect[Any]] = (),
+    ) -> TextPart:
+        """A joined subquery scoring the documents ``expression`` matches,
+        kept to the documents each of ``within`` finds."""
+        if not fields:
+            return self.empty()
+        fts = self.backend.fts
+        boosts = sa.case(
+            {boost.field: boost.boost for boost in fields}, value=fts.c.field, else_=0
+        )
+        # FTS5's rank column is BM25 (lower is better); unlike bm25() it may
+        # be aggregated.
+        subquery = (
+            sa.select(fts.c.doc_id, sa.func.sum(-fts.c.rank * boosts).label("score"))
+            .where(
+                *self._matching(fts, fields, expression),
+                *(fts.c.doc_id.in_(found) for found in within),
+            )
+            .group_by(fts.c.doc_id)
+            .subquery(f"t{len(self.joins)}")
+        )
+        self.joins.append(subquery)
+        return TextPart(
+            subquery.c.doc_id.is_not(None),
+            sa.func.coalesce(subquery.c.score, 0),
+            lambda name: self._highlight(name, expression),
+        )
+
+    def _every_term(self, fields: tuple[FieldBoost, ...], terms: list[str]) -> TextPart:
+        """Documents with every term, each in any of ``fields``.
+
+        One joined subquery scores the terms together, kept to the documents
+        found by an INTERSECT of a lookup per term: a joined subquery per term
+        would stop at SQLite's 64 tables in a join.
+        """
+        if len(terms) == 1:
+            return self._subquery(fields, terms[0])
+        lookups = []
+        for term in terms:
+            fts = self.backend.fts.alias()
+            lookups.append(
+                sa.select(fts.c.doc_id).where(*self._matching(fts, fields, term))
+            )
+        within = [
+            sa.intersect(*lookups[start : start + _COMPOUND_SELECTS])
+            for start in range(0, len(lookups), _COMPOUND_SELECTS)
+        ]
+        return self._subquery(fields, " OR ".join(terms), within=within)
+
+    def _highlight(self, name: str, expression: str) -> Expr:
+        fts, table = self.backend.fts, self.backend.table
+        marked = sa.func.highlight(
+            sa.literal_column(self.backend.fts_name), 3, highlight.START, highlight.END
+        )
+        return (
+            sa.select(marked)
+            .where(
+                fts.c.content.op("MATCH", is_comparison=True)(expression),
+                fts.c.index_name == table.c.index_name,
+                fts.c.doc_id == table.c.doc_id,
+                fts.c.field == name,
+            )
+            .scalar_subquery()
+        )
+
+    @handles(Match)
+    def match(self, node: Match) -> TextPart:
+        words = WORD.findall(node.text)
+        if not words:
+            return self.empty()
+        terms = [f'"{word}"' for word in words]
+        if node.operator is Operator.AND:
+            return self._every_term(self.fields_of(node), terms)
+        return self._subquery(self.fields_of(node), " OR ".join(terms))
+
+    @handles(Autocomplete)
+    def autocomplete(self, node: Autocomplete) -> TextPart:
+        words = WORD.findall(node.text)
+        if not words:
+            return self.empty()
+        terms = [f'"{word}"' for word in words[:-1]] + [f'"{words[-1]}"*']
+        return self._every_term(self.fields_of(node), terms)
+
+    @handles(Phrase)
+    def phrase(self, node: Phrase) -> TextPart:
+        words = WORD.findall(node.text)
+        if not words:
+            return self.empty()
+        return self._subquery(self.fields_of(node), '"' + " ".join(words) + '"')
+
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> TextPart:
+        """The k closest among the filtered documents, scored in Python.
+
+        A full scan: fine for the data sizes SQLite search is used for.
+        """
+        declared = self.index.get_field(node.field)
+        assert isinstance(declared, VectorField)
+        stored = sa.func.json_extract(self.backend.table.c.data, _path(node.field))
+        score = sa.func.sift_vector_score(
+            declared.similarity.value, stored, json.dumps(node.vector)
+        )
+        return self.closest(node.k, stored.is_not(None), score.desc(), score)
+
+
+class SQLiteBackend(SqlBackend):
+    family = "sqlite"
+    dialect_name = "sqlite"
+    number_type = sa.Float
+    features = Features(
+        supported=frozenset(
+            {
+                Feature.TEXT_MATCH,
+                Feature.TEXT_PHRASE,
+                Feature.TEXT_AUTOCOMPLETE,
+                Feature.RANKING_PINNED,
+                Feature.FILTER_STARTSWITH,
+                Feature.FILTER_GEO,
+                Feature.FILTER_GEO_POLYGON,
+                Feature.FILTER_NESTED,
+                Feature.SORT_GEO_DISTANCE,
+                Feature.RANKING_BOOST,
+                Feature.RESULTS_COLLAPSE,
+                Feature.TEXT_SUGGEST,
+                Feature.FACET_TERMS,
+                Feature.FACET_DISJUNCTIVE,
+                Feature.FACET_HISTOGRAM,
+                Feature.FACET_RANGES,
+                Feature.FACET_STATS,
+                Feature.RESULTS_HIGHLIGHT,
+                Feature.INDEXING_ATOMIC_REBUILD,
+                Feature.PAGINATION_CURSOR,
+                Feature.PAGINATION_CURSOR_BY_RELEVANCE,
+                Feature.VECTOR_NEAREST,
+            }
+        ),
+        emulated=frozenset({Feature.FACET_SEARCH}),
+    )
+
+    def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
+        super().__init__(alias, params)
+        self.tokenize: str = self.options.get(
+            "tokenize", "unicode61 remove_diacritics 2"
+        )
+        if "'" in self.tokenize:
+            raise ConfigurationError("The FTS5 tokenize option can't contain quotes.")
+        self.fts_name = f"{self.table_name}_fts"
+        # A virtual table: described for queries, created by setup().
+        self.fts = sa.table(
+            self.fts_name,
+            sa.column("rowid", sa.Integer()),
+            sa.column("index_name", sa.Text()),
+            sa.column("doc_id", sa.Text()),
+            sa.column("field", sa.Text()),
+            sa.column("content", sa.Text()),
+            sa.column("rank", sa.Float()),
+        )
+
+    def prepare(self, connection: SqlConnection) -> None:
+        connection.on_connect(register_functions)
+
+    def build_table(self, metadata: sa.MetaData) -> sa.Table:
+        return sa.Table(
+            self.table_name,
+            metadata,
+            sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+            sa.Column("index_name", sa.Text(), nullable=False),
+            sa.Column("doc_id", sa.Text(), nullable=False),
+            sa.Column("data", sa.Text(), nullable=False),
+            sa.UniqueConstraint("index_name", "doc_id"),
+            sqlite_autoincrement=True,
+        )
+
+    def scalar(self, name: str) -> Expr:
+        return sa.func.json_extract(self.table.c.data, _path(name))
+
+    def list_values(self, name: str) -> TableValuedAlias:
+        return sa.func.json_each(self.table.c.data, _path(name)).table_valued("value")
+
+    def element_values(self, name: str) -> TableValuedAlias:
+        return sa.func.json_each(self.table.c.data, _path(name)).table_valued("value")
+
+    def element_value(self, element: Expr, attr: str) -> Expr:
+        return sa.func.json_extract(element, _path(attr))
+
+    def cast(self, expr: Expr, declared: Field[Any]) -> Expr:
+        if declared.type_name in NUMERIC:
+            return sa.cast(expr, sa.Float())
+        return expr
+
+    def has_value(self, name: str, is_list: bool) -> Condition:
+        data = self.table.c.data
+        if is_list:
+            return sa.func.coalesce(sa.func.json_array_length(data, _path(name)), 0) > 0
+        return sa.func.coalesce(sa.func.json_type(data, _path(name)), "null") != "null"
+
+    def starts_with(self, expr: Expr, prefix: str) -> Condition:
+        # substr() rather than LIKE: LIKE ignores ASCII case in SQLite.
+        return sa.func.substr(expr, 1, len(prefix)) == prefix
+
+    def coordinates(self, name: str) -> tuple[Expr, Expr]:
+        data = self.table.c.data
+        return (
+            sa.func.json_extract(data, f"{_path(name)}.lat"),
+            sa.func.json_extract(data, f"{_path(name)}.lon"),
+        )
+
+    def distance_km(self, name: str, lat: float, lon: float) -> Expr:
+        return sa.func.sift_distance_km(*self.coordinates(name), lat, lon)
+
+    def boost_factor(self, index: type["Index"], boost: Boost) -> Expr:
+        kind = index.get_field(boost.field).type_name
+        return sa.func.sift_boost(
+            self.scalar(boost.field), boost.weight, boost.half_life, kind
+        )
+
+    def compile_text(
+        self, index: type["Index"], node: Node, candidates: Condition
+    ) -> tuple[TextPart, sa.FromClause]:
+        compiler = TextCompiler(self, index, candidates)
+        part = compiler.compile(node)
+        source: sa.FromClause = self.table
+        for subquery in compiler.joins:
+            source = source.outerjoin(
+                subquery, subquery.c.doc_id == self.table.c.doc_id
+            )
+        return part, source
+
+    def setup(self, index: type["Index"]) -> None:
+        with self.connection.atomic():
+            self.run(CreateTable(self.table, if_not_exists=True))
+            try:
+                # FTS5 tables have no SQLAlchemy construct.
+                self.run(
+                    sa.text(
+                        f'CREATE VIRTUAL TABLE IF NOT EXISTS "{self.fts_name}" USING '
+                        "fts5(index_name UNINDEXED, doc_id UNINDEXED, field UNINDEXED, "
+                        f"content, tokenize = '{self.tokenize}')"
+                    )
+                )
+                # Every indexed word, for spelling suggestions.
+                self.run(
+                    sa.text(
+                        f'CREATE VIRTUAL TABLE IF NOT EXISTS "{self.fts_name}_vocab" '
+                        f"USING fts5vocab(\"{self.fts_name}\", 'instance')"
+                    )
+                )
+            except Exception as exc:
+                if "fts5" in str(exc).lower():
+                    raise ConfigurationError(
+                        "This SQLite build has no FTS5, which the SQLite search "
+                        "backend needs. Use a Python/SQLite build with FTS5 enabled."
+                    ) from exc
+                raise
+
+    @staticmethod
+    def _text(value: Any) -> str:
+        if isinstance(value, list | tuple):
+            return "\n".join(str(item) for item in value if item is not None)
+        return "" if value is None else str(value)
+
+    def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
+        searchable = [boost.field for boost in index.searchable_fields()]
+        if len(searchable) > _FIELDS:
+            raise ConfigurationError(
+                f"{index._meta.name} has more than {_FIELDS} searchable fields."
+            )
+        table, fts = self.table, self.fts
+        text_rows = sa.insert(fts).values(
+            rowid=sa.bindparam("rowid", type_=sa.Integer()),
+            index_name=sa.bindparam("index_name", type_=sa.Text()),
+            doc_id=sa.bindparam("doc_id", type_=sa.Text()),
+            field=sa.bindparam("field", type_=sa.Text()),
+            content=sa.bindparam("content", type_=sa.Text()),
+        )
+        with self.connection.atomic():
+            for doc in docs:
+                upsert = sqlite.insert(table).values(
+                    index_name=name,
+                    doc_id=doc.id,
+                    data=json.dumps(index.to_json(doc.data)),
+                )
+                upsert = upsert.on_conflict_do_update(
+                    index_elements=[table.c.index_name, table.c.doc_id],
+                    set_={"data": upsert.excluded.data},
+                ).returning(table.c.id)
+                row_id = self.connection.execute(upsert).rows[0][0]
+                self._delete_text([row_id])
+                self.connection.executemany(
+                    text_rows,
+                    [
+                        {
+                            "rowid": row_id * _FIELDS + position,
+                            "index_name": name,
+                            "doc_id": doc.id,
+                            "field": field_name,
+                            "content": text,
+                        }
+                        for position, field_name in enumerate(searchable)
+                        if (text := self._text(doc.data.get(field_name)))
+                    ],
+                )
+        return len(docs)
+
+    def _delete_text(self, row_ids: list[int]) -> None:
+        fts = self.fts
+        for row_id in row_ids:
+            self.run(
+                sa.delete(fts).where(
+                    fts.c.rowid.between(
+                        row_id * _FIELDS, row_id * _FIELDS + _FIELDS - 1
+                    )
+                )
+            )
+
+    def remove(self, name: str, ids: list[str]) -> int:
+        table = self.table
+        removed = 0
+        with self.connection.atomic():
+            for chunk in batched(ids, _DELETE_BATCH):
+                matching = sa.and_(
+                    table.c.index_name == name, table.c.doc_id.in_(chunk)
+                )
+                row_ids = [
+                    row[0] for row in self.run(sa.select(table.c.id).where(matching))
+                ]
+                self._delete_text(row_ids)
+                self.run(sa.delete(table).where(matching))
+                removed += len(row_ids)
+        return removed
+
+    def remove_all(self, name: str) -> int:
+        with self.connection.atomic():
+            self.run(sa.delete(self.fts).where(self.fts.c.index_name == name))
+            return self.connection.execute(
+                sa.delete(self.table).where(self.table.c.index_name == name)
+            ).rowcount
+
+    def replace(self, name: str, staging: str) -> None:
+        with self.connection.atomic():
+            for table in (self.fts, self.table):
+                self.run(sa.delete(table).where(table.c.index_name == name))
+                self.run(
+                    sa.update(table)
+                    .where(table.c.index_name == staging)
+                    .values(index_name=name)
+                )
+
+    def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        """Indexed words near each typed one, from FTS5's vocabulary.
+
+        Only words starting with the same letter are considered, so the
+        vocabulary is read by range rather than scanned.
+        """
+        vocab = sa.table(
+            f"{self.fts_name}_vocab", sa.column("term", sa.Text()), sa.column("doc")
+        )
+        fts = self.fts
+        found = {}
+        for word in words:
+            reach = spelling.max_distance(word)
+            rows = self.run(
+                sa.select(vocab.c.term, sa.func.count(sa.distinct(fts.c.doc_id)))
+                .select_from(vocab.join(fts, fts.c.rowid == vocab.c.doc))
+                .where(
+                    vocab.c.term >= word[0],
+                    vocab.c.term < chr(ord(word[0]) + 1),
+                    sa.func.length(vocab.c.term).between(
+                        len(word) - reach, len(word) + reach
+                    ),
+                    fts.c.index_name == index._meta.name,
+                    fts.c.field.in_(fields),
+                )
+                .group_by(vocab.c.term)
+            )
+            found[word] = dict(rows)
+        return found
+
+    def histogram_bucket(
+        self, declared: Field[Any], facet: HistogramFacet, v: Expr
+    ) -> Expr:
+        f = sa.func
+        if isinstance(facet.interval, CalendarInterval):
+            return {
+                CalendarInterval.DAY: lambda: f.date(v),
+                CalendarInterval.WEEK: lambda: f.date(v, "weekday 0", "-6 days"),
+                CalendarInterval.MONTH: lambda: f.strftime("%Y-%m-01", v),
+                CalendarInterval.YEAR: lambda: f.strftime("%Y-01-01", v),
+            }[facet.interval]()
+        return f.sift_floor_bucket(v, facet.interval)
+
+    def bucket_value(
+        self, declared: Field[Any], facet: HistogramFacet, value: Any
+    ) -> Any:
+        if isinstance(facet.interval, CalendarInterval):
+            return dt.date.fromisoformat(value)
+        return super().bucket_value(declared, facet, value)

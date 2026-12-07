@@ -10,10 +10,10 @@ from django.utils import translation
 
 import pytest
 
-import py_sift as sift
+import python_sift as sift
 from django_sift.console.base import console_search
 from django_sift.console.status import backend_statuses
-from py_sift import indexing
+from python_sift import indexing
 
 pytestmark = pytest.mark.django_db
 
@@ -91,7 +91,7 @@ def test_the_console_counts_and_searches_every_partition():
 
 @pytest.fixture
 def registered():
-    from py_sift.registry import registry
+    from python_sift.registry import registry
 
     registry.register(Catalog)
     yield

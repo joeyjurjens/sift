@@ -9,7 +9,7 @@ from django.test import Client
 
 import pytest
 
-from py_sift import indexing
+from python_sift import indexing
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 
@@ -105,7 +105,7 @@ class TestScopingInViews:
         assert "Public" in body and "Secret" not in body
 
     def test_search_params_narrow_a_scoped_search(self):
-        import py_sift as sift
+        import python_sift as sift
 
         class Params(sift.SearchParams):
             q = sift.params.Query()

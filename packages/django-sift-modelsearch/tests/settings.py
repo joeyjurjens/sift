@@ -11,7 +11,7 @@ DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memor
 DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 USE_TZ = True
 
-SEARCH_BACKENDS = {"default": {"BACKEND": "py_sift.backends.memory.MemoryBackend"}}
+SEARCH_BACKENDS = {"default": {"BACKEND": "python_sift.backends.memory.MemoryBackend"}}
 # Saves are indexed as they happen, each at once (tests run in transactions).
 SEARCH_INDEXING = {"mode": "inline", "batch_window": 0}
 MODELSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}

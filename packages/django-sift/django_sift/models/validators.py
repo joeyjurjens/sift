@@ -10,9 +10,9 @@ if TYPE_CHECKING:
 
 
 def validate_groups(value: Any) -> None:
-    """The shape and rules of value groups, as ``py_sift.schema.grouping`` checks them."""
-    from py_sift.exceptions import ConfigurationError
-    from py_sift.schema.grouping import Grouping
+    """The shape and rules of value groups, as ``python_sift.schema.grouping`` checks them."""
+    from python_sift.exceptions import ConfigurationError
+    from python_sift.schema.grouping import Grouping
 
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
         raise ValidationError(_("Value groups are a list of groups."))
@@ -53,7 +53,7 @@ def validate_buckets(value: Any) -> None:
 
 
 def _not_a_preset(name: str) -> None:
-    from py_sift.text.analysis import PRESETS
+    from python_sift.text.analysis import PRESETS
 
     if name in PRESETS:
         raise ValidationError(

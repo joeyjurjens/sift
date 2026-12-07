@@ -56,8 +56,8 @@ class SynonymRule(models.Model):
         return self.rule
 
     def clean(self) -> None:
-        from py_sift.exceptions import InvalidRule
-        from py_sift.query.synonyms import parse
+        from python_sift.exceptions import InvalidRule
+        from python_sift.query.synonyms import parse
 
         try:
             parse([self.rule])
@@ -108,7 +108,7 @@ class StopwordList(models.Model):
         return self.index_name or str(_("All indexes"))
 
     def clean(self) -> None:
-        from py_sift.query.stopwords import parse
+        from python_sift.query.stopwords import parse
 
         if not parse(self.words):
             raise ValidationError({"words": _("Enter at least one word.")})
@@ -225,7 +225,7 @@ class Curation(models.Model):
     def described(self) -> str:
         """What it's for, in words: “summer sale”, “category: shoes”,
         “summer sale · category: shoes”, or “pages without search text”."""
-        from py_sift.text.words import words
+        from python_sift.text.words import words
 
         parts = [f"“{self.query}”"] if words(self.query) else []
         if self.when_field:
@@ -233,7 +233,7 @@ class Curation(models.Model):
         return " · ".join(parts) or str(_("pages without search text"))
 
     def clean(self) -> None:
-        from py_sift.text.words import words
+        from python_sift.text.words import words
 
         errors = {}
         if self.query.strip() and not words(self.query):

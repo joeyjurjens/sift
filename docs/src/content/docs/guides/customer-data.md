@@ -17,7 +17,7 @@ Store, on each product, the selections it belongs to. Then filter every search b
 
 ```python
 import django_sift as sift
-from py_sift.query.catalogs import EVERYONE
+from python_sift.query.catalogs import EVERYONE
 
 
 @sift.register
@@ -133,7 +133,7 @@ class PricingConfig(AppConfig):
     name = "pricing"
 
     def ready(self):
-        from py_sift.schema import dimensions
+        from python_sift.schema import dimensions
 
         from pricing.search import GroupPrices
 

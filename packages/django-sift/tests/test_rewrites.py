@@ -5,9 +5,9 @@ import pytest
 
 from django_sift.models import Curation as DjangoCuration
 from django_sift.models import SynonymRule
-from py_sift import indexing
-from py_sift.backends.base.features import Feature
-from py_sift.backends.memory import MemoryBackend
+from python_sift import indexing
+from python_sift.backends.base.features import Feature
+from python_sift.backends.memory import MemoryBackend
 from tests.testapp.sift import ArticleIndex
 
 
@@ -181,7 +181,7 @@ class NativeSynonymsBackend(MemoryBackend):
 def test_rules_are_pushed_to_native_engines_not_expanded(
     settings, django_capture_on_commit_callbacks
 ):
-    import py_sift as sift
+    import python_sift as sift
 
     settings.SEARCH_BACKENDS = {
         "default": {"BACKEND": f"{__name__}.NativeSynonymsBackend"}
@@ -197,7 +197,7 @@ def test_rules_are_pushed_to_native_engines_not_expanded(
 
 @pytest.mark.django_db
 def test_stopwords_are_left_out_or_pushed(settings, django_capture_on_commit_callbacks):
-    import py_sift as sift
+    import python_sift as sift
     from django_sift.models import StopwordList
 
     StopwordList.objects.create(words="the, of")

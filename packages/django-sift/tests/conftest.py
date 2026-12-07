@@ -3,9 +3,9 @@ from collections.abc import Iterator
 
 import pytest
 
-from py_sift.backends.base.handler import backends
+from python_sift.backends.base.handler import backends
 
-pytest_plugins = ["py_sift.testing.fixtures"]
+pytest_plugins = ["python_sift.testing.fixtures"]
 
 
 @pytest.fixture(autouse=True)

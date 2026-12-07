@@ -28,11 +28,11 @@ from django_sift.console.base import IndexPage, console_search, partition_choice
 from django_sift.forms import FacetField, SortField
 from django_sift.forms.managed import forms_for
 from django_sift.searching import facet_values_json
-from py_sift.backends.base.handler import backends
-from py_sift.exceptions import SiftError
-from py_sift.schema.fields import TextField
-from py_sift.schema.index import Index
-from py_sift.text.words import words
+from python_sift.backends.base.handler import backends
+from python_sift.exceptions import SiftError
+from python_sift.schema.fields import TextField
+from python_sift.schema.index import Index
+from python_sift.text.words import words
 
 PAGE_SIZE = 20
 OWN = ("sift_form", "sift_backend", "sift_partition", "sift_facet", "sift_facet_q")

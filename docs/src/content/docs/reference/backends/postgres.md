@@ -14,11 +14,11 @@ SEARCH_BACKENDS = {
     },
 }
 
-# Without Django: pip install "py-sift[sql]" psycopg
+# Without Django: pip install "python-sift[sql]" psycopg
 sift.search_backends.configure(
     {
         "default": {
-            "BACKEND": "py_sift.backends.postgres.PostgresBackend",
+            "BACKEND": "python_sift.backends.postgres.PostgresBackend",
             "OPTIONS": {"url": "postgresql+psycopg://user:pass@host/db"},
         }
     }

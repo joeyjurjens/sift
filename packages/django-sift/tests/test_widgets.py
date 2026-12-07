@@ -8,12 +8,12 @@ from django.template.loader import render_to_string
 
 import pytest
 
-import py_sift as sift
+import python_sift as sift
 from django_sift import configuration
 from django_sift.configuration import changes
 from django_sift.forms import FacetField, QueryField, SearchForm
 from django_sift.forms.managed import forms_for
-from py_sift.backends.base.handler import backends
+from python_sift.backends.base.handler import backends
 
 pytestmark = pytest.mark.django_db
 
@@ -198,7 +198,7 @@ def test_a_look_source_works_colours_out_and_hand_set_ones_win():
 
 
 def test_rating_buckets_show_as_stars():
-    from py_sift import params
+    from python_sift import params
 
     class Rated(sift.Index):
         rating = sift.IntegerField(filterable=True, facetable=True)
@@ -318,7 +318,7 @@ def test_the_admin_sets_widget_options():
 
 
 def test_stars_out_of_another_number():
-    from py_sift import params
+    from python_sift import params
 
     rating = sift.IntegerField(filterable=True, facetable=True)
     rating.name = "rating"

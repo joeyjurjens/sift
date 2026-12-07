@@ -24,10 +24,10 @@ from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
 from django_sift.console.preview import _title_field
 from django_sift.models import Curation
-from py_sift.exceptions import SiftError
-from py_sift.query import curation as core
-from py_sift.query.nodes import DocumentIds
-from py_sift.text.words import words
+from python_sift.exceptions import SiftError
+from python_sift.query import curation as core
+from python_sift.query.nodes import DocumentIds
+from python_sift.text.words import words
 
 PREVIEW_SIZE = 12
 FOUND_SIZE = 8

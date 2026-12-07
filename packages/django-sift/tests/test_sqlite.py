@@ -4,9 +4,9 @@ import pytest
 import sqlalchemy as sa
 from asgiref.sync import async_to_sync
 
-from py_sift.backends.base.handler import backends
-from py_sift.backends.sql.base import SqlRequest
-from py_sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
+from python_sift.backends.base.handler import backends
+from python_sift.backends.sql.base import SqlRequest
+from python_sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 

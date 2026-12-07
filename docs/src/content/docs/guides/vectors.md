@@ -6,7 +6,7 @@ description: Find documents by meaning instead of by shared words, and mix both.
 Text search finds documents that share words with the query. "Quiet place by the sea" doesn't find "Peaceful beach house", because no word matches. Vector search finds it, because the meaning is close.
 
 ```python
-from py_sift.schema.embedders import SentenceTransformerEmbedder
+from python_sift.schema.embedders import SentenceTransformerEmbedder
 
 
 class RentalIndex(sift.ModelIndex):
@@ -53,7 +53,7 @@ There are three ways.
 An embedder turns text into vectors when documents are indexed and when you search with `nearest_text()`:
 
 ```python
-from py_sift.schema.embedders import CachedEmbedder, SentenceTransformerEmbedder
+from python_sift.schema.embedders import CachedEmbedder, SentenceTransformerEmbedder
 
 embedder = CachedEmbedder(SentenceTransformerEmbedder("all-MiniLM-L6-v2"))
 
@@ -69,8 +69,8 @@ class ArticleIndex(sift.ModelIndex):
 
 | Embedder | Install | Notes |
 |---|---|---|
-| `SentenceTransformerEmbedder(model, normalize=True)` | `py-sift[sentence-transformers]` | A local model, loaded on first use. `dims` comes from the model. |
-| `OpenAIEmbedder(model="text-embedding-3-small", dims=1536)` | `py-sift[openai]` | OpenAI's API, or a compatible one through `client=`. Extra keyword arguments go to `openai.OpenAI`, such as `api_key=` and `base_url=`. |
+| `SentenceTransformerEmbedder(model, normalize=True)` | `python-sift[sentence-transformers]` | A local model, loaded on first use. `dims` comes from the model. |
+| `OpenAIEmbedder(model="text-embedding-3-small", dims=1536)` | `python-sift[openai]` | OpenAI's API, or a compatible one through `client=`. Extra keyword arguments go to `openai.OpenAI`, such as `api_key=` and `base_url=`. |
 | `FunctionEmbedder(fn, dims=)` | | Any function from a list of texts to a list of vectors |
 | `CachedEmbedder(embedder)` | | Wraps another embedder and remembers recent texts, so a popular query isn't embedded on every search |
 

@@ -9,8 +9,8 @@ from django_sift.configuration import drift
 from django_sift.forms import SortField
 from django_sift.forms.managed import default_form
 from django_sift.models import AppliedSchema, FieldConfig
-from py_sift import indexing
-from py_sift.backends.base.handler import backends
+from python_sift import indexing
+from python_sift.backends.base.handler import backends
 from tests.helpers import added_field
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex

@@ -8,10 +8,10 @@ import pytest
 from django_sift import configuration
 from django_sift.configuration import drift
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
-from py_sift.backends.base.features import Feature
-from py_sift.backends.base.handler import backends
-from py_sift.backends.memory import MemoryBackend
-from py_sift.text.analysis import PRESETS, Stage
+from python_sift.backends.base.features import Feature
+from python_sift.backends.base.handler import backends
+from python_sift.backends.memory import MemoryBackend
+from python_sift.text.analysis import PRESETS, Stage
 from tests.test_field_configuration import FIELDS, field_data, reload
 from tests.testapp.sift import ArticleIndex
 

@@ -77,7 +77,7 @@ Every backend passes the same conformance suite. See [Choosing a backend](docs/s
 ```bash
 pip install django-sift              # Django
 pip install django-sift-wagtail      # Wagtail
-pip install py-sift                  # plain Python: FastAPI, Flask, scripts
+pip install python-sift                  # plain Python: FastAPI, Flask, scripts
 ```
 
 Engine clients are extras, e.g. `pip install "django-sift[meilisearch]"`. Then follow the [Quick start](docs/src/content/docs/start/quick-start.md).
@@ -86,8 +86,8 @@ Engine clients are extras, e.g. `pip install "django-sift[meilisearch]"`. Then f
 
 | Package | Import | For |
 |---|---|---|
-| [`py-sift`](packages/py-sift) | `py_sift` | Any Python project: `import py_sift as sift` |
-| [`django-sift`](packages/django-sift) | `django_sift` | Django projects (includes `py-sift`) |
+| [`python-sift`](packages/python-sift) | `python_sift` | Any Python project: `import python_sift as sift` |
+| [`django-sift`](packages/django-sift) | `django_sift` | Django projects (includes `python-sift`) |
 | [`django-sift-modelsearch`](packages/django-sift-modelsearch) | `django_sift_modelsearch` | django-modelsearch on sift |
 | [`django-sift-wagtail`](packages/django-sift-wagtail) | `django_sift_wagtail` | Wagtail on sift |
 

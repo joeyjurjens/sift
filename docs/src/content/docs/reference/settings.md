@@ -39,14 +39,14 @@ Backend classes:
 
 | Backend | `BACKEND` |
 |---|---|
-| PostgreSQL | `django_sift.backends.postgres.PostgresBackend` (on a Django database), `py_sift.backends.postgres.PostgresBackend` (SQLAlchemy) |
-| SQLite | `django_sift.backends.sqlite.SQLiteBackend`, `py_sift.backends.sqlite.SQLiteBackend` |
-| Elasticsearch | `py_sift.backends.elasticsearch.ElasticsearchBackend` |
-| OpenSearch | `py_sift.backends.opensearch.OpenSearchBackend` |
-| Meilisearch | `py_sift.backends.meilisearch.MeilisearchBackend` |
-| Typesense | `py_sift.backends.typesense.TypesenseBackend` |
-| Solr | `py_sift.backends.solr.SolrBackend` |
-| Memory | `py_sift.backends.memory.MemoryBackend` |
+| PostgreSQL | `django_sift.backends.postgres.PostgresBackend` (on a Django database), `python_sift.backends.postgres.PostgresBackend` (SQLAlchemy) |
+| SQLite | `django_sift.backends.sqlite.SQLiteBackend`, `python_sift.backends.sqlite.SQLiteBackend` |
+| Elasticsearch | `python_sift.backends.elasticsearch.ElasticsearchBackend` |
+| OpenSearch | `python_sift.backends.opensearch.OpenSearchBackend` |
+| Meilisearch | `python_sift.backends.meilisearch.MeilisearchBackend` |
+| Typesense | `python_sift.backends.typesense.TypesenseBackend` |
+| Solr | `python_sift.backends.solr.SolrBackend` |
+| Memory | `python_sift.backends.memory.MemoryBackend` |
 
 ### `SEARCH_INDEXING`
 
@@ -187,12 +187,12 @@ No options.
 |---|---|
 | `sift.search_backends.configure({...})` | The backends, shaped like `SEARCH_BACKENDS`, or a function returning them |
 | `sift.search_backends.cache_factory = ...` | Builds a `ResultCache` from a backend's `CACHE`; see [Caching](../guides/caching.md#without-django) |
-| `py_sift.query.cursor.set_secret(key)` | Sign cursors |
-| `py_sift.query.synonyms.rules.use(...)`, `py_sift.query.stopwords.rules.use(...)`, `py_sift.query.curation.rules.use(...)` | Relevance rules; see [Relevance](../guides/relevance.md) |
+| `python_sift.query.cursor.set_secret(key)` | Sign cursors |
+| `python_sift.query.synonyms.rules.use(...)`, `python_sift.query.stopwords.rules.use(...)`, `python_sift.query.curation.rules.use(...)` | Relevance rules; see [Relevance](../guides/relevance.md) |
 | `sift.register_rewriter(fn)` | A query rewriter of your own |
-| `py_sift.configuration.use(provider)` | Field overrides and added fields per index |
-| `py_sift.schema.translations.register(source)` | A translation source |
-| `py_sift.schema.dimensions.register(name, source)` | A dimension source |
+| `python_sift.configuration.use(provider)` | Field overrides and added fields per index |
+| `python_sift.schema.translations.register(source)` | A translation source |
+| `python_sift.schema.dimensions.register(name, source)` | A dimension source |
 
 ## Next
 

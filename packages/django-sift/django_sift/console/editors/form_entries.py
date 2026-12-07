@@ -21,9 +21,9 @@ from django_sift.configuration import changes
 from django_sift.forms import FacetField, QueryField, RangeField, SearchInput, SortField
 from django_sift.forms.managed import ManagedForm, index_field_of
 from django_sift.models import FormSetting
-from py_sift import params
-from py_sift.configuration import grouped_name
-from py_sift.schema.fields import Field
+from python_sift import params
+from python_sift.configuration import grouped_name
+from python_sift.schema.fields import Field
 
 ADDED_POSITION = 10_000
 

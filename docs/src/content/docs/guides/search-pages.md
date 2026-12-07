@@ -97,7 +97,7 @@ A view with `index = EventIndex` and no `form_class` uses the index's default fo
 | `PeriodField(field, relation="covers")` | `<name>_from` and `<name>_to` date inputs | A [period](nested-fields.md#periods-availability-and-date-spans) filter: `covers`, `overlaps` or `within` |
 | `SortField({key: (label, sort)})` | A select. The first option is the default. | `order_by(...)` |
 
-Each field wraps the `py_sift.params` parameter of the same name: `QueryField` a `Query`, `FacetField` a `Facet` (or `Buckets`), `RangeField` a `Range`, `PeriodField` a `Period`, `SortField` a `Sort`. Pass one as `param=` to share a definition with other frameworks.
+Each field wraps the `python_sift.params` parameter of the same name: `QueryField` a `Query`, `FacetField` a `Facet` (or `Buckets`), `RangeField` a `Range`, `PeriodField` a `Period`, `SortField` a `Sort`. Pass one as `param=` to share a definition with other frameworks.
 
 `FacetField` only accepts facetable fields, and `RangeField` only numbers and dates, so a type checker catches a facet on a text field. Values are converted to the field's type: an integer facet gets integers.
 

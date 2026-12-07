@@ -70,9 +70,9 @@ class Analyzer(models.Model):
         return self.label or self.name
 
     def to_spec(self) -> Any:
-        """The analyzer as ``py_sift.text.analysis.Analyzer``."""
-        from py_sift.text.analysis import Analyzer as Spec
-        from py_sift.text.analysis import Step
+        """The analyzer as ``python_sift.text.analysis.Analyzer``."""
+        from python_sift.text.analysis import Analyzer as Spec
+        from python_sift.text.analysis import Step
 
         return Spec(
             self.name,
@@ -135,7 +135,7 @@ class AnalyzerStep(models.Model):
         return self.get_kind_display()
 
     def to_step(self) -> Any:
-        from py_sift.text.analysis import Step
+        from python_sift.text.analysis import Step
 
         options: dict[str, Any] = {}
         if self.kind in ("stop", "stemmer") and self.language:

@@ -17,7 +17,7 @@ from django_sift.console.editors.form_entries import FormEditor
 from django_sift.console.editors.form_rules import RuleEditor
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, managed
 from django_sift.models import FieldConfig, FormSetting
-from py_sift import indexing, params
+from python_sift import indexing, params
 from tests.testapp.forms import ManagedArticleForm
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex

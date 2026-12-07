@@ -6,7 +6,7 @@ description: Index structured values such as an author or a product's variants, 
 Use `ObjectField` for one structured value (an article's author) and `NestedField` for a list of them (a product's variants, a rental's free periods).
 
 ```python
-import py_sift as sift
+import python_sift as sift
 
 
 class Author(sift.Object):
@@ -153,7 +153,7 @@ class Slot(sift.Period):
     price = sift.DecimalField(filterable=True)
 ```
 
-Forms take periods with `PeriodField` (Django) or `py_sift.params.Period`. See [Search pages](search-pages.md#form-fields).
+Forms take periods with `PeriodField` (Django) or `python_sift.params.Period`. See [Search pages](search-pages.md#form-fields).
 
 ## Next
 

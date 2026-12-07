@@ -8,7 +8,7 @@ description: Search several indexes in one result list, keep an index on several
 A site-wide search box often searches articles, events and pages together. `MultiSearch` runs several searches and merges their hits into one ranked list:
 
 ```python
-import py_sift as sift
+import python_sift as sift
 
 results = (
     sift.MultiSearch(
@@ -81,7 +81,7 @@ partitions = sift.Partitions(
 ```
 
 - **Storage.** Each partition is an index of its own in the engine, named `<index>__<value>`, with its own settings and statistics.
-- **Writing.** `py_sift.indexing`, Django's syncing, jobs and `manage.py sift` write every partition. Each object is prepared once per partition, and `prepare_<field>()` methods see the partition as `self.partition`. Leave objects out of a partition in `prepare_<field>()` or `get_documents()`.
+- **Writing.** `python_sift.indexing`, Django's syncing, jobs and `manage.py sift` write every partition. Each object is prepared once per partition, and `prepare_<field>()` methods see the partition as `self.partition`. Leave objects out of a partition in `prepare_<field>()` or `get_documents()`.
 - **Searching.** A search on a partitioned index must pick a partition with `.partition(value)`. One that doesn't is refused with `InvalidSearch`, so a search can't silently read another customer's data. Partitions by language pick the search's language by default.
 - **New partitions.** A new value is a new index: run `manage.py sift setup` and fill it with `sift rebuild` or `indexing.update`.
 - **The console** counts every partition's documents and lets the search preview pick one. Admin settings (fields, profiles, synonyms) apply to all partitions alike.

@@ -6,9 +6,9 @@ from django.core.exceptions import ImproperlyConfigured
 
 import pytest
 
-import py_sift as sift
+import python_sift as sift
 from django_sift.forms import PeriodField, SearchForm, form_for
-from py_sift import indexing
+from python_sift import indexing
 
 
 class Cottages(sift.Index):

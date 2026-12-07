@@ -16,7 +16,7 @@ INSTALLED_APPS = [
 
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend",
+        "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
         "OPTIONS": {"url": "http://localhost:7700"},
     }
 }

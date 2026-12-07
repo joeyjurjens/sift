@@ -1,7 +1,7 @@
 import pytest
 from rest_framework.test import APIClient
 
-from py_sift import indexing
+from python_sift import indexing
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 

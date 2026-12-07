@@ -8,13 +8,13 @@ Mature full-text search with native multi-select facets, function-query boosts, 
 ```python
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "py_sift.backends.solr.SolrBackend",
+        "BACKEND": "python_sift.backends.solr.SolrBackend",
         "OPTIONS": {"url": "http://localhost:8983/solr", "index_prefix": "myproject_"},
     },
 }
 ```
 
-Install `django-sift[solr]` or `py-sift[solr]`. It talks to Solr over HTTP with `httpx`, sync and async. SolrCloud is required (`solr -c`, or any SolrCloud cluster); standalone cores aren't supported.
+Install `django-sift[solr]` or `python-sift[solr]`. It talks to Solr over HTTP with `httpx`, sync and async. SolrCloud is required (`solr -c`, or any SolrCloud cluster); standalone cores aren't supported.
 
 ## Options
 

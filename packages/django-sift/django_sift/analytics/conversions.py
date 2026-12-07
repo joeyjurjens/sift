@@ -42,7 +42,7 @@ from django.utils import timezone
 from django_sift import analytics
 from django_sift.indexes import ModelIndex
 from django_sift.indexing import tracking
-from py_sift.registry import registry
+from python_sift.registry import registry
 
 logger = logging.getLogger(__name__)
 

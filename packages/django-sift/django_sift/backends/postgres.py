@@ -7,13 +7,13 @@
         },
     }
 
-``OPTIONS`` are those of ``py_sift.backends.postgres.PostgresBackend`` (``config``,
+``OPTIONS`` are those of ``python_sift.backends.postgres.PostgresBackend`` (``config``,
 ``fuzzy``, ``vectors``, ``table``), with ``database`` naming the Django
 database instead of a URL. See ``django_sift.backends.connection``.
 """
 
 from django_sift.backends.connection import DjangoDatabase
-from py_sift.backends import postgres
+from python_sift.backends import postgres
 
 
 class PostgresBackend(DjangoDatabase, postgres.PostgresBackend):

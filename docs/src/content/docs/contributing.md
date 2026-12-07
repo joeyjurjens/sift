@@ -3,7 +3,7 @@ title: Contributing
 description: Work on sift itself - the code standard, the repository layout, running tests, and building these docs.
 ---
 
-sift is a uv workspace with four packages in `packages/`: `py-sift`, `django-sift`, `django-sift-modelsearch` and `django-sift-wagtail`. The docs site is in `docs/`.
+sift is a uv workspace with four packages in `packages/`: `python-sift`, `django-sift`, `django-sift-modelsearch` and `django-sift-wagtail`. The docs site is in `docs/`.
 
 ## The standard
 
@@ -46,7 +46,7 @@ The code reads like good modern Python:
 
 ### Sync and async
 
-Every entry point that waits on the network or the database works in both: search, indexing, views, backends. The logic is written once; sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both are tested. Where the waiting is spread through the logic, a step generator holds it once and yields what it waits on; `run()` and `arun()` in `py_sift.backends.base.steps` drive it by calling or awaiting.
+Every entry point that waits on the network or the database works in both: search, indexing, views, backends. The logic is written once; sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both are tested. Where the waiting is spread through the logic, a step generator holds it once and yields what it waits on; `run()` and `arun()` in `python_sift.backends.base.steps` drive it by calling or awaiting.
 
 ### Fast
 
@@ -54,7 +54,7 @@ Searches make as few engine requests as their features need, and the docs say wh
 
 ### Errors that help
 
-An error says what's wrong and what to do about it ("`price` isn't sortable: declare it `sortable=True`"). It raises a specific class from `py_sift.exceptions` (or the Django package's own), so callers can catch what they mean. Problems that can be found before production are found by `sift check` or Django's system checks.
+An error says what's wrong and what to do about it ("`price` isn't sortable: declare it `sortable=True`"). It raises a specific class from `python_sift.exceptions` (or the Django package's own), so callers can catch what they mean. Problems that can be found before production are found by `sift check` or Django's system checks.
 
 ### Public and private
 
@@ -75,7 +75,7 @@ Docstrings and comments explain why, what's surprising, or what a caller must kn
 
 ### Tests
 
-- Behaviour that must hold on every backend is in the shared conformance suite (`py_sift.testing`), run against each engine.
+- Behaviour that must hold on every backend is in the shared conformance suite (`python_sift.testing`), run against each engine.
 - A test's name is a sentence saying what holds.
 - No test depends on another's order or leftovers: each sets up what it needs.
 - Sync and async paths are both tested.
@@ -86,7 +86,7 @@ Nothing is released, so nothing needs to stay compatible: rename, move and remov
 
 ## Reviewing
 
-A review checks the code against the standard, area by area (py-sift's query and core, the backends, Django's forms and views, the console, analytics, the modelsearch and Wagtail packages). It looks for, in order:
+A review checks the code against the standard, area by area (python-sift's query and core, the backends, Django's forms and views, the console, analytics, the modelsearch and Wagtail packages). It looks for, in order:
 
 1. Correctness: bugs, and backends behaving differently where they shouldn't.
 2. Structure: things in the wrong place, modules and classes with more than one concern.
@@ -106,7 +106,7 @@ Each directory holds one kind of thing; its name says which.
 
 ```
 packages/
-├── py-sift/sift/          the framework-agnostic core; must not import Django
+├── python-sift/sift/          the framework-agnostic core; must not import Django
 │   ├── schema/            defining indexes: index.py (Index), fields.py, objects.py and
 │   │                      periods.py (structured values), variants.py, attributes.py,
 │   │                      dimensions.py, partitions.py, translations.py, embedders.py,
@@ -164,13 +164,13 @@ packages/
     └── apps.py, management/, templates/, migrations/, static/
 ```
 
-A ruff rule bans Django imports anywhere in py-sift, and a test imports every py-sift module with Django blocked.
+A ruff rule bans Django imports anywhere in python-sift, and a test imports every python-sift module with Django blocked.
 
 ## Development
 
 ```bash
 uv sync                                   # the whole workspace, editable
-(cd packages/py-sift && uv run pytest)    # the core; starts containers as needed (Docker or Podman)
+(cd packages/python-sift && uv run pytest)    # the core; starts containers as needed (Docker or Podman)
 (cd packages/django-sift && uv run pytest)
 (cd packages/django-sift && uv run pytest -m browser)  # sift.js in headless Chromium (once: uv run playwright install chromium)
 uv run ruff check .

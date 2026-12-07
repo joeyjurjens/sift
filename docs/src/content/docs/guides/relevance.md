@@ -61,7 +61,7 @@ ProductIndex.search().query("AB-123", profile="codes")
 
 - **`main`** is what plain text searches read. **`autocomplete`** is what `sift.Autocomplete` reads. An index without its own gets them from its fields: the searchable ones with their boosts, and the `autocomplete=True` ones.
 - **Matching:** `WORDS` (the default, any order), `PREFIX` (as you type), `FUZZY` (despite typos), `PHRASE` (together, in order). A profile that mixes them searches each way and adds up the scores.
-- **Search boxes** read `main`. `QueryField(profile="codes")` or `py_sift.params.Query(profile="codes")` picks another.
+- **Search boxes** read `main`. `QueryField(profile="codes")` or `python_sift.params.Query(profile="codes")` picks another.
 - **Meilisearch and Typesense** take one query per search, so a profile becomes one query over all its fields. Typesense matches each field as a prefix or not as the profile says. Meilisearch always tolerates typos and matches the last word as a prefix in all fields when any field is `PREFIX`. Phrase entries are matched as words on both.
 
 A profile set in the search console replaces the code's profile of the same name, or adds a new one.
@@ -108,7 +108,7 @@ Rules use the Solr and Elasticsearch format, one rule per line:
 In Django, manage them in the search console, per index or for every index. Without Django, supply them in code:
 
 ```python
-from py_sift.query import synonyms
+from python_sift.query import synonyms
 
 rules = synonyms.parse(["tv, television, telly", "i-pod => ipod"])
 synonyms.rules.use(lambda index: rules)  # or rules per index
@@ -121,7 +121,7 @@ Calling `use()` again replaces the rules. On Meilisearch, Typesense and Solr, wh
 Stopwords are words left out of searches ("the", "a", "of"), so they don't match nearly everything.
 
 ```python
-from py_sift.query import stopwords
+from python_sift.query import stopwords
 
 stopwords.rules.use(lambda index: stopwords.parse("the, a, of, and"))
 ```
@@ -133,8 +133,8 @@ Phrase searches keep every word. A search made only of stopwords is kept as type
 A curation changes the results for one query. Pinned documents come first, in the order given, as long as they pass the search's filters. Hidden documents are left out.
 
 ```python
-from py_sift.query import curation
-from py_sift.query.curation import Curation, MatchType
+from python_sift.query import curation
+from python_sift.query.curation import Curation, MatchType
 
 curation.rules.use(
     lambda index: [
@@ -184,7 +184,7 @@ A rewriter receives the index, the search spec and the backend, and returns a sp
 ```python
 import dataclasses
 
-import py_sift as sift
+import python_sift as sift
 
 
 @sift.register_rewriter

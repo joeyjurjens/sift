@@ -21,14 +21,14 @@ from django_sift.models import (
     validate_buckets,
     validate_groups,
 )
-from py_sift import configuration as sift_configuration
-from py_sift.exceptions import ConfigurationError, FieldError
-from py_sift.params import Buckets
-from py_sift.schema.fields import Field, ListField, TextField
-from py_sift.schema.grouping import Grouping
-from py_sift.schema.index import Index
-from py_sift.text.analysis import PRESETS
-from py_sift.text.languages import LANGUAGES
+from python_sift import configuration as sift_configuration
+from python_sift.exceptions import ConfigurationError, FieldError
+from python_sift.params import Buckets
+from python_sift.schema.fields import Field, ListField, TextField
+from python_sift.schema.grouping import Grouping
+from python_sift.schema.index import Index
+from python_sift.text.analysis import PRESETS
+from python_sift.text.languages import LANGUAGES
 
 FLAGS = ("searchable", "filterable", "facetable", "sortable")
 

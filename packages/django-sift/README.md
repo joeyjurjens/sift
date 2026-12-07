@@ -1,6 +1,6 @@
 # django-sift
 
-Django integration for [py-sift](https://pypi.org/project/py-sift/):
+Django integration for [python-sift](https://pypi.org/project/python-sift/):
 backend-agnostic search with:
 
 - model indexes

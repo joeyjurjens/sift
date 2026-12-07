@@ -13,7 +13,7 @@ sift is a search library for Python. You describe what to index in a class, and 
 - memory, for tests
 
 ```python
-import py_sift as sift
+import python_sift as sift
 
 
 class ArticleIndex(sift.Index):
@@ -58,8 +58,8 @@ Search code usually ends up tied to one engine. Its query language leaks into vi
 
 | Package | Import | Use it for |
 |---|---|---|
-| `py-sift` | `py_sift` | Any Python project (`import py_sift as sift`) |
-| `django-sift` | `django_sift` | Django projects. `import django_sift as sift` gives you everything in `py_sift` plus `ModelIndex` and `in_queryset`, and py_sift's modules (`sift.schema.translations`, `sift.query.cursor`). `backends`, `checks`, `configuration` and `indexing` are django-sift's own modules there; import py_sift's with `from py_sift import indexing`. |
+| `python-sift` | `python_sift` | Any Python project (`import python_sift as sift`) |
+| `django-sift` | `django_sift` | Django projects. `import django_sift as sift` gives you everything in `python_sift` plus `ModelIndex` and `in_queryset`, and python_sift's modules (`sift.schema.translations`, `sift.query.cursor`). `backends`, `checks`, `configuration` and `indexing` are django-sift's own modules there; import python_sift's with `from python_sift import indexing`. |
 | `django-sift-modelsearch` | `django_sift_modelsearch` | Running django-modelsearch (and so Wagtail's search) on sift |
 | `django-sift-wagtail` | `django_sift_wagtail` | The search console in Wagtail's admin, and Wagtail locales |
 

@@ -13,7 +13,7 @@ from django_sift.configuration import changes
 from django_sift.forms import FacetField, searchform_factory
 from django_sift.forms.managed import default_form
 from django_sift.models import FieldConfig, FormSetting
-from py_sift import indexing, params
+from python_sift import indexing, params
 from tests.test_field_configuration import API, reload
 from tests.test_managed_forms import form_page_data
 from tests.testapp.models import Article
@@ -190,7 +190,7 @@ def test_suggestions_are_round_and_skip_empty_bands(
 def test_whole_numbers_stay_whole_in_urls_and_storage():
     from decimal import Decimal
 
-    from py_sift.schema.fields import DecimalField, FloatField
+    from python_sift.schema.fields import DecimalField, FloatField
 
     rating, price = FloatField(), DecimalField()
     rating.name, price.name = "rating", "price"

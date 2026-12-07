@@ -15,9 +15,9 @@ from django.utils import timezone
 
 from django_sift.configuration import drift
 from django_sift.models import IndexJob
-from py_sift import indexing
-from py_sift.registry import registry
-from py_sift.schema.index import Index
+from python_sift import indexing
+from python_sift.registry import registry
+from python_sift.schema.index import Index
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def start_job(
     partition: str = "",
 ) -> IndexJob:
     """Record and run a job; ``partition`` runs it on that one partition of
-    a partitioned index (``py_sift.schema.partitions``) instead of all of them."""
+    a partitioned index (``python_sift.schema.partitions``) instead of all of them."""
     if partition:
         partitions = index._meta.partitions
         if partitions is None or partition not in partitions.all():

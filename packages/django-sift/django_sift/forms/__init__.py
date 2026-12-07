@@ -1,6 +1,6 @@
 """Django forms that turn request parameters into searches.
 
-The search fields wrap py-sift's parameters (``py_sift.params``): conversion,
+The search fields wrap python-sift's parameters (``python_sift.params``): conversion,
 validation and the request limits (text length, facet selections) are
 theirs, and the fields add Django widgets, labels and error messages. A form
 can be declared field by field, or generated from a ``SearchParams`` class

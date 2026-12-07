@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         # Wheel and sdist names start with the normalised project name.
-        package: [py_sift, django_sift, django_sift_modelsearch, django_sift_wagtail]
+        package: [python_sift, django_sift, django_sift_modelsearch, django_sift_wagtail]
     steps:
       - uses: actions/download-artifact@v8
         with:

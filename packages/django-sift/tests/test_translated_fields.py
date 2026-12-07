@@ -12,9 +12,9 @@ import django_sift as sift
 from django_sift.forms import FacetField
 from django_sift.forms.managed import default_form
 from django_sift.translations import ModelTranslation, Parler
-from py_sift import indexing
-from py_sift.backends.base.handler import backends
-from py_sift.schema import translations
+from python_sift import indexing
+from python_sift.backends.base.handler import backends
+from python_sift.schema import translations
 from tests.i18napp.models import Book, Recipe
 
 pytestmark = pytest.mark.django_db
@@ -120,7 +120,7 @@ def test_the_default_form_has_one_facet_per_translated_field():
 
 @pytest.fixture
 def registered():
-    from py_sift.registry import registry
+    from python_sift.registry import registry
 
     registry.register(ShopIndex)
     yield

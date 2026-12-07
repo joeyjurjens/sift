@@ -116,14 +116,14 @@ Open `/search/?q=climate`. The admin now also has a **Sift** section, where you 
 
 ## Without Django
 
-The same in plain Python, for holiday rentals. Configure a backend, define an index with a `get_documents()` method, and write documents with `py_sift.indexing`:
+The same in plain Python, for holiday rentals. Configure a backend, define an index with a `get_documents()` method, and write documents with `python_sift.indexing`:
 
 ```python
-import py_sift as sift
-from py_sift import indexing
+import python_sift as sift
+from python_sift import indexing
 
 sift.search_backends.configure(
-    {"default": {"BACKEND": "py_sift.backends.memory.MemoryBackend"}}
+    {"default": {"BACKEND": "python_sift.backends.memory.MemoryBackend"}}
 )
 
 

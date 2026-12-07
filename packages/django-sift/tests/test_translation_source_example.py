@@ -7,8 +7,8 @@ from django.utils import translation
 import pytest
 
 import django_sift as sift
-from py_sift import indexing
-from py_sift.schema import translations
+from python_sift import indexing
+from python_sift.schema import translations
 from tests.i18napp.models import Gadget
 
 pytestmark = pytest.mark.django_db

@@ -6,7 +6,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from py_sift import indexing
+from python_sift import indexing
 from shop.models import Brand, Category, Product, Tag
 from shop.sift import ProductIndex
 

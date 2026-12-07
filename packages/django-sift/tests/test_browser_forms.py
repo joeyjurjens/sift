@@ -7,7 +7,7 @@ from django.contrib.auth.models import User
 import pytest
 from playwright.sync_api import Page, Route, expect
 
-from py_sift import indexing
+from python_sift import indexing
 from tests.testapp.models import Article, Topic
 from tests.testapp.sift import ArticleIndex
 

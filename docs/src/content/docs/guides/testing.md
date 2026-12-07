@@ -7,7 +7,7 @@ For most tests, use the memory backend and write changes inline:
 
 ```python
 # settings/test.py
-SEARCH_BACKENDS = {"default": {"BACKEND": "py_sift.backends.memory.MemoryBackend"}}
+SEARCH_BACKENDS = {"default": {"BACKEND": "python_sift.backends.memory.MemoryBackend"}}
 SEARCH_INDEXING = {"mode": "inline", "batch_window": 0}
 ```
 
@@ -38,7 +38,7 @@ Clear the memory backend between tests so documents don't leak from one test to 
 
 ```python
 import pytest
-import py_sift as sift
+import python_sift as sift
 
 
 @pytest.fixture(autouse=True)
@@ -59,8 +59,10 @@ The memory and SQLite backends support more than Meilisearch or Typesense do. A 
 ```python
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "py_sift.backends.memory.MemoryBackend",
-        "OPTIONS": {"behave_like": "py_sift.backends.meilisearch.MeilisearchBackend"},
+        "BACKEND": "python_sift.backends.memory.MemoryBackend",
+        "OPTIONS": {
+            "behave_like": "python_sift.backends.meilisearch.MeilisearchBackend"
+        },
     },
 }
 ```
@@ -90,14 +92,14 @@ Errors (`django_sift.E101`: a search the backend would refuse) make it exit non-
 
 Neither `behave_like` nor `sift check` catches everything: an engine can accept a search and still rank or analyse text differently. Run some tests against the engine you use in production.
 
-`py-sift[testing]` has pytest fixtures that start engines in containers (Docker or Podman) once per test run:
+`python-sift[testing]` has pytest fixtures that start engines in containers (Docker or Podman) once per test run:
 
 ```python
 # conftest.py
 import pytest
-import py_sift as sift
+import python_sift as sift
 
-pytest_plugins = ["py_sift.testing.fixtures"]
+pytest_plugins = ["python_sift.testing.fixtures"]
 
 
 @pytest.fixture
@@ -105,7 +107,7 @@ def meilisearch(meilisearch_url):
     sift.search_backends.configure(
         {
             "default": {
-                "BACKEND": "py_sift.backends.meilisearch.MeilisearchBackend",
+                "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
                 "OPTIONS": {"url": meilisearch_url, "index_prefix": "test-"},
             }
         }
@@ -119,7 +121,7 @@ The fixtures are `postgres_url`, `elasticsearch_url`, `opensearch_url`, `meilise
 On engines where writes become visible later (Elasticsearch, OpenSearch, Solr, Meilisearch), wait for them before searching:
 
 ```python
-from py_sift import indexing
+from python_sift import indexing
 
 for result in indexing.update(ArticleIndex, [article]):
     result.wait()

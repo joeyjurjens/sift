@@ -3,13 +3,13 @@ title: Conformance suite
 description: The shared test suite every backend must pass.
 ---
 
-`py_sift.testing.BackendConformance` is a pytest suite of the behaviour every backend must share. sift runs it against each of its backends. Run it against your own:
+`python_sift.testing.BackendConformance` is a pytest suite of the behaviour every backend must share. sift runs it against each of its backends. Run it against your own:
 
 ```python
 # tests/test_my_backend.py
 import pytest
-import py_sift as sift
-from py_sift.testing import BackendConformance
+import python_sift as sift
+from python_sift.testing import BackendConformance
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -27,17 +27,17 @@ class TestMyBackend(BackendConformance):
         return "my_backend"
 ```
 
-Install it with `py-sift[testing]`.
+Install it with `python-sift[testing]`.
 
 - **Optional features** are skipped when the backend doesn't declare them. `test_undeclared_features_raise` checks that the backend then refuses them with `UnsupportedFeature`.
 - **Assertions** stick to what users can rely on everywhere: membership, order and counts, never exact scores.
-- **Fixtures:** `backend` is the configured backend, and `search` a search over the suite's sample index of holiday rentals (`py_sift.testing.PLACES` in `ConformancePlaceIndex`).
+- **Fixtures:** `backend` is the configured backend, and `search` a search over the suite's sample index of holiday rentals (`python_sift.testing.PLACES` in `ConformancePlaceIndex`).
 - **Documents are loaded once per test class** and shared by the tests that only read them. Before each test the suite checks that the index still holds exactly its documents, and loads them again if not. A test of your own that changes a document in place marks it with `@pytest.mark.usefixtures("changes_places")` (or `changes_tricky` for the tricky-values index), so the next test reads the documents as loaded.
-- **By concern:** `BackendConformance` combines one mixin per concern: `SearchingConformance`, `TextConformance`, `FilterConformance`, `GeoConformance`, `FacetConformance`, `RankingConformance`, `SortingPagingConformance`, `NestedConformance`, `VectorConformance`, `ConfiguredConformance`, `LanguageConformance`, `IndexingConformance` and `TrickyConformance`, all importable from `py_sift.testing`. While you build a backend, run some of them:
+- **By concern:** `BackendConformance` combines one mixin per concern: `SearchingConformance`, `TextConformance`, `FilterConformance`, `GeoConformance`, `FacetConformance`, `RankingConformance`, `SortingPagingConformance`, `NestedConformance`, `VectorConformance`, `ConfiguredConformance`, `LanguageConformance`, `IndexingConformance` and `TrickyConformance`, all importable from `python_sift.testing`. While you build a backend, run some of them:
 
 ```python
 import pytest
-from py_sift.testing import FilterConformance, TextConformance
+from python_sift.testing import FilterConformance, TextConformance
 
 
 class TestMyBackendSoFar(TextConformance, FilterConformance):
@@ -51,7 +51,7 @@ class TestMyBackendSoFar(TextConformance, FilterConformance):
 The suite runs against real engines, started in containers by testcontainers (Docker or Podman). See [Contributing](../contributing.md#development).
 
 ```bash
-cd packages/py-sift
+cd packages/python-sift
 uv run pytest
 ```
 

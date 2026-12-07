@@ -11,8 +11,8 @@ from typing import Any
 
 from django_sift import configuration
 from django_sift.models import AppliedSchema, FieldConfig
-from py_sift import configuration as sift_configuration
-from py_sift.schema.index import Index
+from python_sift import configuration as sift_configuration
+from python_sift.schema.index import Index
 
 OVERRIDABLE = (
     "searchable",

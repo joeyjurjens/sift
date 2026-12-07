@@ -36,8 +36,8 @@ DATABASES = {
 }
 
 SEARCH_BACKENDS = {
-    "default": {"BACKEND": "py_sift.backends.memory.MemoryBackend"},
-    "secondary": {"BACKEND": "py_sift.backends.memory.MemoryBackend"},
+    "default": {"BACKEND": "python_sift.backends.memory.MemoryBackend"},
+    "secondary": {"BACKEND": "python_sift.backends.memory.MemoryBackend"},
 }
 
 USE_TZ = True

@@ -46,7 +46,7 @@ Each language is analysed its own way, so "ketels" finds "ketel" and "kettles" f
 A translated field is stored as one field per language: `title_en`, `title_nl`, `title_de`. Code keeps saying `title`. A search reads the fields of one language:
 
 ```python
-from py_sift.schema import translations
+from python_sift.schema import translations
 
 ProductIndex.search("koperen ketel").language("nl")
 
@@ -106,7 +106,7 @@ This stores `shop.product__en`, `shop.product__nl` and so on: each a separate in
 
 A **translation source** tells sift which languages exist and how to read a value in one. django-sift picks one for you:
 
-1. A source an installed package registered with `py_sift.schema.translations.register(...)`.
+1. A source an installed package registered with `python_sift.schema.translations.register(...)`.
 2. Else the class in `SEARCH_TRANSLATIONS = "path.to.Source"`.
 3. Else adapters for installed packages: django-modeltranslation, django-parler, and Wagtail (with `django_sift_wagtail` installed). Several are combined.
 4. Else `LANGUAGES` from your settings, with a column per language (`title_nl`), for fields marked `translate=True`.
@@ -142,14 +142,14 @@ class ColumnPerLanguage:
 Register it once, in an `AppConfig.ready()`:
 
 ```python
-from py_sift.schema import translations
+from python_sift.schema import translations
 
 translations.register(ColumnPerLanguage())
 ```
 
 Or point `SEARCH_TRANSLATIONS` at it. Every index of a model the source translates is then translated, with no change to the index.
 
-For several sources at once (modeltranslation for products, Wagtail for pages), combine them: `translations.Combined(first, second)` from `py_sift.schema` asks each in turn.
+For several sources at once (modeltranslation for products, Wagtail for pages), combine them: `translations.Combined(first, second)` from `python_sift.schema` asks each in turn.
 
 ## One object per language (Wagtail)
 

@@ -9,7 +9,7 @@ import pytest
 
 from django_sift import analytics
 from django_sift.models import SearchQuery, SearchQueryDay
-from py_sift import indexing
+from python_sift import indexing
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 

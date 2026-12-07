@@ -2,9 +2,9 @@
 
 import pytest
 
-import py_sift as sift
+import python_sift as sift
 from django_sift.forms import FacetField, QueryField, SearchForm
-from py_sift import indexing
+from python_sift import indexing
 
 
 class Variant(sift.Object):

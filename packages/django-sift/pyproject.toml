@@ -12,7 +12,7 @@ license = "MIT"
 dependencies = [
     "django>=5.2",
     # Released together; always the same version.
-    "py-sift[sql]==0.1.0",
+    "python-sift[sql]==0.1.0",
 ]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
@@ -39,11 +39,11 @@ Repository = "https://github.com/joeyjurjens/sift"
 Issues = "https://github.com/joeyjurjens/sift/issues"
 
 [project.optional-dependencies]
-elasticsearch = ["py-sift[elasticsearch]==0.1.0"]
-opensearch = ["py-sift[opensearch]==0.1.0"]
-meilisearch = ["py-sift[meilisearch]==0.1.0"]
-typesense = ["py-sift[typesense]==0.1.0"]
-solr = ["py-sift[solr]==0.1.0"]
+elasticsearch = ["python-sift[elasticsearch]==0.1.0"]
+opensearch = ["python-sift[opensearch]==0.1.0"]
+meilisearch = ["python-sift[meilisearch]==0.1.0"]
+typesense = ["python-sift[typesense]==0.1.0"]
+solr = ["python-sift[solr]==0.1.0"]
 drf = ["djangorestframework>=3.16"]
 filters = ["django-filter>=25"]
 
@@ -62,7 +62,7 @@ testpaths = ["tests"]
 # leaves an event loop running that breaks asyncio.run() in later tests.
 addopts = "--strict-markers -m 'not browser'"
 markers = [
-    "containers: needs a service from py_sift.testing.services (Docker/Podman, or SIFT_TEST_<NAME>_URL)",
+    "containers: needs a service from python_sift.testing.services (Docker/Podman, or SIFT_TEST_<NAME>_URL)",
     "browser: drives a real browser with Playwright (run `playwright install chromium` once)",
 ]
 filterwarnings = ["ignore:.*is deprecated on v30:DeprecationWarning:typesense"]

@@ -15,7 +15,7 @@ from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
-from py_sift.schema.fields import Field, TextField
+from python_sift.schema.fields import Field, TextField
 
 
 def _texts(declared: Field[Any]) -> bool:
@@ -32,7 +32,7 @@ class VariantRecipe:
     type: str
     """The variant's field type: ``text`` or ``keyword``."""
     analyzer: str = ""
-    """A built-in analyzer (``py_sift.text.analysis.PRESETS``) for a text variant."""
+    """A built-in analyzer (``python_sift.text.analysis.PRESETS``) for a text variant."""
     flags: dict[str, bool] = field(default_factory=dict)
     """searchable, filterable, facetable, sortable."""
     example: tuple[str, str] = ("", "")
@@ -44,7 +44,7 @@ class VariantRecipe:
     language: bool = False
     """Whether the admin picks a language for it."""
     normalizer: tuple[str, ...] = ()
-    """For keyword variants: normalizer steps (``py_sift.text.normalizers``)."""
+    """For keyword variants: normalizer steps (``python_sift.text.normalizers``)."""
 
 
 RECIPES: dict[str, VariantRecipe] = {}

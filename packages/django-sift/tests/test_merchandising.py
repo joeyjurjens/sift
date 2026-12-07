@@ -10,7 +10,7 @@ from django.utils import timezone
 import pytest
 
 from django_sift.models import Curation
-from py_sift import indexing
+from python_sift import indexing
 from tests.testapp.models import Article
 from tests.testapp.sift import ArticleIndex
 

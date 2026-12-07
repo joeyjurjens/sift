@@ -1,5 +1,5 @@
 """System checks: backends' settings and health, and whether every backend
-would take the searches the project runs (``py_sift.checks``), so an
+would take the searches the project runs (``python_sift.checks``), so an
 unsupported feature fails ``manage.py check`` instead of a visitor's request.
 
 The searches are each index's (profiles, autocomplete); each search page's
@@ -24,16 +24,16 @@ from django.core import checks
 
 from django_sift.forms import QueryField, SearchForm
 from django_sift.forms.managed import default_form, forms_for
-from py_sift import checks as sift_checks
-from py_sift.backends.base.handler import backends
-from py_sift.backends.base.health import Issue, Level
-from py_sift.exceptions import SiftError
-from py_sift.query.search import Search
-from py_sift.registry import registry
-from py_sift.schema.index import Index
+from python_sift import checks as sift_checks
+from python_sift.backends.base.handler import backends
+from python_sift.backends.base.health import Issue, Level
+from python_sift.exceptions import SiftError
+from python_sift.query.search import Search
+from python_sift.registry import registry
+from python_sift.schema.index import Index
 
 type Named = list[tuple[str, Search[Any]]]
-"""Searches with what they're for, as ``py_sift.checks`` reports them."""
+"""Searches with what they're for, as ``python_sift.checks`` reports them."""
 
 
 def _to_message(issue: Issue, alias: str = "") -> checks.CheckMessage:

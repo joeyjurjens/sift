@@ -7,8 +7,8 @@ from django.db import DEFAULT_DB_ALIAS
 
 from django_sift.indexes import ModelIndex
 from django_sift.indexing.settings import BATCH_SIZE, Changes
-from py_sift.backends.base.handler import backends
-from py_sift.registry import registry
+from python_sift.backends.base.handler import backends
+from python_sift.registry import registry
 
 
 def sync(name: str, changes: Changes, *, using: str = DEFAULT_DB_ALIAS) -> None:

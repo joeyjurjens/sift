@@ -13,8 +13,8 @@ from django_sift.configuration.changes.fields import can_have_groups, checked_bu
 from django_sift.forms import FacetField, QueryField
 from django_sift.forms.managed import ManagedForm, index_field_of
 from django_sift.models import FormPicking, FormRule, FormSetting
-from py_sift.query.picking import facets_per_nested
-from py_sift.schema.fields import Field
+from python_sift.query.picking import facets_per_nested
+from python_sift.schema.fields import Field
 
 
 @dataclass

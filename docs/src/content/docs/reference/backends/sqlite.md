@@ -14,11 +14,11 @@ SEARCH_BACKENDS = {
     },
 }
 
-# Without Django: pip install "py-sift[sql]"
+# Without Django: pip install "python-sift[sql]"
 sift.search_backends.configure(
     {
         "default": {
-            "BACKEND": "py_sift.backends.sqlite.SQLiteBackend",
+            "BACKEND": "python_sift.backends.sqlite.SQLiteBackend",
             "OPTIONS": {"url": "sqlite:///search.db"},
         }
     }
