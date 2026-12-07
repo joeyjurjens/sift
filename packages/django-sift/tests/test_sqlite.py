@@ -7,6 +7,8 @@ from asgiref.sync import async_to_sync
 from sift.backends.base.handler import backends
 from sift.backends.sql.base import SqlRequest
 from sift.testing import PLACES, BackendConformance, ConformancePlaceIndex
+from tests.testapp.models import Article
+from tests.testapp.sift import ArticleIndex
 
 
 @pytest.mark.django_db
@@ -28,6 +30,20 @@ def test_async_searches_see_the_tests_uncommitted_data(settings) -> None:
     cabins = search.query("cabin").spec
     results = async_to_sync(backend.aexecute)(index, cabins)
     assert [hit.id for hit in results] == ["3"]
+
+
+@pytest.mark.django_db
+def test_saves_before_the_first_rebuild_set_the_index_up(settings) -> None:
+    """A fresh database has no search tables until something sets them up;
+    an app's first saves mustn't depend on a rebuild having run."""
+    settings.SEARCH_INDEXING = {"mode": "inline"}
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "default": {"BACKEND": "django_sift.backends.sqlite.SQLiteBackend"},
+    }
+    backends.close_all()
+    Article.objects.create(title="Fresh start", category="dev", views=1)
+    assert [hit.doc.title for hit in ArticleIndex.search().execute()] == ["Fresh start"]
 
 
 @pytest.mark.django_db(transaction=True)

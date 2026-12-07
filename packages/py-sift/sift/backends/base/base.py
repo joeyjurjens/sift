@@ -67,6 +67,7 @@ class BaseBackend:
         """What this backend can do itself; ``behave_like`` takes it again,
         once a subclass's ``__init__`` has settled its features."""
         self._rebuild_checks: dict[str, tuple[float, str | None]] = {}
+        self._set_up: set[str] = set()
 
     def behave_like(self, other: "BaseBackend") -> None:
         """Refuse what ``other`` can't do, as well as what this one can't:
@@ -289,6 +290,14 @@ class BaseBackend:
 
     async def asetup(self, index: type["Index"]) -> None:
         await self.run_blocking(lambda: self.setup(index))
+
+    def ensure_setup(self, index: type["Index"]) -> None:
+        """``setup()`` once per index in this backend's lifetime, for writes
+        that can arrive before anyone set the index up: an app's saves on a
+        fresh database, before its first rebuild."""
+        if index._meta.name not in self._set_up:
+            self.setup(index)
+            self._set_up.add(index._meta.name)
 
     def prepare_writes(
         self, index: type["Index"], docs: Iterable["Document"]

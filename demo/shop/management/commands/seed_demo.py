@@ -116,8 +116,6 @@ class Command(BaseCommand):
         parser.add_argument("--count", type=int, default=400)
 
     def handle(self, *args, count, **options):
-        # Storage first: the saves below are indexed as they commit.
-        indexing.setup(ProductIndex)
         self.seed(count)
         # The Wagtail journal next to the shop, so one command seeds the demo.
         call_command("seed_journal")

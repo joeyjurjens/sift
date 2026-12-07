@@ -27,9 +27,6 @@ class Command(BaseCommand):
     )
 
     def handle(self, *args: Any, **options: Any) -> None:
-        # Storage first: the pages below are indexed as they commit.
-        for index in INDEXES:
-            indexing.setup(index)
         self.seed()
 
     @transaction.atomic

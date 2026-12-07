@@ -25,6 +25,7 @@ def sync(name: str, changes: Changes, *, using: str = DEFAULT_DB_ALIAS) -> None:
             documents = stored.prepare_many(present, embed=False)
             for alias in index._meta.backends:
                 backend = backends[alias]
+                backend.ensure_setup(stored)
                 if documents:
                     backend.upsert(stored, documents)
                 if gone:
