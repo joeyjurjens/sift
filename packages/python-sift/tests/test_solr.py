@@ -1,12 +1,10 @@
 """Solr runs the shared suite plus its own tests."""
 
 import asyncio
-from collections.abc import Iterator
 
 import pytest
 
 import python_sift as sift
-from python_sift.backends.base.handler import backends
 from python_sift.backends.solr.schema import MANAGED, schema_for
 from python_sift.backends.solr.values import solr_name
 from python_sift.exceptions import BackendError, InvalidCursor, UnsupportedFeature
@@ -25,13 +23,8 @@ pytestmark = pytest.mark.containers
 
 class TestSolrBackend(BackendConformance):
     @pytest.fixture
-    def alias(self, search_backends, solr_url) -> Iterator[str]:
-        search_backends["engine"] = {
-            "BACKEND": "python_sift.backends.solr.SolrBackend",
-            "OPTIONS": {"url": solr_url, "index_prefix": "sift_test_"},
-        }
-        backends.close_all()
-        yield "engine"
+    def alias(self, solr_backend: str) -> str:
+        return solr_backend
 
     def test_managed_stopwords_with_url_syntax_are_replaced(self, backend) -> None:
         """Solr decodes a managed word's URL path twice: ``+`` and ``%``."""

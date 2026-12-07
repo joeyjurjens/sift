@@ -2,7 +2,6 @@
 
 import datetime as dt
 import os
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -21,18 +20,11 @@ pytestmark = pytest.mark.containers
 
 
 class ESFamilyConformance(BackendConformance):
-    backend_path: str
-    url_fixture: str
+    engine: str
 
     @pytest.fixture
-    def alias(self, search_backends, request) -> Iterator[str]:
-        url = request.getfixturevalue(self.url_fixture)
-        search_backends["engine"] = {
-            "BACKEND": self.backend_path,
-            "OPTIONS": {"hosts": [url], "index_prefix": "sift-test-"},
-        }
-        backends.close_all()
-        yield "engine"
+    def alias(self, request) -> str:
+        return request.getfixturevalue(f"{self.engine}_backend")
 
     def only_cabins(self, request: Any) -> Any:
         raise NotImplementedError
@@ -141,7 +133,7 @@ class ESFamilyConformance(BackendConformance):
 
 class TestElasticsearchBackend(ESFamilyConformance):
     backend_path = "python_sift.backends.elasticsearch.ElasticsearchBackend"
-    url_fixture = "elasticsearch_url"
+    engine = "elasticsearch"
 
     def only_cabins(self, request: Any) -> Any:
         from elasticsearch.dsl import Q
@@ -151,7 +143,7 @@ class TestElasticsearchBackend(ESFamilyConformance):
 
 class TestOpenSearchBackend(ESFamilyConformance):
     backend_path = "python_sift.backends.opensearch.OpenSearchBackend"
-    url_fixture = "opensearch_url"
+    engine = "opensearch"
 
     def test_hybrid_runs_as_an_opensearch_hybrid_query(self, search) -> None:
         index = ConformancePlaceIndex

@@ -1,11 +1,8 @@
 """Meilisearch runs the shared suite plus its own mapping tests."""
 
-from collections.abc import Iterator
-
 import pytest
 
 import python_sift as sift
-from python_sift.backends.base.handler import backends
 from python_sift.backends.meilisearch import MeilisearchBackend
 from python_sift.exceptions import DocumentError, UnsupportedFeature
 from python_sift.query import cursor
@@ -20,13 +17,8 @@ pytestmark = pytest.mark.containers
 
 class TestMeilisearchBackend(BackendConformance):
     @pytest.fixture
-    def alias(self, search_backends, meilisearch_url) -> Iterator[str]:
-        search_backends["engine"] = {
-            "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
-            "OPTIONS": {"url": meilisearch_url, "index_prefix": "sift_test_"},
-        }
-        backends.close_all()
-        yield "engine"
+    def alias(self, meilisearch_backend: str) -> str:
+        return meilisearch_backend
 
     def test_native_hook_receives_the_query_parameters(self, search) -> None:
         def only_cabins(params):

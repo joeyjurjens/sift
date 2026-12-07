@@ -80,9 +80,11 @@ class IndexingConformance(ConformanceBase):
         requires(backend, Feature.INDEXING_ATOMIC_REBUILD)
         index = ConformancePlaceIndex
 
+        rebuild = backend.start_rebuild(index)
+        document = index.prepare({**PLACES[0], "id": 9})
+
         async def abort() -> None:
-            rebuild = backend.start_rebuild(index)
-            await rebuild.aupsert([index.prepare({**PLACES[0], "id": 9})])
+            await rebuild.aupsert([document])
             await rebuild.aabort()
 
         asyncio.run(abort())

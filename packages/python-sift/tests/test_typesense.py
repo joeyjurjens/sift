@@ -1,11 +1,8 @@
 """Typesense runs the shared suite plus its own mapping tests."""
 
-from collections.abc import Iterator
-
 import pytest
 
 import python_sift as sift
-from python_sift.backends.base.handler import backends
 from python_sift.backends.typesense import TypesenseBackend
 from python_sift.exceptions import SiftError, UnsupportedFeature
 from python_sift.testing import BackendConformance, ConformancePlaceIndex
@@ -15,17 +12,8 @@ pytestmark = pytest.mark.containers
 
 class TestTypesenseBackend(BackendConformance):
     @pytest.fixture
-    def alias(self, search_backends, typesense_url) -> Iterator[str]:
-        search_backends["engine"] = {
-            "BACKEND": "python_sift.backends.typesense.TypesenseBackend",
-            "OPTIONS": {
-                "nodes": [typesense_url],
-                "api_key": "sift-test",
-                "index_prefix": "sift_test_",
-            },
-        }
-        backends.close_all()
-        yield "engine"
+    def alias(self, typesense_backend: str) -> str:
+        return typesense_backend
 
     def test_native_hook_receives_the_query_parameters(self, search) -> None:
         def only_cabins(params):

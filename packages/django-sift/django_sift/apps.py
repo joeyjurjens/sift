@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.apps import AppConfig
 
 AUTODISCOVER_MODULE = "sift"
@@ -11,6 +13,7 @@ class SiftConfig(AppConfig):
     def ready(self) -> None:
         from django.conf import settings
         from django.core import checks
+        from django.core.signals import setting_changed
         from django.utils.module_loading import autodiscover_modules
 
         from django_sift import configuration, orm
@@ -27,6 +30,7 @@ class SiftConfig(AppConfig):
         from python_sift.query.rewrite import register_resolver
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
+        setting_changed.connect(settings_changed, dispatch_uid="sift-settings")
         # The project's i18n package, so translated fields follow it.
         from django.utils import translation
 
@@ -58,3 +62,16 @@ class SiftConfig(AppConfig):
         curation.rules.use(rewrites.index_curations)
         stopwords.rules.use(rewrites.index_stopwords)
         synonyms.rules.use(rewrites.index_synonyms)
+
+
+def settings_changed(setting: str, value: Any, **kwargs: Any) -> None:
+    """Follow ``override_settings`` (and ``settings`` in pytest-django):
+    backends made from the old ``SEARCH_BACKENDS`` are closed, and cursors
+    are signed with the new ``SECRET_KEY``."""
+    from python_sift.backends.base.handler import backends
+    from python_sift.query import cursor
+
+    if setting == "SEARCH_BACKENDS":
+        backends.close_all()
+    elif setting == "SECRET_KEY":
+        cursor.set_secret(value)

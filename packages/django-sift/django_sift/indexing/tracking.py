@@ -168,6 +168,13 @@ def drain() -> None:
         throttle.drain()
 
 
+def discard() -> None:
+    """Drop every batch the throttle is still holding, unwritten."""
+    for throttle in list(_throttles.values()):
+        throttle.discard()
+    _throttles.clear()
+
+
 def _record_in_outbox(affected: list[tuple[type[ModelIndex], Any]], using: str) -> None:
     try:
         from django_sift.indexing.tasks import flush_index_outbox  # noqa: F401 - checks the framework

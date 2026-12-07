@@ -40,9 +40,17 @@ class BackendHandler:
         # integrations, since the store (e.g. Django's cache) lives there.
         self.cache_factory: Callable[[Mapping[str, Any]], ResultCache] | None = None
 
-    def configure(self, config: BackendConfig | Callable[[], BackendConfig]) -> None:
+    def configure(
+        self, config: BackendConfig | Callable[[], BackendConfig] | None
+    ) -> None:
         self.close_all()
         self._source = config
+
+    @property
+    def source(self) -> BackendConfig | Callable[[], BackendConfig] | None:
+        """What ``configure()`` was given, to put back later (as the test
+        fixtures do)."""
+        return self._source
 
     @property
     def settings(self) -> BackendConfig:
