@@ -28,7 +28,6 @@ runs on a Django database instead.
 
 import hashlib
 import json
-import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -67,12 +66,12 @@ from sift.query.ranking import Boost
 from sift.schema.fields import Field, ListField, VectorField
 from sift.schema.index import Document
 from sift.text import languages
+from sift.text.words import WORD
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
     from sift.schema.index import Index
 
-_WORD = re.compile(r"\w+")
 _FIELD_GAP = "'|':100"
 """Between two fields' text vectors: a lexeme no query has (searches use
 words), 100 positions on, so phrases and proximity never span two fields."""
@@ -200,7 +199,7 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
 
     @handles(Match)
     def match(self, node: Match) -> TextPart:
-        words = _WORD.findall(node.text)
+        words = WORD.findall(node.text)
         if not words:
             return self.empty()
 
@@ -225,9 +224,10 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
     def autocomplete(self, node: Autocomplete) -> TextPart:
         """All words as lexemes, the last as a prefix (``'vi':*``).
 
-        Words come from ``\\w+``, so quoting them can't inject tsquery syntax.
+        Words are letters, digits and marks (``WORD``), so quoting them can't
+        inject tsquery syntax.
         """
-        words = _WORD.findall(node.text)
+        words = WORD.findall(node.text)
         if not words:
             return self.empty()
         terms = [f"'{word}'" for word in words[:-1]] + [f"'{words[-1]}':*"]

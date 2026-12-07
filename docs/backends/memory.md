@@ -11,7 +11,7 @@ No options. Each configured alias has its own documents. They're gone when the p
 **Ranking:** a document's score is the number of times the query's words occur in each searched field, times the field's boost. That's predictable for tests, but not a model of any engine's relevance.
 
 **Text:**
-- words are `\w+` runs, compared case-insensitively;
+- words are runs of letters, digits, underscores and combining marks (`sift.text.words.WORD`), compared case-insensitively;
 - there's no stemming and no stopwords;
 - `Fuzzy` is unsupported.
 

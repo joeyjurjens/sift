@@ -8,7 +8,6 @@ testable without pretending to be BM25.
 import datetime as dt
 import functools
 import math
-import re
 from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -66,6 +65,7 @@ from sift.results import (
 )
 from sift.schema.fields import VectorField
 from sift.schema.index import Document
+from sift.text.words import WORD
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
@@ -74,15 +74,13 @@ if TYPE_CHECKING:
 type Scorer = Callable[[Data], float]
 type Row = tuple[str, Data, float | None]
 
-_WORD = re.compile(r"\w+")
-
 
 def _tokens(value: Any) -> list[str]:
     if value is None:
         return []
     if isinstance(value, list | tuple):
         return [token for item in value for token in _tokens(item)]
-    return _WORD.findall(str(value).lower())
+    return WORD.findall(str(value).lower())
 
 
 GEO_KEY = "\x00geo:"
@@ -334,7 +332,7 @@ class MemoryBackend(BaseBackend):
                     token.lower()
                     for name in fields
                     for value in stored_values(data.get(name))
-                    for token in _WORD.findall(str(value))
+                    for token in WORD.findall(str(value))
                 }
             )
         return {
@@ -596,7 +594,7 @@ class MemoryBackend(BaseBackend):
             fragments = []
             for value in stored_values(data.get(name)):
                 text = str(value)
-                marked = _WORD.sub(
+                marked = WORD.sub(
                     lambda m: (
                         f"{highlight.START}{m.group()}{highlight.END}"
                         if matches(m.group())

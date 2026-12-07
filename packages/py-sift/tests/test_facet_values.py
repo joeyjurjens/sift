@@ -26,6 +26,10 @@ def documents():
         ("Underarmour", "arm", False),
         ("Ökologisch", "ök", True),
         ("a.b", "a.", True),
+        # Vowel signs and combining accents belong to their words.
+        ("हिन्दी पाठ", "पाठ", True),
+        ("हिन्दी पाठ", "ठ", False),
+        ("nai\u0308ve re\u0301sume\u0301", "re\u0301s", True),
     ],
 )
 def test_value_matches_word_starts(value, prefix, expected):

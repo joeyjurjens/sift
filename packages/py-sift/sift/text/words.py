@@ -5,11 +5,37 @@ with itself.
 """
 
 import re
+import unicodedata
+from itertools import chain
 
-WORD = re.compile(r"\w+")
-"""A word: letters, digits and underscores, in any script. For splitting
-text where the words keep their case (``WORD.findall``) or are replaced in
-place (``WORD.sub``)."""
+
+def _marks() -> str:
+    """Unicode's combining marks (categories Mn, Mc, Me) as character class
+    ranges. ``\\w`` leaves them out, which would split "हिन्दी" at its vowel
+    signs and "café" written with a combining accent. Marks only exist in
+    planes 0, 1 and 14 (the rest are ideographs, private use or unassigned),
+    so only those are read: a tenth of the time of reading every plane."""
+    planes = chain(range(0x20000), range(0xE0000, 0xF0000))
+    marks = [c for c in planes if unicodedata.category(chr(c)).startswith("M")]
+    ranges: list[tuple[int, int]] = []
+    for code in marks:
+        if ranges and ranges[-1][1] == code - 1:
+            ranges[-1] = (ranges[-1][0], code)
+        else:
+            ranges.append((code, code))
+    return "".join(
+        re.escape(chr(first)) + ("-" + re.escape(chr(last)) if last > first else "")
+        for first, last in ranges
+    )
+
+
+WORD_CHARACTER = rf"[\w{_marks()}]"
+"""One character of a word, for patterns built around words (``(?<!...)``)."""
+
+WORD = re.compile(WORD_CHARACTER + "+")
+"""A word: letters, digits, underscores and combining marks, in any script.
+For splitting text where the words keep their case (``WORD.findall``) or are
+replaced in place (``WORD.sub``)."""
 
 COMMON = frozenset(
     "the and for with that this from are was were has have had not but you your "

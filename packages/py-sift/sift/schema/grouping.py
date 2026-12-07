@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sift.exceptions import ConfigurationError
+from sift.text.words import WORD_CHARACTER
 
 MAX_GROUPS = 100
 MAX_RULES = 500
@@ -69,7 +70,10 @@ class Grouping:
                 exact.setdefault(normalized(value), group.label)
             for word in group.contains:
                 if normalized(word):
-                    pattern = rf"(?<!\w){re.escape(normalized(word))}(?!\w)"
+                    pattern = (
+                        f"(?<!{WORD_CHARACTER}){re.escape(normalized(word))}"
+                        f"(?!{WORD_CHARACTER})"
+                    )
                     words.append((re.compile(pattern), group.label))
         object.__setattr__(self, "_exact", exact)
         object.__setattr__(self, "_words", tuple(words))

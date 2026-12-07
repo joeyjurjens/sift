@@ -28,7 +28,6 @@ a Django database instead.
 import datetime as dt
 import json
 import math
-import re
 from collections.abc import Mapping
 from itertools import batched
 from typing import TYPE_CHECKING, Any
@@ -67,11 +66,11 @@ from sift.query.nodes import (
 from sift.query.ranking import Boost
 from sift.schema.fields import Field, VectorField
 from sift.schema.index import Document
+from sift.text.words import WORD
 
 if TYPE_CHECKING:
     from sift.schema.index import Index
 
-_WORD = re.compile(r"\w+")
 # FTS rows of a document get rowids ``document id * _FIELDS + field position``,
 # so a document's rows can be replaced by rowid range instead of a table scan.
 _FIELDS = 64
@@ -203,7 +202,7 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
 
     @handles(Match)
     def match(self, node: Match) -> TextPart:
-        words = _WORD.findall(node.text)
+        words = WORD.findall(node.text)
         if not words:
             return self.empty()
         terms = [f'"{word}"' for word in words]
@@ -213,7 +212,7 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
 
     @handles(Autocomplete)
     def autocomplete(self, node: Autocomplete) -> TextPart:
-        words = _WORD.findall(node.text)
+        words = WORD.findall(node.text)
         if not words:
             return self.empty()
         terms = [f'"{word}"' for word in words[:-1]] + [f'"{words[-1]}"*']
@@ -221,7 +220,7 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> TextPart:
-        words = _WORD.findall(node.text)
+        words = WORD.findall(node.text)
         if not words:
             return self.empty()
         return self._subquery(self.fields_of(node), '"' + " ".join(words) + '"')

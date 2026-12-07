@@ -1993,6 +1993,32 @@ class BackendConformance:
         else:
             assert found == ["empty"]
 
+    def test_words_keep_their_combining_marks(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        """Hindi vowel signs and combining accents (i, then U+0308) are part
+        of their words, as engines analyse them."""
+        index = ConformanceTrickyIndex
+        texts = {"hindi": "हिन्दी पाठ", "accent": "nai\u0308ve re\u0301sume\u0301"}
+        backend.upsert(
+            index,
+            [
+                index.prepare({"id": doc_id, "title": text, "label": text})
+                for doc_id, text in texts.items()
+            ],
+        ).wait()
+        for doc_id, text in texts.items():
+            for word in text.split():
+                assert ids(tricky.query(Match(f"{word} zzz"))) == [doc_id], word
+                every = Match(word, operator=Operator.AND)
+                assert ids(tricky.query(every)) == [doc_id], word
+        if backend.features.has(Feature.FACET_SEARCH):
+            # Meilisearch's facet search matches values by their start.
+            for text in texts.values():
+                first = text.split()[0]
+                found = [b.value for b in tricky.facet_values(index.label, first)]
+                assert found == [text], first
+
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
