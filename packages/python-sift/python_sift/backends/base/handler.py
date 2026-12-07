@@ -124,11 +124,6 @@ class BackendHandler:
                 continue
         return found
 
-    def all(self, *, initialized_only: bool = False) -> list[BaseBackend]:
-        if initialized_only:
-            return list(self._backends.values())
-        return [self[alias] for alias in self.settings]
-
     def close_all(self) -> None:
         with self._lock:
             for backend in self._backends.values():

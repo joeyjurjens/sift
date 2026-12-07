@@ -178,6 +178,10 @@ class TestLimits:
             PlaceIndex.search().page(2, size=10).execute()
         assert PlaceIndex.search().page(1, size=10).execute().total == 0
 
+    def test_page_takes_its_size_by_keyword_only(self):
+        with pytest.raises(TypeError):
+            PlaceIndex.search().page(1, 10)  # ty: ignore[too-many-positional-arguments]
+
 
 class TestCompiler:
     def test_third_party_nodes_register_without_subclassing(self):

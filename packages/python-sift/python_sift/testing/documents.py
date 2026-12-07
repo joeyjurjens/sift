@@ -225,7 +225,7 @@ TITLED = [
 
 
 class ConformanceTranslatedIndex(Index):
-    """Every language in one document (``sift.translated``)."""
+    """Every language in one document (``sift.Translate``)."""
 
     title = TextField(searchable=True, translate=Translate(languages=("en", "nl")))
     category = KeywordField(

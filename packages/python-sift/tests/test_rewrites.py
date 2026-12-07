@@ -236,6 +236,9 @@ def test_using_rules_again_replaces_them_instead_of_applying_both():
     synonyms.rules.use(lambda index: second)
     try:
         assert PlaceIndex.search("hut").rewritten().query == Match("hut shack")
+        assert asyncio.run(PlaceIndex.search("hut").arewritten()).query == Match(
+            "hut shack"
+        )
         assert rewrite.rewriters.count(synonyms.rules) == 1
     finally:
         synonyms.rules.source = None
