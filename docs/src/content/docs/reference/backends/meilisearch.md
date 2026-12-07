@@ -1,9 +1,11 @@
 ---
 title: Meilisearch
-description: Meilisearch 1.x - options, index settings, ranking rules, and what's native or emulated.
+description: The Meilisearch backend's options, index settings and ranking rules, and which features are native or emulated.
 ---
 
-Fast, typo-tolerant search with little tuning.
+The Meilisearch backend supports Meilisearch 1.x. Meilisearch is fast and tolerates typos, and needs little tuning.
+
+Install the client with the `meilisearch` extra, for example `pip install "python-sift[meilisearch]"`.
 
 ```python
 SEARCH_BACKENDS = {
@@ -18,48 +20,62 @@ SEARCH_BACKENDS = {
 
 | Option | Default | Meaning |
 |---|---|---|
-| `url` | `"http://localhost:7700"` | Server URL |
-| `api_key` | | An API key with index and document rights |
-| `index_prefix` | `""` | Prefix for index names |
-| `max_total_hits` | `1000` | How deep page numbers go (`pagination.maxTotalHits`) |
-| `max_values_per_facet` | `100` | `faceting.maxValuesPerFacet` |
-| `index_settings` | `{}` | Extra [index settings](https://www.meilisearch.com/docs/reference/api/settings), applied after sift's own |
-| `task_timeout` | `30` | Seconds `WriteResult.wait()` waits for a write task |
+| `url` | `"http://localhost:7700"` | The server URL. |
+| `api_key` | None | An API key with rights to manage indexes and documents. |
+| `index_prefix` | `""` | A prefix for index names. |
+| `max_total_hits` | `1000` | How deep paging by page number can go. Sets `pagination.maxTotalHits`. |
+| `max_values_per_facet` | `100` | The most values returned per facet. Sets `faceting.maxValuesPerFacet`. |
+| `index_settings` | `{}` | Extra [index settings](https://www.meilisearch.com/docs/reference/api/settings), applied after sift's own. |
+| `task_timeout` | `30` | How many seconds `WriteResult.wait()` waits for a write task. |
 
 ## How your index is stored
 
-`sift setup` creates the index (primary key `sift_key`) and sets:
+`sift setup` creates the index with the primary key `sift_key`, and sets these index settings:
 
-| Setting | From |
+| Setting | Value |
 |---|---|
-| `searchableAttributes` | Searchable fields, ordered by boost, highest first |
-| `filterableAttributes` | Filterable and facetable fields, plus `sift_key`, `_geo` and `_geojson` |
-| `sortableAttributes` | Sortable fields, plus `sift_key` and `_geo` |
-| `rankingRules` | The default rules, with `sort` moved first |
+| `searchableAttributes` | The searchable fields, ordered by boost, highest first |
+| `filterableAttributes` | The filterable and facetable fields, plus `sift_key`, `_geo` and `_geojson` |
+| `sortableAttributes` | The sortable fields, plus `sift_key` and `_geo` |
+| `rankingRules` | The default rules, with `sort` moved to the front |
 | `synonyms`, `stopWords` | Your synonym and stopword rules |
-| `localizedAttributes` | Fields with a `language` |
-| `embedders` | One per vector field |
+| `localizedAttributes` | The fields that have a `language` |
+| `embedders` | One embedder per vector field |
 
-- Dates, datetimes and decimals also get numeric `sift_n_<field>` attributes, so they filter and sort as numbers.
-- The first geo field is stored as `_geo`, and as GeoJSON in `_geojson` for polygons. Meilisearch has one geo point per document, so filters and sorting on other geo fields raise `UnsupportedFeature`.
-- Document ids can be any text. The id is stored in `sift_id`; the primary key `sift_key` spells it in `a-z 0-9 -`, with every other character (capitals and `_` included) as `_` plus its UTF-8 bytes in hex: `Ab_` becomes `_41b_5f`. Id filters and the cursor tie-break use the key, so ids that differ only in case stay apart.
-- An id longer than 468 characters once spelled out can't be stored: writing it raises `DocumentError` (before anything is written), filtering by it raises `UnsupportedFeature`, and deleting it does nothing.
-- String filters compare values the way Meilisearch does: ignoring case and surrounding spaces, and only their first 468 bytes. Filtering by an empty string raises `UnsupportedFeature`, since Meilisearch doesn't index empty strings as filter values.
-- A rebuild fills a new index and swaps it with the old one.
-- Writes are tasks. `WriteResult.wait()` waits for the task and raises if it failed.
+Dates, datetimes and decimals also get a numeric attribute, `sift_n_<field>`, so they can be filtered and sorted as numbers.
+
+The first geo field is stored as `_geo`, and also as GeoJSON in `_geojson` for polygon filters. Meilisearch allows one geo point per document, so filtering or sorting by any other geo field raises `UnsupportedFeature`.
+
+A rebuild fills a new index and then swaps it with the old one.
+
+Writes are tasks. `WriteResult.wait()` waits for the task to finish, and raises an exception if the task failed.
+
+### Document ids
+
+A document id can be any text. sift stores the id in `sift_id`. The primary key, `sift_key`, spells the id using only `a-z`, `0-9` and `-`. Every other character, including capital letters and `_`, becomes `_` followed by its UTF-8 bytes in hex. For example, `Ab_` becomes `_41b_5f`. Id filters and the cursor tie-break use the key, so ids that differ only in case stay apart.
+
+An id can be at most 468 characters long once it is spelled out. Writing a document with a longer id raises `DocumentError` before anything is written. Filtering by such an id raises `UnsupportedFeature`, and deleting it does nothing.
+
+### String filters
+
+Meilisearch compares string filter values without regard to case or surrounding spaces, and only compares their first 468 bytes. sift's string filters behave the same way.
+
+Meilisearch doesn't index empty strings as filter values. Filtering by an empty string raises `UnsupportedFeature`.
 
 ## Ranking
 
-Meilisearch ranks with ranking rules, not a score formula: words, typo, proximity, attribute, sort and exactness, each a tie-breaker for the one before.
+Meilisearch doesn't compute a score with a formula. It ranks with a list of ranking rules: words, typo, proximity, attribute, sort and exactness. Each rule breaks ties left by the rule before it.
 
-- **Boosts become attribute order.** A field with a higher `boost` comes earlier in `searchableAttributes`, so matches there rank higher.
-- **`sort` is the first rule**, so `order_by()` wins over relevance, as on other backends. Relevance can only come last in an `order_by()`: `order_by(price.asc(), sift.score.desc())` works; `score` before a field raises.
-- **`Match` with any word** uses `matchingStrategy: "last"`: when not every word matches, Meilisearch drops words from the end.
-- **`Match` with all words and `Autocomplete`** use `matchingStrategy: "all"`.
-- **Prefixes.** Meilisearch always matches the last word as a prefix. For `Match`, sift adds a trailing space to turn that off, so "sea" doesn't match "seaside". `Autocomplete` keeps it.
-- **Typo tolerance** is always on. Tune or disable it with `index_settings={"typoTolerance": {...}}`.
+sift maps its ranking onto these rules:
 
-Meilisearch has no per-query boosts, so `boost()` raises `UnsupportedFeature`. Rank by popularity with a ranking rule instead, on a sortable field:
+- A field with a higher `boost` comes earlier in `searchableAttributes`, so matches in that field rank higher.
+- `sort` is the first rule, so `order_by()` takes precedence over relevance, as on other backends. Relevance can only come last in an `order_by()`. `order_by(price.asc(), sift.score.desc())` works. Putting `score` before a field raises an exception.
+- `Match` with any word uses `matchingStrategy: "last"`. When not every word matches, Meilisearch drops words from the end of the query.
+- `Match` with all words, and `Autocomplete`, use `matchingStrategy: "all"`.
+- Meilisearch always matches the last word of a query as a prefix. For `Match`, sift adds a trailing space to turn this off, so "sea" doesn't match "seaside". `Autocomplete` keeps the prefix match.
+- Typo tolerance is always on. To tune or disable it, set `typoTolerance` in `index_settings`.
+
+Meilisearch has no boosts per query, so `boost()` raises `UnsupportedFeature`. To rank by a sortable field such as popularity, add a ranking rule instead:
 
 ```python
 "OPTIONS": {
@@ -69,32 +85,44 @@ Meilisearch has no per-query boosts, so `boost()` raises `UnsupportedFeature`. R
 }
 ```
 
-Be careful overriding the settings sift generates (`searchableAttributes`, `filterableAttributes`, `sortableAttributes`, `rankingRules`): searches can fail. Keep `sort` first.
+Take care when you override the settings that sift generates: `searchableAttributes`, `filterableAttributes`, `sortableAttributes` and `rankingRules`. Searches can fail if they don't match what sift expects. Keep `sort` as the first ranking rule.
 
-## Native, emulated, unsupported
+## Native, emulated and unsupported features
 
-| | What sift does | Cost |
-|---|---|---|
-| **Multi-select facets, ranges, stats** | Extra queries: one per selected facet, `facetStats`, one count per range | In the same multi-search request |
-| **Pinned results** | Fetches the pinned documents that pass the filters, then searches | One extra request, before the search |
-| **Histograms** | Bounds with the search, then a count per bucket | A second request; at most 100 buckets |
-| **"Did you mean"** | A typo-tolerant search per word, reading which words the hits matched | One request |
-| **More like this** | Reads the documents, searches their frequent words | One extra request |
-| **Text variants** | Copied when indexing | Larger documents |
-| **Hybrid search** | Native (`hybrid.semanticRatio`) for text plus a vector without `order_by()` or a cursor; otherwise fused by sift | Fused: two searches |
-| **Unsupported** | `match()` on nested fields; combined text queries (`a \| b`); `boost()`; cursors over relevance or distance; cursors over pinned searches; pinning vector results; sorting vector searches; snapshots; custom analyzers | |
-| **Native** | Text, typo tolerance, search box syntax (no `or`), per-field `language` (words split for it, not stemmed), filters, geo, synonyms, stopwords, collapse (`distinct`), cursors over field sorts, facet value search, vectors (cosine only) | |
+| Feature | State | What sift does | Cost |
+|---|---|---|---|
+| Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request |
+| Pinned results | Emulated | Fetches the pinned documents that pass the filters, then searches | One extra request, before the search |
+| Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request. At most 100 buckets. |
+| "Did you mean" | Emulated | Runs a typo-tolerant search per word, and reads which words the hits matched | One request |
+| More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
+| Text variants | Emulated | Copies the value when indexing | Larger documents |
+| Hybrid search | Native or emulated | Native (`hybrid.semanticRatio`) for text plus a vector, without `order_by()` or a cursor. Otherwise sift fuses two searches. | When fused, two searches |
 
-## Engine features and how to reach them
+These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, facet value search and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
 
-| Feature | How |
+These features are unsupported:
+
+- `match()` on nested fields;
+- combined text queries (`a | b`);
+- `boost()`;
+- cursors over relevance or distance, and cursors over searches with pinned results;
+- pinning vector search results, and sorting vector searches;
+- snapshots;
+- custom analyzers.
+
+## Engine features
+
+| Feature | How to use it |
 |---|---|
 | Ranking rules, custom ranking | `index_settings={"rankingRules": [...]}` |
 | Typo tolerance, separators, dictionary, proximity precision, search cutoff | `index_settings` |
-| Matching strategy `frequency`, ranking score threshold, score details, match positions | `native()`: add the parameter |
-| AI embedders (Hugging Face, OpenAI, Ollama, REST) | `options={"meilisearch": {"embedder": ...}}` on a `VectorField`; see [Vectors](../../guides/vectors.md#2-the-engine-embeds) |
-| Federated multi-search | Not used: `MultiSearch` merges with rank fusion on any backend |
+| The `frequency` matching strategy, ranking score threshold, score details, match positions | `native()`, adding the parameter |
+| AI embedders: Hugging Face, OpenAI, Ollama, REST | `options={"meilisearch": {"embedder": ...}}` on a `VectorField`. See [Vectors](../../guides/vectors.md#2-the-engine-embeds). |
+| Federated multi-search | Not used. `MultiSearch` merges results with rank fusion on every backend. |
 | Tenant tokens, keys, dumps, snapshots | `backend.client`, the official `meilisearch` client |
+
+This hook asks Meilisearch for the positions of the matches:
 
 ```python
 def with_positions(params):
@@ -104,7 +132,7 @@ def with_positions(params):
 ProductIndex.search("kettle").native(with_positions)
 ```
 
-## Next
+## See also
 
 - [Features per backend](index.md)
 - [Typesense](typesense.md)

@@ -1,14 +1,16 @@
 ---
 title: Elasticsearch and OpenSearch
-description: Elasticsearch 9 and OpenSearch 2/3 - options, mappings, analyzers, ranking, and what's native or emulated.
+description: The Elasticsearch 9 and OpenSearch 2 and 3 backends' options, mappings, analyzers and ranking, and which features are native or emulated.
 ---
 
-The two share a query language and most of sift's implementation. Each backend adds its own client.
+The Elasticsearch and OpenSearch backends support Elasticsearch 9 and OpenSearch 2 and 3. The two engines share a query language, so the backends share most of their code. Each backend uses its engine's own client.
+
+Install the client with the `elasticsearch` or `opensearch` extra, for example `pip install "python-sift[elasticsearch]"` or `pip install "django-sift[opensearch]"`.
 
 ```python
 SEARCH_BACKENDS = {
     "default": {
-        "BACKEND": "python_sift.backends.elasticsearch.ElasticsearchBackend",  # or ...opensearch.OpenSearchBackend
+        "BACKEND": "python_sift.backends.elasticsearch.ElasticsearchBackend",
         "OPTIONS": {
             "hosts": ["http://localhost:9200"],
             "index_prefix": "myproject-",
@@ -19,25 +21,27 @@ SEARCH_BACKENDS = {
 }
 ```
 
-Install `django-sift[elasticsearch]` or `[opensearch]` (`python-sift[...]` without Django).
+For OpenSearch, use `python_sift.backends.opensearch.OpenSearchBackend`.
 
 ## Options
 
 | Option | Default | Meaning |
 |---|---|---|
-| `hosts` | `["http://localhost:9200"]` | Node URLs |
-| `index_prefix` | `""` | Prefix for every index name, to share a cluster |
-| `index_settings` | `{}` | Settings for created indexes: shards, replicas, `max_result_window`, `analysis` |
-| `client` | `{}` | Extra client arguments: `api_key`, `basic_auth`, TLS. For AWS SigV4 on OpenSearch: `http_auth` and `connection_class`. |
-| `model_timeout` | `600` | OpenSearch: seconds to wait for an embedding model to deploy |
+| `hosts` | `["http://localhost:9200"]` | The node URLs. |
+| `index_prefix` | `""` | A prefix for every index name, so several projects can share a cluster. |
+| `index_settings` | `{}` | Settings for the indexes sift creates, such as shards, replicas, `max_result_window` and `analysis`. |
+| `client` | `{}` | Extra arguments for the client, such as `api_key`, `basic_auth` and TLS settings. For AWS SigV4 authentication on OpenSearch, pass `http_auth` and `connection_class`. |
+| `model_timeout` | `600` | OpenSearch only: how many seconds to wait for an embedding model to deploy. |
 
 ## How your index is stored
 
-Each sift index is an alias (`<prefix><index name>`) pointing at a physical index (`<alias>-<random>`). A rebuild fills a new physical index, moves the alias atomically, and deletes the old one.
+Each sift index is an alias, `<prefix><index name>`. The alias points at a physical index named `<alias>-<random>`. A rebuild fills a new physical index, moves the alias to it in one atomic step, and deletes the old index.
+
+Fields are mapped like this:
 
 | Field | Mapping |
 |---|---|
-| `TextField` | `text` (the `standard` analyzer), or `search_as_you_type` with `autocomplete=True` |
+| `TextField` | `text`, with the `standard` analyzer. With `autocomplete=True`, `search_as_you_type`. |
 | `KeywordField` | `keyword`, with `ignore_above: 8191` |
 | `IntegerField` | `long` |
 | `FloatField`, `DecimalField` | `double` |
@@ -45,22 +49,29 @@ Each sift index is an alias (`<prefix><index name>`) pointing at a physical inde
 | `DateField`, `DateTimeField` | `date` |
 | `GeoPointField` | `geo_point` |
 | `VectorField` | Elasticsearch: `dense_vector`. OpenSearch: `knn_vector` (Lucene HNSW), with `index.knn: true`. |
-| `NestedField` | `nested`, with `include_in_root` so plain filters and facets work without `match()` |
+| `NestedField` | `nested`, with `include_in_root`, so plain filters and facets work without `match()` |
 
-- The mapping is `dynamic: false`, so only declared fields are indexed.
-- Document ids are at most 512 bytes (UTF-8). A longer one raises `DocumentError` before any document of the batch is written; deleting one does nothing.
-- Keyword values longer than 8191 characters are kept in the document but not indexed, so they can't be filtered, faceted or sorted by. (Lucene refuses terms over 32766 bytes, which would reject the whole document.)
-- A text variant (`title_words = TextField(variant_of="title")`) is a multi-field of its source, plus an `alias` field, so documents carry the title once.
-- `sift setup` adds new fields in place. Changing a field's type or analyzer can't be done to an existing index; `setup` raises `ConfigurationError` and says to rebuild.
-- Elasticsearch 9 leaves vectors out of `_source` by default. sift keeps them (`index.mapping.exclude_source_vectors: false`) so `hit.doc` is complete. Override it in `index_settings` to save space.
+The mapping is `dynamic: false`, so only declared fields are indexed.
+
+A document id can be at most 512 bytes in UTF-8. A longer id raises `DocumentError` before any document of the batch is written. Deleting a document with a longer id does nothing.
+
+A keyword value longer than 8191 characters is kept in the document, but isn't indexed. You can't filter, facet or sort by it. Without this limit, Lucene would reject the whole document, because it refuses terms longer than 32766 bytes.
+
+A text variant, such as `title_words = TextField(variant_of="title")`, is stored as a multi-field of its source field, plus an `alias` field. Documents therefore carry the title only once.
+
+`sift setup` adds new fields to an existing index. Changing a field's type or analyzer isn't possible on an existing index. In that case `setup` raises `ConfigurationError` and says to rebuild.
+
+Elasticsearch 9 leaves vectors out of `_source` by default. sift sets `index.mapping.exclude_source_vectors: false` to keep them, so that `hit.doc` is complete. To save space, override the setting in `index_settings`.
 
 ## Text analysis
 
-Text fields use the `standard` analyzer: Unicode tokenizing and lowercasing, no stemming, no stopwords. Three ways to change that:
+By default, text fields use the `standard` analyzer. It splits text into words by Unicode rules and lowercases them. It doesn't stem words or remove stopwords. There are three ways to change this.
 
-1. `language="nl"` on the field uses the language's built-in analyzer.
-2. An `analyzer` from `python_sift.text.analysis`, or one picked in the search console, becomes a custom analyzer named `sift_<name>` (plus `sift_<name>_search` when searches skip steps).
-3. Engine `options`, with the client's DSL helpers. sift adds their definitions to the index's `analysis` settings:
+Set `language` on the field, such as `language="nl"`. The field then uses the engine's built-in analyzer for that language.
+
+Give the field an `analyzer` from `python_sift.text.analysis`, or pick one in the search console. sift turns it into a custom analyzer named `sift_<name>`. When searches skip some of its steps, sift also creates `sift_<name>_search`.
+
+Set the analyzer in the field's engine `options`. You can define the analyzer with the client's DSL helpers, and sift adds the definition to the index's `analysis` settings:
 
 ```python
 from elasticsearch.dsl import analyzer, token_filter
@@ -76,71 +87,76 @@ dutch_text = analyzer(
 )
 
 
-class ArticleIndex(sift.ModelIndex):
+class ArticleIndex(sift.Index):
     body = sift.TextField(options={"elasticsearch": {"analyzer": dutch_text}})
 
     class Meta:
-        model = Article
+        name = "articles"
 ```
 
-This works for `analyzer`, `search_analyzer`, `search_quote_analyzer` and `normalizer`, also inside multi-fields. You can also define analyzers as JSON in `index_settings["analysis"]` and name them; definitions there win. Changing an analyzer needs a rebuild.
+This works for `analyzer`, `search_analyzer`, `search_quote_analyzer` and `normalizer`, including inside multi-fields. You can also define analyzers as JSON in `index_settings["analysis"]` and refer to them by name. A definition in `index_settings` takes precedence over one from a field.
 
-`backend.analyze(ArticleIndex, "body", "De huizen")` returns the tokens Elasticsearch makes, through its analyze API.
+Changing an analyzer needs a rebuild.
+
+`backend.analyze(ArticleIndex, "body", "De huizen")` returns the tokens that the engine makes of the text, using its analyze API.
 
 ## Ranking
 
-BM25, the engine's default. sift doesn't change it. Per field, `options={"elasticsearch": {"similarity": "boolean"}}`; for the whole index, `index_settings={"index.similarity.default": {...}}`.
+Ranking uses BM25, the engine's default. sift doesn't change it. To use another similarity for one field, set it in the field's options, such as `options={"elasticsearch": {"similarity": "boolean"}}`. For the whole index, set `index.similarity.default` in `index_settings`.
 
 | Query | Compiled to |
 |---|---|
-| `Match` | `multi_match`, type `most_fields`, with the operator and the fields' boosts (`title^3`) |
-| `Phrase` | `multi_match`, type `phrase` |
-| `Fuzzy` | `multi_match` `most_fields` with `fuzziness: "AUTO"`, or the node's `distance` |
-| `Autocomplete` | `multi_match`, type `bool_prefix`, over the `search_as_you_type` subfields |
-| `Pinned` | Elasticsearch: the native `pinned` query. OpenSearch: constant-score clauses that outrank everything. |
-| `boost()` | `function_score`: `field_value_factor` (`ln1p`) for numbers, `exp` decay for dates |
+| `Match` | `multi_match` of type `most_fields`, with the operator and the fields' boosts (`title^3`) |
+| `Phrase` | `multi_match` of type `phrase` |
+| `Fuzzy` | `multi_match` of type `most_fields`, with `fuzziness: "AUTO"` or the node's `distance` |
+| `Autocomplete` | `multi_match` of type `bool_prefix`, over the `search_as_you_type` subfields |
+| `Pinned` | Elasticsearch: the native `pinned` query. OpenSearch: constant-score clauses that rank above everything else. |
+| `boost()` | `function_score`, with `field_value_factor` (`ln1p`) for numbers and an `exp` decay for dates |
 | `nearest()` | The `knn` query, with the search's filters inside it |
 
-## Filters, facets, highlighting
+## Filters, facets and highlighting
 
-- Filters go in the `bool` query's `filter` context, so they never affect scores.
+- Filters go in the `filter` context of the `bool` query, so they never affect scores.
 - Multi-select facets use `post_filter` and a filtered aggregation per facet.
-- Facets map to `terms`, `histogram`/`date_histogram`, `range` and `stats` aggregations.
-- Highlighting uses the default highlighter over whole fields; sift cuts snippets itself.
-- Collapse uses `collapse`, with a `cardinality` aggregation for the group count, which is approximate. Documents without a value form one group.
+- Facets map to `terms`, `histogram`, `date_histogram`, `range` and `stats` aggregations.
+- Highlighting uses the default highlighter over whole fields. sift cuts the snippets itself.
+- Collapsing uses `collapse`. The number of groups comes from a `cardinality` aggregation, so it is approximate. Documents without a value form one group.
 - "Did you mean" uses the term suggester.
 
 ## Limits and visibility
 
-- **Paging depth:** `max_result_window`, 10,000 by default. Raise it in `index_settings`. Deeper pages raise `UnsupportedFeature`. Cursors use `search_after` and have no limit.
-- **Visibility:** writes are searchable after a refresh, normally within a second. `WriteResult.wait()` refreshes.
+Paging by page number reaches at most `max_result_window` results, which is 10,000 by default. You can raise it in `index_settings`. A deeper page raises `UnsupportedFeature`. Cursors use `search_after` and have no depth limit.
 
-## Native, emulated, unsupported
+Writes become searchable after the next refresh, normally within a second. `WriteResult.wait()` triggers a refresh.
 
-| | |
+## Native, emulated and unsupported features
+
+| State | Features |
 |---|---|
-| **Emulated** | Synonyms and stopwords (in the query), search box syntax, hybrid search on Elasticsearch (two searches fused), pinned results on OpenSearch (constant scores), keyword and normalized variants (copied when indexing) |
-| **OpenSearch native hybrid** | A `hybrid` query with a normalization pipeline in the request, when `semantic_ratio` is strictly between 0 and 1 and there's no sorting, cursor, collapsing or boost |
-| **Unsupported** | Engine-embedded vectors on Elasticsearch (its inference API needs a paid licence; use a Python embedder) |
-| **Native** | Everything else, including snapshots (point in time), more like this, facet value search and `match()` |
+| Emulated | Synonyms and stopwords (applied to the query), search box syntax, hybrid search on Elasticsearch (two searches, fused), pinned results on OpenSearch (constant scores), keyword and normalized variants (copied when indexing) |
+| Native hybrid search on OpenSearch | A `hybrid` query with a normalization pipeline in the request, when `semantic_ratio` is strictly between 0 and 1, and the search has no sorting, cursor, collapsing or boosts |
+| Unsupported | Embedding text in the engine, on Elasticsearch. Its inference API needs a paid licence. Use a Python embedder instead. |
+| Native | Everything else, including snapshots (point in time), more like this, facet value search and `match()` |
 
-## Engine features and how to reach them
+## Engine features
 
-| Feature | How |
+| Feature | How to use it |
 |---|---|
 | Analyzers, tokenizers, normalizers | Field `options`, `index_settings["analysis"]`, or `analyzer=` |
-| Similarity (BM25 parameters, boolean) | Field `options` or `index_settings` |
+| Similarity, such as BM25 parameters or boolean | Field `options` or `index_settings` |
 | Multi-fields, `copy_to`, `index_options`, `norms` | Field `options`. Query a sub-field with `native()` or `RawQuery`. |
 | Shards, replicas, refresh interval | `index_settings` |
-| Function score, decay, field value factor | `boost()`, or `FunctionScore`, `decay()`, `field_value_factor()` from `python_sift.backends.esfamily.query` |
+| Function score, decay, field value factor | `boost()`, or `FunctionScore`, `decay()` and `field_value_factor()` from `python_sift.backends.esfamily.query` |
 | Script score, rescoring, runtime fields, `min_score` | `native()` or `RawQuery` |
-| Aggregations beyond facets | `native()`; results in `results.raw` |
-| Collapse `inner_hits`, nested `inner_hits` | `native()` |
-| `track_total_hits` | sift asks for exact totals; lower it with `native()` |
+| Aggregations other than facets | `native()`. The results are in `results.raw`. |
+| `inner_hits` for collapse or nested fields | `native()` |
+| `track_total_hits` | sift asks for exact totals. Lower it with `native()`. |
 | Completion and phrase suggesters | `native()` |
-| RRF retriever | Not used: sift fuses itself. Reachable with `native()`. |
+| The RRF retriever | Not used, because sift fuses results itself. You can use it with `native()`. |
 | Parent/child joins, geo shapes | Not available. Index children on their parent with a `NestedField`. |
-| Percolator, search templates, ILM/ISM | `backend.client` |
+| Percolator, search templates, ILM and ISM | `backend.client` |
+
+This hook limits the total count to 1,000 and turns on the request cache:
 
 ```python
 def tweak(search):
@@ -150,7 +166,7 @@ def tweak(search):
 ArticleIndex.search("climate").native(tweak)
 ```
 
-## Next
+## See also
 
 - [Features per backend](index.md)
 - [Using engine-specific features](../../guides/engine-features.md)

@@ -1,26 +1,29 @@
 ---
 title: Using engine-specific features
-description: Reach what an engine can do beyond sift's common API - per-field settings, native request hooks, engine query nodes and the raw client.
+description: Use engine features that sift's common API doesn't cover, through field options, native hooks, engine query nodes and the engine's client.
 ---
 
-sift's API covers what engines have in common. When you need more, there are four ways in, from most to least portable:
+sift's API covers what the engines have in common. This page shows how to use an engine feature that the common API doesn't cover. There are five ways in, listed from the most portable to the least:
 
-| Way | Scope | Example |
+| Way | Applies to | Example |
 |---|---|---|
 | [Field `options`](#engine-settings-per-field) | One field, at index time | An Elasticsearch analyzer, a Typesense locale |
 | [Backend `OPTIONS`](../reference/settings.md#backend-options) | One backend | Index settings, ranking rules |
-| [`native()` hooks](#native-hooks) | One search | Add a raw clause to the engine's request |
-| [Engine query nodes](#engine-query-nodes) | Inside a query | Elasticsearch `function_score` |
-| [The raw client](#the-raw-client) | Anything | Cluster stats, snapshots, API keys |
+| [`native()` hooks](#native-hooks) | One search | A raw clause added to the engine's request |
+| [Engine query nodes](#engine-query-nodes) | Part of a query | Elasticsearch's `function_score` |
+| [The engine's client](#the-engines-client) | Anything | Cluster stats, snapshots, API keys |
 
-Each backend's reference page lists the engine's notable features and which of these reaches them.
+Each backend's reference page lists the engine's notable features and which of these ways reaches them.
 
 ## Engine settings per field
 
-`options` holds settings per engine. They're merged into what sift generates for that field and never leak into the common API, so one index can carry settings for several engines:
+A field's `options` holds settings per engine, keyed by the engine's name. sift merges them into what it generates for that field on that engine. Other engines ignore them, so one index can carry settings for several engines:
 
 ```python
-class ArticleIndex(sift.ModelIndex):
+import python_sift as sift
+
+
+class ArticleIndex(sift.Index):
     title = sift.TextField(
         options={
             "elasticsearch": {"analyzer": "dutch"},
@@ -31,7 +34,7 @@ class ArticleIndex(sift.ModelIndex):
     )
 
     class Meta:
-        model = Article
+        name = "articles"
 ```
 
 | Key | Merged into | Examples |
@@ -39,22 +42,27 @@ class ArticleIndex(sift.ModelIndex):
 | `"elasticsearch"`, `"opensearch"` | The field's mapping | `{"analyzer": ...}`, `{"similarity": "boolean"}`, `{"copy_to": "all_text"}` |
 | `"typesense"` | The field's schema entry | `{"locale": "nl"}`, `{"stem": True}`, `{"infix": True}` |
 | `"solr"` | The field definition | `{"type": "text_en"}` |
-| `"meilisearch"` | Vector fields only | `{"embedder": ...}` |
+| `"meilisearch"` | Only used on vector fields | `{"embedder": ...}` |
 
-PostgreSQL, SQLite and Meilisearch analyse text per backend or per index, not per field. See their reference pages.
+PostgreSQL, SQLite and Meilisearch configure text analysis for a whole backend or index, not per field. Their reference pages explain how.
 
 ## Native hooks
 
-`.native(hook)` edits the backend's own request after sift has built it. What the hook receives depends on the backend:
+`.native(hook)` lets you edit the request that sift builds for the engine, just before it is sent. The hook receives the request and returns the changed request. It may also change the request in place and return `None`.
 
-| Backend | The hook receives | Returns |
-|---|---|---|
-| Elasticsearch, OpenSearch | The DSL `Search` (`elasticsearch.dsl.Search`, `opensearchpy.helpers.search.Search`) | A modified copy |
-| Meilisearch, Typesense | The query parameters, a dict | A modified copy |
-| Solr | The JSON request body | A modified copy |
-| PostgreSQL, SQLite | A mutable `SqlRequest`: `where`, `order_by`, `score`, `limit`, `offset`, over `request.table` | Nothing; change it in place |
+What the hook receives depends on the backend:
 
-Elasticsearch:
+| Backend | The hook receives |
+|---|---|
+| Elasticsearch | An `elasticsearch.dsl.Search` |
+| OpenSearch | An `opensearchpy.helpers.search.Search` |
+| Meilisearch, Typesense | The query parameters, as a dict |
+| Solr | The JSON request body, as a dict |
+| PostgreSQL, SQLite | An `SqlRequest`, with the lists `where` and `order_by`, the `score` expression, `limit` and `offset`, over the documents table `request.table` |
+
+The memory backend has no request to edit, and doesn't run hooks.
+
+This Elasticsearch hook keeps articles from the last 30 days and drops weak matches:
 
 ```python
 from elasticsearch.dsl import Q
@@ -69,7 +77,7 @@ def recent_only(search):
 ArticleIndex.search("climate").native(recent_only).execute()
 ```
 
-PostgreSQL (SQLAlchemy expressions; values stay bound parameters):
+On PostgreSQL and SQLite, add SQLAlchemy expressions to the request. Values stay bound parameters:
 
 ```python
 import sqlalchemy as sa
@@ -83,18 +91,26 @@ def long_reads(request):
 ArticleIndex.search("climate").native(long_reads).execute()
 ```
 
-Typesense:
+On Typesense, change the query parameters:
 
 ```python
 def popular_first(params):
     return {**params, "sort_by": "_text_match(buckets: 10):desc,popularity:desc"}
 ```
 
-Conditions added in a hook narrow the hits, totals and facets. A hook only works on its engine, so keep engine-specific searches behind a check of which backend runs them. Searches with hooks are never cached. In Django, ORM expressions don't work inside SQL hooks; bring a queryset in with [`sift.in_queryset()`](security.md#permissions-in-other-tables).
+Conditions that a hook adds narrow the hits, the totals and the facets.
+
+A hook only works on its own engine. If the same code can run on different backends, check which backend runs the search before you add the hook.
+
+sift never caches the results of a search with hooks.
+
+In Django, ORM expressions don't work inside SQL hooks. To filter by a queryset, use [`sift.in_queryset()`](security.md#permissions-in-other-tables).
 
 ## Engine query nodes
 
-Engine query nodes put engine features into sift's query tree. They compile only on their engine and raise `UnsupportedFeature` elsewhere:
+Engine query nodes add an engine's own queries to sift's query tree. They only compile on their engine. On any other backend they raise `UnsupportedFeature`.
+
+The nodes for Elasticsearch and OpenSearch are in `python_sift.backends.esfamily.query`: `FunctionScore`, `RawQuery`, `decay()` and `field_value_factor()`.
 
 ```python
 from python_sift.backends.esfamily import query as es
@@ -112,11 +128,9 @@ ArticleIndex.search(
 ArticleIndex.search().filter(es.RawQuery({"match_phrase_prefix": {"title": "clim"}}))
 ```
 
-`FunctionScore`, `RawQuery`, `decay()` and `field_value_factor()` work on Elasticsearch and OpenSearch.
+## The engine's client
 
-## The raw client
-
-`backend.client` is the engine's own client:
+`backend.client` is the client that the backend uses to talk to the engine. Use it for anything outside searching and indexing:
 
 ```python
 backend = sift.search_backends["default"]
@@ -129,10 +143,10 @@ backend.client.indices.stats()  # Elasticsearch
 | Meilisearch, Typesense | The official Python client |
 | Solr | An `httpx.Client` on Solr's base URL |
 
-`results.raw` holds the engine's response for a search.
+The engine's full response to a search is in `results.raw`.
 
-## Next
+## See also
 
 - [Features per backend](../reference/backends/index.md)
 - [Writing a backend](writing-a-backend.md)
-- [Security](security.md): what must stay in code
+- [Security](security.md), for what must stay in code

@@ -1,112 +1,151 @@
 ---
 title: Contributing
-description: Work on sift itself - the code standard, the repository layout, running tests, and building these docs.
+description: The code standard, how reviews work, the repository layout, running the tests, and building the docs.
 ---
+
+This page is for people working on sift itself. It covers the code standard, how code is reviewed, where things live, and how to run the tests and build the docs.
 
 sift is a uv workspace with four packages in `packages/`: `python-sift`, `django-sift`, `django-sift-modelsearch` and `django-sift-wagtail`. The docs site is in `docs/`.
 
-## The standard
+## The code standard
 
-### Every line earns its place
+### Value
 
-Code is there because it gives users something. Less code is better, but never at the cost of quality: a clear twenty lines beat a clever five. Features that cost more to maintain than they give are candidates to remove.
+Code is only there when it gives users something. Less code is better, but not at the cost of quality. Twenty clear lines are better than five clever ones. A feature that costs more to maintain than it gives is a candidate for removal.
 
 ### Where things live
 
-It must be obvious where to find something. A package holds one kind of thing, and its name says which: `backends/` holds the engines, not the machinery around them; `query/` holds what builds a search. A module named after a concept (`picking.py`) lives with the other modules of that concept, not at the top level because it was convenient. When a directory mixes kinds, split it.
+It must be obvious where to find something. A package holds one kind of thing, and its name says which. For example, `backends/` holds the engines and not the machinery around them, and `query/` holds what builds a search.
+
+A module named after a concept, such as `picking.py`, lives with the other modules of that concept. It doesn't go at the top level because that was convenient. When a directory mixes kinds of things, split it.
 
 ### One concern per module and class
 
-A class does one job. A method that's handy to have somewhere but belongs to another concern goes to that concern (a search class doesn't know the ORM; a form doesn't know an engine). The same for modules: one that serves two masters becomes two.
+A class does one job. A method that would be handy to have on a class, but belongs to another concern, goes to that concern. For example, a search class doesn't know about the ORM, and a form doesn't know about an engine.
 
-### Shared pieces instead of copies
+The same applies to modules. A module that serves two concerns becomes two modules.
 
-Logic repeated in two places with the same meaning becomes one shared piece, named for what it does. Repetition that only looks alike (two things that will change for different reasons) stays separate. Abstractions come from real repetition, not from guessing at future needs.
+### Shared code instead of copies
+
+When the same logic with the same meaning appears in two places, it becomes one shared piece, named for what it does. Code that only looks alike, because it will change for different reasons, stays separate.
+
+Abstractions come from real repetition, not from guesses about future needs.
 
 ### Abstractions
 
-Inside the package, compose small pieces (has-a). Where users extend sift (indexes, forms, views, backends), use Django-style subclassing, since that's what Django developers expect. Things other packages own (languages, model extensions, look kinds, widgets) plug in through a small contract plus a registry, so indexes get support automatically.
+Inside a package, compose small pieces (has-a).
 
-### Typed properly
+Where users extend sift, such as indexes, forms, views and backends, use Django-style subclassing. That's what Django developers expect.
 
-Everything is typed, and `ty check` passes without blanket ignores; a `ty: ignore` names its rule and says why when it isn't obvious. Public signatures use precise types: generics, `Self`, `Protocol`s for contracts, typed field expressions over strings. `Any` only where values are genuinely dynamic (documents, engine JSON). Users' type checkers catch their mistakes: `ArticleIndex.views >= "ten"` fails to type-check.
+Things that other packages own, such as languages, model extensions, look kinds and widgets, plug in through a small contract and a registry. Indexes then support them automatically.
 
-### Named properly
+### Types
 
-Names say what a thing is or does, in the domain's words: plain names (`Index`, `Search`, `Period`), no package name in identifiers, no abbreviations a reader must decode, no short aliases (`ArticleIndex.title`, never `A = ArticleIndex`). Examples in code, docstrings and help text span domains (shops, news, rentals, listings), not commerce only.
+Everything is typed. `ty check` passes without blanket ignores. A `ty: ignore` names its rule, and says why when the reason isn't obvious.
+
+Public signatures use precise types: generics, `Self`, `Protocol`s for contracts, and typed field expressions rather than strings. Use `Any` only where values are genuinely dynamic, such as documents and engine JSON.
+
+Users' type checkers should catch their mistakes. For example, `ArticleIndex.views >= "ten"` fails to type-check.
+
+### Names
+
+A name says what a thing is or does, in the words of the domain. Use plain names such as `Index`, `Search` and `Period`. Don't put the package name in identifiers. Don't use abbreviations that a reader must decode.
+
+Don't create short aliases. Write `ArticleIndex.title`, never `A = ArticleIndex`.
+
+Examples in code, docstrings and help text come from many domains, such as shops, news, rentals and listings, not only from commerce.
 
 ### Idiomatic Python
 
 The code reads like good modern Python:
-- `ruff` and `ruff format` clean.
-- Plain data in `dataclass`es (frozen when it's a value), choices in `Enum`s, contracts as `Protocol`s.
-- Comprehensions, context managers, `pathlib`, f-strings; the standard library before a dependency.
-- Properties over getters and setters; no mutable defaults; explicit `__all__` where a package re-exports.
-- Exceptions over sentinel return values for errors; `None` only for "not there".
+
+- `ruff check` and `ruff format` report nothing.
+- Plain data goes in `dataclass`es, frozen when the data is a value. Choices are `Enum`s. Contracts are `Protocol`s.
+- Use comprehensions, context managers, `pathlib` and f-strings. Prefer the standard library to a new dependency.
+- Use properties rather than getters and setters. Don't use mutable default arguments. Set `__all__` explicitly where a package re-exports names.
+- Raise exceptions for errors rather than returning sentinel values. Return `None` only to mean "not there".
 
 ### Sync and async
 
-Every entry point that waits on the network or the database works in both: search, indexing, views, backends. The logic is written once; sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both are tested. Where the waiting is spread through the logic, a step generator holds it once and yields what it waits on; `run()` and `arun()` in `python_sift.backends.base.steps` drive it by calling or awaiting.
+Every entry point that waits on the network or the database works both sync and async. This covers searching, indexing, views and backends.
 
-### Fast
+The logic is written once. Sync and async differ only at the edge that does the waiting, never in two copies of the logic. Both paths are tested.
 
-Searches make as few engine requests as their features need, and the docs say when a feature costs more. Pages and views make a bounded number of database queries (no N+1); admin configuration is read from the cached loader, not per request. Hot paths aren't left slow for convenience; slow paths are measured before they're optimised.
+Where the waiting is spread through the logic, a step generator holds the logic once and yields what it waits on. `run()` and `arun()` in `python_sift.backends.base.steps` drive the generator, by calling or by awaiting.
 
-### Errors that help
+### Performance
 
-An error says what's wrong and what to do about it ("`price` isn't sortable: declare it `sortable=True`"). It raises a specific class from `python_sift.exceptions` (or the Django package's own), so callers can catch what they mean. Problems that can be found before production are found by `sift check` or Django's system checks.
+A search makes only as many engine requests as its features need. The docs say when a feature costs extra requests.
 
-### Public and private
+Pages and views make a bounded number of database queries, with no N+1 queries. Admin configuration is read from the cached loader, not on every request.
 
-The public API is what a package exports from its `__init__` and what the docs show. Everything else may change freely and is named or placed as internal (a leading underscore for helpers, or an internal module). Public API gets the most care: consistent names and argument orders across packages, keyword-only options, and no leaking of internal types.
+Hot paths aren't left slow for convenience. Slow paths are measured before they are optimised.
+
+### Errors
+
+An error says what's wrong and what to do about it. For example: "`price` isn't sortable: declare it `sortable=True`".
+
+An error raises a specific class from `python_sift.exceptions`, or from the Django package's own exceptions, so callers can catch exactly what they mean.
+
+Problems that can be found before production are found by `sift check` or by Django's system checks.
+
+### Public and private API
+
+The public API is what a package exports from its `__init__` and what the docs show. Everything else may change freely. It is named or placed as internal, with a leading underscore for helpers, or in an internal module.
+
+The public API gets the most care. Names and argument orders are consistent across packages. Options are keyword-only. Internal types don't leak into it.
 
 ### Comments and docstrings
 
-Docstrings and comments explain why, what's surprising, or what a caller must know; type hints say the rest. No RST roles (`:class:`), no section-divider comments (`# --- x ---`), no docstrings that restate the name and types.
+Docstrings and comments explain why, point out what's surprising, or say what a caller must know. Type hints say the rest.
+
+Don't use RST roles such as `:class:`. Don't write section-divider comments such as `# --- x ---`. Don't write docstrings that only restate the name and types.
 
 ### Admin and frontend
 
-- Configurable in the admin first; code is the escape hatch.
-- Every field an admin sees has a `help_text` that says what it does and what changes.
-- Show what a setting will do before it's saved: previews, "try it".
-- The console is sift's own views inside the admin's frame, plain JS and the host's CSS variables; no component libraries.
-- Front-end JS supports both HTML-swap and JSON-render pages (`mode: "html" | "json"`).
-- Accessible: the browser tests run axe on every console page.
+- Features are configurable in the admin first. Code is the escape hatch.
+- Every field that an admin sees has a `help_text`, which says what the field does and what changes when it is set.
+- The admin shows what a setting will do before it is saved, with previews and "try it" controls.
+- The search console is sift's own views inside the admin's frame. It uses plain JavaScript and the host's CSS variables, and no component libraries.
+- Front-end JavaScript supports both pages that swap HTML and pages that render JSON (`mode: "html" | "json"`).
+- The console is accessible. The browser tests run axe on every console page.
 
 ### Tests
 
-- Behaviour that must hold on every backend is in the shared conformance suite (`python_sift.testing`), run against each engine.
-- A test's name is a sentence saying what holds.
-- No test depends on another's order or leftovers: each sets up what it needs.
-- Sync and async paths are both tested.
+- Behaviour that must hold on every backend goes in the shared conformance suite, `python_sift.testing`, which runs against each engine.
+- A test's name is a sentence that says what holds.
+- No test depends on the order of other tests, or on what they leave behind. Each test sets up what it needs.
+- Both the sync and the async paths are tested.
 
 ### Compatibility
 
-Nothing is released, so nothing needs to stay compatible: rename, move and remove cleanly, without shims.
+Nothing has been released yet, so nothing needs to stay compatible. Rename, move and remove things cleanly, without compatibility shims.
 
 ## Reviewing
 
-A review checks the code against the standard, area by area (python-sift's query and core, the backends, Django's forms and views, the console, analytics, the modelsearch and Wagtail packages). It looks for, in order:
+A review checks the code against the standard, one area at a time. The areas are python-sift's query and core, the backends, Django's forms and views, the console, analytics, and the modelsearch and Wagtail packages.
 
-1. Correctness: bugs, and backends behaving differently where they shouldn't.
-2. Structure: things in the wrong place, modules and classes with more than one concern.
-3. Public API: consistency across packages, typing, naming; it's frozen at the first release.
-4. Duplication and abstractions: copies that should be shared, abstractions that don't pay.
-5. Value: code that doesn't earn its place.
-6. Sync and async parity.
-7. Performance: engine requests per search, database queries per page.
-8. Tests: gaps, slow or order-dependent tests.
-9. Everything else in the standard: naming, idioms, comments, errors.
+A review looks for these, in this order:
 
-Findings come as a list per area, each with where, what and a proposed fix; nothing changes until they're agreed. Security has its own audit.
+1. Correctness: bugs, and backends that behave differently where they shouldn't.
+2. Structure: things in the wrong place, and modules or classes with more than one concern.
+3. Public API: consistency across packages, typing and naming. The public API is frozen at the first release.
+4. Duplication and abstractions: copies that should be shared, and abstractions that don't pay for themselves.
+5. Value: code that isn't worth keeping.
+6. Parity between sync and async.
+7. Performance: engine requests per search, and database queries per page.
+8. Tests: gaps, and tests that are slow or depend on order.
+9. Everything else in the standard: naming, idioms, comments and errors.
+
+The findings are a list per area. Each finding says where the problem is, what it is, and a proposed fix. Nothing changes until the findings are agreed. Security has its own audit.
 
 ## Package layout
 
-Each directory holds one kind of thing; its name says which.
+Each directory holds one kind of thing, and its name says which.
 
 ```
 packages/
-├── python-sift/sift/          the framework-agnostic core; must not import Django
+├── python-sift/python_sift/   the framework-agnostic core; must not import Django
 │   ├── schema/            defining indexes: index.py (Index), fields.py, objects.py and
 │   │                      periods.py (structured values), variants.py, attributes.py,
 │   │                      dimensions.py, partitions.py, translations.py, embedders.py,
@@ -164,43 +203,56 @@ packages/
     └── apps.py, management/, templates/, migrations/, static/
 ```
 
-A ruff rule bans Django imports anywhere in python-sift, and a test imports every python-sift module with Django blocked.
+python-sift must not import Django. A ruff rule bans Django imports anywhere in python-sift, and a test imports every python-sift module with Django blocked.
 
 ## Development
 
+Install the whole workspace in editable mode:
+
 ```bash
-uv sync                                   # the whole workspace, editable
-(cd packages/python-sift && uv run pytest)    # the core; starts containers as needed (Docker or Podman)
-(cd packages/django-sift && uv run pytest)
-(cd packages/django-sift && uv run pytest -m browser)  # sift.js in headless Chromium (once: uv run playwright install chromium)
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
-uv run tox                                # core, plus django-sift on every supported Django version
-uv build --all-packages                   # the wheels
+uv sync
 ```
 
-Integration tests start their services (e.g. PostgreSQL) with testcontainers, once per run. Docker and Podman both work; `SIFT_CONTAINER_RUNTIME=docker|podman` forces one. For a faster loop, start the services once and point the tests at them:
+These commands run the tests and checks:
+
+| Command | Does |
+|---|---|
+| `uv run pytest` in `packages/python-sift` | Runs the core's tests. Starts the engines it needs in containers. |
+| `uv run pytest` in `packages/django-sift` | Runs django-sift's tests. |
+| `uv run pytest -m browser` in `packages/django-sift` | Tests sift.js in headless Chromium. Install the browser once with `uv run playwright install chromium`. |
+| `uv run ruff check .`, `uv run ruff format --check .` | Lint and check formatting. |
+| `uv run ty check` | Type-checks the workspace. |
+| `uv run tox` | Runs the core's tests, django-sift's tests on every supported Django version, and the modelsearch and Wagtail packages' tests. |
+| `uv build --all-packages` | Builds the wheels. |
+
+The integration tests start their services, such as PostgreSQL, with testcontainers, once per test run. Docker and Podman both work. To force one, set `SIFT_CONTAINER_RUNTIME` to `docker` or `podman`.
+
+For a faster loop, start the services once with the repository's `compose.yaml`, and point the tests at them:
 
 ```bash
 docker compose up -d     # or: podman compose up -d
 export SIFT_TEST_POSTGRES_URL=postgresql://sift:sift@localhost:54329/sift
 ```
 
-`SIFT_TEST_<SERVICE>_URL` works for each service (`POSTGRES`, `ELASTICSEARCH`, `OPENSEARCH`, `MEILISEARCH`, `TYPESENSE`, `SOLR`). `SIFT_TEST_ENGINE_EMBEDDING=1` also runs the tests of [embedding in the engine](guides/vectors.md#2-the-engine-embeds) on Meilisearch, Typesense and OpenSearch; they download small models, so they're off by default.
+`SIFT_TEST_<SERVICE>_URL` works for each service: `POSTGRES`, `ELASTICSEARCH`, `OPENSEARCH`, `MEILISEARCH`, `TYPESENSE` and `SOLR`.
+
+The tests of [embedding in the engine](guides/vectors.md#2-the-engine-embeds), on Meilisearch, Typesense and OpenSearch, download small models, so they are off by default. Set `SIFT_TEST_ENGINE_EMBEDDING=1` to run them.
 
 ## The docs
 
-The docs are a [Starlight](https://starlight.astro.build/) site in `docs/`. Pages are Markdown in `docs/src/content/docs/`, so they also read on GitHub. You need Node.js 22.23 or later (what Astro requires).
+The docs are a [Starlight](https://starlight.astro.build/) site in `docs/`. The pages are Markdown files in `docs/src/content/docs/`, so they can also be read on GitHub. Building the site needs Node.js 22.23 or later, as Astro requires.
 
 ```bash
 cd docs
-npm install
-npm run dev       # http://localhost:4321, reloads as you edit
-npm run build     # the static site in docs/dist/; fails on broken links between pages
+npm ci
+npm run dev       # serves http://localhost:4321 and reloads as you edit
+npm run build     # builds the static site in docs/dist/
 ```
 
-- Link to other pages by file, `[Facets](../guides/facets.md#buckets-named-ranges)`. The build turns these into site URLs and fails on links to pages that don't exist.
-- Add a page to the sidebar in `docs/astro.config.mjs`.
-- Lead each page with what the reader can do and a working example. End it with "Next" links.
-- Python blocks are formatted by `uv run ruff format`, like the code. Check examples against the memory backend before you commit them.
+Link to other pages by their file, such as `[Facets](../guides/facets.md#buckets-named-ranges)`. The build turns these links into site URLs, and fails on links to pages that don't exist.
+
+To add a page to the sidebar, edit `docs/astro.config.mjs`.
+
+Start each page with a sentence or two about what it covers, then show working examples. Where it helps, end the page with a "See also" list of related pages.
+
+Python code blocks are formatted with `uv run ruff format`, like the code. Check examples on the memory backend before you commit them.

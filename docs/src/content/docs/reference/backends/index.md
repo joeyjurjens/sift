@@ -1,11 +1,17 @@
 ---
 title: Features per backend
-description: What each backend supports natively, what sift emulates and what that costs, and what's unsupported.
+description: Which features each backend supports natively, which sift emulates and at what cost, and which are unsupported.
 ---
 
-Each backend declares what it supports. sift uses an engine's own feature where there is one (**native**). Where there isn't, it does the work itself when it can do it correctly (**emulated**), which usually costs extra queries. Otherwise the feature is **unsupported**, and a search that needs it raises `UnsupportedFeature` before anything is sent.
+This page lists which features each backend supports. Each feature is in one of three states on a backend:
 
-✓ native · **E** emulated by sift · – unsupported
+| Mark | State | Meaning |
+|---|---|---|
+| ✓ | Native | sift uses the engine's own feature. |
+| E | Emulated | The engine has no such feature, so sift does the work itself. This usually costs extra queries. sift only emulates a feature when it can give correct results. |
+| – | Unsupported | A search that uses the feature raises `UnsupportedFeature` before anything is sent to the engine. |
+
+Notes after a mark describe limits, such as "one geo field". "with `fuzzy`" means the feature needs that backend option.
 
 ## Text
 
@@ -75,7 +81,7 @@ Each backend declares what it supports. sift uses an engine's own feature where 
 
 ## What each emulation does and costs
 
-None of these are configurable unless the row says so. Where a backend has the feature natively, sift always uses the native one.
+This table describes how sift emulates each feature, and what it costs. You can't configure an emulation unless its row says so. When a backend has a feature natively, sift always uses the native feature.
 
 | Emulated feature | Backends | What sift does | Cost |
 |---|---|---|---|
@@ -94,7 +100,9 @@ None of these are configurable unless the row says so. Where a backend has the f
 | Text variants | Memory, PostgreSQL, SQLite, Meilisearch, Typesense; keyword and normalized variants everywhere | Copies the field's value into the variant when indexing | Larger documents |
 | Hybrid search | Memory, PostgreSQL, SQLite, Elasticsearch, Solr; others in some cases | Runs the text and the vector search with the same filters, and merges them with reciprocal rank fusion | Two searches. Facets and highlights come from the text side. |
 
-Some features cost extra on every backend:
+### Features with a cost on every backend
+
+These features cost extra on every backend, including those where they are native:
 
 | Feature | Cost |
 |---|---|
@@ -103,17 +111,21 @@ Some features cost extra on every backend:
 | `sift.in_queryset()` on a search engine | One database query for the ids, and no result cache |
 | `MultiSearch` page `n` | Each search fetches its first `n × size` hits |
 
-### Native hybrid search: when it applies
+### When hybrid search is native
 
-| Backend | Native when | Otherwise |
-|---|---|---|
-| Meilisearch | Plain text plus a vector, without `order_by()` or a cursor | sift fuses |
-| Typesense | The vector side is `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor | sift fuses |
-| OpenSearch | `semantic_ratio` strictly between 0 and 1, without sorting, cursors, collapsing or boosts | sift fuses |
+Meilisearch, Typesense and OpenSearch run hybrid searches natively only in some cases. In every other case, sift runs the two searches and fuses them.
 
-`backend.features.support(Feature.VECTOR_HYBRID)` reports `NATIVE` for these backends, though sift still fuses the searches in the right-hand column.
+| Backend | Native when |
+|---|---|
+| Meilisearch | The search is plain text plus a vector, without `order_by()` or a cursor. |
+| Typesense | The vector side is `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. |
+| OpenSearch | `semantic_ratio` is strictly between 0 and 1, and the search has no sorting, cursor, collapsing or boosts. |
+
+For these three backends, `backend.features.support(Feature.VECTOR_HYBRID)` reports `NATIVE`, even though sift fuses the searches that don't match the conditions above.
 
 ## Checking support in code
+
+A backend's `features` attribute tells you what it supports:
 
 ```python
 import python_sift as sift
@@ -124,9 +136,11 @@ backend.features.support(sift.Feature.RANKING_PINNED)  # NATIVE, EMULATED or Non
 backend.features.as_dict()  # {"text": {"fuzzy": ...}, ...}
 ```
 
-The search console shows the same for each index and backend.
+The search console shows the same information for each index and backend.
 
-## Per backend
+## Backend reference pages
+
+Each backend's page covers its options, how it stores an index, how it matches and ranks text, and how to reach the engine's own features.
 
 - [PostgreSQL](postgres.md)
 - [SQLite](sqlite.md)
@@ -135,5 +149,3 @@ The search console shows the same for each index and backend.
 - [Typesense](typesense.md)
 - [Solr](solr.md)
 - [Memory](memory.md)
-
-Each page covers its options, how your index is stored, how text is matched and ranked, and which engine features you can reach.

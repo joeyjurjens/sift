@@ -1,43 +1,102 @@
 ---
 title: Management commands
-description: The sift management command and its actions.
+description: The sift management command, its actions and options, and the commands of the other packages.
 ---
+
+django-sift adds one management command, `sift`. It sets up index storage, indexes documents, and checks searches.
 
 ```bash
 python manage.py sift ACTION [--index NAME] [--backend ALIAS]
 ```
 
-`--index` and `--backend` work on every action and can be repeated. Without them, an action covers every registered index on each of its backends.
+## Options for every action
 
-| Action | Does | Extra options |
-|---|---|---|
-| `status` | Lists each index, its backends and document counts | |
-| `setup` | Creates storage (tables, mappings, settings). Idempotent. Applies new fields in place where the engine can. | |
-| `update` | Indexes every document, overwriting existing ones | `--batch-size` (500) |
-| `rebuild` | Replaces every document, swapped in atomically | `--batch-size` (500), `--force` to discard an interrupted rebuild |
-| `clear` | Removes every document | |
-| `flush` | Writes task mode's pending changes now, for example from cron | `--include-waiting` to also retry changes still backing off |
-| `prune` | Removes recorded search queries older than `SEARCH_ANALYTICS["retention_days"]` | |
-| `check` | Checks that each backend would accept the searches the project runs, without sending any. Exits non-zero on errors. | `--like BACKEND` to check as if every backend were that engine; `--strict` to fail on warnings too |
+| Option | Meaning |
+|---|---|
+| `--index NAME` | Only act on this index. Can be repeated. By default, the action covers every registered index. |
+| `--backend ALIAS` | Only act on this backend alias. Can be repeated. By default, each index is handled on every backend it uses. |
 
-Examples:
+## Actions
+
+| Action | Does |
+|---|---|
+| [`status`](#status) | Lists each index, its backends and their document counts. |
+| [`setup`](#setup) | Creates the storage each index needs. |
+| [`update`](#update) | Indexes every document. |
+| [`rebuild`](#rebuild) | Replaces every document. |
+| [`clear`](#clear) | Removes every document. |
+| [`flush`](#flush) | Writes task mode's pending changes now. |
+| [`prune`](#prune) | Removes old recorded search queries. |
+| [`check`](#check) | Checks that each backend would accept the project's searches. |
+
+### `status`
+
+Lists each index, the backends it uses, and the number of documents on each.
+
+### `setup`
+
+Creates the storage each index needs, such as tables, mappings and index settings. Running it again is safe. Where the engine allows it, `setup` applies new and changed fields to existing storage. Where it doesn't, it raises `ConfigurationError` and says to rebuild.
+
+### `update`
+
+Indexes every document, and overwrites documents that are already in the index.
+
+| Option | Meaning |
+|---|---|
+| `--batch-size N` | How many documents to prepare and write per batch. Default: `500`. |
+
+### `rebuild`
+
+Replaces every document in the index. Backends with atomic rebuilds keep serving the old documents until the new set is complete, then swap it in.
+
+| Option | Meaning |
+|---|---|
+| `--batch-size N` | How many documents to prepare and write per batch. Default: `500`. |
+| `--force` | Discard a rebuild that is still marked as running because it was interrupted. Without it, `rebuild` refuses to start while another rebuild is marked as running. |
+
+### `clear`
+
+Removes every document from the index.
+
+### `flush`
+
+Writes the changes that task mode has queued, straight away. You can run it from cron, for example.
+
+| Option | Meaning |
+|---|---|
+| `--include-waiting` | Also retry changes that are waiting after a failed attempt. |
+
+### `prune`
+
+Removes recorded search queries that nobody has searched for in `SEARCH_ANALYTICS["retention_days"]` days. See [`SEARCH_ANALYTICS`](settings.md#search_analytics).
+
+### `check`
+
+Checks that each backend would accept the searches the project runs, without sending any of them. Exits with a non-zero status if it finds errors. See [Testing your search](../guides/testing.md#check-every-search-the-project-runs).
+
+| Option | Meaning |
+|---|---|
+| `--like BACKEND` | Check every backend as if it were this engine, given as a backend's dotted path. |
+| `--strict` | Also fail on warnings. |
+
+## Examples
 
 ```bash
 python manage.py sift rebuild --index blog.article
 python manage.py sift setup --backend site
-python manage.py sift check --like sift.backends.meilisearch.MeilisearchBackend --strict
+python manage.py sift check --like python_sift.backends.meilisearch.MeilisearchBackend --strict
 ```
 
-The search console runs `setup`, `update`, `rebuild` and `clear` as jobs, with progress and history.
+The search console can also run `setup`, `update`, `rebuild` and `clear`. It runs them as jobs and shows their progress and history.
 
-## Other packages
+## Commands of the other packages
 
 | Command | Package | Does |
 |---|---|---|
-| `sift_modelsearch_export MODEL` | django-sift-modelsearch | Prints the index made from a model's `search_fields` as code, such as `wagtailcore.Page` |
-| `update_index`, `rebuild_modelsearch_index` | Wagtail, django-modelsearch | Rebuild through sift when the modelsearch backend is sift's |
+| `sift_modelsearch_export MODEL` | django-sift-modelsearch | Prints the index that sift builds from a model's `search_fields`, as Python code. `MODEL` is an app label and model name, such as `wagtailcore.Page`. |
+| `update_index`, `rebuild_modelsearch_index` | Wagtail, django-modelsearch | When sift is the modelsearch backend, these commands rebuild through sift. |
 
-## Next
+## See also
 
 - [Keeping indexes in sync](../guides/keeping-in-sync.md)
 - [Testing your search](../guides/testing.md)

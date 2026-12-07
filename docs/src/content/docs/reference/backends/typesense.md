@@ -1,9 +1,11 @@
 ---
 title: Typesense
-description: Typesense 30+ - options, collection schema, ranking, and what's native or emulated.
+description: The Typesense backend's options, collection schema and ranking, and which features are native or emulated.
 ---
 
-Fast, typo-tolerant search with native pinning, range facets and grouping.
+The Typesense backend supports Typesense 30 and later. Typesense is fast and tolerates typos. It has native pinning, range facets and grouping.
+
+Install the client with the `typesense` extra, for example `pip install "python-sift[typesense]"`.
 
 ```python
 SEARCH_BACKENDS = {
@@ -18,25 +20,30 @@ SEARCH_BACKENDS = {
 
 | Option | Default | Meaning |
 |---|---|---|
-| `nodes` | `["http://localhost:8108"]` | Node URLs |
-| `api_key` | | An admin API key |
-| `index_prefix` | `""` | Prefix for collection names |
-| `collection_settings` | `{}` | Extra [collection options](https://typesense.org/docs/latest/api/collections.html), used when a collection is created: `token_separators`, `symbols_to_index` |
-| `client` | `{}` | Extra client configuration, such as `{"connection_timeout_seconds": 5}` |
-| `model_timeout` | `600` | Seconds to wait for an embedding model to download |
+| `nodes` | `["http://localhost:8108"]` | The node URLs. |
+| `api_key` | `""` | An admin API key. |
+| `index_prefix` | `""` | A prefix for collection names. |
+| `collection_settings` | `{}` | Extra [collection options](https://typesense.org/docs/latest/api/collections.html), such as `token_separators` and `symbols_to_index`. Used when a collection is created. |
+| `client` | `{}` | Extra client configuration, such as `{"connection_timeout_seconds": 5}`. |
+| `model_timeout` | `600` | How many seconds to wait for an embedding model to download. |
 
 ## How your index is stored
 
-Each sift index is an alias pointing at a collection (`<alias>__<random>`). A rebuild fills a new collection, then moves the alias.
+Each sift index is an alias that points at a collection named `<alias>__<random>`. A rebuild fills a new collection, then moves the alias to it.
 
-- Only fields that are searched, filtered, faceted or sorted go into the schema. Every value is stored.
-- Dates, datetimes and decimals also get numeric `sift_n_<field>` fields. Geo points get `sift_geo_<field>`.
-- `sift_present` lists the fields that have a value, which is how `exists()` filters.
-- Keyword fields index ASCII punctuation as part of their words (`symbols_to_index`), so `C++` and `C#` stay apart. Typesense still compares string filters by their words, ignoring case, spaces between words and backticks. Facet values come back cut to 255 characters.
-- Nested fields are stored flat, plus the elements as an `object[]` field; collections get `enable_nested_fields`. Adding the first nested field to a collection needs a rebuild.
-- `sift setup` adds new fields and redefines changed ones in place; Typesense re-indexes the field.
+Only fields that are searched, filtered, faceted or sorted are added to the collection schema. Every value is stored in the document.
 
-Per field, `options={"typesense": {...}}` is merged into the schema entry:
+Dates, datetimes and decimals also get a numeric field, `sift_n_<field>`. Geo points get a field named `sift_geo_<field>`.
+
+The `sift_present` field lists the fields that have a value. `exists()` filters use it.
+
+Keyword fields index ASCII punctuation as part of their words, using `symbols_to_index`, so `C++` and `C#` stay apart. Typesense still compares string filter values by their words. It ignores case, spaces between words and backticks. Facet values are cut to 255 characters.
+
+Nested fields are stored flat, and their elements are also stored as an `object[]` field. Collections get `enable_nested_fields`. Adding the first nested field to an existing collection needs a rebuild.
+
+`sift setup` adds new fields to the schema, and redefines changed fields in place. Typesense then re-indexes those fields.
+
+A field's `options={"typesense": {...}}` is merged into its schema entry:
 
 ```python
 title = sift.TextField(options={"typesense": {"locale": "nl", "stem": True}})
@@ -44,56 +51,72 @@ title = sift.TextField(options={"typesense": {"locale": "nl", "stem": True}})
 
 ## Ranking
 
-Typesense ranks by its text match score.
+Typesense ranks documents by its text match score.
 
 | Query | Compiled to |
 |---|---|
-| Any | `query_by` the searched fields, `query_by_weights` = `boost × 10` (integers 0 to 127) |
-| `Match`, any word | Typesense's default `drop_tokens_threshold`: all words first, dropping words only when nothing matches |
+| Every text query | `query_by` lists the searched fields. `query_by_weights` is each field's boost times 10, as an integer from 0 to 127. |
+| `Match`, any word | Typesense's default `drop_tokens_threshold`. It looks for all the words first, and drops words only when nothing matches. |
 | `Match`, all words | `drop_tokens_threshold: 0` |
 | `Match`, `Phrase` | `prefix: false` |
 | `Phrase` | A quoted query |
-| `Fuzzy` | `num_typos` (2, or the node's `distance`) |
-| `Autocomplete` | `prefix: true` on every field, `drop_tokens_threshold: 0` |
-| `Pinned` | Native `pinned_hits`, with `filter_curated_hits`, so pinned documents must pass the filters. Typesense keeps a pinned place for an id it doesn't show, so sift first looks up which pinned documents exist and pass the filters (one more request), and pins only those. |
+| `Fuzzy` | `num_typos`: 2, or the node's `distance` |
+| `Autocomplete` | `prefix: true` on every field, and `drop_tokens_threshold: 0` |
+| `Pinned` | The native `pinned_hits`, with `filter_curated_hits`, so pinned documents must pass the filters |
 
-Typo tolerance is on by default (`num_typos: 2`), even for `Match`.
+Typo tolerance is on by default, with `num_typos: 2`. This also applies to `Match`.
 
-Typesense has no per-query numeric scoring, so `boost()` raises `UnsupportedFeature`. Its own way is bucketed sorting by text match, then by a field, through `native()`:
+Typesense keeps a pinned position for an id even when it doesn't return the document. sift therefore first looks up which pinned documents exist and pass the filters, and pins only those. This takes one extra request.
+
+Typesense can't adjust scores by a number per query, so `boost()` raises `UnsupportedFeature`. Typesense's own approach is to sort by text match in buckets and then by a field. You can do this with `native()`:
 
 ```python
 def popular_first(params):
     return {**params, "sort_by": "_text_match(buckets: 10):desc,popularity:desc"}
 ```
 
-## Native, emulated, unsupported
+## Native, emulated and unsupported features
 
-| | What sift does | Cost |
-|---|---|---|
-| **Multi-select facets, ranges, stats** | Extra searches | In the same multi-search request |
-| **Histograms** | Stats with the search, then range facets | A second request; at most 100 buckets |
-| **"Did you mean"** | Reads which words typo-tolerant searches matched | One request |
-| **More like this** | Reads the documents, searches their frequent words | One extra request |
-| **Text variants** | Copied when indexing | Larger documents |
-| **Hybrid search** | Native for `nearest_text()` on an engine-embedded field (keywords and the embedding in `query_by`, `alpha` as the ratio), without `order_by()` or a cursor; otherwise fused by sift | Fused: two searches |
-| **Unsupported** | Combined text queries (`a \| b`); `boost()`; cursors and `scan()` (Typesense filters can't compare text values, which keyset paging needs); excluding by `startswith` or geo (filters have no NOT, so sift rewrites negations into opposite comparisons, and these have none); negation inside `match()` and excluding a `match()`; pinning ids containing `,` or that the id filter can't express; filtering by ids that are empty or `*`, contain a backtick, start or end with a space, or end with a backslash (deleting such documents still works, one request per id); filtering by a blank string; snapshots; custom analyzers | |
-| **Limits** | At most 250 hits per page. No limit on paging depth. | |
-| **Native** | Everything else, including pinning, range facets, stats, collapse (`group_by`), synonyms and stopwords (per-index sets), facet value search (`facet_query`), vectors (cosine or inner product) | |
+| Feature | State | What sift does | Cost |
+|---|---|---|---|
+| Multi-select facets, ranges, stats | Emulated | Runs extra searches | Sent in the same multi-search request |
+| Histograms | Emulated | Gets stats with the search, then uses range facets | A second request. At most 100 buckets. |
+| "Did you mean" | Emulated | Reads which words typo-tolerant searches matched | One request |
+| More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
+| Text variants | Emulated | Copies the value when indexing | Larger documents |
+| Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |
 
-Facets of a collapsed search are counted in separate queries, so they count documents, not groups, as on other backends.
+These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), facet value search (`facet_query`), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
 
-## Engine features and how to reach them
+A page holds at most 250 hits. Paging depth has no limit.
 
-| Feature | How |
+The facets of a collapsed search are counted in separate queries. They count documents, not groups, as on other backends.
+
+### Unsupported features
+
+- Combined text queries (`a | b`).
+- `boost()`.
+- Cursors and `scan()`. Keyset paging needs to compare text values, and Typesense filters can't.
+- Excluding by `startswith` or by a geo filter. Typesense filters have no NOT, so sift rewrites a negation into the opposite comparison, and these filters have no opposite.
+- Negation inside `match()`, and excluding a `match()`.
+- Pinning ids that contain `,`, or that the id filter can't express.
+- Filtering by ids that are empty or `*`, contain a backtick, start or end with a space, or end with a backslash. Deleting such documents still works, with one request per id.
+- Filtering by a blank string.
+- Snapshots.
+- Custom analyzers.
+
+## Engine features
+
+| Feature | How to use it |
 |---|---|
-| Per-field `locale`, `stem`, `infix`, `token_separators`, `symbols_to_index` | Field `options` or `collection_settings` |
-| Typo settings, drop tokens, exhaustive search, `prioritize_*` | `native()` |
-| Sorting by `_text_match` buckets, `_eval` | `native()`: `sort_by` |
-| Override rules (curation by rule, dynamic filters) | Use sift curations, or `native()` |
-| Auto-embedding | `options={"typesense": {"embed": ...}}` on a `VectorField`; see [Vectors](../../guides/vectors.md#2-the-engine-embeds) |
+| Per-field `locale`, `stem`, `infix`; `token_separators`, `symbols_to_index` | Field `options`, or `collection_settings` |
+| Typo settings, drop tokens, exhaustive search, the `prioritize_*` parameters | `native()` |
+| Sorting by `_text_match` buckets, or by `_eval` | `native()`, setting `sort_by` |
+| Override rules, such as curation by rule or dynamic filters | sift's curations, or `native()` |
+| Auto-embedding | `options={"typesense": {"embed": ...}}` on a `VectorField`. See [Vectors](../../guides/vectors.md#2-the-engine-embeds). |
 | Conversational and natural-language search, analytics rules, presets, scoped API keys | `backend.client`, the official `typesense` client |
 
-## Next
+## See also
 
 - [Features per backend](index.md)
 - [Meilisearch](meilisearch.md)

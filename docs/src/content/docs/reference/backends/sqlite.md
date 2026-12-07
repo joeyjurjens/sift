@@ -1,20 +1,24 @@
 ---
 title: SQLite
-description: Full-text search with SQLite FTS5 - options, storage, ranking, and what's native or emulated.
+description: The SQLite backend's options, storage, text matching and ranking, and which features are native or emulated.
 ---
 
-Real full-text search (FTS5) in a file, for small sites, development and tests.
+The SQLite backend runs full-text search in a SQLite database file, using SQLite's FTS5 extension. It suits small sites, development and tests.
+
+There are two backend classes. `django_sift.backends.sqlite.SQLiteBackend` runs on a Django database connection:
 
 ```python
-# Django
 SEARCH_BACKENDS = {
     "default": {
         "BACKEND": "django_sift.backends.sqlite.SQLiteBackend",
         "OPTIONS": {"database": "default"},
     },
 }
+```
 
-# Without Django: pip install "python-sift[sql]"
+`python_sift.backends.sqlite.SQLiteBackend` connects through SQLAlchemy, without Django. Install it with `pip install "python-sift[sql]"`:
+
+```python
 sift.search_backends.configure(
     {
         "default": {
@@ -25,60 +29,71 @@ sift.search_backends.configure(
 )
 ```
 
+The SQLite library that your Python uses must include FTS5. Most builds do. If yours doesn't, `sift setup` says so.
+
+In Django, the backend runs on Django's own connection, the same way as the [PostgreSQL backend](postgres.md#how-it-runs-in-django).
+
 ## Options
 
 | Option | Default | Meaning |
 |---|---|---|
-| `database` | `"default"` | Django: the `DATABASES` alias |
-| `url`, `engine` | | Without Django: a SQLAlchemy URL or `Engine` |
+| `database` | `"default"` | With Django: the `DATABASES` alias to use. |
+| `url`, `engine` | None | Without Django: a SQLAlchemy URL, or an `Engine`. |
 | `table` | `"sift_documents"` | The documents table. The FTS tables are named after it. |
-| `tokenize` | `"unicode61 remove_diacritics 2"` | The [FTS5 tokenizer](https://www.sqlite.org/fts5.html#tokenizers). `"porter unicode61"` adds English stemming. |
-
-Your Python's SQLite needs FTS5. Most builds have it, and `sift setup` says so if yours doesn't. In Django, the backend runs on Django's connection, like [PostgreSQL](postgres.md#how-it-runs-in-django).
+| `tokenize` | `"unicode61 remove_diacritics 2"` | The [FTS5 tokenizer](https://www.sqlite.org/fts5.html#tokenizers). `"porter unicode61"` adds English stemming. It can't contain quotes. |
 
 ## How your index is stored
 
-- A documents table: `index_name`, `doc_id`, `data` (JSON).
-- An FTS5 table with one row per searchable field per document, so matches can be ranked per field.
-- An `fts5vocab` table over it, for "did you mean".
+`sift setup` creates three tables:
+
+| Table | Holds |
+|---|---|
+| The documents table | One row per document, with `index_name`, `doc_id` and `data` (the document as JSON). |
+| An FTS5 table | One row per searchable field of each document, so matches can be ranked per field. |
+| An `fts5vocab` table over the FTS5 table | The indexed words, for "did you mean". |
 
 ## Text matching and ranking
 
 | Query | Compiled to |
 |---|---|
-| `Match` | The words (letters, digits and combining marks) quoted, joined with `OR`. With `Operator.AND`, one lookup per word, intersected (`INTERSECT`), so every word is found in any of the fields and long queries stay within SQLite's 64 joins. |
+| `Match`, any word | The words, each quoted, joined with `OR`. A word is a run of letters, digits and combining marks. |
+| `Match`, all words (`Operator.AND`) | One lookup per word, combined with `INTERSECT`. Each word must occur in at least one of the fields. This keeps long queries within SQLite's limit of 64 joins. |
 | `Phrase` | An FTS5 phrase |
-| `Autocomplete` | All words, the last as a prefix (`"pol"*`), intersected like `Operator.AND` |
+| `Autocomplete` | All the words, with the last as a prefix (`"pol"*`), combined like `Operator.AND` |
 | `Fuzzy` | Unsupported |
 
-- **Ranking** is FTS5's BM25 with its default parameters, multiplied per field by the field's `boost`, and summed. BM25's parameters aren't configurable.
-- **Language analysis** comes from `tokenize`, for the whole backend.
-- **Highlighting** uses FTS5's `highlight()`; sift cuts snippets itself.
+Ranking uses FTS5's BM25 with its default parameters. Each field's score is multiplied by the field's boost, and the scores are summed. The BM25 parameters can't be configured.
 
-## Filters, facets, sorting
+Language analysis comes from the `tokenize` option, and applies to the whole backend.
 
-- JSON values are read with `json_extract`. Those reads aren't indexed, so filters and sorts scan the index's rows. That's fine at the sizes SQLite search is used for.
-- `startswith` is case-sensitive.
-- Geo distance, histogram buckets and vector scores are computed by small Python functions registered on the connection.
-- At most 64 searchable fields per index.
+Highlighting uses FTS5's `highlight()` function. sift cuts the snippets itself.
 
-## Native, emulated, unsupported
+## Filters, facets and sorting
 
-| | |
+- Values are read from the JSON with `json_extract`. These reads aren't indexed, so filters and sorting scan the rows of the index. At the sizes SQLite search is used for, this is fast enough.
+- The `startswith` lookup is case-sensitive.
+- Geo distances, histogram buckets and vector scores are computed by small Python functions registered on the connection.
+- An index can have at most 64 searchable fields.
+
+## Native, emulated and unsupported features
+
+| State | Features |
 |---|---|
-| **Emulated** | Synonyms and stopwords (in the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches fused) |
-| **Limited** | "Did you mean" only considers words with the same first letter. Vectors are scored exactly, by a scan within the filters. |
-| **Unsupported** | `Fuzzy`, per-field `language`, custom analyzers, `analyze()`, snapshots |
-| **Native** | Everything else |
+| Emulated | Synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
+| Limited | "Did you mean" only suggests words with the same first letter. Vector search is exact: it scans the rows that pass the filters. |
+| Unsupported | `Fuzzy`, per-field `language`, custom analyzers, `analyze()`, snapshots |
+| Native | Everything else |
 
-## Engine features and how to reach them
+## Engine features
 
-| Feature | How |
+| Feature | How to use it |
 |---|---|
-| FTS5 tokenizers: `unicode61`, `porter`, `trigram` | `tokenize` option |
-| BM25 column weights | Not used: field boosts multiply each field's score |
-| `spellfix1`, `sqlite-vec` | Not used: suggestions and vector scoring work without extensions |
-| Anything SQL | [`native()`](../../guides/engine-features.md#native-hooks): SQLAlchemy conditions on `request.table` |
+| The FTS5 tokenizers `unicode61`, `porter` and `trigram` | The `tokenize` option |
+| BM25 column weights | Not used. Field boosts multiply each field's score instead. |
+| The `spellfix1` and `sqlite-vec` extensions | Not used. Suggestions and vector scoring work without extensions. |
+| Any SQL | [`native()`](../../guides/engine-features.md#native-hooks), with SQLAlchemy conditions on `request.table` |
+
+This hook keeps only documents whose `kind` is `"cabin"`:
 
 ```python
 import sqlalchemy as sa
@@ -90,7 +105,7 @@ def only_cabins(request):
     )
 ```
 
-## Next
+## See also
 
 - [Features per backend](index.md)
 - [PostgreSQL](postgres.md)
