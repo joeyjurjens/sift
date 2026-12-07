@@ -60,6 +60,13 @@ def test_try_outs_compare_analyzers_side_by_side(explaining, admin_client: Clien
     assert fragment.count('class="sift-trial"') == 3, "three at most"
 
 
+def test_the_try_out_compares_two_built_in_analyzers_until_others_are_picked(
+    explaining, admin_client: Client
+):
+    page = admin_client.get(BASE, {"text": "Running lamps"}).content.decode()
+    assert page.count('class="sift-trial"') == 2
+
+
 def test_without_an_analyzing_engine_the_try_out_says_so(admin_client: Client):
     page = admin_client.get(BASE, {"text": "Desk"}).content.decode()
     assert "None of the configured engines applies analyzers" in page

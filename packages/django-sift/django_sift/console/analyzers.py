@@ -34,7 +34,7 @@ from python_sift.text.analysis import Analyzer as Spec
 
 MAX_TEXT = 500
 MAX_COMPARED = 3
-DEFAULT_COMPARED = ("standard", "text_en")
+DEFAULT_COMPARED = ("standard", "language")
 EXTRA_STEPS = 1
 
 
