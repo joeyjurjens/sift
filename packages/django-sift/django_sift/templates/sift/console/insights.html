@@ -61,7 +61,7 @@
 <section class="sift-card" aria-labelledby="sift-empty-title">
   <header>
     <h2 id="sift-empty-title">{% translate "Searches that found nothing" %}</h2>
-    <p>{% translate "Most often first. A synonym helps when visitors use other words than your documents (“couch” for sofa); curating a search pins results for it; and some show what's missing from the catalogue." %}</p>
+    <p>{% translate "Most often first. A synonym helps when visitors use other words than your documents (“film” for movie); curating a search pins results for it; and some show what's missing from your site." %}</p>
   </header>
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
@@ -143,7 +143,7 @@
     {% if can_suggest %}
     <form method="post" class="sift-inline-pair">{% csrf_token %}
       <label class="sift-visually-hidden" for="sift-suggest-add">{% translate "A search to suggest" %}</label>
-      <input type="text" id="sift-suggest-add" name="query" maxlength="200" placeholder="{% translate 'A search to suggest, e.g. summer sale' %}" required>
+      <input type="text" id="sift-suggest-add" class="sift-suggest-add" name="query" maxlength="200" placeholder="{% translate 'A search to suggest, e.g. opening hours' %}" required>
       <button class="sift-btn" name="action" value="add">{% translate "Suggest it" %}</button>
     </form>
     {% endif %}

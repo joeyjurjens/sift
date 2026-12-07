@@ -125,6 +125,9 @@ class CurationForm(forms.ModelForm):
                     ),
                 ],
             )
+        self.fields["when_value"].widget.attrs["placeholder"] = gettext_lazy(
+            "Its value, e.g. travel"
+        )
         for name in ("active_from", "active_until"):
             moment = self.fields[name]
             assert isinstance(moment, forms.DateTimeField)

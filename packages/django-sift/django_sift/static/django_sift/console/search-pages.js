@@ -25,7 +25,8 @@
     for (const field of form.querySelectorAll("[data-sift-position]")) field.hidden = true;
 
     if (canEdit) {
-      for (const arrows of form.querySelectorAll(".sift-entry-move:not([data-locked])")) arrows.hidden = false;
+      // Locked entries keep the arrows' room, invisible, so every row lines up.
+      for (const arrows of form.querySelectorAll(".sift-entry-move")) arrows.hidden = false;
       window.sift.reorderable(list, "[data-sift-entry]", () => {
         number();
         form.dispatchEvent(new Event("change", { bubbles: true }));

@@ -45,6 +45,7 @@
       item.dataset.id = id;
       item.querySelector("[data-sift-title]").textContent = title || id;
       item.querySelector("[data-sift-id]").textContent = id;
+      item.querySelector(".sift-doc-title").title = `id ${id}`;
       item.querySelector("[data-sift-item-actions]").hidden = false;
       if (kind === "hidden") for (const button of item.querySelectorAll("[data-sift-move]")) button.remove();
       item.draggable = kind === "pinned";
@@ -82,6 +83,17 @@
         url.searchParams.set("q", input.value.trim());
         window.sift.fragment(found, url, null, { delay: 250 });
       });
+    }
+
+    // The value box means something once a field is picked.
+    const whenField = form.querySelector("select[name=when_field]");
+    const whenValue = form.querySelector("[name=when_value]");
+    if (whenField && whenValue) {
+      const follow = () => {
+        whenValue.hidden = !whenField.value && !whenValue.value;
+      };
+      whenField.addEventListener("change", follow);
+      follow();
     }
 
     const refresh = () => window.sift.fragment(preview, page.dataset.previewUrl, () => new FormData(form));

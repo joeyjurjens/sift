@@ -26,7 +26,7 @@
           </div>
           <details{% if form.errors %} open{% endif %}>
             <summary>
-              {% if can_edit and not row.locked %}<span class="sift-entry-handle" aria-hidden="true" title="{% translate 'Drag to move' %}">⠿</span>{% endif %}
+              {% if can_edit %}<span class="sift-entry-handle" aria-hidden="true"{% if row.locked %} data-locked{% else %} title="{% translate 'Drag to move' %}"{% endif %}>⠿</span>{% endif %}
               <span class="sift-entry-name"><strong>{{ form.label.value|default:row.code_label }}</strong><span class="sift-sub">{{ row.name }}{% if row.source and row.source.name != row.name %} · {{ row.source.name }}{% endif %}</span></span>
               <span class="sift-chips">
                 <span class="sift-chip">{{ row.kind_label }}</span>
@@ -152,12 +152,12 @@
     <section class="sift-card" aria-labelledby="sift-rules-title">
       <header>
         <h2 id="sift-rules-title">{% translate "Where the page changes" %}</h2>
-        <p>{% translate "Rules for some pages only: when a value is picked, or the page is about it (a category page), show, hide, move or relabel an entry. “When category is shoes, show size first.” Elsewhere the page stays as above. Try them in the preview by ticking the value, or by saying what the page is about." %}</p>
+        <p>{% translate "Rules for some pages only: when a value is picked, or the page is about it (a category page), show, hide, move or relabel an entry. “When topic is travel, show region first.” Elsewhere the page stays as above. Try them in the preview by ticking the value, or by saying what the page is about." %}</p>
       </header>
       <div class="sift-card-body">
         {{ rules.management_form }}
         <datalist id="sift-rule-names">{% for name in rules.names %}<option value="{{ name }}">{% endfor %}</datalist>
-        <table class="sift-list sift-rules" data-sift-rules>
+        <div class="sift-scroll"><table class="sift-list sift-rules" data-sift-rules>
           <thead><tr>
             <th scope="col">{% translate "When" %}</th><th scope="col">{% translate "is" %}</th><th scope="col">{% translate "then" %}</th><th scope="col">{% translate "show" %}</th><th scope="col">{% translate "position" %}</th><th scope="col">{% translate "label" %}</th><th scope="col">{% translate "values" %}</th><th scope="col">{% translate "remove" %}</th>
           </tr></thead>
@@ -167,14 +167,14 @@
             <tr data-sift-rule{% if forloop.counter > rules.initial_form_count %} data-sift-rule-new{% endif %}>
               {% for field in row %}<td>
                 <label class="sift-visually-hidden" for="{{ field.id_for_label }}">{{ field.label }} ({% blocktranslate with number=forloop.parentloop.counter %}rule {{ number }}{% endblocktranslate %})</label>
-                {% if field.name == "when" %}<input type="text" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}" list="sift-rule-names" placeholder="category" title="{{ field.help_text }}">
-                {% elif field.name == "equals" %}<input type="text" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}" placeholder="shoes" title="{{ field.help_text }}">
+                {% if field.name == "when" %}<input type="text" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}" list="sift-rule-names" placeholder="{% translate 'filter' %}" title="{{ field.help_text }}">
+                {% elif field.name == "equals" %}<input type="text" name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}" placeholder="{% translate 'value' %}" title="{{ field.help_text }}">
                 {% else %}{{ field }}{% endif %}{{ field.errors }}
               </td>{% endfor %}
             </tr>
           {% endfor %}
           </tbody>
-        </table>
+        </table></div>
         <p class="sift-sub">{% translate "Save to get more empty rows. Several picked values apply each one's rules; where rules disagree, showing wins over hiding." %}</p>
       </div>
     </section>
@@ -190,11 +190,11 @@
     <p class="sift-sub">{% translate "The page's filters as visitors see them, with changes you haven't saved. Tick values or search to try them." %}</p>
     <div class="sift-preview-about" data-sift-preview-about>
       <span class="sift-sub" id="sift-about-title">{% translate "This page is about" %}</span>
-      <label class="sift-visually-hidden" for="sift-about-name">{% translate "Name, e.g. category" %}</label>
-      <input type="text" id="sift-about-name" list="sift-rule-names" placeholder="category" aria-describedby="sift-about-title">
+      <label class="sift-visually-hidden" for="sift-about-name">{% translate "Filter, e.g. topic" %}</label>
+      <input type="text" id="sift-about-name" list="sift-rule-names" placeholder="{% translate 'filter' %}" aria-describedby="sift-about-title">
       <span aria-hidden="true">=</span>
-      <label class="sift-visually-hidden" for="sift-about-value">{% translate "Value, e.g. shoes" %}</label>
-      <input type="text" id="sift-about-value" placeholder="shoes" aria-describedby="sift-about-title">
+      <label class="sift-visually-hidden" for="sift-about-value">{% translate "Value, e.g. travel" %}</label>
+      <input type="text" id="sift-about-value" placeholder="{% translate 'value' %}" aria-describedby="sift-about-title">
     </div>
     <form data-sift-preview-form>
       <div data-sift-builder-preview aria-busy="false">{% include "sift/console/forms/preview.html" %}</div>

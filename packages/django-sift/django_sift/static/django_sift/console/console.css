@@ -306,13 +306,20 @@ html[data-theme="dark"] .sift-console,
 }
 
 /* Toasts: what just happened. */
+/* Over the page, in view wherever it's scrolled to: saving keeps the
+   scroll position, so a toast at the top would go unseen. */
 .sift-toasts {
+  position: fixed;
+  z-index: 100;
+  inset-block-end: 1rem;
+  inset-inline-end: 1rem;
   display: grid;
   gap: 0.5rem;
-  margin: 0 0 1rem;
+  width: min(28rem, calc(100vw - 2rem));
 }
-.sift-toasts:empty {
-  margin: 0;
+.sift-toast {
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  border: 1px solid var(--sift-hairline);
 }
 .sift-toast {
   display: flex;
@@ -420,6 +427,14 @@ html[data-theme="dark"] .sift-console,
 }
 .sift-card-body.sift-flush {
   padding: 0;
+}
+/* Wide tables scroll sideways in their box, not the page with them. */
+.sift-card-body.sift-flush,
+.sift-scroll,
+.sift-chart-table {
+  /* Positioned, so visually hidden text in a cell stays inside too. */
+  position: relative;
+  overflow-x: auto;
 }
 
 /* Settings: label and explanation on the left, the control on the right. */
@@ -1378,11 +1393,23 @@ html[data-theme="dark"] .sift-console,
   list-style: none;
 }
 .sift-entry > details > summary::-webkit-details-marker { display: none; }
-.sift-entry > details > summary::after { content: "▸"; margin-left: auto; color: var(--sift-quiet); }
-.sift-entry > details[open] > summary::after { content: "▾"; }
+/* The open/close chevron, at the size of the console's icons. */
+.sift-entry > details > summary::after {
+  content: "";
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 0 0.35rem 0 auto;
+  border: solid var(--sift-quiet);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.sift-entry > details[open] > summary::after { transform: rotate(45deg); }
 .sift-entry-name { display: flex; flex-direction: column; min-width: 10rem; }
 .sift-entry-name .sift-sub { font-size: 0.8rem; }
 .sift-entry-handle { cursor: grab; color: var(--sift-quiet); user-select: none; }
+.sift-entry-handle[data-locked], .sift-entry-move[data-locked] { visibility: hidden; }
 .sift-entry.sift-dragging { opacity: 0.4; }
 .sift-entry-locked > details > summary { color: var(--sift-quiet); }
 .sift-entry-move { display: flex; flex-direction: column; padding: 0.35rem 0 0 0.5rem; }
@@ -1428,9 +1455,20 @@ html[data-theme="dark"] .sift-console,
 .sift-console .sift-home-elsewhere a:hover { text-decoration: underline !important; }
 
 /* Insights. */
-.sift-periods { display: inline-flex; }
-.sift-periods a { padding: 0.35rem 0.75rem; text-decoration: none !important; color: var(--sift-text); }
-.sift-periods a[aria-current="page"] { background: var(--sift-selected); color: var(--sift-loud); font-weight: 600; }
+/* Links as a segmented control (Insights' periods), like its radio buttons. */
+.sift-console .sift-segmented a {
+  padding: 0.35rem 0.8rem;
+  border-left: 1px solid var(--sift-border);
+  color: var(--sift-text);
+  font-weight: 500;
+  white-space: nowrap;
+  /* Over the Django admin's underline for links, an id-specific rule. */
+  text-decoration: none !important;
+}
+.sift-console .sift-segmented a:first-child { border-left: 0; }
+.sift-console .sift-segmented a:hover { background: var(--sift-surface); }
+.sift-console .sift-segmented a[aria-current="page"] { background: var(--sift-accent); color: var(--sift-accent-fg); }
+.sift-console .sift-suggest-add { flex: 1; min-width: min(100%, 18rem); max-width: 28rem; }
 .sift-row-actions { text-align: right; white-space: nowrap; }
 .sift-row-actions .sift-btn + .sift-btn { margin-left: 0.35rem; }
 
@@ -1477,8 +1515,10 @@ ol.sift-curation-results > li::before { counter-increment: result; content: coun
 [data-sift-try] { width: 100%; box-sizing: border-box; margin-top: 0.5rem; }
 
 .sift-rules td { vertical-align: top; }
-.sift-rules input[type=text], .sift-rules select { width: 100%; min-width: 6rem; box-sizing: border-box; }
-.sift-rules input[type=number] { width: 5rem; }
+.sift-rules th, .sift-rules td { padding-inline: 0.3rem; }
+.sift-rules th:first-child, .sift-rules td:first-child { padding-inline-start: 0; }
+.sift-rules input[type=text], .sift-rules select { width: 100%; min-width: 4.5rem; box-sizing: border-box; }
+.sift-rules input[type=number] { width: 4rem; }
 .sift-preview-about { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-bottom: .75rem; }
 .sift-preview-about input { width: 7rem; }
 .sift-doc-list li[draggable=true] { cursor: grab; }
@@ -1573,3 +1613,4 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 /* Layout utilities, for the odd element a component doesn't place. */
 .sift-console .sift-inline { display: inline; }
 .sift-console .sift-mt-1 { margin-top: 0.75rem; }
+.sift-pager { display: flex; align-items: center; gap: .75rem; margin: 1rem 0; }

@@ -29,7 +29,7 @@
       <div class="sift-card-body sift-flush">
         {{ entries.management_form }}
         {% if entries.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ entries.non_form_errors }}</div>{% endif %}
-        <table class="sift-list sift-profile-entries">
+        <div class="sift-scroll"><table class="sift-list sift-profile-entries">
           <thead><tr>
             <th scope="col">{% translate "Field" %}</th>
             <th scope="col">{% translate "Weight" %}</th>
@@ -41,7 +41,7 @@
             {% include "sift/console/profile_row.html" with form=form errors=True %}
             {% endfor %}
           </tbody>
-        </table>
+        </table></div>
         <template data-sift-entry-template>{% include "sift/console/profile_row.html" with form=entries.empty_form %}</template>
       </div>
       {% if can_edit %}<div class="sift-card-foot"><button type="button" class="sift-btn" data-sift-add-entry hidden>{% translate "Add a field" %}</button></div>{% endif %}

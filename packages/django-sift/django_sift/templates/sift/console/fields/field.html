@@ -116,7 +116,7 @@
         <p class="sift-setting-label sift-looks-step">{% translate "2. Set by hand" %}<small>{% translate "For single values: a label, a colour, an image, a symbol. What a source gives shows as “auto”." %}</small></p>
         {{ display.management_form }}
         {% if display.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ display.non_form_errors }}</div>{% endif %}
-        <table class="sift-list sift-display">
+        <div class="sift-scroll"><table class="sift-list sift-display">
           <thead><tr><th scope="col">{% translate "Value" %}</th>{% for cell in display.empty_form.cells %}<th scope="col" title="{{ cell.kind.help }}">{{ cell.kind.title }}</th>{% endfor %}</tr></thead>
           <tbody>
             {% for row in display %}
@@ -134,7 +134,7 @@
             </tr>
             {% endfor %}
           </tbody>
-        </table>
+        </table></div>
         <p class="sift-card-foot sift-sub">{% translate "Renamed or new groups show here once saved. The last row sets any other value." %}</p>
       </div>
       <aside class="sift-looks-preview" aria-labelledby="sift-looks-preview-title">

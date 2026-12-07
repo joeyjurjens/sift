@@ -39,8 +39,10 @@ REFORMULATIONS_MIN = 2
 """How often a pair happened before Insights shows it."""
 PERIODS = (7, 30, 90)
 """The periods to choose from, in days."""
-FIXES_CHECKED = 15
-"""How many searches that found nothing are searched again on each visit."""
+FIXES_CHECKED = 10
+"""How many searches that found nothing are searched again on each visit:
+each takes up to three engine requests (the search, a "did you mean" and
+the search it suggests), so the page stays quick however many there are."""
 SHOWN = 20
 WELL_SEARCHED = 20
 """Searches in the period before a low conversion rate is pointed out."""
@@ -406,6 +408,12 @@ class Insights(IndexPage):
     def _check_fixes(self, rows: list[QueryRow]) -> None:
         """Search again for what found nothing: synonyms or new documents
         may have fixed it since."""
+        then: dict[str, str] = {}
+        for pair in SearchReformulation.objects.filter(
+            index_name=self.index._meta.name,
+            from_query__in=[row.query for row in rows],
+        ).order_by("-count"):
+            then.setdefault(pair.from_query, pair.to_query)
         for row in rows:
             explained = rewrites.explain(self.index._meta.name, row.query)
             if explained["synonyms"]:
@@ -435,12 +443,8 @@ class Insights(IndexPage):
                         )
             except (SiftError, ValueError, TypeError):
                 row.finds_now = None
-            nexts = SearchReformulation.objects.filter(
-                index_name=self.index._meta.name, from_query=row.query
-            ).order_by("-count")
-            first = nexts.first()
-            if first is not None:
-                row.then_searched = first.to_query
+            if row.query in then:
+                row.then_searched = then[row.query]
 
     def _links(self, row: QueryRow) -> None:
         name = self.index._meta.name
