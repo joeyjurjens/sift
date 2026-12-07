@@ -166,7 +166,7 @@ class Slot(sift.Period):
     price = sift.DecimalField(filterable=True)
 ```
 
-Forms accept periods through `PeriodField` in Django, or `python_sift.params.Period` elsewhere. See [Search pages](search-pages.md#form-fields).
+Forms accept periods through `DateRangeField` in Django, or `python_sift.params.DateRange` elsewhere. See [Search pages](search-pages.md#form-fields).
 
 ## See also
 

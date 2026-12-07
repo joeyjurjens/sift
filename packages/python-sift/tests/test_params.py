@@ -5,7 +5,7 @@ import pytest
 import python_sift as sift
 from python_sift import indexing
 from python_sift.exceptions import ConfigurationError
-from python_sift.params import Cursor, Facet, Page, Period, Query, Range, Sort
+from python_sift.params import Cursor, DateRange, Facet, Page, Query, Range, Sort
 from python_sift.testing import (
     PLACES,
     PRODUCTS,
@@ -295,7 +295,7 @@ def test_cursor_param_can_start_a_snapshot():
 class VariantSearch(sift.SearchParams):
     color = Facet(ConformanceProductIndex.variants.color)
     size = Facet(ConformanceProductIndex.variants.size)
-    on_sale = Period(ConformanceProductIndex.on_sale)
+    on_sale = DateRange(ConformanceProductIndex.on_sale)
 
     class Meta:
         index = ConformanceProductIndex

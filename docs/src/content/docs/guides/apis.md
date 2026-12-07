@@ -66,7 +66,7 @@ See [Security](security.md#scope-searches-per-user).
 | `Facet(field, multi=True, size=10, max_selected=20, labels=...)` | `name`, repeated | A terms facet, with those values selected |
 | `Range(field)` | `name_min`, `name_max` | `field.range(min, max)` |
 | `Buckets(field, [("Under 50", None, 50), ...], multi=True)` | `name`, repeated | A range facet with the picked ranges selected |
-| `Period(field, relation="covers")` | `name_from`, `name_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter |
+| `DateRange(field, relation="covers")` | `name_from`, `name_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter |
 | `Sort({key: (label, sort)})` | `name` | `order_by(...)`. The first option is the default. |
 | `Page(size=20, size_param=None, max_size=100, max_results=10_000)` | `name`, and `size_param` if set | `page(number, size=...)` |
 | `Cursor(size=20, snapshot=None)` | `name` | Cursor paging |
@@ -75,7 +75,7 @@ A `Buckets` value is the range's bounds, such as `..50`, `50..100` or `4..`. Dat
 
 `Page` stops at `max_results` (page × page size), so a request can't make the backend scan arbitrarily deep. Use `Cursor` for deep paging. `Cursor(snapshot=60)` pages over a [snapshot](searching.md#snapshots) kept open for 60 seconds between pages. Each first page opens a snapshot, so rate-limit an endpoint that uses one.
 
-The Django form fields wrap these parameters and share their names: `QueryField`, `FacetField`, `RangeField`, `PeriodField` and `SortField`. See [Search pages](search-pages.md#form-fields).
+The Django form fields wrap these parameters and share their names: `QueryField`, `FacetField`, `RangeField`, `DateRangeField` and `SortField`. See [Search pages](search-pages.md#form-fields).
 
 ### Invalid input
 

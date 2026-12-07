@@ -35,9 +35,8 @@ from django_sift.forms import managed
 from django_sift.forms.factories import form_for, formfield_for, searchform_factory
 from django_sift.forms.fields import (
     BoundsField,
+    DateRangeField,
     FacetField,
-    Labels,
-    PeriodField,
     QueryField,
     RangeField,
     RangeWidget,
@@ -59,9 +58,8 @@ __all__ = [
     "REMOVE",
     "RESET",
     "BoundsField",
+    "DateRangeField",
     "FacetField",
-    "Labels",
-    "PeriodField",
     "QueryField",
     "RangeField",
     "RangeWidget",

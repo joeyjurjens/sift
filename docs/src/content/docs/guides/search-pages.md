@@ -150,14 +150,14 @@ You can also skip the form class altogether. A view with `index = EventIndex` an
 | `FacetField(field, multi=True, size=10, labels=..., show_counts=True)` | Checkboxes with counts | A terms facet, with the ticked values selected |
 | `FacetField(param=sift.params.Buckets(field, [...]))` | Checkboxes of named ranges | The ticked ranges |
 | `RangeField(field)` | Inputs named `<name>_min` and `<name>_max` | `field.range(min, max)` |
-| `PeriodField(field, relation="covers")` | Date inputs named `<name>_from` and `<name>_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter. `relation` is `"covers"`, `"overlaps"` or `"within"`. |
+| `DateRangeField(field, relation="covers")` | Date inputs named `<name>_from` and `<name>_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter. `relation` is `"covers"`, `"overlaps"` or `"within"`. |
 | `SortField({key: (label, sort)})` | A select | `order_by(...)`. The first option is the default. |
 
 `QueryField` limits the text to 200 characters by default. Pass `max_length=` to change that. `fields=` limits and weights the fields the text is matched against. `profile=` names the [search profile](relevance.md#search-profiles) to use instead. `autocomplete_url=` renders the URL as a `data-autocomplete-url` attribute for [sift.js](sift-js.md#autocomplete).
 
 `FacetField` only accepts facetable fields, and `RangeField` only accepts number and date fields. A type checker reports a facet on a text field before you run the code. Submitted values are converted to the field's type, so an integer facet gives you integers.
 
-Each form field wraps the parameter of the same name from `python_sift.params`. `QueryField` wraps `Query`, `FacetField` wraps `Facet` or `Buckets`, `RangeField` wraps `Range`, `PeriodField` wraps `Period`, and `SortField` wraps `Sort`. You can pass a parameter as `param=` to share one definition with code outside Django. See [Search APIs](apis.md#any-framework-searchparams).
+Each form field wraps the parameter of the same name from `python_sift.params`. `QueryField` wraps `Query`, `FacetField` wraps `Facet` or `Buckets`, `RangeField` wraps `Range`, `DateRangeField` wraps `DateRange`, and `SortField` wraps `Sort`. You can pass a parameter as `param=` to share one definition with code outside Django. See [Search APIs](apis.md#any-framework-searchparams).
 
 ### Facet options
 

@@ -8,7 +8,7 @@ from django.core.exceptions import ImproperlyConfigured
 import pytest
 
 import python_sift as sift
-from django_sift.forms import PeriodField, RangeField, SearchForm, form_for
+from django_sift.forms import DateRangeField, RangeField, SearchForm, form_for
 from python_sift import indexing
 
 
@@ -41,7 +41,7 @@ class Cottages(sift.Index):
 
 
 class StayForm(SearchForm):
-    stay = PeriodField(Cottages.available)
+    stay = DateRangeField(Cottages.available)
 
     class Meta:
         index = Cottages
@@ -95,7 +95,7 @@ def test_inputs_are_dates_named_for_each_end():
 
 def test_needs_a_period_field():
     with pytest.raises(ImproperlyConfigured):
-        PeriodField(Cottages.name)
+        DateRangeField(Cottages.name)
 
 
 def test_a_period_shows_as_a_selected_filter():
@@ -115,7 +115,7 @@ def test_a_period_can_be_removed():
 
 def test_a_period_counts_toward_the_filter_limit():
     class OneFilter(SearchForm):
-        stay = PeriodField(Cottages.available)
+        stay = DateRangeField(Cottages.available)
 
         class Meta:
             index = Cottages
@@ -134,7 +134,7 @@ def test_a_period_is_described_with_its_inputs():
 
 def test_a_form_made_from_its_params_keeps_the_period():
     remade = form_for(StayForm.params())
-    assert isinstance(remade.base_fields["stay"], PeriodField)
+    assert isinstance(remade.base_fields["stay"], DateRangeField)
 
 
 class Sessions(sift.Index):
