@@ -13,6 +13,7 @@ class ProductIndex(sift.ModelIndex):
 @sift.register
 class SupplierIndex(sift.ModelIndex):
     name = sift.TextField(searchable=True, autocomplete=True)
+    city = sift.TextField(searchable=True)
 
     class Meta:
         model = Supplier

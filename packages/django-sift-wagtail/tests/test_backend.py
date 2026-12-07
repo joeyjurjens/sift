@@ -198,6 +198,13 @@ def test_primary_keys_filter_by_document_id(pages):
     assert titles(some) == ["Copper kettle", "Copper mine"]
 
 
+def test_wagtails_image_tags_keep_their_boost():
+    from wagtail.images.models import Image
+
+    tags = made(Image).get_field("tags_name")
+    assert tags.searchable and tags.boost == 10
+
+
 def test_wagtails_page_bookkeeping_stays_out_of_search_pages():
     offered = made(Page).public_fields()
     assert "path" not in offered and "translation_key" not in offered

@@ -55,6 +55,7 @@ class Supplier(models.Model):
     """Listed by a ModelViewSet, with a sift index and no search_fields."""
 
     name = models.CharField(max_length=200)
+    city = models.CharField(max_length=200, blank=True)
 
     def __str__(self) -> str:
         return self.name
