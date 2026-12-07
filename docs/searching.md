@@ -262,7 +262,7 @@ more = (
 )
 ```
 
-- **The cursor itself.** `next_cursor` is an opaque string, `None` after the last page. A cursor only works with the sort it came from; any other sort raises `InvalidCursor`.
+- **The cursor itself.** `next_cursor` is an opaque string, `None` after the last page. A cursor only works with the sort it came from; any other sort raises `InvalidCursor`. It holds the last hit's sort values, compressed, in at most 32,768 characters; if they don't fit (sort values tens of kilobytes long), `next_cursor` raises `InvalidCursor`: page by number instead.
 - **Forged cursors.** django-sift signs cursors with your `SECRET_KEY`, so forged ones are refused. Without Django, call `sift.query.cursor.set_secret(...)`.
 - **Backends.** Supported everywhere except Typesense. Meilisearch can't continue a relevance order, so its cursors need an `order_by()` on fields.
 - **Writes during a walk.** A cursor continues after the last hit as the index is *now*: documents added, changed or removed meanwhile can appear, move or vanish between pages. For a consistent walk, use a snapshot.
