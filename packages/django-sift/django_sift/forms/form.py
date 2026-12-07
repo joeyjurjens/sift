@@ -76,7 +76,7 @@ class SearchForm(forms.Form):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.context: Mapping[str, Any] = context or {}
-        """What the page is about, e.g. ``{"category": "shoes"}`` on a
+        """What the page is about, e.g. ``{"topic": "travel"}`` on a
         category page: the admin's rules for the form (``models.FormRule``)
         read it along with what the visitor picked. Views pass their URL's
         values (``SearchView.get_form_context()``)."""

@@ -263,8 +263,8 @@
       startIn(toasts);
     }
     document.title = page.title;
-    const crumbs = document.querySelector(".breadcrumbs");
-    const newCrumbs = page.querySelector(".breadcrumbs");
+    const crumbs = document.querySelector("[data-sift-crumbs]");
+    const newCrumbs = page.querySelector("[data-sift-crumbs]");
     if (crumbs && newCrumbs) crumbs.replaceWith(newCrumbs);
     startIn(incoming);
   }
@@ -281,7 +281,7 @@
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest("a[href]");
     if (!link || link.target || link.hasAttribute("download") || link.dataset.siftNative !== undefined) return;
-    if (!app()?.contains(link) && !link.closest(".breadcrumbs")) return;
+    if (!app()?.contains(link) && !link.closest("[data-sift-crumbs]")) return;
     const url = new URL(link.href, location.href);
     if (!inConsole(url) || (url.hash && url.pathname === location.pathname)) return;
     event.preventDefault();

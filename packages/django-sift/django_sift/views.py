@@ -93,7 +93,7 @@ class SearchMixin(FormMixin):
     """Send searches the admin redirects (a curation's "redirect to") to
     their page; JSON views answer ``{"redirect": url}`` instead."""
     form_context: dict[str, Any] = {}  # noqa: RUF012 - read, never changed
-    """What every page of this view is about, e.g. ``{"category": "shoes"}``,
+    """What every page of this view is about, e.g. ``{"topic": "travel"}``,
     for the admin's rules on the form."""
     index: type[Index] | None = None
     """Without a ``form_class``: search this index with its default form."""

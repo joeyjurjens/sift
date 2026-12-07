@@ -161,7 +161,7 @@ class ConsoleBase(View):
             **self.host.context(request),
             "console_frame": self.host.frame,
             "title": title,
-            "crumbs": crumbs,
+            "crumbs": self.host.crumbs(crumbs),
             "indexes": [
                 {
                     "name": index._meta.name,

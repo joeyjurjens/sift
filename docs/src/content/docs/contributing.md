@@ -195,7 +195,8 @@ packages/
     ├── analytics/         recording searches (__init__) and conversions.py
     ├── console/           the search console's pages (base.py: ConsoleBase, IndexPage);
     │                      api.py the editors' JSON, editors/ the editors inside pages,
-    │                      previews/ what the bucket and value-group editors preview
+    │                      previews/ what the bucket, value-group and variant editors
+    │                      preview, search_preview.py the search preview page
     ├── admin/             Django admin registrations, and the console hosted in the admin
     ├── models/            the models, one module per concern
     ├── backends/          Django's connections for the SQL backends

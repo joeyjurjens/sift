@@ -54,6 +54,17 @@ def start_job(
     return job
 
 
+def runs_in_background() -> bool:
+    """Whether ``start_job()`` hands jobs to a task worker. Without the
+    tasks framework, or with its immediate backend (Django's default), a
+    job runs in the request that starts it."""
+    try:
+        from django_sift.indexing.tasks import run_index_job
+    except ImportError:
+        return False
+    return type(run_index_job.get_backend()).__name__ != "ImmediateBackend"
+
+
 def run_job(job_id: int) -> None:
     """Run a recorded job, keeping its status and document count up to date."""
     job = IndexJob.objects.get(pk=job_id)

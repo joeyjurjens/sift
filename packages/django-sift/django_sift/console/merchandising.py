@@ -22,7 +22,7 @@ from django.utils.translation import gettext_lazy
 from django_sift.configuration import rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
-from django_sift.console.preview import _title_field
+from django_sift.console.search_preview import title_field
 from django_sift.models import Curation
 from python_sift.exceptions import SiftError
 from python_sift.query import curation as core
@@ -125,6 +125,9 @@ class CurationForm(forms.ModelForm):
                     ),
                 ],
             )
+        self.fields["when_value"].widget.attrs["placeholder"] = gettext_lazy(
+            "Its value, e.g. travel"
+        )
         for name in ("active_from", "active_until"):
             moment = self.fields[name]
             assert isinstance(moment, forms.DateTimeField)
@@ -189,7 +192,7 @@ def status_of(row: Curation, now: Any) -> str:
 
 def titles(index: Any, request: HttpRequest, ids: list[str]) -> dict[str, str]:
     """The documents' titles by id, for showing pinned and hidden ones."""
-    title = _title_field(index)
+    title = title_field(index)
     if not ids or title is None:
         return {}
     try:
@@ -329,7 +332,7 @@ def preview(
     if it were active now."""
     if redirect:
         return {"redirect": redirect, "query": draft.query}
-    title = _title_field(index)
+    title = title_field(index)
     text = draft.query
     search = console_search(index, request)
     if text.strip():
@@ -394,7 +397,7 @@ class CurationFind(IndexPage):
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         text = request.GET.get("q", "").strip()[:100]
-        title = _title_field(self.index)
+        title = title_field(self.index)
         found: list[dict[str, str]] = []
         error = ""
         if text:

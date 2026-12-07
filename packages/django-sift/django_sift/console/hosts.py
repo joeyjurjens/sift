@@ -6,9 +6,13 @@ from typing import Any
 
 import django
 from django.http import HttpRequest
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 
 from django_sift.models import SearchIndex
+
+
+def _no_list(model: str) -> str | None:
+    return None
 
 
 @dataclass(frozen=True)
@@ -21,6 +25,12 @@ class Host:
     """What the frame needs to render (the admin's sidebar, title…)."""
     url_name: Callable[[str], str]
     """The reversible URL name of a console page, e.g. ``"field"``."""
+    crumbs: Callable[[list[dict[str, str]]], list[dict[str, str]]] = list
+    """The breadcrumbs the frame shows, given the console's own (each
+    ``{"label", "url"}``): with the host's own first, where it has some."""
+    changelist: Callable[[str], str | None] = _no_list
+    """The host's list of a django_sift model's rows (``"indexjob"``), for
+    what the console has no page of its own; None where it has none."""
 
     def url(self, page: str, *args: Any) -> str:
         return reverse(self.url_name(page), args=args)
@@ -39,9 +49,16 @@ def admin_host(site: Any) -> Host:
             "is_nav_sidebar_enabled": False,
         }
 
+    def changelist(model: str) -> str | None:
+        try:
+            return reverse(f"{site.name}:django_sift_{model}_changelist")
+        except NoReverseMatch:
+            return None
+
     return Host(
         frame="sift/console/frames/admin.html",
         wrap=site.admin_view,
         context=context,
         url_name=lambda page: f"{site.name}:django_sift_searchindex_{page}",
+        changelist=changelist,
     )

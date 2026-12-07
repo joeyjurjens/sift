@@ -1,7 +1,9 @@
 {% extends "wagtailadmin/base.html" %}
 {% load i18n %}
 {% comment %}sift's console inside Wagtail's admin: its sidebar, header and login
-around the console's pages. The console's colours follow Wagtail's theme.{% endcomment %}
+around the console's pages. The console's colours follow Wagtail's theme.
+The header is Wagtail's own, with the console's breadcrumbs; the console's
+heading is the page's h1, so Wagtail's hidden one is left out.{% endcomment %}
 
 {% block titletag %}{{ title }}{% endblock %}
 
@@ -10,8 +12,10 @@ around the console's pages. The console's colours follow Wagtail's theme.{% endc
 {% endblock %}
 
 {% block content %}
+<div data-sift-crumbs>
+  {% include "wagtailadmin/shared/headers/slim_header.html" with breadcrumbs_items=crumbs icon_name="search" only %}
+</div>
 <div class="sift-console sift-console-wagtail">
-  {% if crumbs %}<nav class="sift-wagtail-crumbs" aria-label="{% translate 'Breadcrumb' %}"><ol>{% for crumb in crumbs %}<li>{% if crumb.url %}<a href="{{ crumb.url }}">{{ crumb.label }}</a>{% else %}<span aria-current="page">{{ crumb.label }}</span>{% endif %}</li>{% endfor %}</ol></nav>{% endif %}
   {% block console %}{% endblock %}
 </div>
 {% endblock %}

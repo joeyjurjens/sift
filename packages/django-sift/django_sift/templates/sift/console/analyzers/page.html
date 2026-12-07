@@ -63,9 +63,9 @@
     <h2 id="sift-analyzer-try-title">{% translate "Try it" %}</h2>
     <div class="sift-try-form" data-sift-try-inputs>
       <label for="sift-try-text">{% translate "Text" %}</label>
-      <input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" placeholder="Running shoes for the winter" form="sift-try-get">
+      <input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" placeholder="{% translate 'Walking routes in the Alps' %}" form="sift-try-get">
       <label for="sift-try-q">{% translate "Search" %}</label>
-      <input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" placeholder="run shoe" form="sift-try-get">
+      <input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" placeholder="{% translate 'walk route' %}" form="sift-try-get">
       {% if state.backends|length > 1 %}<label for="sift-try-backend">{% translate "On" %}</label><select id="sift-try-backend" name="backend" form="sift-try-get">{% for alias in state.backends %}<option value="{{ alias }}"{% if alias == state.backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select>{% endif %}
       <noscript><form id="sift-try-get" method="get"><button type="submit" class="sift-btn">{% translate "Try the saved steps" %}</button></form></noscript>
     </div>

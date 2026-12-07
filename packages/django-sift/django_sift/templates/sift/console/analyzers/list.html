@@ -42,8 +42,8 @@
   </header>
   <div class="sift-card-body">
     <form method="get" class="sift-try-form" data-sift-try-form>{% csrf_token %}
-      <div class="sift-setting"><label class="sift-setting-label" for="sift-try-text">{% translate "Text" %}<small>{% translate "As stored, e.g. a product's name." %}</small></label><div><input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" placeholder="Running shoes for the winter"></div></div>
-      <div class="sift-setting"><label class="sift-setting-label" for="sift-try-q">{% translate "Search" %}<small>{% translate "What a visitor types." %}</small></label><div><input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" placeholder="run shoe"></div></div>
+      <div class="sift-setting"><label class="sift-setting-label" for="sift-try-text">{% translate "Text" %}<small>{% translate "As stored, e.g. a title." %}</small></label><div><input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" placeholder="{% translate 'Walking routes in the Alps' %}"></div></div>
+      <div class="sift-setting"><label class="sift-setting-label" for="sift-try-q">{% translate "Search" %}<small>{% translate "What a visitor types." %}</small></label><div><input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" placeholder="{% translate 'walk route' %}"></div></div>
       <fieldset class="sift-setting">
         <legend class="sift-setting-label">{% translate "Analyzers" %}<small>{% translate "Pick up to three." %}</small></legend>
         <div class="sift-check-grid">{% for value, label in choices %}<label class="sift-check"><input type="checkbox" name="analyzer" value="{{ value }}"{% if value in state.chosen %} checked{% endif %}> {{ label }}</label>{% endfor %}</div>

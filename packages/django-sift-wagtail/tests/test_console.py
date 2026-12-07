@@ -47,3 +47,26 @@ def test_a_rebuild_from_wagtails_console_comes_back_to_it(admin_client):
     )
     assert answer.status_code == 302
     assert answer["Location"] == "/admin/sift/wagtailcore.page/"
+
+
+def test_console_pages_have_wagtails_header_and_breadcrumbs(admin_client):
+    page = admin_client.get("/admin/sift/wagtailcore.page/fields/").content.decode()
+    assert "w-slim-header" in page, "Wagtail's header, as its own screens have"
+    assert 'href="/admin/"' in page and 'href="/admin/sift/"' in page
+    assert "data-sift-crumbs" in page, "in-place navigation keeps them current"
+
+
+def test_the_console_in_wagtail_doesnt_send_editors_to_djangos_admin(admin_client):
+    home = admin_client.get("/admin/sift/").content.decode()
+    assert "/django-admin/" not in home
+
+
+def test_previews_and_default_forms_leave_wagtails_bookkeeping_out(admin_client):
+    Page.objects.get(depth=2).add_child(instance=Page(title="Kettle"))
+    preview = admin_client.get("/admin/sift/wagtailcore.page/search/?q=kettle")
+    shown = preview.content.decode()
+    assert "Kettle" in shown
+    facts = [label for card in preview.context["cards"] for label, _ in card.facts]
+    for bookkeeping in ("Path", "Depth", "Locked", "Content type", "Title filter"):
+        assert bookkeeping not in facts
+    assert "show_in_menus" not in preview.context["form"].fields

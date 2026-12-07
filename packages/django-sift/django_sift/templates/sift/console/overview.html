@@ -1,5 +1,5 @@
 {% extends "sift/console/index.html" %}
-{% load i18n %}
+{% load i18n sift_console %}
 
 {% block heading %}<h1>{{ index_name }}</h1>{% if description %}<p>{{ description }}</p>{% endif %}{% endblock %}
 
@@ -40,7 +40,7 @@
           <input type="hidden" name="backend" value="{{ status.alias }}">
           <input type="hidden" name="action" value="{{ value }}">
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
-          <button type="submit" class="sift-btn{% if value == 'rebuild' and status.pending %} sift-btn-primary{% endif %}" title="{{ help }}">{{ label }}</button>
+          <button type="submit" class="sift-btn{% if value == 'rebuild' and status.pending %} sift-btn-primary{% endif %}" title="{{ help }}"{% if value == 'rebuild' %} data-confirm="{% blocktranslate with alias=status.alias %}Rebuild {{ index_name }} on {{ alias }}? Every document is indexed again, which takes a while on a large index.{% endblocktranslate %}"{% endif %}>{{ label }}</button>
         </form>
         {% endfor %}
         <details class="sift-more-menu" data-sift-menu>
@@ -55,6 +55,7 @@
           </div>
         </details>
       </div>
+      {% if not in_background %}<p class="sift-sub">{% translate "Jobs run while the page loads, as no task worker is set up." %}</p>{% endif %}
       {% endif %}
       {% if card.capabilities %}
       <details class="sift-capabilities">
@@ -87,7 +88,7 @@
           {% if can_run %}<td class="sift-row-actions">{% for alias in partitions.backends %}
             <form method="post" action="{{ run_url }}" class="sift-inline-form">{% csrf_token %}
               <input type="hidden" name="backend" value="{{ alias }}"><input type="hidden" name="partition" value="{{ row.value }}"><input type="hidden" name="action" value="rebuild"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-              <button type="submit" class="sift-btn">{% if partitions.backends|length > 1 %}{% blocktranslate with alias=alias %}Rebuild on {{ alias }}{% endblocktranslate %}{% else %}{% translate "Rebuild" %}{% endif %}</button>
+              <button type="submit" class="sift-btn" data-confirm="{% blocktranslate with alias=alias partition=row.value %}Rebuild {{ partition }} on {{ alias }}? Its documents are indexed again.{% endblocktranslate %}">{% if partitions.backends|length > 1 %}{% blocktranslate with alias=alias %}Rebuild on {{ alias }}{% endblocktranslate %}{% else %}{% translate "Rebuild" %}{% endif %}</button>
             </form>{% endfor %}</td>{% endif %}
         </tr>
       {% endfor %}
@@ -98,7 +99,7 @@
 {% endif %}
 
 <section class="sift-card" aria-labelledby="sift-jobs">
-  <header><h2 id="sift-jobs">{% translate "Recent jobs" %}</h2><p>{% translate "Set-ups, updates and rebuilds, from here, the command line or the assistant tools." %}</p></header>
+  <header><h2 id="sift-jobs">{% translate "Recent jobs" %}</h2><p>{% translate "Set-ups, updates and rebuilds, from here or the command line." %}</p></header>
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
       <thead><tr><th scope="col">{% translate "Job" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Documents" %}</th><th scope="col">{% translate "By" %}</th><th scope="col">{% translate "When" %}</th></tr></thead>
@@ -109,7 +110,7 @@
           <td><span class="sift-status sift-status-{% if job.status == 'succeeded' %}ok{% elif job.status == 'failed' %}bad{% else %}warn{% endif %}">{{ job.get_status_display }}</span>{% if job.error %}<span class="sift-sub">{{ job.error|truncatechars:160 }}</span>{% endif %}</td>
           <td>{{ job.documents }}</td>
           <td>{% if job.requested_by %}{{ job.requested_by.get_username }}{% else %}<span class="sift-sub sift-sub-inline">{% translate "system" %}</span>{% endif %}</td>
-          <td>{% blocktranslate with since=job.created_at|timesince %}{{ since }} ago{% endblocktranslate %}{% if job.duration is not None %}<span class="sift-sub">{{ job.duration|floatformat:1 }} s</span>{% endif %}</td>
+          <td>{{ job.created_at|ago }}{% if job.duration is not None %}<span class="sift-sub">{{ job.duration|floatformat:1 }} s</span>{% endif %}</td>
         </tr>
       {% empty %}
         <tr><td colspan="5" class="sift-empty">{% translate "No jobs yet." %}</td></tr>

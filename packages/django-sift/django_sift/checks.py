@@ -171,7 +171,7 @@ def console_searches(index: type[Index]) -> Named:
 
     if not apps.is_installed("django.contrib.admin"):
         return []
-    from django_sift.console.preview import with_highlights
+    from django_sift.console.search_preview import with_highlights
 
     form_class = default_form(index)
     form = form_class(data=dict.fromkeys(_texts(form_class), sift_checks.SAMPLE))

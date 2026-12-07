@@ -31,7 +31,7 @@ When changes are waiting for a rebuild, a banner on every page says so. It has a
 
 Setting up, updating, rebuilding and clearing an index run as jobs. **Index jobs** lists every run with its status, the number of documents written, its duration, its errors and who started it.
 
-When Django's tasks framework is available, jobs run as Django tasks, so a worker runs long rebuilds in the background. The framework is part of Django 6.0, and the `django-tasks` package backports it to earlier versions. Without it, jobs run during the request.
+When Django's tasks framework is available, jobs run as Django tasks, so a worker runs long rebuilds in the background. The framework is part of Django 6.0, and the `django-tasks` package backports it to earlier versions. Without it, or with its default `ImmediateBackend`, jobs run during the request, and the index page says so. A rebuild asks for confirmation first, as clearing does.
 
 To start a job from code, call `django_sift.indexing.jobs.start_job(index, alias, "rebuild")`. It records and runs the job the same way the console does.
 
@@ -88,7 +88,7 @@ In the builder you can:
 
 **Buckets** turn a number or date entry into named ranges. The builder shows live counts for each bucket and suggests buckets from the data, such as "4★ & up", one bucket per year, or round price bands.
 
-**Where the page changes** adds rules that apply on some pages only. For example, "when category is shoes, show size first and hide wattage". The rules read the page's [context](search-pages.md#category-pages) and what the visitor picked.
+**Where the page changes** adds rules that apply on some pages only. For example, "when topic is travel, show region first and hide author". The rules read the page's [context](search-pages.md#category-pages) and what the visitor picked.
 
 Entries that the code locks show a lock and can't be edited.
 
@@ -121,7 +121,7 @@ A curation's page is in four parts:
 | When | Whether it's on, a start and an end date, and a note |
 | What visitors see | A preview that includes unsaved changes, as if the curation were active now |
 
-The search preview and Insights can also pin or hide a result for a search in one click.
+The search preview and Insights can also pin or hide a result for a search in one click. The preview pages through all the results, 20 at a time, so you can pin a result that ranks further down. A pinned result shows "Pinned" instead of its relevance score.
 
 ## Analyzers
 

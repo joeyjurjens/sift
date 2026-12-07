@@ -5,7 +5,6 @@ from typing import Any
 
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import HttpRequest, HttpResponse
-from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
@@ -23,7 +22,7 @@ ELSEWHERE = (
     ("pendingchange", gettext_lazy("Changes waiting to sync")),
 )
 """Search settings still kept as admin lists, until the console has a
-section for them: model name and label."""
+section for them: model name and label. Linked where the host has the list."""
 
 
 def _source(index: Any) -> str:
@@ -102,9 +101,7 @@ class Home(ConsoleBase):
         for model, label in ELSEWHERE:
             if not access.has_perm(request, f"django_sift.view_{model}"):
                 continue
-            try:
-                url = reverse(f"admin:django_sift_{model}_changelist")
-            except NoReverseMatch:
-                continue
-            links.append({"label": label, "url": url})
+            url = self.host.changelist(model)
+            if url:
+                links.append({"label": label, "url": url})
         return links

@@ -1,4 +1,4 @@
-{% load i18n %}<table class="sift-list sift-variant-preview">
+{% load i18n %}<div class="sift-scroll"><table class="sift-list sift-variant-preview">
   <thead><tr><th scope="col">{% translate "Recipe" %}</th><th scope="col">{% translate "Stores" %}</th></tr></thead>
   <tbody>
   {% for shown in recipe_previews %}
@@ -13,4 +13,4 @@
     </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>

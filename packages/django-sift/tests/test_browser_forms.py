@@ -301,6 +301,7 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
     configuration.loader.invalidate()  # this process's cache; others poll
     page.reload()
     page.locator(".sift-btn-attention").click()  # "N changes waiting"
+    page.once("dialog", lambda dialog: dialog.accept())  # "Rebuild …?"
     page.get_by_role("button", name="Rebuild default").click()
     expect(page.locator(".sift-btn-attention")).to_have_count(0)  # rebuilt
     page.goto(f"{site}/configured/")
@@ -386,6 +387,7 @@ def test_admin_groups_values_into_one_facet_value(page: Page, site: str) -> None
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.get_by_text("Saved category.")).to_be_visible()
     page.locator(".sift-btn-attention").click()  # "N changes waiting"
+    page.once("dialog", lambda dialog: dialog.accept())  # "Rebuild …?"
     page.get_by_role("button", name="Rebuild default").click()
     expect(page.locator(".sift-btn-attention")).to_have_count(0)  # rebuilt
     configuration.loader.invalidate()

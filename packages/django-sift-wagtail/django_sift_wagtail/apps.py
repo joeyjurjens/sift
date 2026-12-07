@@ -8,9 +8,12 @@ BOOKKEEPING = (
     "translation_key",
     "draft_title",
     "locked",
+    "show_in_menus",
+    "latest_revision_created_at",
 )
-"""Wagtail's page tree and translation bookkeeping: filtered on by Wagtail
-itself, never something to offer visitors in a search page."""
+"""Wagtail's page tree, menu, revision and translation bookkeeping: filtered
+on by Wagtail itself, never something to offer visitors in a search page or
+to show in the console's result cards."""
 
 
 class SiftWagtailConfig(AppConfig):

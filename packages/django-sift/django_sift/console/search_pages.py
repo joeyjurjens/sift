@@ -208,6 +208,10 @@ def page_preview(
         field = bound.field
         if isinstance(field, QueryField):
             kind = "search"
+            # Its label is hidden in the narrow preview: say what the box is.
+            field.widget.attrs.setdefault(
+                "placeholder", str(bound.label or _("Search"))
+            )
         elif isinstance(field, FacetField):
             kind = "facet"
         elif isinstance(field, SortField):

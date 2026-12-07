@@ -42,7 +42,7 @@ waiting for a rebuild, and where settings drifted from the code. Pages fill
       <input type="hidden" name="backend" value="{{ item.backend }}">
       <input type="hidden" name="action" value="rebuild">
       <input type="hidden" name="next" value="{{ request.get_full_path }}">
-      <button type="submit" class="sift-btn sift-btn-primary">{% blocktranslate with alias=item.backend %}Rebuild {{ alias }}{% endblocktranslate %}</button>
+      <button type="submit" class="sift-btn sift-btn-primary" data-confirm="{% blocktranslate with alias=item.backend %}Rebuild {{ index_name }} on {{ alias }}? Every document is indexed again, which takes a while on a large index.{% endblocktranslate %}">{% blocktranslate with alias=item.backend %}Rebuild {{ alias }}{% endblocktranslate %}</button>
     </form>
     {% endif %}
   </div>

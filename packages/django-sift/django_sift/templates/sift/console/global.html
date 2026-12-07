@@ -1,22 +1,5 @@
 {% extends "sift/console/app.html" %}
-{% load i18n %}
 {% comment %}The layout of console pages about search as a whole (not one index):
-the indexes and these sections in the sidebar. Pages fill "heading", "actions"
-and "page".{% endcomment %}
+the same sidebar as the home page. Pages fill "heading", "actions" and "page".{% endcomment %}
 
-{% block side %}
-<nav aria-label="{% translate 'Search settings' %}">
-  <ul class="sift-sections">
-    <li><a href="{{ indexes_url }}">{% include "sift/console/icon.html" with name="overview" %}<span>{% translate "All indexes" %}</span></a></li>
-    {% for item in sections %}
-    <li><a href="{{ item.url }}"{% if item.key == section %} aria-current="page"{% endif %}>{% include "sift/console/icon.html" with name=item.key %}<span>{{ item.label }}</span></a></li>
-    {% endfor %}
-  </ul>
-</nav>
-{% if indexes %}
-<nav aria-label="{% translate 'Search indexes' %}" class="sift-home-elsewhere">
-  <p class="sift-eyebrow">{% translate "Indexes" %}</p>
-  <ul>{% for item in indexes %}<li><a href="{{ item.url }}">{{ item.name }}</a></li>{% endfor %}</ul>
-</nav>
-{% endif %}
-{% endblock %}
+{% block side %}{% include "sift/console/global_side.html" %}{% endblock %}

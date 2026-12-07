@@ -9,7 +9,7 @@
   <div class="sift-card-body">
     <form method="get" class="sift-try-row">
       <label class="sift-visually-hidden" for="sift-try">{% translate "Search text" %}</label>
-      <input id="sift-try" type="search" name="try" value="{{ text }}" placeholder="{% translate 'e.g. couch for the garden' %}">
+      <input id="sift-try" type="search" name="try" value="{{ text }}" placeholder="{% translate 'e.g. films about rome' %}">
       <button type="submit" class="sift-btn">{% translate "Explain" %}</button>
     </form>
     {% if explained %}
@@ -43,7 +43,7 @@
 </section>
 
 <section class="sift-card" aria-labelledby="sift-synonyms-title">
-  <header><h2 id="sift-synonyms-title">{% translate "Synonyms" %}</h2><p>{% translate "Words that mean the same to visitors: “tv, television” finds either for both; “couch => sofa” searches couch as sofa, not the other way." %}</p></header>
+  <header><h2 id="sift-synonyms-title">{% translate "Synonyms" %}</h2><p>{% translate "Words that mean the same to visitors: “tv, television” finds either for both; “film => movie” searches film as movie, not the other way." %}</p></header>
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
       <thead><tr>

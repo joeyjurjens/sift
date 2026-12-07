@@ -25,7 +25,7 @@ from django_sift import configuration
 from django_sift.configuration import changes, rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
-from django_sift.console.preview import _title_field
+from django_sift.console.search_preview import title_field
 from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
 from python_sift.configuration import ProfileSettings
 from python_sift.exceptions import InvalidRule, SiftError
@@ -76,8 +76,8 @@ class StopwordsForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 3, "spellcheck": "false"}),
         help_text=gettext_lazy(
             "Separated by spaces, commas or new lines, e.g. “the, a, of, and”. Case "
-            "is ignored. PostgreSQL's text search already leaves out its "
-            "language's stopwords."
+            "is ignored. Engines that analyse text by language may already leave "
+            "out that language's stopwords."
         ),
     )
 
@@ -476,7 +476,7 @@ class ProfilePreview(IndexPage):
         return TemplateResponse(request, self.template_name, {"preview": result})
 
     def _hits(self, text: str, key: str) -> dict[str, Any]:
-        title = _title_field(self.index)
+        title = title_field(self.index)
         try:
             results = (
                 console_search(self.index, self.request)
