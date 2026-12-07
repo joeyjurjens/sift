@@ -140,7 +140,7 @@ def _apply(
     return replace(spec, query=expand(spec.query, synonyms))
 
 
-rules = RuleSource(Synonyms(), _apply, native=Feature.TEXT_SYNONYMS)
+rules = RuleSource(Synonyms(), _apply, order=3, native=Feature.TEXT_SYNONYMS)
 """Synonyms for every search: ``synonyms.rules.use(lambda index: parse([...]))``.
 Engines with native synonyms get them on setup and rebuild (and
 ``backend.set_synonyms()`` pushes changes); other backends get expanded

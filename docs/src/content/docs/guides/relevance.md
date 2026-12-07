@@ -217,13 +217,13 @@ A curation made in the console can also redirect a search to a page, for example
 
 Before a search reaches its backend, sift passes it through rewriters. Curations need the words as typed, so they must run before stopwords and synonyms.
 
-django-sift applies its rules in this order:
+The rules always apply in this order, with or without Django, whichever `rules.use()` you call first:
 
 1. Curations
 2. Stopwords
 3. Synonyms
 
-Without Django, rewriters run in the order they were first registered, and `rules.use()` registers them. Call `curation.rules.use()` before `stopwords.rules.use()` and `synonyms.rules.use()` to get the same order.
+Rewriters you register yourself with `sift.register_rewriter` run before these rules, in the order you register them.
 
 Some engines handle synonyms and stopwords themselves:
 

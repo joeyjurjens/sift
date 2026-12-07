@@ -47,7 +47,7 @@ def _apply(
     return replace(spec, query=remove(spec.query, stopwords))
 
 
-rules = RuleSource(frozenset[str](), _apply, native=Feature.TEXT_STOPWORDS)
+rules = RuleSource(frozenset[str](), _apply, order=2, native=Feature.TEXT_STOPWORDS)
 """Stopwords left out of every search:
 ``stopwords.rules.use(lambda index: parse("the, a"))``. Engines with native
 stopwords get the list on setup and rebuild (and ``backend.set_stopwords()``

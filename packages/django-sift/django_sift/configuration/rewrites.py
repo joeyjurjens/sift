@@ -14,7 +14,7 @@ from collections import defaultdict
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
@@ -26,7 +26,7 @@ from django_sift.configuration.loading import VersionedLoader
 from python_sift.backends.base.features import Feature, Support
 from python_sift.exceptions import InvalidRule
 from python_sift.query import curation, stopwords
-from python_sift.query.synonyms import Synonyms, expand, parse
+from python_sift.query.synonyms import Synonyms, parse
 from python_sift.text.words import words
 
 if TYPE_CHECKING:
@@ -197,35 +197,16 @@ def redirect_for(index_name: str, text: str) -> str:
     return ""
 
 
-def apply(
-    index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
-) -> "SearchSpec":
-    """The rewriter registered in ``apps.ready``: curations first, then synonyms.
-
-    Curations match the words as typed, so a curation for "tv" doesn't also
-    fire for "television"; synonyms then expand the (possibly pinned) query.
-    """
-    rules = loader.get()
-    name = index._meta.name
-    active = _curations(name, rules)
-    if active:
-        spec = curation.apply(spec, active, index)
-    if spec.query is None:
-        return spec
-    common = stopwords_for(rules, name)
-    if common and not native_stopwords(backend):
-        spec = replace(spec, query=stopwords.remove(spec.query, common))
-    synonyms = synonyms_for(rules, name)
-    if synonyms and not native_synonyms(backend):
-        spec = replace(spec, query=expand(spec.query, synonyms))
-    return spec
-
-
 async def run_blocking(work: Callable[[], "SearchSpec"]) -> "SearchSpec":
     """Rewriting for an async search (``python_sift.query.rewrite.run_blocking``):
     the rules and queryset filters are read with the ORM, whose connections
     belong to a thread, so it runs as any ORM call from async code does."""
     return await sync_to_async(work)()
+
+
+def index_curations(index: type["Index"]) -> list[curation.Curation]:
+    """The curations active now for ``index``, a draft being tried included."""
+    return _curations(index._meta.name, loader.get())
 
 
 def index_synonyms(index: type["Index"]) -> Synonyms:

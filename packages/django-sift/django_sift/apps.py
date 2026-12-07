@@ -23,8 +23,8 @@ class SiftConfig(AppConfig):
         from django_sift.configuration import rewrites
         from django_sift.indexing import tracking
         from python_sift.backends.base.handler import backends
-        from python_sift.query import cursor, rewrite, stopwords, synonyms
-        from python_sift.query.rewrite import register_resolver, register_rewriter
+        from python_sift.query import curation, cursor, rewrite, stopwords, synonyms
+        from python_sift.query.rewrite import register_resolver
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
         # The project's i18n package, so translated fields follow it.
@@ -50,10 +50,11 @@ class SiftConfig(AppConfig):
         tracking.connect()
         rewrites.connect()
         configuration.connect()
-        register_rewriter(rewrites.apply)
         # A queryset filter as document ids, on backends that can't run SQL.
         register_resolver(orm.resolve)
         # Both read the ORM: from async searches, as Django runs ORM calls.
         rewrite.run_blocking = rewrites.run_blocking
-        synonyms.rules.source = rewrites.index_synonyms
-        stopwords.rules.source = rewrites.index_stopwords
+        # The admin's rules; each kind runs in its own order (curations first).
+        curation.rules.use(rewrites.index_curations)
+        stopwords.rules.use(rewrites.index_stopwords)
+        synonyms.rules.use(rewrites.index_synonyms)

@@ -35,6 +35,8 @@ database: in a worker thread here. A framework whose database connections
 belong to a thread sets its own (django-sift: ``sync_to_async``)."""
 
 rewriters: list[Rewriter] = []
+"""In the order they run: registered rewriters as registered, then sift's
+rules in their ``RuleSource.order``, however they were registered."""
 
 resolvers: list[Rewriter] = []
 """Run on every search, ``without_rewrites()`` too: they make nodes the
@@ -50,9 +52,16 @@ check may run before there's anything to read."""
 
 
 def register_rewriter(rewriter: Rewriter) -> Rewriter:
+    """Run ``rewriter`` on every search, after the rewriters registered
+    before it and before sift's own rules (curations, stopwords, synonyms)."""
     if rewriter not in rewriters:
         rewriters.append(rewriter)
+        rewriters.sort(key=_order)  # stable: equal orders keep registration order
     return rewriter
+
+
+def _order(rewriter: Rewriter) -> int:
+    return rewriter.order if isinstance(rewriter, RuleSource) else 0
 
 
 def register_resolver(resolver: Rewriter) -> Rewriter:
@@ -69,7 +78,9 @@ class RuleSource[R]:
 
     ``source`` gives an index's rules; django-sift points it at the admin's.
     ``use()`` sets it and registers the rewriter once, so using it again
-    replaces the rules instead of applying two sets. Backends that do this
+    replaces the rules instead of applying two sets. ``order`` places it
+    among the other kinds, whichever is used first: curations match the
+    words as typed, so they come before stopwords and synonyms change them. Backends that do this
     kind of rule themselves (``native``) are left to it: they get the rules
     through ``for_index()`` when they set an index up.
     """
@@ -79,10 +90,12 @@ class RuleSource[R]:
         empty: R,
         apply: Callable[[type["Index"], "SearchSpec", R], "SearchSpec"],
         *,
+        order: int,
         native: Feature | None = None,
     ) -> None:
         self.empty = empty
         self.apply = apply
+        self.order = order
         self.native = native
         self.source: Callable[[type["Index"]], R] | None = None
 

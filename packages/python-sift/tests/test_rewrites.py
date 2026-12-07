@@ -197,6 +197,36 @@ def test_use_rules_without_django():
         curations.rules.source = None
 
 
+def test_rules_apply_in_their_own_order_whichever_is_used_first():
+    from python_sift.query import curation as curations
+    from python_sift.query import stopwords, synonyms
+
+    def custom(index, spec, backend):
+        return spec
+
+    sift.register_rewriter(custom)
+    synonyms.rules.use(lambda index: parse(["forest, woods"]))
+    stopwords.rules.use(lambda index: frozenset({"the"}))
+    curations.rules.use(lambda index: [Curation("the forest", pinned=("1",))])
+    try:
+        # The curation sees the words as typed, before stopwords and synonyms.
+        query = PlaceIndex.search("the forest").rewritten().query
+        assert isinstance(query, Pinned) and query.ids == ("1",)
+        assert query.query == Match("forest woods")
+        assert rewrite.rewriters[-3:] == [
+            curations.rules,
+            stopwords.rules,
+            synonyms.rules,
+        ]
+        assert rewrite.rewriters.index(custom) < rewrite.rewriters.index(
+            curations.rules
+        )
+    finally:
+        synonyms.rules.source = None
+        stopwords.rules.source = None
+        curations.rules.source = None
+
+
 def test_using_rules_again_replaces_them_instead_of_applying_both():
     from python_sift.query import synonyms
 

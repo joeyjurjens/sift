@@ -49,11 +49,7 @@ class ArticleIndex(sift.ModelIndex):
 Run `python manage.py sift rebuild` to fill the index, then search it:
 
 ```python
-results = (
-    ArticleIndex.search("climate")
-    .facet(ArticleIndex.category.terms())
-    .execute()
-)
+results = ArticleIndex.search("climate").facet(ArticleIndex.category.terms()).execute()
 results.objects()  # the Article instances
 ```
 
