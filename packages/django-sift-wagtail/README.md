@@ -1,12 +1,22 @@
 # django-sift-wagtail
 
-Wagtail on [sift](https://github.com/joeyjurjens/sift). Wagtail's search is django-modelsearch, so [django-sift-modelsearch](https://pypi.org/project/django-sift-modelsearch/) is what runs it: the admin's page search, choosers, snippet listings, the API and `Page.objects.live().search(q)` on sift's engines, with indexes made from `search_fields`. This package adds what's Wagtail's own: sift's console in Wagtail's admin, snippets searched without `search_fields`, Wagtail's page bookkeeping kept out of search pages, and Wagtail's locales as a translation source, so indexes of translatable pages and snippets find each visitor's language ([languages](https://joeyjurjens.github.io/sift/guides/languages/#one-object-per-language-wagtail)).
+django-sift-wagtail makes [sift](https://joeyjurjens.github.io/sift/) the search backend for Wagtail. Your pages and snippets keep their `search_fields`. Wagtail's admin search, choosers, snippet listings, its API and `Page.objects.live().search()` then run on any of sift's backends: Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL or SQLite.
 
-**The gain is sift itself, not compatibility.** Switching changes nothing for Wagtail or your code; then go on with sift's full API from any queryset (scoped by any queryset with `sift.in_queryset()`: facets, profiles, forms, views), and own the index when `search_fields` isn't enough. The steps: [Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/guides/wagtail/).
+The package also adds:
 
-For Wagtail 7.4 LTS and later.
+- sift's search console to Wagtail's admin, for synonyms, pinned results, relevance and analytics,
+- admin listings that search with sift for models that have a sift index but no `search_fields`,
+- Wagtail's locales as a translation source, so indexes of translated pages and snippets find each visitor's language.
 
-## Set up
+It requires Wagtail 7.4 or later.
+
+## Installation
+
+```bash
+pip install django-sift-wagtail
+```
+
+This also installs django-sift and [django-sift-modelsearch](https://pypi.org/project/django-sift-modelsearch/). Add the apps and backends to your settings:
 
 ```python
 INSTALLED_APPS = [
@@ -19,41 +29,25 @@ INSTALLED_APPS = [
 SEARCH_BACKENDS = {
     "default": {
         "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
-        "OPTIONS": {...},
+        "OPTIONS": {"url": "http://localhost:7700"},
     }
 }
+
 WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
 ```
 
-Then `manage.py update_index`. How searches run, the made indexes and their options: [django-sift-modelsearch](https://pypi.org/project/django-sift-modelsearch/).
+Then run `python manage.py migrate` and build the indexes with `python manage.py update_index`.
 
-## Admin listings without search_fields
+## Example
 
-Models that inherit modelsearch's `Indexed` already search with sift everywhere in Wagtail's admin, snippets and `ModelViewSet`s alike, through `WAGTAILSEARCH_BACKENDS`. Wagtail only uses a search backend for those; other models' listings filter with `icontains` in the database. A model with a sift index of its own needs no `search_fields` and no `Indexed`; give its listing sift's view:
+Wagtail's own searches need no changes:
 
 ```python
-from wagtail.admin.viewsets.model import ModelViewSet
-from wagtail.snippets.views.snippets import SnippetViewSet
-
-from django_sift_wagtail.views import ModelIndexView, SnippetIndexView
-
-
-class ProductViewSet(SnippetViewSet):
-    model = Product
-    index_view_class = SnippetIndexView
-
-
-class SupplierViewSet(ModelViewSet):
-    model = Supplier
-    index_view_class = ModelIndexView
+BlogPage.objects.live().search("climate")
 ```
 
-The search matches as you type when the index has `autocomplete=True` fields, by whole words otherwise.
+The search console appears in Wagtail's menu as **Search console**, at `/admin/sift/`.
 
-## Languages
+## Documentation
 
-Wagtail keeps a page per locale; the indexes here don't filter by language themselves, because Wagtail's admin searches every locale and filters through the queryset. Filter by locale in your own views (`Page.objects.live().filter(locale=Locale.get_active()).search(q)`), which becomes an engine filter.
-
-## The console in Wagtail's admin
-
-sift's console (indexes, fields, search pages, relevance, merchandising, insights, analyzers) is in Wagtail's menu as **Search console**, at `/admin/sift/`, in Wagtail's frame and theme, behind Wagtail's login. Who sees what follows the same permissions as in Django's admin (`django_sift.view_indexjob` to look, and each section's own to change things). The indexes made from `search_fields` show there like any other; their generated search page leaves out ids, relations and Wagtail's page tree and translation bookkeeping (`path`, `depth`, `translation_key`, …), which searches still filter on.
+[Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/guides/wagtail/) covers the setup, how searches run, and how to use sift's API on Wagtail's indexes. The full documentation is at [joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/).

@@ -1,11 +1,24 @@
 # python-sift
 
-Backend-agnostic, type-safe search for Python. Write one query and run it on
-Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL, SQLite or in memory, without
-losing access to what each engine does best.
+python-sift is the core of [sift](https://joeyjurjens.github.io/sift/), a search library for Python. You define an index as a class and search it with the same API on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL, SQLite or in memory.
+
+It supports full-text search, filters, facets, sorting, highlighting, autocomplete, synonyms, and vector and hybrid search. If a search uses something the backend can't do, sift raises an error instead of returning different results.
+
+## Installation
+
+Install the package with the extra for your search engine:
+
+```bash
+pip install "python-sift[meilisearch]"
+```
+
+The extras are `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `solr`, and `sql` for PostgreSQL and SQLite.
+
+## Example
 
 ```python
 import python_sift as sift
+from python_sift import indexing
 
 
 class PlaceIndex(sift.Index):
@@ -13,10 +26,15 @@ class PlaceIndex(sift.Index):
     kind = sift.KeywordField(filterable=True, facetable=True)
     price = sift.IntegerField(filterable=True, sortable=True)
 
+    class Meta:
+        name = "places"
+
 
 sift.search_backends.configure(
     {"default": {"BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend"}}
 )
+indexing.rebuild(PlaceIndex, places)
+
 results = (
     PlaceIndex.search("sea view")
     .filter(PlaceIndex.price <= 200)
@@ -25,21 +43,8 @@ results = (
 )
 ```
 
-- **Typed queries.** Fields only offer what makes sense for them, so type checkers catch mistakes.
-- **Several backends at once,** configured like Django's `DATABASES`.
-- **Capability flags.** Unsupported features raise before anything is sent.
-- **Search features:**
-  - facets, including multi-select
-  - highlighting
-  - autocomplete
-  - pinned results
-  - synonyms and curations as query rewrites
-  - vector and hybrid search
-- **Result caching** and atomic rebuilds.
-- **Engine escape hatches.** You can always reach the native client and request.
+For Django projects, install [django-sift](https://pypi.org/project/django-sift/).
 
-Install a backend with an extra: `pip install python-sift[elasticsearch]`
-(also `opensearch`, `meilisearch`, `typesense`, `solr`, and `sql` for PostgreSQL and SQLite). For Django, install
-[django-sift](https://pypi.org/project/django-sift/).
+## Documentation
 
-See the [documentation](https://joeyjurjens.github.io/sift/), starting with [Quick start](https://joeyjurjens.github.io/sift/start/quick-start/).
+See the [documentation](https://joeyjurjens.github.io/sift/), starting with the [quick start](https://joeyjurjens.github.io/sift/start/quick-start/).

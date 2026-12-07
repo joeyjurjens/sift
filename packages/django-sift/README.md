@@ -1,17 +1,40 @@
 # django-sift
 
-Django integration for [python-sift](https://pypi.org/project/python-sift/):
-backend-agnostic search with:
+django-sift is the Django integration for [sift](https://joeyjurjens.github.io/sift/), a search library for Python. It indexes your models and updates the index when they're saved or deleted.
 
-- model indexes
-- automatic change tracking, with batching, a transactional outbox and retries
-- admin pages: index management, a search preview, synonyms and curations
-- forms and class-based views, sync and async
-- Django REST Framework and django-filter support
-- PostgreSQL and SQLite backends on your existing database
+It also has search forms and views, Django REST Framework and django-filter support, and a search console in the Django admin for synonyms, pinned results and analytics. The PostgreSQL and SQLite backends run on your Django database, so you can start without a search engine. Elasticsearch, OpenSearch, Meilisearch, Typesense and Solr are supported too.
+
+## Installation
+
+```bash
+pip install django-sift
+```
+
+To use a search engine, add its extra, such as `django-sift[meilisearch]`. The other extras are `elasticsearch`, `opensearch`, `typesense`, `solr`, `drf` and `filters`.
+
+Add the app and a backend to your settings, then run `python manage.py migrate`:
 
 ```python
+INSTALLED_APPS = [
+    # ...
+    "django_sift",
+]
+
+SEARCH_BACKENDS = {
+    "default": {
+        "BACKEND": "django_sift.backends.postgres.PostgresBackend",
+        "OPTIONS": {"database": "default"},
+    },
+}
+```
+
+## Example
+
+```python
+# blog/sift.py
 import django_sift as sift
+
+from .models import Article
 
 
 @sift.register
@@ -23,8 +46,17 @@ class ArticleIndex(sift.ModelIndex):
         model = Article
 ```
 
-Install: `pip install django-sift` (extras: `elasticsearch`, `opensearch`,
-`meilisearch`, `typesense`, `solr`, `drf`, `filters`), then add `"django_sift"` to
-`INSTALLED_APPS`.
+Run `python manage.py sift rebuild` to fill the index, then search it:
 
-See the [documentation](https://joeyjurjens.github.io/sift/), starting with [Quick start](https://joeyjurjens.github.io/sift/start/quick-start/).
+```python
+results = (
+    ArticleIndex.search("climate")
+    .facet(ArticleIndex.category.terms())
+    .execute()
+)
+results.objects()  # the Article instances
+```
+
+## Documentation
+
+See the [documentation](https://joeyjurjens.github.io/sift/), starting with the [quick start](https://joeyjurjens.github.io/sift/start/quick-start/).
