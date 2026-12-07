@@ -66,7 +66,7 @@ class ProductIndex(sift.ModelIndex):
         model = Product
 ```
 
-See the [Django quick start](https://joeyjurjens.github.io/sift/start/quick-start/).
+See the [Django quick start](https://joeyjurjens.github.io/sift/django/quick-start/).
 
 ## Wagtail
 
@@ -80,16 +80,18 @@ django-sift-wagtail makes sift the search backend for Wagtail. Your pages keep t
 WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
 ```
 
-For Django projects that use django-modelsearch without Wagtail, install `django-sift-modelsearch`. See [Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/guides/wagtail/).
+For Django projects that use django-modelsearch without Wagtail, install `django-sift-modelsearch`. See [Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/wagtail/setup/).
 
 ## Documentation
 
 The documentation is at [joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/). Good places to start:
 
 - [Installation](https://joeyjurjens.github.io/sift/start/installation/)
-- [Quick start](https://joeyjurjens.github.io/sift/start/quick-start/)
+- [Quick start](https://joeyjurjens.github.io/sift/start/quick-start/), or the [Django quick start](https://joeyjurjens.github.io/sift/django/quick-start/)
 - [Choosing a backend](https://joeyjurjens.github.io/sift/start/choosing-a-backend/)
 - [Features per backend](https://joeyjurjens.github.io/sift/reference/backends/)
+
+For language models and coding agents, the docs are also available as [llms.txt](https://joeyjurjens.github.io/sift/llms.txt). The [changelog](CHANGELOG.md) lists what each release contains.
 
 The [demo](demo) is a Django shop and a Wagtail site that use sift.
 

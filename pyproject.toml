@@ -105,7 +105,7 @@ exclude = ["**/migrations"]
 [tool.ruff]
 line-length = 88
 target-version = "py312"
-exclude = [".venv", "migrations"]
+exclude = [".venv", "migrations", "*.mdx"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "T20", "BLE", "C4", "B006", "B904"]

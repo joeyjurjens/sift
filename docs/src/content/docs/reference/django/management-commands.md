@@ -67,7 +67,7 @@ Writes the changes that task mode has queued, straight away. You can run it from
 
 ### `check`
 
-Checks that each backend would accept the searches the project runs, without sending any of them. Exits with a non-zero status if it finds errors. See [Testing your search](../guides/testing.md#check-every-search-the-project-runs).
+Checks that each backend would accept the searches the project runs, without sending any of them. Exits with a non-zero status if it finds errors. See [Testing your search](../../django/testing.md#check-every-search-the-project-runs).
 
 | Option | Meaning |
 |---|---|
@@ -76,7 +76,7 @@ Checks that each backend would accept the searches the project runs, without sen
 
 ## `prune_search_analytics`
 
-With the [analytics app](../guides/analytics.md) installed, `python manage.py prune_search_analytics` removes the recorded searches, clicks, conversions and search pairs of days older than `SEARCH_ANALYTICS["retention_days"]`. Run it daily. See [Retention](../guides/analytics.md#retention).
+With the [analytics app](../../django/analytics.md) installed, `python manage.py prune_search_analytics` removes the recorded searches, clicks, conversions and search pairs of days older than `SEARCH_ANALYTICS["retention_days"]`. Run it daily. See [Retention](../../django/analytics.md#retention).
 
 ## Examples
 
@@ -97,5 +97,5 @@ The search console can also run `setup`, `update`, `rebuild` and `clear`. It run
 
 ## See also
 
-- [Keeping indexes in sync](../guides/keeping-in-sync.md)
-- [Testing your search](../guides/testing.md)
+- [Automatic updates](../../django/automatic-updates.md)
+- [Testing your search](../../guides/testing.md)

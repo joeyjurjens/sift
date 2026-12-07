@@ -11,8 +11,7 @@ The demo shop in `demo/shop/` is a complete example. See `demo/README.md` for ho
 
 Declare a form with a field for each thing visitors can set. Each field points at a field of your index:
 
-```python
-# events/forms.py
+```python title="events/forms.py"
 import django_sift as sift
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, SortField
 
@@ -39,8 +38,7 @@ The `price` field reads two query parameters, `price_min` and `price_max`. On a 
 
 The view needs the form class and a template:
 
-```python
-# events/views.py
+```python title="events/views.py"
 from django_sift.views import SearchView
 
 from .forms import EventSearchForm
@@ -54,8 +52,7 @@ class EventSearchView(SearchView):
 
 Route it like any class-based view:
 
-```python
-# events/urls.py
+```python title="events/urls.py"
 from django.urls import path
 
 from .views import EventSearchView
@@ -65,8 +62,7 @@ urlpatterns = [path("events/", EventSearchView.as_view(), name="event-search")]
 
 The template renders the form and the hits. The form uses `method="get"`, because a search belongs in the URL:
 
-```jinja
-{# events/templates/events/search.html #}
+```jinja title="events/templates/events/search.html"
 <form method="get" id="search">
   {{ form.q }} <label>Sort {{ form.sort }}</label>
   {% include "sift/selected.html" %}
@@ -131,7 +127,7 @@ EventSearchForm = searchform_factory(
 )
 ```
 
-`buckets=` shows a number or date field as checkboxes of [named ranges](facets.md#buckets-named-ranges):
+`buckets=` shows a number or date field as checkboxes of [named ranges](../guides/facets.md#buckets-named-ranges):
 
 ```python
 ProductSearchForm = searchform_factory(
@@ -139,6 +135,8 @@ ProductSearchForm = searchform_factory(
     buckets={"rating": [("4 stars & up", 4, None), ("3 stars & up", 3, None)]},
 )
 ```
+
+In a form you write yourself, use `FacetField(param=sift.params.Buckets(ProductIndex.rating, [...]))`. In the search console, an admin can add buckets to a search page and see their counts while editing.
 
 You can also skip the form class altogether. A view with `index = EventIndex` and no `form_class` uses the index's default form. Admins can change the default form in the [search console](search-console.md#search-pages).
 
@@ -150,14 +148,14 @@ You can also skip the form class altogether. A view with `index = EventIndex` an
 | `FacetField(field, multi=True, size=10, labels=..., show_counts=True)` | Checkboxes with counts | A terms facet, with the ticked values selected |
 | `FacetField(param=sift.params.Buckets(field, [...]))` | Checkboxes of named ranges | The ticked ranges |
 | `RangeField(field)` | Inputs named `<name>_min` and `<name>_max` | `field.range(min, max)` |
-| `DateRangeField(field, relation="covers")` | Date inputs named `<name>_from` and `<name>_to` | A [period](nested-fields.md#periods-availability-and-date-spans) filter. `relation` is `"covers"`, `"overlaps"` or `"within"`. |
+| `DateRangeField(field, relation="covers")` | Date inputs named `<name>_from` and `<name>_to` | A [period](../guides/nested-fields.md#periods-availability-and-date-spans) filter. `relation` is `"covers"`, `"overlaps"` or `"within"`. |
 | `SortField({key: (label, sort)})` | A select | `order_by(...)`. The first option is the default. |
 
-`QueryField` limits the text to 200 characters by default. Pass `max_length=` to change that. `fields=` limits and weights the fields the text is matched against. `profile=` names the [search profile](relevance.md#search-profiles) to use instead. `autocomplete_url=` renders the URL as a `data-autocomplete-url` attribute for [sift.js](sift-js.md#autocomplete).
+`QueryField` limits the text to 200 characters by default. Pass `max_length=` to change that. `fields=` limits and weights the fields the text is matched against. `profile=` names the [search profile](../guides/relevance.md#search-profiles) to use instead. `autocomplete_url=` renders the URL as a `data-autocomplete-url` attribute for [sift.js](sift-js.md#autocomplete).
 
 `FacetField` only accepts facetable fields, and `RangeField` only accepts number and date fields. A type checker reports a facet on a text field before you run the code. Submitted values are converted to the field's type, so an integer facet gives you integers.
 
-Each form field wraps the parameter of the same name from `python_sift.params`. `QueryField` wraps `Query`, `FacetField` wraps `Facet` or `Buckets`, `RangeField` wraps `Range`, `DateRangeField` wraps `DateRange`, and `SortField` wraps `Sort`. You can pass a parameter as `param=` to share one definition with code outside Django. See [Search APIs](apis.md#any-framework-searchparams).
+Each form field wraps the parameter of the same name from `python_sift.params`. `QueryField` wraps `Query`, `FacetField` wraps `Facet` or `Buckets`, `RangeField` wraps `Range`, `DateRangeField` wraps `DateRange`, and `SortField` wraps `Sort`. You can pass a parameter as `param=` to share one definition with code outside Django. See [Search APIs](../guides/apis.md#declaring-parameters).
 
 ### Facet options
 
@@ -167,7 +165,7 @@ Each form field wraps the parameter of the same name from `python_sift.params`. 
 |---|---|---|
 | `max_selected` | `20` | The most values one request may tick |
 | `hide_empty` | `True` | Leave the facet off the page when it has no values and nothing is ticked |
-| `widget` | `"checkboxes"` | How the values are shown, by name or as a widget instance (see below) |
+| `widget` | `"checkboxes"`, or `"toggle"` for yes/no fields | How the values are shown, by name or as a widget instance (see below) |
 | `widget_options` | `{}` | Settings for the widget |
 
 The built-in widgets are:
@@ -219,7 +217,7 @@ If the field displays something from the results, also implement `update_from(re
 |---|---|
 | `index` | The index to search. Required. |
 | `max_filters` | The most filter values one request may set. The default is 30. |
-| `pick_within` | Nested fields whose facets pick within one element. Use `[]` for none. See [Object and nested fields](nested-fields.md#facets-that-pick-within-one-element). |
+| `pick_within` | Nested fields whose facets pick within one element. Use `[]` for none. See [Object and nested fields](../guides/nested-fields.md#facets-that-pick-within-one-element). |
 | `manageable`, `key`, `title`, `locked` | Let admins adjust the form. See [Let admins adjust a form](#let-admins-adjust-a-form). |
 
 ## Views
@@ -230,7 +228,7 @@ django-sift has a sync and an async version of each view:
 |---|---|
 | `SearchView`, `AsyncSearchView` | A rendered template |
 | `SearchJsonView`, `AsyncSearchJsonView` | JSON. See [A JSON endpoint](#a-json-endpoint). |
-| `AutocompleteView`, `AsyncAutocompleteView` | Suggestions as you type. See [Autocomplete](autocomplete.md#an-autocomplete-endpoint-django). |
+| `AutocompleteView`, `AsyncAutocompleteView` | Suggestions as you type. See [Autocomplete](#autocomplete). |
 | `FacetValuesView`, `AsyncFacetValuesView` | The values of one facet that match some typed text. See [Facet search boxes](sift-js.md#facet-search-boxes). |
 
 `SearchView` passes these variables to the template:
@@ -259,8 +257,8 @@ The view attributes are:
 | `max_results` | `10_000` | How deep paging may go (page × page size) |
 | `load_objects` | `False` | Load the model instances into `object_list` |
 | `using` | `None` | A backend alias to use instead of the index's first |
-| `follow_redirects` | `True` | Follow redirects set by [curations](relevance.md#curations) |
-| `filterset_class` | `None` | A [django-filter](apis.md#django-filter) filterset, applied after the form |
+| `follow_redirects` | `True` | Follow redirects set by [curations](../guides/relevance.md#curations) |
+| `filterset_class` | `None` | A [django-filter](drf-and-django-filter.md#django-filter) filterset, applied after the form |
 | `form_context` | `{}` | What every page of the view is about. See [Category pages](#category-pages). |
 | `noindex_filtered` | `True` | Send `X-Robots-Tag: noindex` on filtered pages |
 | `search_throttle_scope` | `"search"` | The [rate limit](security.md#rate-limiting) to use. `None` exempts the view. |
@@ -346,6 +344,63 @@ The response holds:
 
 A search that a curation redirects answers `{"redirect": url}`. [sift.js](sift-js.md#rendering-from-json) uses this view in JSON mode.
 
+## Autocomplete
+
+`AutocompleteView` returns suggestions as JSON for a search box. It searches with [`sift.Autocomplete`](../guides/autocomplete.md#searching-as-you-type), and adds suggested searches.
+
+```python title="recipes/views.py"
+from django_sift.views import AutocompleteView
+
+
+class RecipeAutocomplete(AutocompleteView):
+    index = RecipeIndex
+    label_field = RecipeIndex.title
+    document_fields = ["cuisine"]  # optional extra fields per suggestion
+```
+
+```python title="recipes/urls.py"
+urlpatterns = [
+    path("autocomplete/", RecipeAutocomplete.as_view(), name="recipe-autocomplete"),
+]
+```
+
+A request to `/autocomplete/?q=lemon ta` returns:
+
+```json
+{
+  "results": [
+    {"id": "7", "label": "Lemon tart", "highlighted": "<mark>Lemon</mark> <mark>ta</mark>rt", "document": {"cuisine": "french"}}
+  ],
+  "searches": [
+    {"query": "lemon tart recipe", "highlighted": "<mark>lemon ta</mark>rt recipe"}
+  ]
+}
+```
+
+| Attribute | Default | Meaning |
+|---|---|---|
+| `index` | | The index to search |
+| `label_field` | | The field shown as each suggestion's label |
+| `document_fields` | `()` | Extra document fields to include with each suggestion |
+| `min_length` | `2` | Shorter queries return no suggestions |
+| `max_length` | `100` | Longer queries get a 400 response |
+| `limit` | `10` | The most suggestions returned |
+| `searches` | `5` | How many suggested searches to add. `0` leaves them out. |
+| `searches_timeout` | `60` | How many seconds suggested searches are cached |
+| `query_param` | `"q"` | The query parameter |
+
+Limit what each user can see in `get_base_search()`, the same way as on the search page. See [Security in Django](security.md#scope-searches-per-user).
+
+To render the dropdown, use the [`autocomplete()` function of sift.js](sift-js.md#autocomplete). `QueryField(autocomplete_url=reverse_lazy("recipe-autocomplete"))` adds the endpoint's URL to the search box as `data-autocomplete-url`.
+
+### Suggested searches
+
+The autocomplete endpoint can also suggest whole searches. These appear under `searches` in the JSON, and `searches` on the view sets how many (5 by default, `0` for none).
+
+Admins add suggested searches, such as the name of a campaign, in the Django admin under **Suggested searches**. Each one is offered to visitors who type its start. An admin can also hide a search so it's never suggested.
+
+With the [analytics app](analytics.md) installed, searches other visitors made are suggested too, after the admin's own. Search text can be personal, so a search is only suggested once at least `suggest_min_visitors` different visitors (10 by default) made it within the retention period, and only if it mostly found something. See [Suggested searches](analytics.md#suggested-searches) in the analytics guide. The **Insights** section of the search console then lists the suggested searches, and you can hide or add them there as well.
+
 ## Using a form outside a view
 
 A form works without a view. Bind it to the query string, apply it to a search, and fill in the facet choices from the results:
@@ -358,7 +413,7 @@ form.update_from(results)
 
 Pass a scoped search to `apply_to()` to narrow it first.
 
-Django forms are built on [`sift.SearchParams`](apis.md#any-framework-searchparams). If you already have a `SearchParams` class for another framework, `form_for()` makes a form from it:
+Django forms are built on [`sift.SearchParams`](../guides/apis.md#declaring-parameters). If you already have a `SearchParams` class for another framework, `form_for()` makes a form from it, so a Django page and, for example, a FastAPI endpoint share one definition:
 
 ```python
 from django_sift.forms import form_for
@@ -418,6 +473,7 @@ input[data-swatch]:checked {
 ## See also
 
 - [sift.js](sift-js.md) for live search without page reloads
-- [Autocomplete](autocomplete.md)
-- [Search APIs](apis.md) for Django REST Framework and django-filter
-- [Security](security.md)
+- [Autocomplete](../guides/autocomplete.md)
+- [Search APIs](../guides/apis.md) for Django REST Framework and django-filter
+- [Security](../guides/security.md)
+- [Forms and views reference](../reference/django/forms-and-views.md)

@@ -73,6 +73,8 @@ Fields are mapped to these Solr types:
 A field's `options={"solr": {...}}` is merged into its field definition. The `_default` configset has a `text_<language>` type for many languages:
 
 ```python
+import python_sift as sift
+
 body = sift.TextField(options={"solr": {"type": "text_nl"}})
 ```
 

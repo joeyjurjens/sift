@@ -62,11 +62,13 @@ You can still use what is specific to an engine. Fields take engine settings, ba
 - Django REST Framework and django-filter support.
 - A search console in the Django admin. There you rebuild indexes, try searches, edit synonyms and pinned results, and see what visitors search for.
 
+Start with the [Django quick start](django/quick-start.md).
+
 ## Wagtail
 
 `django-sift-wagtail` makes sift the search backend for Wagtail. Your pages keep their `search_fields`. Wagtail's admin search, choosers, snippet listings and `Page.objects.search()` then run on sift, and the search console appears in Wagtail's admin.
 
-Wagtail's search is built on django-modelsearch. `django-sift-modelsearch` runs django-modelsearch on sift, and you can also use it in Django projects without Wagtail. See [Wagtail and django-modelsearch](guides/wagtail.md).
+Wagtail's search is built on django-modelsearch. `django-sift-modelsearch` runs django-modelsearch on sift, and you can also use it in Django projects without Wagtail. See [Wagtail and django-modelsearch](wagtail/setup.md).
 
 ## Packages
 
@@ -79,10 +81,20 @@ Wagtail's search is built on django-modelsearch. `django-sift-modelsearch` runs 
 
 `django_sift` contains everything in `python_sift`, plus `ModelIndex` and `in_queryset`. Its submodules work the same way, so `sift.schema.translations` and `sift.query.cursor` are available through it. django-sift's own `backends`, `checks`, `configuration` and `indexing` modules contain everything the core modules of the same name do, so `sift.indexing.update()` is the same call with either import.
 
-sift is in early development. The API may still change.
+sift is in early development. The API may still change. The [changelog](https://github.com/joeyjurjens/sift/blob/master/CHANGELOG.md) lists what each release contains.
+
+## How these docs are organised
+
+The pages under Start here, Indexes, Searching and Production cover the core library and work without Django. The Django and Wagtail sections cover what those packages add. Each core page links to the Django page that covers the same topic in Django.
+
+The docs are also available as plain text for language models and coding agents, following the [llms.txt](https://llmstxt.org/) convention:
+
+- [llms.txt](https://joeyjurjens.github.io/sift/llms.txt) lists the sets below.
+- [llms-full.txt](https://joeyjurjens.github.io/sift/llms-full.txt) holds every page, and [llms-small.txt](https://joeyjurjens.github.io/sift/llms-small.txt) a shorter version.
+- Each set has its own file: [core library](https://joeyjurjens.github.io/sift/_llms-txt/core-library.txt), [Django](https://joeyjurjens.github.io/sift/_llms-txt/django.txt), [Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/_llms-txt/wagtail-and-django-modelsearch.txt) and [reference](https://joeyjurjens.github.io/sift/_llms-txt/reference.txt).
 
 ## See also
 
-- [Installation](start/installation.md)
-- [Quick start](start/quick-start.md)
+- [Installation](start/installation.mdx)
+- [Quick start](start/quick-start.md) and [Django quick start](django/quick-start.md)
 - [Choosing a backend](start/choosing-a-backend.md)

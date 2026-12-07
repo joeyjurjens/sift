@@ -43,7 +43,7 @@ Sub-fields keep their types. A type checker accepts `ProductIndex.variants.stock
 
 An object field reads its value like any other field: from the attribute with the field's name, such as `obj.designer`, or from `source=`. Each sub-field then reads from that object, by its own name or its own `source`.
 
-A callable at the end of a path is called. That means `NestedField(Variant, source="variants.all")` reads a Django related manager. Instead of a source, a `prepare_<field>()` method can return the value, as a dict or any object.
+A callable at the end of a path is called. That means `NestedField(Variant, source="variants.all")` reads a related manager, such as Django's. Instead of a source, a `prepare_<field>()` method can return the value, as a dict or any object.
 
 An empty object needs `ObjectField(..., null=True)`. An empty nested value becomes `[]`.
 
@@ -51,7 +51,7 @@ On hits, `hit.doc.designer` is an `Author` or `None`, and `hit.doc.variants` is 
 
 There are two limits. Objects hold plain fields, not other objects. Sub-fields can't have their own `prepare_<field>()` method, so prepare the whole object instead.
 
-With Django, add the related models to `Meta.related` so that changes to them re-index the document. Prefetch them in `get_queryset()`.
+In Django, add the related models to `Meta.related` so that changes to them re-index the document, and prefetch them in `get_queryset()`. See [Related models](../django/model-indexes.md#related-models).
 
 ## Filters across elements
 
@@ -134,6 +134,8 @@ Each facet on the field that has a selection costs one extra request. Its counts
 ```python
 import datetime as dt
 
+import python_sift as sift
+
 
 class RentalIndex(sift.Index):
     title = sift.TextField()
@@ -160,15 +162,18 @@ In a `NestedField`, a document can have any number of periods. Each filter is th
 Subclass `sift.Period` to add fields to each period, such as a price per night, or to use datetimes instead of dates:
 
 ```python
+import python_sift as sift
+
+
 class Slot(sift.Period):
     start = sift.DateTimeField(filterable=True, sortable=True)
     end = sift.DateTimeField(filterable=True, sortable=True)
     price = sift.DecimalField(filterable=True)
 ```
 
-Forms accept periods through `DateRangeField` in Django, or `python_sift.params.DateRange` elsewhere. See [Search pages](search-pages.md#form-fields).
+Search parameters accept periods through `python_sift.params.DateRange`. See [Search APIs](apis.md#parameters).
 
 ## See also
 
 - [Facets](facets.md)
-- [Search pages](search-pages.md)
+- [Search APIs](apis.md)

@@ -58,4 +58,4 @@ results = (
 
 ## Documentation
 
-[Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/guides/wagtail/) explains how `search_fields` map to sift fields, how searches run, and how to take over an index in code. The full documentation is at [joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/).
+[Setup and how it works](https://joeyjurjens.github.io/sift/wagtail/setup/) explains how `search_fields` map to sift fields and how searches run, and [Taking over indexes](https://joeyjurjens.github.io/sift/wagtail/taking-over/) how to take over an index in code. The full documentation is at [joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/). For language models and coding agents, the docs are also available as [llms.txt](https://joeyjurjens.github.io/sift/llms.txt). The [Wagtail and django-modelsearch set](https://joeyjurjens.github.io/sift/_llms-txt/wagtail-and-django-modelsearch.txt) holds the pages about this package.

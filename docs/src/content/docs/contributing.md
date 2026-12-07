@@ -266,6 +266,10 @@ Link to other pages by their file, such as `[Facets](../guides/facets.md#buckets
 
 To add a page to the sidebar, edit `docs/astro.config.mjs`.
 
+Pages under `start/`, `guides/` and `extending/` are about the core library. Their examples use `import python_sift as sift` and no Django, with at most one short link to the Django page on the same topic. Django goes in `django/` and `reference/django/`, and Wagtail and django-modelsearch in `wagtail/`. Each Python example that uses `sift.` shows its import, or has a file title such as ```` ```python title="blog/sift.py" ````.
+
+The build also writes `llms.txt` and its sets with the `starlight-llms-txt` plugin. When you add a section, add its pages to a set in `docs/astro.config.mjs`.
+
 Start each page with a sentence or two about what it covers, then show working examples. Where it helps, end the page with a "See also" list of related pages.
 
 Python code blocks are formatted with `uv run ruff format`, like the code. Check examples on the memory backend before you commit them.

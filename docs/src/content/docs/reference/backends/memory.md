@@ -6,6 +6,8 @@ description: The memory backend keeps documents in the Python process, for tests
 The memory backend keeps documents in the memory of the Python process. It needs no service, so it suits tests and prototypes.
 
 ```python
+import python_sift as sift
+
 sift.search_backends.configure(
     {"default": {"BACKEND": "python_sift.backends.memory.MemoryBackend"}}
 )
@@ -13,7 +15,7 @@ sift.search_backends.configure(
 
 ## Options
 
-The memory backend has no options of its own. Like every backend, it accepts [`behave_like`](../settings.md#behave_like).
+The memory backend has no options of its own. Like every backend, it accepts [`behave_like`](../configuration.md#behave_like).
 
 ## Storage
 

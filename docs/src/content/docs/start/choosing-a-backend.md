@@ -37,29 +37,33 @@ An index can live on several backends. Writes go to all of them. Searches use th
 Configure each backend under its own alias:
 
 ```python
-# settings.py
-SEARCH_BACKENDS = {
-    "default": {
-        "BACKEND": "django_sift.backends.postgres.PostgresBackend",
-        "OPTIONS": {"database": "default"},
-    },
-    "site": {
-        "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
-        "OPTIONS": {"url": "http://localhost:7700", "api_key": "..."},
-    },
-}
-```
+import python_sift as sift
 
-Outside Django, pass the same dictionary to `sift.search_backends.configure()`, with `python_sift.backends.postgres.PostgresBackend` as the PostgreSQL backend.
+sift.search_backends.configure(
+    {
+        "default": {
+            "BACKEND": "python_sift.backends.postgres.PostgresBackend",
+            "OPTIONS": {"url": "postgresql+psycopg://localhost/app"},
+        },
+        "site": {
+            "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend",
+            "OPTIONS": {"url": "http://localhost:7700", "api_key": "..."},
+        },
+    }
+)
+```
 
 Then list the aliases in the index's `Meta.backends`:
 
 ```python
-class ArticleIndex(sift.ModelIndex):
-    ...
+import python_sift as sift
+
+
+class ArticleIndex(sift.Index):
+    title = sift.TextField()
 
     class Meta:
-        model = Article
+        name = "articles"
         backends = ("site", "default")
 
 
@@ -67,31 +71,31 @@ ArticleIndex.search("climate")  # on Meilisearch
 ArticleIndex.search("climate").using("default")  # on PostgreSQL
 ```
 
+In Django, the same dictionary goes in the `SEARCH_BACKENDS` setting. See [Installation](installation.mdx#configure-a-backend).
+
 ## Developing on one backend and running on another
 
 Production might run Meilisearch while you develop on SQLite. In that case, set `behave_like` on the SQLite backend. It then refuses every search that Meilisearch can't run, so these mistakes show up in development and tests:
 
 ```python
-SEARCH_BACKENDS = {
-    "default": {
-        "BACKEND": "django_sift.backends.sqlite.SQLiteBackend",
-        "OPTIONS": {
-            "database": "default",
-            "behave_like": "python_sift.backends.meilisearch.MeilisearchBackend",
+import python_sift as sift
+
+sift.search_backends.configure(
+    {
+        "default": {
+            "BACKEND": "python_sift.backends.sqlite.SQLiteBackend",
+            "OPTIONS": {
+                "url": "sqlite:///search.db",
+                "behave_like": "python_sift.backends.meilisearch.MeilisearchBackend",
+            },
         },
-    },
-}
+    }
+)
 ```
 
-The `sift check` command checks the searches your project runs against an engine, without connecting to it:
-
-```bash
-python manage.py sift check --like python_sift.backends.meilisearch.MeilisearchBackend
-```
-
-See [Testing your search](../guides/testing.md) for more.
+See [Testing your search](../guides/testing.md#make-the-test-backend-behave-like-production) for more. In Django, `manage.py sift check --like` checks every search your project runs against an engine, without connecting to it. See [Testing in Django](../django/testing.md#check-every-search-the-project-runs).
 
 ## See also
 
 - [Features per backend](../reference/backends/index.md)
-- [Settings reference](../reference/settings.md)
+- [Configuration reference](../reference/configuration.md)

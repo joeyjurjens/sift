@@ -42,7 +42,7 @@ The [field types reference](../reference/field-types.md) lists the operations ea
 
 A field only has the methods that make sense for its type. A type checker rejects `ProductIndex.name > 3` and `ProductIndex.brand.histogram(interval=10)` before the code runs.
 
-Use timezone-aware datetimes. In Django, that means `USE_TZ = True`. Aware datetimes are stored in UTC. Naive datetimes are stored as given, and every backend reads them as UTC, both in documents and in filters. A filter can compare naive and aware datetimes, and gives the same results on every backend.
+Use timezone-aware datetimes. Aware datetimes are stored in UTC. Naive datetimes are stored as given, and every backend reads them as UTC, both in documents and in filters. A filter can compare naive and aware datetimes, and gives the same results on every backend.
 
 ## Flags
 
@@ -63,7 +63,7 @@ FieldError: 'category' is not sortable on blog.article; declare it with sortable
 
 Only declare the flags you use. Each flag takes index space, and on Meilisearch and Typesense it also adds write time.
 
-You can change flags later. Apply the change with `python manage.py sift setup`, or `python_sift.indexing.setup()` outside Django. When the engine can't change a field in place, it tells you to rebuild the index.
+You can change flags later. Apply the change with `python_sift.indexing.setup()`, as described in [Applying changes to an index](defining-an-index.md#applying-changes-to-an-index). When the engine can't change a field in place, it tells you to rebuild the index.
 
 ## Options for every field
 
@@ -81,6 +81,8 @@ You can change flags later. Apply the change with `python manage.py sift setup`,
 ## Text fields
 
 ```python
+import python_sift as sift
+
 title = sift.TextField(boost=3, autocomplete=True, language="nl")
 ```
 
@@ -109,6 +111,7 @@ Each engine applies `language` in its own way:
 An analyzer turns text into the words that are searched. It splits the text, and can lowercase it, remove accents and stem words. On Elasticsearch, OpenSearch and Solr, a text field can have its own analyzer:
 
 ```python
+import python_sift as sift
 from python_sift.text.analysis import PRESETS
 
 sku_words = sift.TextField(analyzer=PRESETS["product_codes"])
@@ -116,13 +119,13 @@ sku_words = sift.TextField(analyzer=PRESETS["product_codes"])
 
 The presets are `standard`, `names`, `language`, `search_as_you_type`, `exact_insensitive` and `product_codes`. You can also build your own `python_sift.text.analysis.Analyzer`. To see the words an analyzer produces at each step, call `backend.explain(analyzer, text)`.
 
-In Django, the search console has an **Analyzers** section. There you can try, copy and edit analyzers, and choose one per field. See [Search console](search-console.md#analyzers).
-
 ## Keyword fields
 
 A keyword field matches whole values exactly, so "Copper Kettle" doesn't match "copper kettle". A normalizer makes matching ignore differences in case, accents or spacing:
 
 ```python
+import python_sift as sift
+
 brand_exact = sift.KeywordField(
     variant_of="brand",
     filterable=True,
@@ -140,6 +143,9 @@ Facets show the normalized values. For that reason, normalize a variant that is 
 A variant has no value of its own. It stores another field's value in a different way, for a different kind of search:
 
 ```python
+import python_sift as sift
+
+
 class ProductIndex(sift.Index):
     title = sift.TextField(boost=3)
     title_typed = sift.TextField(variant_of="title", autocomplete=True)
@@ -159,23 +165,46 @@ Elasticsearch, OpenSearch and Solr store text variants as sub-fields in the engi
 
 ## Fields added without code
 
-Different sites filter on different attributes. One shop needs colour and size, another needs wattage. With `sift.Attributes`, you declare once where such values come from. Which keys become fields is then configuration, usually set in the [search console](search-console.md#fields):
+Different sites filter on different attributes. One shop needs colour and size, another needs wattage. With `sift.Attributes`, you declare once where such values come from. Which keys become fields is then configuration:
 
 ```python
-class ProductIndex(sift.ModelIndex):
+import python_sift as sift
+
+
+class ProductIndex(sift.Index):
     name = sift.TextField()
-    specs = sift.Attributes("specs")  # a JSON field or any mapping
+    specs = sift.Attributes("specs")  # a key or attribute holding a mapping
     values = sift.Attributes(
-        lambda product: {v.attribute.code: v.value for v in product.values.all()}
+        lambda product: {value["code"]: value["value"] for value in product["values"]}
     )
 
     class Meta:
-        model = Product
+        name = "products"
 ```
 
 A source returns a mapping of keys to values for each object. Use a list for a key with several values.
 
-The attributes themselves aren't stored. The fields added from them are, and their values are converted to the field's type, so `"40"` becomes `40`. A value that can't be converted is left out of that document.
+`python_sift.configuration.use(provider)` sets where the configuration comes from. `provider(index)` returns an `IndexSettings` with field overrides (`FieldSettings`) and added fields (`AddedField`), or `None` to leave the index as the code declares it:
+
+```python
+from python_sift import configuration
+from python_sift.configuration import AddedField, FieldSettings, IndexSettings
+
+colour = AddedField(
+    "color", "keyword", source="specs", key="color", filterable=True, facetable=True
+)
+configuration.use(
+    lambda index: (
+        IndexSettings(added=(colour,), fields={"name": FieldSettings(boost=2)})
+        if index is ProductIndex
+        else None
+    )
+)
+```
+
+An `AddedField` names its type (`"text"`, `"keyword"`, `"integer"`, `"float"`, `"decimal"`, `"boolean"`, `"date"` or `"datetime"`), the attribute source and the key to read, and the same flags as a field. A `FieldSettings` overrides the flags, boost, language, label, analyzer or engine options of a field from code. Values left as `None` keep what the code says.
+
+The attributes themselves aren't stored. The fields added from them are, and their values are converted to the field's type, so `"40"` becomes `40`. A value that can't be converted is left out of that document. Added fields are stored, so adding one needs a rebuild. Changes to boosts and labels apply at once.
 
 Added fields have no class attribute, so you refer to them by name:
 
@@ -183,7 +212,7 @@ Added fields have no class attribute, so you refer to them by name:
 ProductIndex.search().filter(color="red").facet(ProductIndex.field("color").terms())
 ```
 
-Without Django, `python_sift.configuration.use(provider)` sets where this configuration comes from. `provider(index)` returns an `IndexSettings` with field overrides (`FieldSettings`) and added fields (`AddedField`).
+In Django, admins add fields and override flags, boosts and analyzers in the search console. See [Search console](../django/search-console.md#fields).
 
 ## See also
 

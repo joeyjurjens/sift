@@ -14,7 +14,7 @@ This page covers the ways to influence which results rank first. They range from
 | Stopwords | Leave common words out of queries | "the cabin" searches for "cabin" |
 | Curations | Put chosen documents first for a query, or hide them | "summer sale" shows the campaign page first |
 
-The examples on this page work without Django. In Django, the search console can edit profiles, synonyms, stopwords and curations without a deploy. See [Search console](search-console.md#relevance).
+In Django, admins can edit profiles, synonyms, stopwords and curations in the search console without a deploy. See [Search console](../django/search-console.md#relevance).
 
 ## Field boosts
 
@@ -48,6 +48,9 @@ The same field is often searched in more than one way. A product title is matche
 A search profile describes one kind of search. It lists the fields to search, how much a match in each counts, and how each field matches.
 
 ```python
+import python_sift as sift
+
+
 class ProductIndex(sift.Index):
     title = sift.TextField()
     title_typed = sift.TextField(variant_of="title")
@@ -82,7 +85,7 @@ Each entry in a profile matches in one of these ways:
 
 A profile that mixes kinds of matching searches each way and adds up the scores.
 
-Search boxes use `main`. To use another profile, pass `profile` to `python_sift.params.Query`, or to `QueryField` in a Django form.
+Search boxes use `main`. To use another profile, pass `profile` to `python_sift.params.Query`.
 
 ### Profiles on Meilisearch and Typesense
 
@@ -93,8 +96,6 @@ Typesense matches each field as a prefix or not, as the profile says.
 Meilisearch always tolerates typos. If any field in the profile is `PREFIX`, Meilisearch matches the last word as a prefix in every field.
 
 On both engines, `PHRASE` entries are matched as words.
-
-In Django, a profile set in the search console replaces the profile of the same name from code, or adds a new one.
 
 ## Ranking boosts
 
@@ -143,7 +144,7 @@ Only `Match` text is expanded. Phrase, fuzzy and autocomplete queries are search
 
 With `Operator.AND`, every term is still required. A term can be satisfied by any of its synonyms.
 
-Without Django, supply the rules in code:
+Supply the rules in code:
 
 ```python
 from python_sift.query import synonyms
@@ -155,8 +156,6 @@ synonyms.rules.use(lambda index: rules)
 The function receives the index, so you can return different rules per index. Calling `use()` again replaces the rules.
 
 Meilisearch, Typesense and Solr apply synonyms themselves. sift gives them the rules when it sets an index up. After you change the rules, push them with `backend.set_synonyms(index, rules)`.
-
-In Django, you manage synonyms in the search console, per index or for every index. The console pushes changes to the engines for you.
 
 ## Stopwords
 
@@ -207,17 +206,11 @@ Curations apply to text searches whichever profile reads the text, including pro
 
 Pinning works on every backend. OpenSearch and Solr emulate it with constant scores that outrank every other hit. Meilisearch emulates it with one extra request before the search.
 
-### Curations in Django
-
-The **Merchandising** section of the search console edits curations. It has a document finder, drag-and-drop ordering of pinned documents, a preview and a schedule.
-
-A curation made in the console can also redirect a search to a page, for example "returns" to `/help/returns/`. Search views then answer with a redirect, and JSON views answer with `{"redirect": url}`. Set `follow_redirects = False` on a view to turn redirects off.
-
 ## The order in which rules apply
 
 Before a search reaches its backend, sift passes it through rewriters. Curations need the words as typed, so they must run before stopwords and synonyms.
 
-The rules always apply in this order, with or without Django, whichever `rules.use()` you call first:
+The rules always apply in this order, whichever `rules.use()` you call first:
 
 1. Curations
 2. Stopwords
@@ -254,10 +247,10 @@ def hide_embargoed(index, spec, backend):
     return spec
 ```
 
-Rewriters apply to every search, so they can't see who is searching. For rules that depend on the request, such as the user or the tenant, add a filter in the view instead. See [Security](security.md#scope-searches-per-user).
+Rewriters apply to every search, so they can't see who is searching. For rules that depend on the request, such as the user or the tenant, add a filter in the view instead. See [Security](security.md#scoping-searches).
 
 ## See also
 
-- [Search console](search-console.md#relevance), to edit these settings in the Django admin
+- [Search console](../django/search-console.md#relevance), to edit these settings in the Django admin
 - [Languages](languages.md)
-- [Analytics](analytics.md), to find searches that need a synonym or a curation
+- [Analytics](../django/analytics.md), to find searches that need a synonym or a curation

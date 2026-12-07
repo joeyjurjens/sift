@@ -8,7 +8,7 @@ sift's API covers what the engines have in common. This page shows how to use an
 | Way | Applies to | Example |
 |---|---|---|
 | [Field `options`](#engine-settings-per-field) | One field, at index time | An Elasticsearch analyzer, a Typesense locale |
-| [Backend `OPTIONS`](../reference/settings.md#backend-options) | One backend | Index settings, ranking rules |
+| [Backend `OPTIONS`](../reference/configuration.md#backend-options) | One backend | Index settings, ranking rules |
 | [`native()` hooks](#native-hooks) | One search | A raw clause added to the engine's request |
 | [Engine query nodes](#engine-query-nodes) | Part of a query | Elasticsearch's `function_score` |
 | [The engine's client](#the-engines-client) | Anything | Cluster stats, snapshots, API keys |
@@ -108,7 +108,7 @@ A hook only works on its own engine. If the same code can run on different backe
 
 sift never caches the results of a search with hooks.
 
-In Django, ORM expressions don't work inside SQL hooks. To filter by a queryset, use [`sift.in_queryset()`](security.md#permissions-in-other-tables).
+In Django, ORM expressions don't work inside SQL hooks. To filter by a queryset, use [`sift.in_queryset()`](../django/security.md#permissions-in-other-tables).
 
 ## Engine query nodes
 
@@ -117,6 +117,7 @@ Engine query nodes add an engine's own queries to sift's query tree. They only c
 The nodes for Elasticsearch and OpenSearch are in `python_sift.backends.esfamily.query`: `FunctionScore`, `RawQuery`, `decay()` and `field_value_factor()`.
 
 ```python
+import python_sift as sift
 from python_sift.backends.esfamily import query as es
 
 ArticleIndex.search(
@@ -137,6 +138,8 @@ ArticleIndex.search().filter(es.RawQuery({"match_phrase_prefix": {"title": "clim
 `backend.client` is the client that the backend uses to talk to the engine. Use it for anything outside searching and indexing:
 
 ```python
+import python_sift as sift
+
 backend = sift.search_backends["default"]
 backend.client.indices.stats()  # Elasticsearch
 ```
@@ -152,5 +155,5 @@ The engine's full response to a search is in `results.raw`.
 ## See also
 
 - [Features per backend](../reference/backends/index.md)
-- [Writing a backend](writing-a-backend.md)
+- [Writing a backend](../extending/writing-a-backend.md)
 - [Security](security.md), for what must stay in code

@@ -46,13 +46,16 @@ To fill page `n`, each search fetches its first `n × size` hits, so deep pages 
 
 In async code, `await multi.aexecute()` runs the searches concurrently.
 
-If searches need to be limited per user, build each one from a search that is already limited. See [Security](security.md#scope-searches-per-user).
+If searches need to be limited per user, build each one from a search that is already limited. See [Security](security.md#scoping-searches).
 
 ## One index on several backends
 
 List several backend aliases in `Meta.backends`. Writes go to all of them. Searches run on the first one, unless you pick another with `using()`:
 
 ```python
+import python_sift as sift
+
+
 class ArticleIndex(sift.Index):
     title = sift.TextField()
 
@@ -72,6 +75,9 @@ This lets you move to another engine without downtime. Add the new backend, rebu
 A partitioned index is one index class that is stored as several indexes, one for each value. You can partition by region, by customer or by language.
 
 ```python
+import python_sift as sift
+
+
 class ProductIndex(sift.Index):
     name = sift.TextField()
     price = sift.DecimalField(filterable=True, sortable=True)
@@ -88,6 +94,8 @@ ProductIndex.in_partition("eu")  # the index class for that partition
 `sift.Partitions` takes a list or tuple of values, or a function that returns them. A single string is refused, so write `["eu"]` for one partition. With a function, the partitions can come from a database, and the function is called each time sift needs the partitions:
 
 ```python
+import python_sift as sift
+
 partitions = sift.Partitions(load_customer_codes)
 ```
 
@@ -99,7 +107,7 @@ Each partition is a separate index in the engine, named `<index>__<value>`. It h
 
 ### Writing
 
-`python_sift.indexing` writes to every partition. So do django-sift's automatic syncing, its jobs and `manage.py sift`.
+`python_sift.indexing` writes to every partition.
 
 Each object is prepared once for every partition. `prepare_<field>()` methods can read the current partition as `self.partition`. To leave an object out of a partition, handle it in `prepare_<field>()` or `get_documents()`.
 
@@ -113,11 +121,9 @@ When the partitions are languages, a search picks its language's partition by de
 
 ### Adding a partition
 
-A new value means a new index, which has to be created and filled. In Django, run `manage.py sift setup` to create it, and fill it with `manage.py sift rebuild` or `indexing.update`. Without Django, use `python_sift.indexing`.
+A new value means a new index, which has to be created and filled. Create it with `indexing.setup()`, and fill it with `indexing.rebuild()` or `indexing.update()`.
 
-### In the search console
-
-django-sift's search console counts the documents of every partition, and its search preview lets you pick a partition. Settings made in the admin, such as fields, profiles and synonyms, apply to all partitions alike.
+In Django, see [Partitioned model indexes](../django/model-indexes.md#partitioned-model-indexes).
 
 ### Cost
 

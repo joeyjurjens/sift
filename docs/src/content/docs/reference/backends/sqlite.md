@@ -19,6 +19,8 @@ SEARCH_BACKENDS = {
 `python_sift.backends.sqlite.SQLiteBackend` connects through SQLAlchemy, without Django. Install it with `pip install "python-sift[sql]"`:
 
 ```python
+import python_sift as sift
+
 sift.search_backends.configure(
     {
         "default": {

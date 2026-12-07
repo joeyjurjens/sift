@@ -72,9 +72,9 @@ A click sends a beacon to the search view itself, so there's no URL to add. A cl
 
 ## Suggested searches
 
-The autocomplete suggests searches that other visitors made. See [Suggested searches](autocomplete.md#suggested-searches). A search is only suggested when enough different visitors made it within the retention period, `suggest_min_visitors` (10 by default), and when it found something at least half of the time.
+The autocomplete suggests searches that other visitors made. See [Suggested searches](search-pages.md#suggested-searches). A search is only suggested when enough different visitors made it within the retention period, `suggest_min_visitors` (10 by default), and when it found something at least half of the time.
 
-Visitors are counted per search and per day. To tell them apart, the app keeps a keyed hash of the visitor and the search in the [coordination cache](../reference/settings.md#search_coordination_cache) until the day is over. It never stores the visitor's address in the database. A visitor is a logged-in user, or an IP address; IPv6 addresses count per /64 network. Behind a proxy, set [`SEARCH_CLIENT`](../reference/settings.md#search_client), or every visitor counts as the proxy and nothing reaches the threshold.
+Visitors are counted per search and per day. To tell them apart, the app keeps a keyed hash of the visitor and the search in the [coordination cache](../reference/django/settings.md#search_coordination_cache) until the day is over. It never stores the visitor's address in the database. A visitor is a logged-in user, or an IP address; IPv6 addresses count per /64 network. Behind a proxy, set [`SEARCH_CLIENT`](../reference/django/settings.md#search_client), or every visitor counts as the proxy and nothing reaches the threshold.
 
 Because of this, one person sending the same search many times can't turn it into a suggestion. You can still hide a suggestion, or add one, on the Insights page.
 
@@ -187,5 +187,5 @@ All keys of `SEARCH_ANALYTICS` are optional:
 ## See also
 
 - [Search console](search-console.md)
-- [Suggested searches](autocomplete.md#suggested-searches)
-- [Relevance](relevance.md)
+- [Suggested searches](search-pages.md#suggested-searches)
+- [Relevance](../guides/relevance.md)

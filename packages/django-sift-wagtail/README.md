@@ -50,4 +50,4 @@ The search console appears in Wagtail's menu as **Search console**, at `/admin/s
 
 ## Documentation
 
-[Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/guides/wagtail/) covers the setup, how searches run, and how to use sift's API on Wagtail's indexes. The full documentation is at [joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/).
+[Setup and how it works](https://joeyjurjens.github.io/sift/wagtail/setup/) covers the setup and how searches run, and [Using sift's API with Wagtail](https://joeyjurjens.github.io/sift/wagtail/sift-api/) covers sift's API on Wagtail's indexes. The full documentation is at [joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/). For language models and coding agents, the docs are also available as [llms.txt](https://joeyjurjens.github.io/sift/llms.txt). The [Wagtail set](https://joeyjurjens.github.io/sift/_llms-txt/wagtail-and-django-modelsearch.txt) holds the pages about this package.

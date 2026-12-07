@@ -46,6 +46,8 @@ Nested fields are stored flat, and their elements are also stored as an `object[
 A field's `options={"typesense": {...}}` is merged into its schema entry:
 
 ```python
+import python_sift as sift
+
 title = sift.TextField(options={"typesense": {"locale": "nl", "stem": True}})
 ```
 

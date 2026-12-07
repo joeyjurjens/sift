@@ -43,6 +43,8 @@ class MyEngineBackend(sift.BaseBackend):
 Configure it like any other backend, by its dotted path:
 
 ```python
+import python_sift as sift
+
 sift.search_backends.configure(
     {"default": {"BACKEND": "myproject.search.MyEngineBackend", "OPTIONS": {}}}
 )
@@ -115,7 +117,7 @@ The backends in `packages/python-sift/python_sift/backends/` are the best exampl
 
 ## Testing a backend
 
-Run the [conformance suite](../reference/conformance-suite.md) against your backend. It tests the behaviour that every backend must share. It skips tests for features your backend doesn't declare.
+Run the [conformance suite](conformance-suite.md) against your backend. It tests the behaviour that every backend must share. It skips tests for features your backend doesn't declare.
 
 ## See also
 

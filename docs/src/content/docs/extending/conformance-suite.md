@@ -15,8 +15,7 @@ pip install "python-sift[testing]"
 
 Configure your backend under an alias, subclass `BackendConformance`, and return the alias from an `alias` fixture:
 
-```python
-# tests/test_my_backend.py
+```python title="tests/test_my_backend.py"
 import pytest
 import python_sift as sift
 from python_sift.testing import BackendConformance
@@ -101,5 +100,5 @@ The tests of embedding in the engine, on Meilisearch, Typesense and OpenSearch, 
 
 ## See also
 
-- [Writing a backend](../guides/writing-a-backend.md)
+- [Writing a backend](writing-a-backend.md)
 - [Testing your search](../guides/testing.md)

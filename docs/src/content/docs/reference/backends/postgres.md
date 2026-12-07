@@ -19,6 +19,8 @@ SEARCH_BACKENDS = {
 `python_sift.backends.postgres.PostgresBackend` connects through SQLAlchemy, without Django. Install it with `pip install "python-sift[sql]" psycopg`:
 
 ```python
+import python_sift as sift
+
 sift.search_backends.configure(
     {
         "default": {
@@ -141,7 +143,7 @@ With pgvector 0.8 or later, filtered vector searches use iterative index scans. 
 | pgvector HNSW parameters | The `vector_index` option |
 | `websearch_to_tsquery`-style input | `sift.UserQuery`, which sift parses itself |
 | Any SQL | [`native()`](../../guides/engine-features.md#native-hooks), with SQLAlchemy conditions on `request.table` |
-| Filtering by a Django queryset | [`sift.in_queryset()`](../../guides/security.md#permissions-in-other-tables), run as a subquery |
+| Filtering by a Django queryset | [`sift.in_queryset()`](../../django/security.md#permissions-in-other-tables), run as a subquery |
 | PostGIS | Not used |
 
 ## See also

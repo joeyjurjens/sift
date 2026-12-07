@@ -160,6 +160,8 @@ See the [field types reference](field-types.md) for which field offers which fil
 Each backend lists the features it supports. You can check them before building a search:
 
 ```python
+import python_sift as sift
+
 backend = sift.search_backends["default"]
 backend.features.has(sift.Feature.TEXT_FUZZY)  # True or False
 backend.features.support(

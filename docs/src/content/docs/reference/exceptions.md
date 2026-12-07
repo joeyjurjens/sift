@@ -1,6 +1,6 @@
 ---
 title: Exceptions
-description: The exceptions sift raises and the Django checks it reports.
+description: The exceptions sift raises, what each one means and what to do about it.
 ---
 
 Every sift exception subclasses `sift.SiftError`. The exceptions are defined in `python_sift.exceptions` and exported from `python_sift`. `django_sift` exports them too.
@@ -29,7 +29,7 @@ Attributes:
 - `feature`: the feature, such as `"ranking.boost"`.
 - `backend`: the backend's alias.
 - `hint`: what you can do instead.
-- `like`: when the backend has [`behave_like`](settings.md#behave_like) set and the refusal comes from the imitated engine, that engine's class name, such as `"MeilisearchBackend"`. Otherwise an empty string.
+- `like`: when the backend has [`behave_like`](configuration.md#behave_like) set and the refusal comes from the imitated engine, that engine's class name, such as `"MeilisearchBackend"`. Otherwise an empty string.
 
 To fix it, drop the feature from searches on that backend, or use another backend. See [Features per backend](backends/index.md).
 
@@ -87,26 +87,11 @@ A rebuild of the index is already running, or an earlier one was interrupted. Wa
 
 ### `TooManyObjects`
 
-Django only, in `django_sift.orm`. `sift.in_queryset()` on a search engine got more objects than [`SEARCH_QUERYSET_LIMIT`](settings.md#search_queryset_limit) allows. Index the values you filter on instead, or raise the limit.
-
-## Django checks
-
-`python manage.py check` reports these as Django system checks, tagged `search`. `python manage.py sift check` reports the same checks, except `E000`.
-
-| Id | Level | Meaning |
-|---|---|---|
-| `django_sift.E000` | Error | A `SEARCH_BACKENDS` entry can't be turned into a backend. |
-| `django_sift.E100` | Error | An index uses a backend alias that can't be loaded. |
-| `django_sift.E101` | Error | The backend would refuse a search that the project runs. |
-| `django_sift.E102` | Error | An index has a vector field, but its backend has no vector search. |
-| `django_sift.E103` | Error | An index has a filterable geo point field, but its backend can't filter by distance. |
-| `django_sift.E104` | Error | Building an index's searches for checking failed. |
-| `django_sift.W101` | Warning | A field has an analyzer, but the backend can't apply analyzers per field. |
-| `django_sift.W102` | Warning | A field has a `language`, but the backend doesn't stem words in that language. |
-
-`python manage.py check --deploy` also asks each engine whether it answers. An engine that doesn't answer is reported as `django_sift.W010`. Every built-in backend except the memory backend implements this check. Elasticsearch and OpenSearch ask the cluster for its info, Meilisearch and Typesense ask for their health, Solr asks for its system info, and PostgreSQL and SQLite run `SELECT 1`. Messages leave out user names and passwords, and the SQL backends name their alias rather than their database URL.
+Django only, in `django_sift.orm`. `sift.in_queryset()` on a search engine got more objects than [`SEARCH_QUERYSET_LIMIT`](django/settings.md#search_queryset_limit) allows. Index the values you filter on instead, or raise the limit.
 
 ## See also
 
 - [Features per backend](backends/index.md)
 - [Testing your search](../guides/testing.md)
+- [System checks](django/system-checks.md)
+- [Troubleshooting](../troubleshooting.md)

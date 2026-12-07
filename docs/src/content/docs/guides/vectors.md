@@ -59,6 +59,7 @@ There are three ways to get vectors into an index. sift can call an embedder in 
 An embedder turns text into vectors. sift calls it when documents are indexed, and when you search with `nearest_text()`.
 
 ```python
+import python_sift as sift
 from python_sift.schema.embedders import CachedEmbedder, SentenceTransformerEmbedder
 
 embedder = CachedEmbedder(SentenceTransformerEmbedder("all-MiniLM-L6-v2"))
@@ -93,6 +94,8 @@ You can also write your own. An embedder is any object with a `dims` attribute a
 Meilisearch, Typesense and OpenSearch can run a model themselves. You turn this on per engine in the field's `options`. sift then sends text instead of vectors, both for documents and for `nearest_text()` queries.
 
 ```python
+import python_sift as sift
+
 embedding = sift.VectorField(
     embed_from=["title", "body"],
     options={
@@ -127,6 +130,9 @@ Meilisearch embeds at most `documentTemplateMaxBytes` of each text, which defaul
 If you compute vectors yourself, for example for images, declare the field with `dims`. Return the vector from `prepare_<field>()`, and search with `nearest()`:
 
 ```python
+import python_sift as sift
+
+
 class ImageIndex(sift.Index):
     caption = sift.TextField()
     embedding = sift.VectorField(dims=512)

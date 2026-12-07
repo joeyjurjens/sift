@@ -28,6 +28,8 @@ class ArticleIndex(sift.Index):
 A search starts from the index. You add text, filters and other options by chaining methods. Nothing is sent to the backend until you call `.execute()`.
 
 ```python
+import python_sift as sift
+
 results = (
     ArticleIndex.search("climate policy")
     .filter(ArticleIndex.section == "politics")
@@ -68,6 +70,8 @@ ArticleIndex.search(
 Plain text matches any of the words. For other kinds of matching, pass a query node:
 
 ```python
+import python_sift as sift
+
 ArticleIndex.search(sift.Match("climate policy", operator=sift.Operator.AND))
 ArticleIndex.search(sift.Phrase("climate policy"))
 ArticleIndex.search(sift.Fuzzy("climte"))
@@ -90,6 +94,8 @@ Typo tolerance differs per engine. Meilisearch and Typesense tolerate typos in e
 `sift.UserQuery` reads text the way people type it into a search box:
 
 ```python
+import python_sift as sift
+
 ArticleIndex.search(sift.UserQuery('climate "carbon tax" -opinion'))
 ```
 
@@ -102,7 +108,7 @@ ArticleIndex.search(sift.UserQuery('climate "carbon tax" -opinion'))
 
 Anything else is read as plain words, so no input can make a search fail. Meilisearch and Typesense read quotes and `-` themselves. They can't express `or`, so on those engines a query with `or` matches any of the words.
 
-Search parameters turn this on with `python_sift.params.Query(syntax=True)`. In Django forms, use `QueryField(syntax=True)`.
+Search parameters turn this on with `python_sift.params.Query(syntax=True)`.
 
 ## Filtering
 
@@ -152,19 +158,23 @@ For filters on nested fields, see [Object and nested fields](nested-fields.md).
 Sometimes field names are only known at runtime, for example when they come from configuration. You can then write filters as keyword lookups, with the same lookup names as Django:
 
 ```python
+import python_sift as sift
+
 ListingIndex.search().filter(city="Utrecht", price__lte=200)
 ListingIndex.search().filter(sift.Q(city="Utrecht") | sift.Q(bedrooms__gte=3))
 ```
 
 The lookups are `exact` (the default), `in`, `gt`, `gte`, `lt`, `lte`, `range`, `isnull` and `startswith`. `sift.register_lookup(name)` adds your own.
 
-Lookups are checked against the index. Still, don't build them from arbitrary request parameters. Use [search parameters](apis.md#any-framework-searchparams) instead, which only read the parameters you declare.
+Lookups are checked against the index. Still, don't build them from arbitrary request parameters. Use [search parameters](apis.md#declaring-parameters) instead, which only read the parameters you declare.
 
 ## Sorting
 
 `order_by()` takes one or more sorts. Later sorts break ties in earlier ones.
 
 ```python
+import python_sift as sift
+
 ArticleIndex.search().order_by(ArticleIndex.published_at.desc())
 
 # By section, then by relevance within a section
@@ -218,7 +228,7 @@ A cursor only works with the sort it came from. Using it with another sort raise
 
 A cursor holds the last hit's sort values in compressed form, in at most 32,768 characters. Sort values tens of kilobytes long don't fit. Reading `next_cursor` then raises `InvalidCursor`, and you need to page by number instead.
 
-Cursors are signed, so a forged cursor is refused. django-sift signs them with your `SECRET_KEY`. Without Django, call `python_sift.query.cursor.set_secret(key)` at startup. A `Cursor` parameter of [`SearchParams`](apis.md#parameters) refuses to work until a secret is set.
+Cursors are signed, so a forged cursor is refused. Call `python_sift.query.cursor.set_secret(key)` at startup to set the signing key. django-sift sets it from `SECRET_KEY`. A `Cursor` parameter of [`SearchParams`](apis.md#parameters) refuses to work until a secret is set.
 
 Cursors work on every backend except Typesense. Meilisearch can't continue a relevance order, so a cursor search there needs an `order_by()` on fields.
 
@@ -266,6 +276,8 @@ Only fields with a match appear in `hit.highlights`.
 For long text, pass `snippets` to get short fragments around the matches instead of the whole field:
 
 ```python
+import python_sift as sift
+
 ArticleIndex.search("climate").highlight(ArticleIndex.body, snippets=True)
 ArticleIndex.search("climate").highlight(
     ArticleIndex.body, snippets=sift.Snippets(size=80, count=1)
@@ -292,7 +304,7 @@ results.raw  # the engine's own response
 
 Scores can't be compared across backends, because each engine computes relevance its own way.
 
-For model indexes in Django, `hit.id` is the primary key. `results.objects()` loads the model instances in hit order with one query through `get_queryset()`. Objects deleted since they were indexed are skipped. In async code, use `await results.aobjects()`, which uses Django's async ORM.
+`results.objects()` loads the objects behind the hits, in hit order, through the index's `load_objects()`. In Django, see [Loading model instances](../django/model-indexes.md#loading-model-instances).
 
 ### Returning fewer fields
 
@@ -369,9 +381,7 @@ Every method that talks to a backend has an async version:
 
 Elasticsearch, OpenSearch, Typesense, Solr and Meilisearch use async HTTP clients.
 
-The PostgreSQL backend without Django uses an async database engine when you set its `async_url` option. Without it, and on SQLite and the memory backend, async searches run in a worker thread.
-
-django-sift's PostgreSQL and SQLite backends run async searches on Django's database thread through `sync_to_async`.
+The PostgreSQL backend uses an async database engine when you set its `async_url` option. Without it, and on SQLite and the memory backend, async searches run in a worker thread.
 
 ## See also
 

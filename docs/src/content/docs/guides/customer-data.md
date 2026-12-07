@@ -12,6 +12,8 @@ B2B shops, marketplaces and member sites often show each customer something diff
 
 The two can be combined. The filter decides what a customer can see, and the dimension gives the price they pay.
 
+In Django, apply both in the views' `get_base_search()`. See [Catalogs and dimensions in Django](../django/translations.md#catalogs-in-django).
+
 ## Customer catalogs
 
 Store on each product the selections it belongs to. Then filter every search by the selections of the customer who is searching.
@@ -47,41 +49,14 @@ This scales to thousands of customers. The selections are ordinary filter values
 
 Result caching is safe with catalog filters. The filter is part of the cache key, so cached results are never shared between customers.
 
-### Catalogs in Django
-
-In Django, add the filter in `get_base_search()` of every view a customer searches with. A mixin keeps this in one place:
-
-```python
-import django_sift as sift
-from django_sift.views import SearchView
-
-
-class CustomerCatalog:
-    """Mix into every view a customer searches with."""
-
-    def get_base_search(self):
-        return (
-            super()
-            .get_base_search()
-            .filter(
-                sift.visible_to(
-                    ProductIndex.selections, customer_selections(self.request)
-                )
-            )
-        )
-
-
-class ProductSearch(CustomerCatalog, SearchView):
-    form_class = ProductSearchForm
-```
-
-`customer_selections(request)` is your own function. Use the mixin on every endpoint that searches the index, including the search page, its JSON view, the autocomplete view and Django REST Framework views. See [Security](security.md#scope-searches-per-user).
-
 ### An index per customer
 
 Some customers are large enough, or different enough, to need an index of their own. Contracts can also require separate storage. For those cases, use [partitions](multiple-indexes.md#partitions-one-index-per-value):
 
 ```python
+import python_sift as sift
+
+
 class ProductIndex(sift.Index):
     name = sift.TextField()
 
@@ -91,14 +66,6 @@ class ProductIndex(sift.Index):
 
 
 ProductIndex.search("kettle").partition(customer.code)
-```
-
-In a Django view, pick the partition in `get_base_search()`:
-
-```python
-class OwnCatalog:
-    def get_base_search(self):
-        return super().get_base_search().partition(self.request.user.company.code)
 ```
 
 A search that doesn't pick a partition is refused, so it can't read another customer's index.
@@ -139,7 +106,7 @@ class GroupPrices:
 
 `keys()` returns every key. `default_key()` returns the key whose value is used when another key has none. `value()` reads one key's value from an object, without falling back.
 
-`varying_fields(cls)` returns the attributes of `cls` that vary by this dimension. sift calls it with the class of the indexed objects, which for Django model indexes is the model. A plain `sift.Index` has no such class, so its fields name the dimension with `per=` instead.
+`varying_fields(cls)` returns the attributes of `cls` that vary by this dimension. sift calls it with the class of the indexed objects, which for Django model indexes is the model. A `sift.Index` has no such class, so its fields name the dimension with `per=` instead.
 
 Register the source once, at startup:
 
@@ -152,6 +119,9 @@ dimensions.register("customer_group", GroupPrices())
 Then declare which fields vary:
 
 ```python
+import python_sift as sift
+
+
 class ProductIndex(sift.Index):
     name = sift.TextField()
     price = sift.DecimalField(filterable=True, sortable=True, per="customer_group")
@@ -170,78 +140,6 @@ A search reads a key from the first of these that is set:
 2. `with dimensions.using(customer_group="wholesale"):` around code that searches, such as a background task
 3. The source's optional `active_key()` method, which can read a value set by your middleware
 4. The default key
-
-### Dimensions in Django
-
-In Django, the app that holds the values registers the source in its `AppConfig.ready()`. The source's `varying_fields()` names the model attributes that vary, so model indexes pick them up without `per=`:
-
-```python
-# pricing/search.py
-from catalogue.models import Product
-from pricing.models import CustomerGroup
-
-
-class GroupPrices:
-    def keys(self):
-        return list(CustomerGroup.objects.values_list("code", flat=True))
-
-    def default_key(self):
-        return "retail"
-
-    def varying_fields(self, cls):
-        return ("price",) if issubclass(cls, Product) else ()
-
-    def value(self, product, name, key):
-        found = next(
-            (p for p in product.group_prices.all() if p.group.code == key), None
-        )
-        return found.amount if found else None
-```
-
-```python
-# pricing/apps.py
-from django.apps import AppConfig
-
-
-class PricingConfig(AppConfig):
-    name = "pricing"
-
-    def ready(self):
-        from python_sift.schema import dimensions
-
-        from pricing.search import GroupPrices
-
-        dimensions.register("customer_group", GroupPrices())
-```
-
-The index doesn't mention customer groups. Prefetch the data `value()` reads in `get_queryset()`:
-
-```python
-@sift.register
-class ProductIndex(sift.ModelIndex):
-    name = sift.TextField()
-    price = sift.DecimalField(filterable=True, sortable=True)  # varies per group
-
-    class Meta:
-        model = Product
-
-    @classmethod
-    def get_queryset(cls):
-        return Product.objects.prefetch_related("group_prices__group")
-```
-
-Pick the customer's key in your views:
-
-```python
-class CustomerPrices:
-    def get_base_search(self):
-        group = getattr(self.request.user, "customer_group", None)
-        return (
-            super()
-            .get_base_search()
-            .for_keys(customer_group=group.code if group else "retail")
-        )
-```
 
 ### A dimension without a default
 
@@ -290,5 +188,5 @@ Keep the number of keys to tens, not thousands. Each key adds a field to every d
 ## See also
 
 - [Multiple indexes](multiple-indexes.md)
-- [Security](security.md), for limiting every endpoint
+- [Security and limits](security.md)
 - [Languages](languages.md), which use the same approach for translations

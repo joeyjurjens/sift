@@ -47,4 +47,4 @@ For Django projects, install [django-sift](https://pypi.org/project/django-sift/
 
 ## Documentation
 
-See the [documentation](https://joeyjurjens.github.io/sift/), starting with the [quick start](https://joeyjurjens.github.io/sift/start/quick-start/).
+See the [documentation](https://joeyjurjens.github.io/sift/), starting with the [quick start](https://joeyjurjens.github.io/sift/start/quick-start/). For language models and coding agents, the docs are also available as [llms.txt](https://joeyjurjens.github.io/sift/llms.txt). The [core library set](https://joeyjurjens.github.io/sift/_llms-txt/core-library.txt) holds only the pages about this package.

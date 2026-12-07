@@ -9,7 +9,7 @@ The search console is a set of pages in the Django admin for the people who run 
 
 The console comes with `django_sift`. After `python manage.py migrate`, the Django admin has a **Sift** section. Its home page lists every index, with its health on each backend, the changes waiting for a rebuild, and anything that failed to sync.
 
-On a Wagtail site, the same console is in Wagtail's admin. See [Wagtail](wagtail.md#the-console-in-wagtails-admin).
+On a Wagtail site, the same console is in Wagtail's admin. See [Wagtail](../wagtail/setup.md#the-console-in-wagtails-admin).
 
 To try it, run the demo and log in at `/admin/` (or at `/cms/sift/` for the Wagtail journal). See `demo/README.md`.
 
@@ -50,11 +50,11 @@ For each field you can set:
 
 A variant starts from a recipe: exact value, as you type, without accents, product codes, its words, or in another language. Each recipe shows what it would store for some of the field's values.
 
-**Add a field** adds fields that aren't in the code. It lists the keys that your [attribute sources](fields.md#fields-added-without-code) produce in the first 100 documents, with how often each appears, example values and a guessed type. Tick the ones to add.
+**Add a field** adds fields that aren't in the code. It lists the keys that your [attribute sources](../guides/fields.md#fields-added-without-code) produce in the first 100 documents, with how often each appears, example values and a guessed type. Tick the ones to add.
 
 Some changes apply at once: boosts, labels, and which fields are searched. Changes to what is stored need a rebuild. That includes adding a field, changing a language and turning on a flag such as Filter. The index page offers the rebuild.
 
-The page warns you when the code has changed a value that a setting overrides. It also warns when a setting is for a field the code no longer has, and when an added field no longer fits. Every process reloads the settings within a second of a change, as long as the processes share a cache. See [`SEARCH_COORDINATION_CACHE`](../reference/settings.md#search_coordination_cache).
+The page warns you when the code has changed a value that a setting overrides. It also warns when a setting is for a field the code no longer has, and when an added field no longer fits. Every process reloads the settings within a second of a change, as long as the processes share a cache. See [`SEARCH_COORDINATION_CACHE`](../reference/django/settings.md#search_coordination_cache).
 
 ### Value groups
 
@@ -100,7 +100,7 @@ The **Relevance** section has four parts.
 
 **Try a search** shows what a search becomes before the engine receives it: synonyms added, stopwords removed, and curations triggered.
 
-**What searches read** lists each [search profile](relevance.md#search-profiles) with its fields, weights and matching. You can edit a profile and compare the results before and after, side by side. A profile saved here replaces the code's profile of the same name.
+**What searches read** lists each [search profile](../guides/relevance.md#search-profiles) with its fields, weights and matching. You can edit a profile and compare the results before and after, side by side. A profile saved here replaces the code's profile of the same name, or adds a new one.
 
 **Synonyms** lists the rules for this index and the rules for every index, each with a description of what it does. You can add, edit, turn off or delete rules in place.
 
@@ -110,7 +110,7 @@ Changes apply at once. On Meilisearch, Typesense and Solr, new synonyms and stop
 
 ## Merchandising
 
-Each index's **Merchandising** section lists its [curations](relevance.md#curations). For each curation it shows the search it's for, what it pins and hides, its schedule, and whether it's active.
+Each index's **Merchandising** section lists its [curations](../guides/relevance.md#curations). For each curation it shows the search it's for, what it pins and hides, its schedule, and whether it's active.
 
 A curation's page is in four parts:
 
@@ -120,6 +120,8 @@ A curation's page is in four parts:
 | Pinned and hidden | Find documents by searching the index, then pin or hide them. Drag pinned documents into order. |
 | When | Whether it's on, a start and an end date, and a note |
 | What visitors see | A preview that includes unsaved changes, as if the curation were active now |
+
+A curation that redirects, for example "returns" to `/help/returns/`, makes search views answer with a redirect, and JSON views answer with `{"redirect": url}`. Set `follow_redirects = False` on a view to turn redirects off.
 
 The search preview and Insights can also pin or hide a result for a search in one click. The preview pages through all the results, 20 at a time, so you can pin a result that ranks further down. A pinned result shows "Pinned" instead of its relevance score.
 
@@ -135,7 +137,7 @@ The **Analyzers** section is on the console's home page. It shows how text becom
 
 Pick an analyzer for a text field on the **Fields** tab. Changing it needs a rebuild.
 
-Only Elasticsearch, OpenSearch and Solr apply analyzers. Other engines ignore them. On those engines, set the field's [language](fields.md#text-fields) instead.
+Only Elasticsearch, OpenSearch and Solr apply analyzers. Other engines ignore them. On those engines, set the field's [language](../guides/fields.md#text-fields) instead.
 
 ## Permissions
 
@@ -154,6 +156,6 @@ Superusers have every permission. Other users see the pages they can view but no
 
 ## See also
 
-- [Relevance](relevance.md)
+- [Relevance](../guides/relevance.md)
 - [Analytics](analytics.md)
 - [Search pages](search-pages.md)

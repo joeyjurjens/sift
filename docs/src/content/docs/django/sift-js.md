@@ -118,7 +118,7 @@ searchForm(form, {
 }).start();
 ```
 
-When a [curation](relevance.md#curations) redirects a search, the response is `{"redirect": url}` and sift.js goes to that URL.
+When a [curation](../guides/relevance.md#curations) redirects a search, the response is `{"redirect": url}` and sift.js goes to that URL.
 
 ## Facet search boxes
 
@@ -155,7 +155,7 @@ To answer these requests at a URL of their own, use `FacetValuesView` with the p
 
 ## Autocomplete
 
-`autocomplete(input, options)` turns a text input into an accessible combobox. It gets suggestions from an [`AutocompleteView`](autocomplete.md#an-autocomplete-endpoint-django). It sets the ARIA roles and handles the arrow keys, Enter, Escape and Tab.
+`autocomplete(input, options)` turns a text input into an accessible combobox. It gets suggestions from an [`AutocompleteView`](search-pages.md#autocomplete). It sets the ARIA roles and handles the arrow keys, Enter, Escape and Tab.
 
 ```js
 autocomplete(input, {
@@ -165,8 +165,13 @@ autocomplete(input, {
     row.prepend(Object.assign(document.createElement("img"), { src: item.document.image_url, alt: "" }));
     return row;
   },
-  onSelect(item) {
-    location.href = `/products/${item.id}/`;
+  onSelect(item, { input }) {
+    if (item.kind === "search") {
+      input.value = item.label;
+      input.form.requestSubmit();
+    } else {
+      location.href = `/products/${item.id}/`;
+    }
   },
 });
 ```
@@ -210,5 +215,6 @@ See [Analytics](analytics.md#clicks) for what is recorded.
 ## See also
 
 - [Search pages](search-pages.md)
-- [Autocomplete](autocomplete.md)
+- [Autocomplete](../guides/autocomplete.md)
 - [Analytics](analytics.md)
+- [sift.js API reference](../reference/django/sift-js.md)

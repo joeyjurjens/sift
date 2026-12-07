@@ -43,7 +43,7 @@ class ProductIndex(sift.Index):
         name = "products"
 ```
 
-The documents you index then provide `title_en`, `title_nl`, `category_en` and so on. In Django, a source is picked for you. See [Where languages come from](#where-languages-come-from-translation-sources).
+The documents you index then provide `title_en`, `title_nl`, `category_en` and so on.
 
 ### Searching in a language
 
@@ -56,7 +56,7 @@ with translations.using("nl"):
     ProductIndex.search("koperen ketel")  # the same
 ```
 
-A search uses the language given to `language()`. Without one, it uses the active language, and after that the default language. In Django, the active language is the request's language from `LocaleMiddleware`.
+A search uses the language given to `language()`. Without one, it uses the active language, which the translation source reports, and after that the default language.
 
 Regional codes find their language, so "nl-BE" reads the Dutch fields. A language the field doesn't have reads the default language.
 
@@ -99,6 +99,9 @@ The `translate` argument of a field decides whether it's translated:
 A field with `sift.Translate(languages=...)` works without a translation source. Its values are then read from `<field>_<language>`, here `title_en` and `title_nl`:
 
 ```python
+import python_sift as sift
+
+
 class PageIndex(sift.Index):
     title = sift.TextField(translate=sift.Translate(languages=("en", "nl")))
 
@@ -106,41 +109,14 @@ class PageIndex(sift.Index):
         name = "pages"
 ```
 
-### Translated fields in Django
-
-django-sift finds the translated attributes of your models through the translation source, so indexes don't need to name languages:
-
-```python
-import django_sift as sift
-
-
-@sift.register
-class ProductIndex(sift.ModelIndex):
-    title = sift.TextField()  # translated in the model: stored per language
-    category = sift.KeywordField(filterable=True, facetable=True)  # likewise
-    sku = sift.KeywordField(filterable=True)  # not translated: stored once
-    slogan = sift.TextField(translate=True)
-    internal_note = sift.TextField(translate=False)
-
-    class Meta:
-        model = Product
-```
-
-```python
-# A Dutch visitor on /nl/zoeken/?q=ketel, with LocaleMiddleware
-results = ProductIndex.search("ketel").execute()
-results.hits[0].doc.title  # 'Koperen ketel'
-
-ProductIndex.search("kessel").language("de")  # another language, explicitly
-```
-
-Django search forms show each translated facet in the visitor's language. The search console lists each language's field, such as `title_nl`, so you can tune each one separately.
-
 ## An index per language
 
 Set `Meta.translations` to store a separate index for each language:
 
 ```python
+import python_sift as sift
+
+
 class ProductIndex(sift.Index):
     title = sift.TextField(translate=True)
     price = sift.DecimalField(filterable=True, sortable=True)
@@ -164,35 +140,29 @@ Indexes per language are a kind of [partition](multiple-indexes.md#partitions-on
 
 ## Where languages come from: translation sources
 
-A translation source tells sift which languages exist and how to read a value in each language. Register one with `python_sift.schema.translations.register()`.
+A translation source tells sift which languages exist and how to read a value in each language. Register one with `python_sift.schema.translations.register()`. In Django, django-sift picks a source for you. See [Translations in Django](../django/translations.md).
 
 Without a source, only fields that give their own languages with `sift.Translate(languages=...)` are translated. A field with `translate=True` and no source raises `ConfigurationError`, because sift doesn't know the languages.
-
-django-sift picks a source for you, in this order:
-
-1. A source that an installed package registered with `python_sift.schema.translations.register()`.
-2. The class named in the `SEARCH_TRANSLATIONS` setting, such as `"path.to.Source"`.
-3. Adapters for installed packages: django-modeltranslation, django-parler, and Wagtail when `django_sift_wagtail` is installed. If several are installed, they are combined.
-4. `LANGUAGES` from your settings, with a column per language (`title_nl`), for fields marked `translate=True`.
 
 ### Writing a source
 
 If your project stores translations in its own way, write a source. A source has five methods:
 
 ```python
-from django.conf import settings
-from django.utils import translation
+from contextvars import ContextVar
+
+current_language = ContextVar("current_language", default=None)
 
 
 class ColumnPerLanguage:
     def languages(self):
-        return [code for code, _name in settings.LANGUAGES]
+        return ["en", "nl", "de"]
 
     def default_language(self):
         return "en"
 
     def active_language(self):
-        return translation.get_language()
+        return current_language.get()  # set by your request handling
 
     def translated_fields(self, cls):
         return getattr(cls, "translated_fields", ())  # e.g. ("title", "category")
@@ -203,7 +173,7 @@ class ColumnPerLanguage:
 
 `translated_fields()` receives the class of the indexed objects. For model indexes this is the model. Plain `sift.Index` classes have no such class, so their fields are only translated when they set `translate=True` or `sift.Translate`.
 
-Register the source once. In Django, do this in an `AppConfig.ready()` method:
+Register the source once, at startup:
 
 ```python
 from python_sift.schema import translations
@@ -211,18 +181,14 @@ from python_sift.schema import translations
 translations.register(ColumnPerLanguage())
 ```
 
-In Django you can instead point `SEARCH_TRANSLATIONS` at the class. Every index of a model that the source translates is then translated, without changes to the index.
+To use several sources at once, for example one for products and another for pages, combine them with `translations.Combined(first, second)`. It asks each source in turn.
 
-To use several sources at once, for example django-modeltranslation for products and Wagtail for pages, combine them with `translations.Combined(first, second)`. It asks each source in turn.
+## One object per language
 
-## One object per language (Wagtail)
-
-Wagtail stores each translation as its own page or snippet, with a locale. A source for this kind of content also implements `has_object_languages(cls)` and `language_of(obj)`. The index then stores each object's language, and a search only finds objects in its language.
-
-With `django_sift_wagtail` installed, its `WagtailLocales` source does this for every model with `TranslatableMixin`. Its languages are `WAGTAIL_CONTENT_LANGUAGES`, or `LANGUAGES` if that isn't set.
+Some systems store each translation as its own object, with a locale. Wagtail stores pages and snippets this way. A source for this kind of content also implements `has_object_languages(cls)` and `language_of(obj)`. The index then stores each object's language, and a search only finds objects in its language.
 
 ## See also
 
 - [Fields and flags](fields.md#text-fields), for the `language` option on a single field
 - [Multiple indexes](multiple-indexes.md#partitions-one-index-per-value), for partitions in general
-- [Wagtail and django-modelsearch](wagtail.md)
+- [Translations in Django](../django/translations.md)

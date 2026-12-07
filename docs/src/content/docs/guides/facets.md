@@ -52,6 +52,8 @@ Stats are useful for a price slider, to know where the slider starts and ends.
 Several facets can be requested at once:
 
 ```python
+import python_sift as sift
+
 search = RentalIndex.search("sea view").facet(
     RentalIndex.kind.terms(size=20),
     RentalIndex.price.ranges([(None, 100), (100, 200), (200, None)], stats=True),
@@ -100,11 +102,14 @@ RentalIndex.price.ranges([(None, 100), (100, 200)], multi=True).select((None, 10
 
 ## Buckets: named ranges
 
-Buckets show number and date ranges as checkboxes with a label, such as "Under €100 (12)" or "4 stars and up (136)". You declare them on [search parameters](apis.md#any-framework-searchparams) or a Django search form, not on the search itself.
+Buckets show number and date ranges as checkboxes with a label, such as "Under €100 (12)" or "4 stars and up (136)". You declare them on [search parameters](apis.md#declaring-parameters), not on the search itself.
 
 Each bucket is a `(label, from, to)` tuple. The "from" value is included and the "to" value is excluded. `None` leaves an end open.
 
 ```python
+import python_sift as sift
+
+
 class RentalParams(sift.SearchParams):
     q = sift.params.Query()
     price = sift.params.Buckets(
@@ -124,31 +129,9 @@ class RentalParams(sift.SearchParams):
 
 Visitors can tick several buckets, and hits fall in any of them. The field must be facetable.
 
+Django search forms take buckets too, and admins can add them in the search console. See [Generating a form from the index](../django/search-pages.md#generating-a-form-from-the-index).
+
 In URLs a bucket is written as its bounds, for example `?price=..100&price=200..`. Links keep working when you change a label.
-
-### Buckets in Django
-
-In Django forms, pass `buckets` to `searchform_factory()`:
-
-```python
-from django_sift.forms import searchform_factory
-
-RentalSearchForm = searchform_factory(
-    RentalIndex,
-    buckets={
-        "price": [
-            ("Under €100", None, 100),
-            ("€100 to €200", 100, 200),
-            ("€200 and up", 200, None),
-        ],
-        "rating": [("4 stars and up", 4, None), ("3 stars and up", 3, None)],
-    },
-)
-```
-
-In a form you write yourself, use `FacetField(param=sift.params.Buckets(RentalIndex.price, [...]))`.
-
-In the search console, an admin can add buckets to a search page and see their counts while editing.
 
 ## Searching within a facet's values
 
@@ -170,7 +153,7 @@ The counts are over the search's matches. The field's own selection is ignored, 
 
 Each call is one request. Elasticsearch, OpenSearch, Meilisearch and Typesense support this natively for text and keyword fields. On other backends, sift reads the field's 1,000 most common values among the matches and filters them. The result is exact unless the field has more distinct values than that.
 
-Django search pages add this search box automatically. See [sift.js](sift-js.md#facet-search-boxes).
+To show matching values as JSON, pass them to a facet parameter's [`describe_buckets()`](apis.md#generating-parameters-and-documentation).
 
 ## Value groups
 
@@ -204,8 +187,6 @@ ProductIndex.search().facet(
 
 A value goes to the group that lists it in `values`. Otherwise it goes to the first group that has one of its `contains` words as a whole word. "blue" catches "navy blue" but not "blueberry". Case and spacing don't matter. Values that fall in no group are kept as they are.
 
-In Django, you can edit value groups in the search console. Each keyword field has a value groups editor that lists every raw value, its count and the group it falls in. See [Search console](search-console.md#value-groups).
-
 ## How backends count
 
 | Backend | Terms | Multi-select, ranges, stats | Histograms |
@@ -220,6 +201,6 @@ A multi-select range facet with a selection always needs one extra count-only qu
 
 ## See also
 
-- [Search pages](search-pages.md), for facets in Django forms
 - [Object and nested fields](nested-fields.md#facets-that-pick-within-one-element), for facets that pick within one element
 - [Searching](searching.md)
+- [Search console](../django/search-console.md#value-groups), where Django admins edit value groups and buckets

@@ -76,6 +76,8 @@ Set the analyzer in the field's engine `options`. You can define the analyzer wi
 ```python
 from elasticsearch.dsl import analyzer, token_filter
 
+import python_sift as sift
+
 dutch_text = analyzer(
     "dutch_text",
     tokenizer="standard",

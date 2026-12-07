@@ -55,4 +55,4 @@ results.objects()  # the Article instances
 
 ## Documentation
 
-See the [documentation](https://joeyjurjens.github.io/sift/), starting with the [quick start](https://joeyjurjens.github.io/sift/start/quick-start/).
+See the [documentation](https://joeyjurjens.github.io/sift/), starting with the [Django quick start](https://joeyjurjens.github.io/sift/django/quick-start/). For language models and coding agents, the docs are also available as [llms.txt](https://joeyjurjens.github.io/sift/llms.txt). The [Django set](https://joeyjurjens.github.io/sift/_llms-txt/django.txt) holds the pages about this package.
