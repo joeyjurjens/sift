@@ -464,6 +464,7 @@ class SqlBackend(BaseBackend):
     ``make_connection()`` to use their own connections instead.
     """
 
+    request_kind = "sql"
     dialect_name: ClassVar[str] = ""
     async_capable: ClassVar[bool] = False
     """Whether the dialect may run searches on an async engine

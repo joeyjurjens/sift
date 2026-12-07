@@ -62,6 +62,8 @@ What the hook receives depends on the backend:
 
 The memory backend has no request to edit, so a search with a hook raises `UnsupportedFeature` there.
 
+A backend that stands in for another engine with `behave_like` runs hooks only when it builds the same kind of request. SQLite standing in for PostgreSQL runs them, because both hand the hook a `SqlRequest`. SQLite standing in for Meilisearch raises `UnsupportedFeature`, because the hook is written for Meilisearch's request.
+
 On Meilisearch and Typesense, a hook edits the main query. A facet value search (`facet_values()`) with a hook counts the values from the main query, so the hook narrows those counts too.
 
 This Elasticsearch hook keeps articles from the last 30 days and drops weak matches:

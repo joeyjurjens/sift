@@ -62,6 +62,9 @@ class BaseBackend:
     node_families: ClassVar[frozenset[str]] = frozenset()
     """Node families accepted besides ``family``, e.g. ones shared with a sibling engine."""
     features: Features = Features()
+    request_kind: ClassVar[str] = ""
+    """What ``native()`` hooks are handed, when backends share it (the SQL
+    backends' ``SqlRequest``); by default each family builds its own."""
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         self.alias = alias
@@ -107,6 +110,23 @@ class BaseBackend:
         this backend could (``own``), the engine it behaves like can't."""
         return type(self.like).__name__ if own and self.like is not None else ""
 
+    def _hook_requests(self) -> str:
+        return self.request_kind or self.family
+
+    def _require_hookable_like_engine(self) -> None:
+        """A hook is written for the imitated engine's request: a stand-in
+        that builds another kind would hand it something it can't edit."""
+        like = self.like
+        if like is not None and like._hook_requests() != self._hook_requests():
+            raise UnsupportedFeature(
+                Feature.REQUEST_HOOKS.value,
+                backend=self.alias,
+                hint=(
+                    f"This search's native() hooks are written for {type(like).__name__}, "
+                    f"whose requests {type(self).__name__} doesn't build."
+                ),
+            )
+
     def validate(self, spec: "SearchSpec", index: type["Index"] | None = None) -> None:
         roots = [spec.query] if spec.query is not None else []
         for root in [*roots, *spec.filters]:
@@ -131,6 +151,7 @@ class BaseBackend:
             self.require(Feature.RESULTS_HIGHLIGHT)
         if spec.native:
             self.require(Feature.REQUEST_HOOKS)
+            self._require_hookable_like_engine()
         if any(sort.origin is not None for sort in spec.sort):
             self.require(Feature.SORT_GEO_DISTANCE)
         if spec.boosts:

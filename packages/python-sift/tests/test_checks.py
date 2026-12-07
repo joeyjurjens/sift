@@ -12,6 +12,8 @@ from python_sift.exceptions import InvalidBackend, UnsupportedFeature
 
 MEMORY = "python_sift.backends.memory.MemoryBackend"
 MEILISEARCH = "python_sift.backends.meilisearch.MeilisearchBackend"
+SQLITE = "python_sift.backends.sqlite.SQLiteBackend"
+POSTGRES = "python_sift.backends.postgres.PostgresBackend"
 
 
 class Titled(sift.Index):
@@ -184,3 +186,22 @@ def test_a_reachable_sql_backend_reports_nothing():
         }
     }
     assert BackendHandler(configured)["engine"].check() == []
+
+
+def sqlite(**options) -> BackendHandler:
+    return BackendHandler(
+        {"dev": {"BACKEND": SQLITE, "OPTIONS": {"url": "sqlite://", **options}}}
+    )
+
+
+def test_a_stand_in_runs_hooks_written_for_requests_it_also_builds():
+    # SQLite and PostgreSQL both hand hooks a SqlRequest.
+    like = sqlite(behave_like=POSTGRES)["dev"]
+    like.validate(Titled.search().native(lambda request: None).spec, Titled)
+
+
+def test_a_stand_in_refuses_hooks_written_for_another_kind_of_request():
+    like = sqlite(behave_like=MEILISEARCH)["dev"]
+    with pytest.raises(UnsupportedFeature, match="request.hooks") as refused:
+        like.validate(Titled.search().native(lambda params: params).spec, Titled)
+    assert "MeilisearchBackend" in str(refused.value)
