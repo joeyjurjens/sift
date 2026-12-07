@@ -1,5 +1,6 @@
 """Text search: matching, phrases, autocomplete, suggestions, analysis and highlights."""
 
+import asyncio
 from collections.abc import Iterator
 
 import pytest
@@ -137,6 +138,18 @@ class TextConformance(ConformanceBase):
         assert str(search.suggest("Forrest cabin")) == "forest cabin"
         assert search.suggest("forest cabin") is None
         assert search.suggest("xyzzy") is None, "nothing close: no suggestion"
+
+    def test_spelling_suggestions_run_async_too(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_SUGGEST)
+
+        async def suggest() -> list[str | None]:
+            texts = ["cotage by the sea", "forest cabin"]
+            found = [await search.asuggest(text) for text in texts]
+            return [str(suggestion) if suggestion else None for suggestion in found]
+
+        assert asyncio.run(suggest()) == ["cottage by the sea", None]
 
     def test_similar_documents_share_words_and_follow_filters(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

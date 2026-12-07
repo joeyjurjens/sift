@@ -76,6 +76,38 @@ class FacetConformance(ConformanceBase):
         other = search.facet(index.amenities.terms().select("wifi"))
         assert sorted(values(other, index.kind, "c")) == [("cottage", 1)]
 
+    def test_facet_values_are_searched_async_too(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.FACET_SEARCH)
+        index = ConformancePlaceIndex
+        lookups = [
+            (search, index.kind, "c"),
+            (search.query("sea"), index.kind, "c"),
+            (
+                search.facet(index.kind.terms(multi=True).select("cabin")),
+                index.kind,
+                "ap",
+            ),
+            (search.filter(index.amenities == "garden"), index.amenities, "w"),
+        ]
+
+        async def look_up() -> list[list[tuple[object, int]]]:
+            return [
+                [
+                    (b.value, b.count)
+                    for b in await searched.afacet_values(field, prefix)
+                ]
+                for searched, field, prefix in lookups
+            ]
+
+        expected = [
+            [(b.value, b.count) for b in searched.facet_values(field, prefix)]
+            for searched, field, prefix in lookups
+        ]
+        assert asyncio.run(look_up()) == expected
+        assert expected[1] == [("cottage", 1)]
+
     def test_histograms_count_numbers_and_dates_per_interval(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

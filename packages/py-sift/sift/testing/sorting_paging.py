@@ -56,6 +56,27 @@ class SortingPagingConformance(ConformanceBase):
             assert self._walk(ordered, 1) == everything
             assert self._walk(ordered, 3) == everything
 
+    def test_cursor_pagination_walks_every_hit_once_async_too(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.PAGINATION_CURSOR)
+        index = ConformancePlaceIndex
+        ordered = search.order_by(index.kind.asc(), index.price.desc())
+
+        async def walk() -> list[str]:
+            seen: list[str] = []
+            cursor = None
+            for _ in range(10):
+                results = await ordered.page(1, size=1).after(cursor).aexecute()
+                seen += [hit.id for hit in results]
+                assert results.total == 4
+                cursor = results.next_cursor
+                if cursor is None:
+                    break
+            return seen
+
+        assert asyncio.run(walk()) == ["2", "4", "3", "1"]
+
     def test_cursor_pagination_walks_the_relevance_order(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
