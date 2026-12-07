@@ -3,6 +3,7 @@ search_fields, queries and fields as modelsearch has them, the queryset's
 filters on the engine (or the database, when the engine can't apply them
 exactly), modelsearch's rebuild command, and an index printed as code."""
 
+import pickle
 from io import StringIO
 from typing import Any
 
@@ -228,3 +229,15 @@ def test_a_made_index_filters_by_any_queryset(products):
     assert [type(obj) for obj in loaded] == [Ebook], "a subclass's own, as itself"
     everything = ProductIndex.search("mining").execute()
     assert [type(obj) for obj in everything.objects()] == [Ebook], "most specific"
+
+
+def test_a_made_index_and_its_results_can_be_pickled_for_a_results_cache(products):
+    index = made(Product)
+    indexing.rebuild(index)
+    restored = pickle.loads(pickle.dumps(index.search("copper").execute()))
+    assert restored.index is index
+    assert sorted(hit.doc.title for hit in restored) == [
+        "Copper kettle",
+        "Copper lamp",
+        "Copper mining",
+    ]

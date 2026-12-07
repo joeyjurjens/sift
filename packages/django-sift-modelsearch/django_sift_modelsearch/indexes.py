@@ -478,7 +478,13 @@ def generate(root: type[models.Model]) -> type[MadeIndex]:
     }
     for name, reader in spec.readers.items():
         attrs[f"prepare_{name}"] = lambda self, obj, reader=reader: reader(obj)
-    return type(f"{root.__name__}SearchIndex", (MadeIndex,), attrs)
+    made = type(f"{root.__name__}SearchIndex", (MadeIndex,), attrs)
+    # Findable by name in this module, so results holding it (and its
+    # documents) can be pickled into a results cache; per app, since two
+    # apps' models may share a name.
+    made.__qualname__ = f"{root._meta.app_label}_{made.__name__}"
+    globals()[made.__qualname__] = made
+    return made
 
 
 def most_specific(objs: list[Any], root: type[models.Model]) -> list[Any]:
