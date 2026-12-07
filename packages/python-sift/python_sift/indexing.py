@@ -218,7 +218,10 @@ def _batches(
 ) -> Steps[Iterator[tuple[Any, ...]]]:
     """The objects to prepare, in batches; reading them may query a database."""
     source = yield Offload(
-        lambda: iter(index.get_documents() if objs is None else objs), executor
+        lambda: index.iterate_objects(
+            index.get_documents() if objs is None else objs, batch_size=batch_size
+        ),
+        executor,
     )
     return batched(source, batch_size)
 

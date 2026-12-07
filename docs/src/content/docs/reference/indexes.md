@@ -27,6 +27,7 @@ Subclass it with `abstract=True` to share fields between indexes. The `Meta` opt
 | Class method | Default | Meaning |
 |---|---|---|
 | `get_documents()` | Raises `NotImplementedError` | The objects to index when `update()` or `rebuild()` gets none. Dicts, or objects with attributes named like the fields. |
+| `iterate_objects(objs, *, batch_size)` | `iter(objs)` | How `update()` and `rebuild()` read their objects, which they prepare `batch_size` at a time. Override it for a source that loads everything when iterated. See [Indexing many objects](../guides/writing-documents.md#indexing-many-objects). |
 | `get_document_id(obj)` | `obj["id"]` or `obj.id`, as a string | The document id of an object. |
 | `load_objects(ids)` | Raises `NotImplementedError` | The source objects for `ids`, in that order, leaving out those that no longer exist. Used by `results.objects()` and `indexing.refresh()`. |
 | `aload_objects(ids)` | Runs `load_objects()` in a thread | The async form of `load_objects()`. |
@@ -79,7 +80,8 @@ Django's `sift.ModelIndex` subclasses `Index`. It takes `Meta.model` and `Meta.r
 |---|---|
 | `get_model()` | `Meta.model`. |
 | `get_queryset()` | `Meta.model._default_manager.all()`. Override it to choose the objects and prefetch related data. |
-| `get_documents()` | `get_queryset()`, read in chunks of 500. |
+| `get_documents()` | `get_queryset()`. |
+| `iterate_objects(objs, *, batch_size)` | A queryset that hasn't been evaluated is read with `iterator(chunk_size=batch_size)`, so only one batch of rows is in memory. Anything else is iterated as it is. |
 | `get_document_id(obj)` | `str(obj.pk)`. |
 | `get_related_objects(instance)` | The indexed objects whose documents include data from `instance`, found through `Meta.related`. Override it for relations a lookup can't express. |
 | `load_objects(ids)`, `aload_objects(ids)` | The model instances for `ids` from `get_queryset()`, in that order, with one query. |

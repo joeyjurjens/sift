@@ -118,18 +118,23 @@ indexing.refresh(ArticleIndex, [str(pk) for pk in changed_ids])
 A bulk import or a data migration can save thousands of objects, and each save records a change. To index the objects once at the end instead, pause automatic updates with `indexing.paused()`:
 
 ```python
+from django.utils import timezone
+
 from django_sift import indexing
 
+started = timezone.now()
 with indexing.paused():
-    imported = import_listings(csv_file)  # creates and saves Listing objects
+    import_listings(csv_file)  # creates and saves Listing objects
 
 indexing.update(
     ListingIndex,
-    Listing.objects.filter(pk__in=imported),
+    ListingIndex.get_queryset().filter(updated_at__gte=started),
     batch_size=1000,
     progress=lambda count: print(f"indexed {count} more"),
 )
 ```
+
+`update()` reads the queryset in chunks of `batch_size`. See [Indexing many objects](#indexing-many-objects).
 
 Inside the block, saves, deletes and many-to-many changes aren't recorded, whatever the mode. In task mode nothing goes to the outbox. Changes recorded before the block are written as usual, and tracking resumes when the block ends.
 
@@ -156,6 +161,32 @@ python manage.py sift rebuild --index rentals.listing --batch-size 1000
 ```
 
 `sift update` adds or replaces every document. `sift rebuild` also drops the documents of objects that are gone. See [Management commands](../reference/django/management-commands.md#update).
+
+## Indexing many objects
+
+`indexing.update()` and `indexing.rebuild()` work through their objects in batches of `batch_size`, 500 by default. For each batch they prepare the documents and write them, then move on to the next.
+
+When you pass a queryset, it is read with `QuerySet.iterator(chunk_size=batch_size)`. Only one batch of rows is in memory at a time, so indexing 100,000 articles doesn't load 100,000 model instances. The queryset's `prefetch_related()` still works, with one prefetch query per batch:
+
+```python
+from django_sift import indexing
+
+articles = Article.objects.filter(published=True).prefetch_related("topics")
+indexing.update(
+    ArticleIndex,
+    articles,
+    batch_size=2000,
+    progress=lambda count: print(f"indexed {count} more"),
+)
+```
+
+A queryset that has already been evaluated, for example by `list(articles)`, is indexed from its cached rows instead. The same applies to a list of objects. On PostgreSQL, `iterator()` uses a server-side cursor. If you connect through a pooler in transaction mode, such as PgBouncer, see Django's notes on `DISABLE_SERVER_SIDE_CURSORS`.
+
+Without objects, `update()` and `rebuild()` read the index's whole `get_queryset()` the same way. That's what `manage.py sift update` and `sift rebuild` do, and their `--batch-size` option sets the batch size.
+
+A larger batch means fewer queries and fewer requests to the engine, but more memory per batch. A few thousand is a good size for most models. Lower it when each document is large or when preparing an object reads a lot of related data.
+
+The streaming comes from `ModelIndex.iterate_objects()`, the hook described in [Writing documents](../guides/writing-documents.md#indexing-many-objects).
 
 ## Rebuilding
 

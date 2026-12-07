@@ -29,6 +29,47 @@ The first write to an index sets up its storage on each backend, once per proces
 
 Each function has an async version: `asetup()`, `aupdate()`, `arefresh()`, `arebuild()`, `adelete()` and `aclear()`.
 
+## Indexing many objects
+
+`update()` and `rebuild()` don't need all objects in memory. They take any iterable, prepare `batch_size` objects at a time, and write each batch before reading the next. A generator therefore streams:
+
+```python
+import csv
+
+from python_sift import indexing
+
+
+def events_from(path):
+    with open(path, newline="") as file:
+        yield from csv.DictReader(file)
+
+
+indexing.update(
+    EventIndex,
+    events_from("events.csv"),
+    batch_size=2000,
+    progress=lambda count: print(f"indexed {count} more"),
+)
+```
+
+Some sources load everything when they are iterated, such as a query object that caches its rows. The index's `iterate_objects()` class method decides how the objects are read. By default it iterates them as they are. Override it to read such a source in chunks of `batch_size`:
+
+```python
+import python_sift as sift
+
+
+class EventIndex(sift.Index):
+    title = sift.TextField()
+
+    @classmethod
+    def iterate_objects(cls, objs, *, batch_size):
+        if isinstance(objs, EventQuery):
+            return objs.stream(page_size=batch_size)
+        return super().iterate_objects(objs, batch_size=batch_size)
+```
+
+`update()` and `rebuild()` also read `get_documents()` through it when you pass no objects. In Django, model indexes already stream querysets this way. See [Indexing many objects in Django](../django/automatic-updates.md#indexing-many-objects).
+
 ## When writes become visible
 
 On some engines, a document isn't searchable at the moment the write returns:

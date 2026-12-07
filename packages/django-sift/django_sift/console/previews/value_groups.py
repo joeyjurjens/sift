@@ -44,7 +44,8 @@ def raw_values(
         )
         return [(str(b.value), b.count) for b in results.facets[name].buckets], "index"
     counts: Counter[str] = Counter()
-    read = islice(index.get_documents(), MAX_DOCUMENTS)
+    documents = index.iterate_objects(index.get_documents(), batch_size=BATCH_SIZE)
+    read = islice(documents, MAX_DOCUMENTS)
     for batch in batched(read, BATCH_SIZE):
         for document in index.prepare_many(batch, embed=False):
             value = document.data.get(name)
