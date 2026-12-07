@@ -1,16 +1,18 @@
 """Pytest fixtures for search services, for sift's own tests and third parties.
 
 Enable them with ``pytest_plugins = ["sift.testing.fixtures"]`` in a
-``conftest.py``. Each ``<name>_url`` fixture yields a running service's URL;
-see ``sift.testing.services`` for how services are found or started. Needs
-``py-sift[testing]``.
+``conftest.py``. Each service in ``sift.testing.services.SERVICES`` has a
+``<name>_url`` fixture (``postgres_url``, ``elasticsearch_url``,
+``opensearch_url``, ``meilisearch_url``, ``typesense_url``, ``solr_url``)
+yielding a running service's URL; see ``sift.testing.services`` for how
+services are found or started. Needs ``py-sift[testing]``.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
-from sift.testing.services import Services
+from sift.testing.services import SERVICES, Services
 
 
 @pytest.fixture(scope="session")
@@ -20,31 +22,14 @@ def services() -> Iterator[Services]:
     running.stop()
 
 
-@pytest.fixture(scope="session")
-def postgres_url(services: Services) -> str:
-    return services.url("postgres")
+def _url_fixture(name: str) -> Callable[[Services], str]:
+    @pytest.fixture(scope="session", name=f"{name}_url")
+    def url(services: Services) -> str:
+        return services.url(name)
+
+    return url
 
 
-@pytest.fixture(scope="session")
-def elasticsearch_url(services: Services) -> str:
-    return services.url("elasticsearch")
-
-
-@pytest.fixture(scope="session")
-def opensearch_url(services: Services) -> str:
-    return services.url("opensearch")
-
-
-@pytest.fixture(scope="session")
-def meilisearch_url(services: Services) -> str:
-    return services.url("meilisearch")
-
-
-@pytest.fixture(scope="session")
-def typesense_url(services: Services) -> str:
-    return services.url("typesense")
-
-
-@pytest.fixture(scope="session")
-def solr_url(services: Services) -> str:
-    return services.url("solr")
+# pytest finds a plugin's fixtures among its module's names.
+for _name in SERVICES:
+    globals()[f"{_name}_url"] = _url_fixture(_name)

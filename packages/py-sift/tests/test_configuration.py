@@ -41,8 +41,9 @@ LAMPS = [
 
 @pytest.fixture(autouse=True)
 def reset():
+    previous = configuration.provider
     yield
-    configuration.use(None)
+    configuration.use(previous)
 
 
 def configure(**settings):
