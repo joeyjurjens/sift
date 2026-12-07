@@ -164,9 +164,9 @@ class Command(BaseCommand):
             raise CommandError(f"{exc} Registered: {known}.") from exc
 
     def flush(self, options: dict[str, Any]) -> None:
-        from django_sift.indexing.outbox import flush
+        from django_sift.indexing import flush_outbox
 
-        report = flush(include_waiting=options["include_waiting"])
+        report = flush_outbox(include_waiting=options["include_waiting"])
         self.stdout.write(
             f"Synced {report.synced} pending changes, {report.failed} failed."
         )

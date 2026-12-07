@@ -1,7 +1,9 @@
 import datetime as dt
+import sys
 from io import StringIO
 
 from django.contrib.auth.models import User
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.db import transaction
 from django.test import Client
@@ -11,6 +13,7 @@ import pytest
 
 pytest.importorskip("django.tasks")
 
+from django_sift import indexing  # noqa: E402
 from django_sift.indexing import outbox  # noqa: E402
 from django_sift.models import PendingChange  # noqa: E402
 from tests.testapp.models import Article  # noqa: E402
@@ -177,6 +180,61 @@ def test_jobs_are_enqueued_once_their_row_is_committed(
     callbacks[0]()
     job.refresh_from_db()
     assert job.status == IndexJob.Status.SUCCEEDED
+
+
+scheduled: list[str] = []
+
+
+def schedule_flush(using: str) -> None:
+    """A SEARCH_INDEXING["schedule"] function, as a Celery task's caller would be."""
+    scheduled.append(using)
+
+
+def test_a_schedule_function_is_called_on_commit_instead_of_a_django_task(
+    settings, django_capture_on_commit_callbacks
+):
+    from django.tasks import task_backends
+
+    settings.TASKS = DEFERRING
+    settings.SEARCH_INDEXING = {
+        "mode": "task",
+        "schedule": f"{__name__}.schedule_flush",
+    }
+    scheduled.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        Article.objects.create(title="Alpha", category="dev")
+    assert scheduled == ["default"]
+    assert not task_backends["default"].results
+    assert titles() == []
+
+    report = indexing.flush_outbox(using="default")  # what the worker runs
+    assert report.synced == 1
+    assert titles() == ["Alpha"]
+
+
+def test_a_schedule_of_none_leaves_the_outbox_to_sift_flush(
+    settings, django_capture_on_commit_callbacks
+):
+    from django.tasks import task_backends
+
+    settings.TASKS = DEFERRING
+    settings.SEARCH_INDEXING = {"mode": "task", "schedule": None}
+    with django_capture_on_commit_callbacks(execute=True):
+        Article.objects.create(title="Alpha", category="dev")
+    assert not task_backends["default"].results
+    assert PendingChange.objects.count() == 1
+    call_command("sift", "flush", stdout=StringIO())
+    assert titles() == ["Alpha"]
+
+
+def test_task_mode_needs_django_tasks_only_without_a_schedule(settings, monkeypatch):
+    monkeypatch.setitem(sys.modules, "django_sift.indexing.tasks", None)
+    settings.SEARCH_INDEXING = {"mode": "task", "schedule": None}
+    Article.objects.create(title="Alpha", category="dev")
+    assert PendingChange.objects.count() == 1
+    settings.SEARCH_INDEXING = {"mode": "task"}
+    with pytest.raises(ImproperlyConfigured, match='"schedule"'):
+        Article.objects.create(title="Beta", category="dev")
 
 
 def test_a_large_backlog_is_flushed_page_by_page(settings):

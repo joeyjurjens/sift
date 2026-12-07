@@ -16,10 +16,9 @@ except ImportError:  # Django < 6.0
 def flush_index_outbox(using: str = "default") -> None:
     """Sync database ``using``'s outbox (task mode's pending changes); see
     ``django_sift.indexing.outbox``."""
-    from django_sift.indexing import outbox
+    from django_sift.indexing import flush_outbox
 
-    outbox.unschedule(using)
-    outbox.flush(using=using)
+    flush_outbox(using=using)
 
 
 @task

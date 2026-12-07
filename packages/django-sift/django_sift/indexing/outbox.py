@@ -1,14 +1,19 @@
 """The transactional outbox behind ``SEARCH_INDEXING = {"mode": "task"}``.
 
 Changed objects are written to ``PendingChange`` in the same transaction as
-the change, then a task (``flush_index_outbox``) syncs them in batches. That
-makes task mode lossless and retryable:
+the change, then a worker syncs them in batches with
+``django_sift.indexing.flush_outbox()``. By default the worker is a Django
+task (``flush_index_outbox``); ``SEARCH_INDEXING["schedule"]`` names a
+function ``fn(using)`` to call on commit instead, e.g. one that queues a
+Celery task, or is None to leave the outbox to ``manage.py sift flush``.
+That makes task mode lossless and retryable:
 
 - a rolled-back save leaves no row, a committed one survives restarts and
   search outages;
 - a failed sync keeps its rows, counts the attempt and backs off
-  exponentially (5 s, 10 s, 20 s ... up to an hour); the task re-schedules
-  itself where the task backend can defer;
+  exponentially (5 s, 10 s, 20 s ... up to an hour); the Django task
+  re-schedules itself where the task backend can defer, otherwise the next
+  flush retries;
 - a row is only removed if it didn't change while being synced, so updates
   arriving mid-flush are never lost.
 
@@ -30,9 +35,11 @@ from operator import or_
 from typing import Any
 
 from django.core.cache import cache
+from django.core.exceptions import ImproperlyConfigured
 from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import F, Q, QuerySet
 from django.utils import timezone
+from django.utils.module_loading import import_string
 
 from django_sift.indexing.settings import BATCH_SIZE, Changes, batch_window, config
 from django_sift.indexing.sync import sync
@@ -68,6 +75,20 @@ def record(name: str, changes: Changes, using: str) -> None:
     transaction.on_commit(lambda: schedule(using=using), using=using, robust=True)
 
 
+def require_worker() -> None:
+    """Refuse task mode when nothing would flush the outbox."""
+    if "schedule" in config():
+        return
+    try:
+        from django_sift.indexing.tasks import flush_index_outbox  # noqa: F401 - checks the framework
+    except ImportError as exc:
+        raise ImproperlyConfigured(
+            'SEARCH_INDEXING["mode"] = "task" needs Django 6.0+ or the '
+            'django-tasks package, or a SEARCH_INDEXING["schedule"] function '
+            "that starts your own worker (None to flush from cron)."
+        ) from exc
+
+
 def _task(config: dict[str, Any]) -> Any:
     from django_sift.indexing.tasks import flush_index_outbox
 
@@ -81,8 +102,16 @@ def _task(config: dict[str, Any]) -> Any:
 
 def schedule(*, using: str = DEFAULT_DB_ALIAS, at: dt.datetime | None = None) -> None:
     """Enqueue a flush of database ``using``'s outbox: deduplicated per
-    window where the task backend can defer."""
-    task = _task(config())
+    window where the task backend can defer.
+
+    With ``SEARCH_INDEXING["schedule"]`` its function is called instead,
+    for new changes only: a retry waits for the next flush."""
+    settings = config()
+    if "schedule" in settings:
+        if settings["schedule"] is not None and at is None:
+            import_string(settings["schedule"])(using)
+        return
+    task = _task(settings)
     window = batch_window()
     if not task.get_backend().supports_defer:
         # Without deferral a retry can't wait; the next flush or `sift flush`

@@ -16,7 +16,8 @@ Configured with ``SEARCH_INDEXING``:
   transaction and a Django task (``django.tasks``, or the ``django-tasks``
   backport before Django 6.0) syncs them, retrying failures with backoff
   (see ``django_sift.indexing.outbox``). Optional ``"task_backend"`` and
-  ``"queue_name"`` pick where it runs.
+  ``"queue_name"`` pick where it runs; ``"schedule"`` replaces the Django
+  task with your own worker.
 - ``{"mode": "inline"}``: flush during the signal, before the transaction
   commits.
 - ``{"mode": "off"}``: don't track; index with ``manage.py sift update`` or
@@ -44,7 +45,6 @@ from collections.abc import Iterable
 from typing import Any
 
 from django.apps import apps
-from django.core.exceptions import ImproperlyConfigured
 from django.db import models, transaction
 from django.db.models.fields.reverse_related import ManyToManyRel
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
@@ -169,12 +169,7 @@ def drain() -> None:
 
 
 def _record_in_outbox(affected: list[tuple[type[ModelIndex], Any]], using: str) -> None:
-    try:
-        from django_sift.indexing.tasks import flush_index_outbox  # noqa: F401 - checks the framework
-    except ImportError as exc:
-        raise ImproperlyConfigured(
-            'SEARCH_INDEXING["mode"] = "task" needs Django 6.0+ or the django-tasks package.'
-        ) from exc
+    outbox.require_worker()
     by_index: dict[str, Changes] = defaultdict(dict)
     for index, obj in affected:
         by_index[index._meta.name][str(obj.pk)] = index.get_document_id(obj)
