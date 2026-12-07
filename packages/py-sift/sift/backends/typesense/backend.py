@@ -8,11 +8,11 @@ import typesense
 from typesense.exceptions import ObjectNotFound
 
 from sift.backends.base.base import BaseBackend
-from sift.backends.base.exchange import Exchange, arun, run
 from sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from sift.backends.base.features import Feature, Features, Limits
 from sift.backends.base.health import Issue, Level
 from sift.backends.base.loops import PerLoop
+from sift.backends.base.steps import Exchange, aconverse, converse
 from sift.backends.base.writes import Rebuild, WriteResult
 from sift.backends.hosted.facets import NumericFacets
 from sift.backends.hosted.numbers import facet_value
@@ -339,12 +339,12 @@ class TypesenseBackend(BaseBackend):
         return {"searches": self.plan(index, spec).queries()}
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        return run(self._search(index, spec), self._multi)
+        return converse(self._search(index, spec), self._multi)
 
     async def _aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
-        return await arun(self._search(index, spec), self._amulti)
+        return await aconverse(self._search(index, spec), self._amulti)
 
     def _multi(self, searches: list[Json]) -> list[Json]:
         response = self.client.multi_search.perform(cast(Any, {"searches": searches}))

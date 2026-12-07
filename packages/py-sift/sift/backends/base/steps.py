@@ -10,6 +10,11 @@ the error raised at the ``yield``. ``run()`` drives it by calling,
         return found + 1
 
     run(self._count(index)), await arun(self._count(index))
+
+When every step is a request to the same engine (a search's follow-up
+requests: histogram buckets after the bounds, pinned documents before the
+page), the generator yields the requests themselves and ``converse()`` /
+``aconverse()`` send each with one sender.
 """
 
 import asyncio
@@ -86,5 +91,33 @@ async def arun[R](steps: Steps[R]) -> R:
                 step = steps.throw(error)
             else:
                 step = steps.send(outcome)
+    except StopIteration as done:
+        return done.value
+
+
+type Exchange[Request, Response, Result] = Generator[Request, Response, Result]
+"""Requests to one engine: each yielded request gets the engine's response."""
+
+
+def converse[Request, Response, Result](
+    exchange: Exchange[Request, Response, Result],
+    send: Callable[[Request], Response],
+) -> Result:
+    try:
+        request = next(exchange)
+        while True:
+            request = exchange.send(send(request))
+    except StopIteration as done:
+        return done.value
+
+
+async def aconverse[Request, Response, Result](
+    exchange: Exchange[Request, Response, Result],
+    send: Callable[[Request], Awaitable[Response]],
+) -> Result:
+    try:
+        request = next(exchange)
+        while True:
+            request = exchange.send(await send(request))
     except StopIteration as done:
         return done.value

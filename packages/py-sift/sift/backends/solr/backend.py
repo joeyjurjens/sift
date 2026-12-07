@@ -9,10 +9,10 @@ import httpx
 
 from sift.backends.base import variants
 from sift.backends.base.base import BaseBackend
-from sift.backends.base.exchange import Exchange, arun, run
 from sift.backends.base.features import Feature, Features, WriteVisibility
 from sift.backends.base.health import Issue, Level
 from sift.backends.base.loops import PerLoop
+from sift.backends.base.steps import Exchange, aconverse, converse
 from sift.backends.base.writes import Rebuild, WriteResult
 from sift.backends.solr import analysis
 from sift.backends.solr.planning import build_body, histogram_body
@@ -433,7 +433,7 @@ class SolrBackend(BaseBackend):
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         path = f"/{self.alias_name(index)}/query"
-        return run(
+        return converse(
             self._search(index, spec),
             lambda body: self.client.post(path, json=body),
         )
@@ -442,7 +442,7 @@ class SolrBackend(BaseBackend):
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
         path = f"/{self.alias_name(index)}/query"
-        return await arun(
+        return await aconverse(
             self._search(index, spec),
             lambda body: self.async_client.post(path, json=body),
         )

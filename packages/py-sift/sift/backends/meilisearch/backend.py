@@ -10,11 +10,11 @@ from meilisearch.errors import MeilisearchApiError
 from meilisearch.models.task import TaskInfo
 
 from sift.backends.base.base import BaseBackend
-from sift.backends.base.exchange import Exchange, arun, run
 from sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from sift.backends.base.features import Feature, Features, Limits, WriteVisibility
 from sift.backends.base.health import Issue, Level
 from sift.backends.base.loops import PerLoop
+from sift.backends.base.steps import Exchange, aconverse, converse
 from sift.backends.base.writes import Rebuild, WriteResult
 from sift.backends.hosted.facets import NumericFacets
 from sift.backends.hosted.text import matched_words
@@ -275,12 +275,12 @@ class MeilisearchBackend(BaseBackend):
         return {"queries": self.plan(index, spec).queries()}
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        return run(self._search(index, spec), self._multi)
+        return converse(self._search(index, spec), self._multi)
 
     async def _aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
-        return await arun(self._search(index, spec), self._amulti)
+        return await aconverse(self._search(index, spec), self._amulti)
 
     def _multi(self, queries: list[Json]) -> list[Json]:
         try:

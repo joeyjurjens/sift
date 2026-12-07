@@ -124,7 +124,7 @@ packages/
 │   │   │                  (plus analysis where the engine takes analyzers)
 │   │   └── base/          what every backend shares: base.py (BaseBackend), writes.py
 │   │                      (WriteResult, rebuilds), health.py, features.py, compiler.py,
-│   │                      handler.py (configured backends), steps.py and exchange.py (logic
+│   │                      handler.py (configured backends), steps.py (logic
 │   │                      written once for sync and async), clients.py and loops.py (engine
 │   │                      clients), cache.py, variants.py, vectors.py, facet_values.py
 │   ├── results.py         Results, Hit, facet results (FacetResult, Bucket, Stats)
