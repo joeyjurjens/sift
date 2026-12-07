@@ -183,7 +183,11 @@ def drain() -> None:
 
 
 def discard() -> None:
-    """Drop every batch the throttle is still holding, unwritten."""
+    """Drop every batch the throttle is still holding, unwritten, and the
+    changes this thread recorded for a commit that never came (a test's
+    rolled-back transaction drops the on_commit flush, not the changes)."""
+    _state.pending = {}
+    _state.cleared = {}
     for throttle in list(_throttles.values()):
         throttle.discard()
     _throttles.clear()
