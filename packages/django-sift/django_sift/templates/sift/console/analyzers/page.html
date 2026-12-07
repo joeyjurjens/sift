@@ -7,6 +7,11 @@
 <p>{% translate "Text is cut into words, then each step changes the words in order. The try-out shows what your unsaved steps make of some text and a search." %}</p>
 {% endblock %}
 
+{% block actions %}{% if can_edit and analyzer.pk %}
+{% if used_admin %}{% blocktranslate count count=used_admin asvar confirm %}Delete this analyzer? {{ count }} field set to use it goes back to its built-in analysis.{% plural %}Delete this analyzer? {{ count }} fields set to use it go back to their built-in analysis.{% endblocktranslate %}{% else %}{% translate "Delete this analyzer?" as confirm %}{% endif %}
+{% include "sift/console/delete_button.html" with form_id="sift-analyzer-form" confirm=confirm %}
+{% endif %}{% endblock %}
+
 {% block page %}
 {% with form=editor.form %}
 <div class="sift-builder" data-sift-analyzer-editor data-try-url="{{ try_url }}">
@@ -49,11 +54,7 @@
 
     {% if can_edit %}
     {% translate "Unsaved changes: the try-out shows them" as dirty %}
-    {% if analyzer.pk %}
-      {% if used_admin %}{% blocktranslate count count=used_admin asvar confirm %}Delete this analyzer? {{ count }} field set to use it goes back to its built-in analysis.{% plural %}Delete this analyzer? {{ count }} fields set to use it go back to their built-in analysis.{% endblocktranslate %}{% else %}{% translate "Delete this analyzer?" as confirm %}{% endif %}
-      {% translate "Delete" as label %}
-      {% include "sift/console/savebar.html" with undo="delete" undo_label=label undo_confirm=confirm undo_danger=True %}
-    {% else %}{% include "sift/console/savebar.html" %}{% endif %}
+    {% include "sift/console/savebar.html" %}
     {% else %}
     <p class="sift-sub">{% translate "You can look at this analyzer; changing it needs permission to add, change and delete analyzers." %}</p>
     {% endif %}

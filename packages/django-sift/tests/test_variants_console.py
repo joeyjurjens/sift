@@ -73,7 +73,7 @@ def test_a_variant_is_added_filled_and_searched(admin_client, settings):
         in page
     )
     variant_page = admin_client.get(FIELDS + "title_exact/").content.decode()
-    assert "A variant of title" in variant_page
+    assert "a variant of" in variant_page and FIELDS + "title/" in variant_page
 
 
 def test_variants_are_refused_with_the_reason():
@@ -140,7 +140,7 @@ def articles(settings):
 
 def test_recipes_show_what_they_store_for_the_fields_values(articles, admin_client):
     page = admin_client.get(FIELDS + "title/").content.decode()
-    assert "With this field&#x27;s values" in page or "With this field's values" in page
+    assert "What each would store for this field" in page
     assert '<code class="sift-token">cafe creme</code>' in page, "exact, normalized"
     tried = admin_client.post(FIELDS + "title/variants/", {"q": "CAFE crème"})
     assert (

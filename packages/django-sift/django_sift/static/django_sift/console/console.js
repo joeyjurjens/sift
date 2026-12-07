@@ -129,20 +129,258 @@
     }
   }
 
-  // Unsaved changes.
+  // Unsaved changes. A form's save bar floats at the foot of the page's
+  // column while the form has some, and leaving asks first. Controls that
+  // belong to the form from outside it (form="…") count too. The bar moves
+  // out of the form, to the app, so nothing between them pins it in place;
+  // its buttons stay the form's through their form attribute.
+  const bars = new WeakMap();
+  const placeBar = (bar) => {
+    const main = document.querySelector("[data-sift-main]");
+    if (!main || bar.hidden) return;
+    const box = main.getBoundingClientRect();
+    bar.style.left = `${box.left}px`;
+    bar.style.width = `${box.width}px`;
+  };
+  const markDirty = (form) => {
+    if (form.dataset.dirtyNow === "true") return;
+    form.dataset.dirtyNow = "true";
+    const bar = bars.get(form);
+    if (bar) {
+      bar.hidden = false;
+      placeBar(bar);
+    }
+  };
   sift.start("form[data-sift-dirty]", (form) => {
     const bar = form.querySelector("[data-sift-savebar]");
-    const status = bar?.querySelector(".sift-savebar-status");
-    const mark = () => {
-      if (form.dataset.dirtyNow === "true") return;
-      form.dataset.dirtyNow = "true";
-      if (bar) bar.dataset.dirty = "true";
-      if (status) status.textContent = status.dataset.dirty;
-    };
-    form.addEventListener("input", mark);
-    form.addEventListener("change", mark);
+    if (bar) {
+      form.id ||= `sift-form-${Math.random().toString(36).slice(2)}`;
+      for (const button of bar.querySelectorAll("button")) button.setAttribute("form", form.id);
+      bar.classList.add("sift-savebar-floating");
+      bar.hidden = true;
+      (form.closest("[data-sift-app]") || document.body).append(bar);
+      bars.set(form, bar);
+      const discard = bar.querySelector("[data-sift-discard]");
+      if (discard) {
+        discard.hidden = false;
+        discard.addEventListener("click", () => {
+          form.dataset.dirtyNow = "false";
+          sift.reload();
+        });
+      }
+    }
+    // Sent back with errors, the form still holds the changes.
+    if (form.querySelector(".errorlist li, .errornote, [role=alert]")) markDirty(form);
+  });
+  const formOf = (control) => control?.form ?? control?.closest?.("form");
+  for (const type of ["input", "change"]) {
+    document.addEventListener(type, (event) => {
+      const form = formOf(event.target);
+      if (form?.matches("[data-sift-dirty]") && !event.target.closest("[data-sift-not-a-change]")) {
+        markDirty(form);
+      }
+    });
+  }
+  window.addEventListener("resize", () => {
+    for (const bar of document.querySelectorAll(".sift-savebar-floating:not([hidden])")) placeBar(bar);
   });
   const dirtyForm = () => document.querySelector("form[data-dirty-now='true']");
+
+  // A setting's origin, beside its control: "From code", or "Changed" with a
+  // way back, as the control's value matches the code's (data-code) or not.
+  const valueOf = (control) =>
+    control.type === "checkbox" ? (control.checked ? "yes" : "no") : control.value.trim().replace(",", ".");
+  const same = (value, code) =>
+    value === code || (value !== "" && code !== "" && Number(value) === Number(code));
+  sift.start("[data-sift-origin]", (box) => {
+    const control = box.querySelector("input:not([type=hidden]), select");
+    if (!control) return;
+    const fromCode = box.querySelector("[data-sift-from-code]");
+    const changed = box.querySelector("[data-sift-changed]");
+    const reset = box.querySelector("[data-sift-reset]");
+    const code = box.dataset.code;
+    const update = () => {
+      const isCode = same(valueOf(control), code);
+      if (fromCode) fromCode.hidden = !isCode;
+      if (changed) changed.hidden = isCode;
+    };
+    if (reset) {
+      reset.hidden = false;
+      reset.querySelector("button")?.addEventListener("click", () => {
+        if (control.type === "checkbox") control.checked = code === "yes";
+        else control.value = code;
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+        control.focus();
+      });
+    }
+    control.addEventListener("input", update);
+    control.addEventListener("change", update);
+  });
+
+  // A weight's buttons step it by a half; it never goes below `data-min`.
+  sift.start(".sift-weight", (box) => {
+    const input = box.querySelector("input");
+    if (!input) return;
+    for (const button of box.querySelectorAll("[data-step]")) {
+      button.hidden = false;
+      button.addEventListener("click", () => {
+        const now = Number(input.value.replace(",", ".")) || 0;
+        const floor = Number(input.dataset.min ?? 0);
+        const next = Math.max(floor, Math.round((now + Number(button.dataset.step)) * 2) / 2);
+        input.value = String(next);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+  });
+
+  // Words typed as chips. Enter, a comma (and for single words a space)
+  // ends one; Backspace in the empty box takes the last one back. Returns
+  // the box, and `set(values)` / `values()`; `onChange(values)` follows
+  // every change.
+  sift.tags = ({ values = [], label = "", words = false, onChange = () => {} } = {}) => {
+    const split = words ? /[\s,]+/ : /[,\n]+/;
+    let current = [];
+    const input = sift.element("input", {
+      type: "text",
+      className: "sift-tags-input",
+      autocomplete: "off",
+      spellcheck: false,
+    });
+    input.setAttribute("aria-label", label);
+    const box = sift.element("div", { className: "sift-tags" }, input);
+    box.addEventListener("click", (event) => {
+      if (event.target === box) input.focus();
+    });
+    const render = () => {
+      for (const chip of box.querySelectorAll(".sift-tag-chip")) chip.remove();
+      for (const [index, value] of current.entries()) {
+        const remove = sift.element("button", { type: "button", textContent: "×" });
+        remove.setAttribute("aria-label", `Remove ${value}`);
+        remove.addEventListener("click", () => {
+          current.splice(index, 1);
+          render();
+          onChange([...current]);
+          input.focus();
+        });
+        input.before(sift.element("span", { className: "sift-tag-chip" }, sift.element("span", { textContent: value }), remove));
+      }
+    };
+    const add = (text) => {
+      const found = text.split(split).map((part) => part.trim()).filter(Boolean);
+      const fresh = found.filter((value) => !current.some((had) => had.toLowerCase() === value.toLowerCase()));
+      if (!fresh.length) return false;
+      current.push(...fresh);
+      render();
+      onChange([...current]);
+      return true;
+    };
+    const commit = () => {
+      if (input.value.trim()) add(input.value);
+      input.value = "";
+    };
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === "," || (words && event.key === " ")) {
+        if (!input.value.trim()) {
+          if (event.key === "Enter") return; // an empty Enter submits as usual
+          event.preventDefault();
+          return;
+        }
+        event.preventDefault();
+        commit();
+      } else if (event.key === "Backspace" && !input.value && current.length) {
+        input.value = current.pop();
+        render();
+        onChange([...current]);
+        event.preventDefault();
+      }
+    });
+    input.addEventListener("input", () => {
+      if (split.test(input.value)) commit();
+    });
+    input.addEventListener("blur", commit);
+    // The chips are what's sent: a submit takes what's still typed too.
+    input.addEventListener("sift:commit", commit);
+    const api = {
+      element: box,
+      input,
+      set(next) {
+        current = [...next];
+        render();
+      },
+      values: () => [...current],
+      commit,
+    };
+    api.set(values);
+    return api;
+  };
+
+  // A plain field of words (a textarea or text input) typed as chips; the
+  // field keeps the words, comma-separated, for the server.
+  sift.start("[data-sift-tags]", (field) => {
+    const words = field.dataset.siftTags === "words";
+    const label = field.labels?.[0]?.textContent.trim() || field.getAttribute("aria-label") || "";
+    const tags = sift.tags({
+      values: field.value.split(words ? /[\s,]+/ : /[,\n]+/).map((part) => part.trim()).filter(Boolean),
+      label,
+      words,
+      onChange(values) {
+        field.value = values.join(", ");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+    });
+    field.hidden = true;
+    field.after(tags.element);
+    for (const labelElement of field.labels || []) labelElement.htmlFor = "";
+    field.form?.addEventListener("submit", () => tags.commit(), true);
+  });
+
+  // A button that shows or hides what its aria-controls names.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-sift-toggle]");
+    const target = button && document.getElementById(button.getAttribute("aria-controls"));
+    if (!target) return;
+    target.hidden = !target.hidden;
+    for (const other of document.querySelectorAll(`[data-sift-toggle][aria-controls="${target.id}"]`)) {
+      other.setAttribute("aria-expanded", String(!target.hidden));
+    }
+    if (!target.hidden) target.querySelector("input:not([type=hidden]), select, textarea")?.focus();
+  });
+
+  // Rows added in place to a formset (a template row, numbered as the next
+  // form), for lists edited with "Add …" buttons rather than empty rows.
+  sift.start("[data-sift-add-entry]", (button) => {
+    const form = button.closest("form") || document.getElementById(button.getAttribute("form"));
+    const template = form?.querySelector("template[data-sift-entry-template]");
+    const rows = form?.querySelector("[data-sift-entries]");
+    const total = form?.querySelector("[name$=-TOTAL_FORMS]");
+    if (!template || !rows || !total) return;
+    const none = form.querySelector("[data-sift-none]");
+    button.hidden = false;
+    button.addEventListener("click", () => {
+      const index = Number(total.value);
+      const holder = document.createElement("tbody");
+      holder.innerHTML = template.innerHTML.replaceAll("__prefix__", String(index));
+      const added = [...holder.children];
+      rows.append(...added);
+      total.value = String(index + 1);
+      if (none) none.hidden = true;
+      startIn(rows);
+      added[0]?.querySelector("select, input:not([type=hidden])")?.focus();
+      total.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  });
+
+  // Parts shown only while a switch is on: data-sift-shown-with names it.
+  sift.start("[data-sift-shown-with]", (part) => {
+    const control = document.getElementById(part.dataset.siftShownWith);
+    if (!control) return;
+    const update = () => {
+      part.hidden = !control.checked;
+    };
+    control.addEventListener("change", update);
+  });
   let submitting = false;
   window.addEventListener("beforeunload", (event) => {
     if (dirtyForm() && !submitting) event.preventDefault();
@@ -238,6 +476,9 @@
     }
     return true;
   }
+
+  // The page again as it's saved, where it is: e.g. to drop unsaved changes.
+  sift.reload = () => load(location.href, {}, { push: false, keepScroll: true });
 
   // A response that isn't a console page: go where it is, as the browser
   // would have. A redirect's target, or a GET, is loaded by its URL; a

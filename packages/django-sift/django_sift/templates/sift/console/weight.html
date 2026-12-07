@@ -1,0 +1,2 @@
+{% load i18n %}{% comment %}A weight: "×" and the number, with buttons that step it by a half
+once the console's script runs.{% endcomment %}<span class="sift-weight"><button type="button" class="sift-weight-step" data-step="-0.5" aria-label="{% translate 'Lower' %}" tabindex="-1" hidden>−</button><span class="sift-weight-times" aria-hidden="true">×</span>{{ field }}<button type="button" class="sift-weight-step" data-step="0.5" aria-label="{% translate 'Raise' %}" tabindex="-1" hidden>+</button></span>

@@ -20,17 +20,29 @@
   --sift-selected: var(--selected-bg, var(--w-color-surface-menu-item-active, #e4e4e4));
   --sift-danger: var(--delete-button-bg, var(--w-color-critical-200, #ba2121));
   --sift-danger-fg: var(--error-fg, var(--w-color-critical-200, #ba2121));
-  --sift-ok-bg: var(--message-success-bg, var(--w-color-positive-50, #dfd));
-  --sift-warn-bg: var(--message-warning-bg, var(--w-color-warning-50, #ffc));
-  --sift-info-bg: var(--message-info-bg, var(--w-color-info-50, #ddf1ff));
   --sift-mono: var(--font-family-monospace, ui-monospace, monospace);
   --sift-ok-fg: #15803d;
   --sift-warn-fg: #b45309;
+  /* Tinted surfaces for messages and states, mixed from a status colour and
+     the page's own background: readable in either theme of either host,
+     where the hosts' own message colours aren't (Wagtail's info surface
+     stays light in its dark theme). */
+  --sift-ok-bg: color-mix(in srgb, var(--sift-ok-fg) 13%, var(--sift-bg));
+  --sift-warn-bg: color-mix(in srgb, var(--sift-warn-fg) 15%, var(--sift-bg));
+  --sift-info-bg: color-mix(in srgb, var(--sift-link) 12%, var(--sift-bg));
+  --sift-danger-bg: color-mix(in srgb, var(--sift-danger-fg) 12%, var(--sift-bg));
   /* Chart series: validated as a pair for colour vision deficiencies. */
   --sift-series-1: #257de0;
   --sift-series-2: #f47230;
   --sift-radius: 8px;
   --sift-gap: 1rem;
+  /* The spacing scale every component uses. */
+  --sift-space-1: 0.25rem;
+  --sift-space-2: 0.5rem;
+  --sift-space-3: 0.75rem;
+  --sift-space-4: 1rem;
+  --sift-space-5: 1.5rem;
+  --sift-pad: 1.25rem;
 
   color: var(--sift-text);
   line-height: 1.45;
@@ -66,7 +78,7 @@ html[data-theme="dark"] .sift-console,
 }
 
 .sift-console :focus-visible {
-  outline: 2px solid var(--sift-accent);
+  outline: 2px solid var(--sift-link);
   outline-offset: 2px;
 }
 
@@ -223,7 +235,9 @@ html[data-theme="dark"] .sift-console,
   font-weight: 600;
 }
 .sift-sections a[aria-current="page"] .sift-icon {
-  color: var(--sift-accent);
+  /* The link colour is made for the page's background in either theme;
+     the brand colour can be as dark as the page. */
+  color: var(--sift-link);
 }
 
 /* Top of a page: its heading, and what you can do here. */
@@ -342,7 +356,7 @@ html[data-theme="dark"] .sift-console,
   background: var(--sift-warn-bg);
 }
 .sift-toast-error {
-  background: var(--message-error-bg, #ffefef);
+  background: var(--sift-danger-bg);
 }
 .sift-toast-close {
   border: 0;
@@ -582,29 +596,54 @@ html[data-theme="dark"] .sift-console,
   align-items: center;
 }
 
-/* Save bar: stays in reach on long pages, says when there's something to save. */
+/* Save bar: the form's last row; with the script, it floats at the foot
+   of the page's column (placed by the script) while there are unsaved
+   changes, and isn't there otherwise. */
 .sift-savebar {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
-  margin: 0.5rem 0 0;
-  padding: 0.75rem 1.1rem;
+  margin: var(--sift-space-4) 0 0;
+  padding: 0.65rem 0.75rem 0.65rem var(--sift-pad);
   background: var(--sift-bg);
   border: 1px solid var(--sift-hairline);
-  border-radius: var(--sift-radius);
-  box-shadow: 0 -4px 16px rgb(0 0 0 / 0.06);
+  border-radius: 10px;
+}
+.sift-savebar-floating {
+  position: fixed;
+  z-index: 60;
+  bottom: 1rem;
+  margin: 0;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.08);
+  border-color: var(--sift-border);
+  animation: sift-rise 0.18s ease-out;
+}
+@keyframes sift-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 .sift-savebar-status {
-  color: var(--sift-quiet);
-}
-.sift-savebar[data-dirty="true"] .sift-savebar-status {
   color: var(--sift-loud);
   font-weight: 600;
+}
+.sift-savebar-status::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.55rem;
+  border-radius: 50%;
+  background: var(--sift-warn-fg);
+  vertical-align: 0.1em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sift-savebar-floating {
+    animation: none;
+  }
 }
 
 /* Lists of things: a table whose rows lead somewhere. */
@@ -1643,3 +1682,891 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 .sift-console .sift-inline { display: inline; }
 .sift-console .sift-mt-1 { margin-top: 0.75rem; }
 .sift-pager { display: flex; align-items: center; gap: .75rem; margin: 1rem 0; }
+
+/* Page titles: the name, then small badges; a muted line of details. */
+.sift-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+}
+.sift-console .sift-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.9rem;
+  margin: 0.35rem 0 0;
+  color: var(--sift-quiet);
+  font-size: 0.875rem;
+}
+.sift-meta code {
+  color: var(--sift-quiet);
+}
+.sift-changed {
+  color: var(--sift-text);
+}
+.sift-console .sift-link-btn {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sift-link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sift-console .sift-btn-small {
+  min-height: 1.85rem;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.85rem;
+}
+.sift-console .sift-btn .sift-icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+/* A page's cards, one under the other. */
+.sift-stack > .sift-card:last-of-type {
+  margin-bottom: 0;
+}
+.sift-app-main {
+  padding-bottom: 4.5rem;
+}
+
+/* Settings as rows: what it is and a line of help on the left, the
+   control on the right, as on a settings page. */
+.sift-rows {
+  display: grid;
+}
+.sift-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--sift-hairline);
+}
+.sift-rows > .sift-row:first-child {
+  border-top: 0;
+  padding-top: 0.35rem;
+}
+.sift-rows > .sift-row:last-child {
+  padding-bottom: 0.15rem;
+}
+.sift-row-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.sift-console .sift-row-label {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--sift-loud);
+}
+.sift-row-help {
+  display: block;
+  margin-top: 0.1rem;
+  color: var(--sift-quiet);
+  font-size: 0.875rem;
+}
+.sift-row-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem 0.75rem;
+}
+.sift-row-control-wide {
+  flex: 0 1 22rem;
+}
+.sift-row-control-wide > :is(input, select, textarea, .sift-tags) {
+  width: 100%;
+}
+.sift-row-control .errorlist {
+  flex-basis: 100%;
+  text-align: end;
+}
+.sift-note {
+  margin: 0.75rem 0 0;
+}
+
+/* Switches: a yes/no setting is one switch. */
+.sift-console input.sift-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 2.4rem;
+  height: 1.4rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sift-quiet) 45%, var(--sift-bg));
+  cursor: pointer;
+  transition: background-color 0.15s;
+  vertical-align: middle;
+}
+.sift-console input.sift-switch::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: calc(1.4rem - 6px);
+  height: calc(1.4rem - 6px);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  mask: none;
+  transform: none;
+  transition: transform 0.15s;
+}
+.sift-console input.sift-switch::after {
+  content: none;
+}
+.sift-console input.sift-switch:checked {
+  background: var(--sift-accent);
+}
+.sift-console input.sift-switch:checked::before {
+  transform: translateX(1rem);
+}
+.sift-console input.sift-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sift-console input.sift-switch,
+  .sift-console input.sift-switch::before {
+    transition: none;
+  }
+}
+/* Where a setting's value comes from, under its control. */
+[data-sift-origin] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.25rem;
+}
+.sift-origin {
+  flex-basis: 100%;
+  text-align: end;
+  font-size: 0.78rem;
+  color: var(--sift-quiet);
+  white-space: nowrap;
+}
+.sift-origin-changed {
+  color: var(--sift-text);
+  font-weight: 600;
+}
+.sift-origin-changed .sift-link-btn {
+  font-weight: 400;
+}
+
+/* Weights: "×", the number, and a step either way. */
+.sift-weight {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--sift-border);
+  border-radius: 6px;
+  background: var(--sift-bg);
+  overflow: hidden;
+}
+.sift-weight:focus-within {
+  outline: 2px solid var(--sift-link);
+  outline-offset: 1px;
+}
+.sift-weight-times {
+  padding-inline-start: 0.55rem;
+  color: var(--sift-quiet);
+}
+.sift-console .sift-weight input {
+  width: 3rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.15rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--sift-loud);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  box-shadow: none;
+  outline: none;
+}
+.sift-console .sift-weight-step {
+  width: 2rem;
+  min-height: 2rem;
+  border: 0;
+  background: var(--sift-surface);
+  color: var(--sift-text);
+  font: inherit;
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.sift-console .sift-weight-step:hover {
+  background: var(--sift-selected);
+}
+.sift-weight-value {
+  font-weight: 600;
+  color: var(--sift-loud);
+  font-variant-numeric: tabular-nums;
+}
+
+/* "?": a little more about a setting, opened in place. */
+.sift-console details.sift-help {
+  display: inline;
+}
+.sift-console details.sift-help > summary {
+  display: inline-grid;
+  place-items: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-inline-start: 0.3rem;
+  border: 1px solid var(--sift-border);
+  border-radius: 50%;
+  color: var(--sift-quiet);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: 0.1em;
+  cursor: pointer;
+  list-style: none;
+}
+.sift-console details.sift-help > summary::-webkit-details-marker {
+  display: none;
+}
+.sift-console details.sift-help[open] > summary {
+  border-color: var(--sift-link);
+  color: var(--sift-link);
+}
+.sift-console details.sift-help > p {
+  margin: 0.4rem 0 0;
+  padding: 0.5rem 0.7rem;
+  border-radius: 6px;
+  background: var(--sift-surface);
+  color: var(--sift-text);
+  font-size: 0.85rem;
+  max-width: 34rem;
+}
+
+/* "Advanced": what few people change, closed unless something in it is set. */
+.sift-console details.sift-advanced {
+  margin: var(--sift-space-5) 0 0;
+}
+.sift-console details.sift-advanced > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--sift-hairline);
+  cursor: pointer;
+  list-style: none;
+}
+.sift-console details.sift-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.sift-console details.sift-advanced > summary::before {
+  content: "";
+  align-self: center;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-inline: 0.2rem 0.1rem;
+  border: solid var(--sift-quiet);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.sift-console details.sift-advanced[open] > summary::before {
+  transform: rotate(45deg);
+}
+.sift-advanced-title {
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-advanced-hint {
+  color: var(--sift-quiet);
+  font-size: 0.875rem;
+}
+.sift-advanced-body {
+  padding-top: var(--sift-space-2);
+}
+
+/* "Add …": a button that opens a small form under it. */
+.sift-console details.sift-add {
+  margin-top: var(--sift-space-4);
+}
+.sift-console details.sift-add > summary {
+  list-style: none;
+  width: max-content;
+}
+.sift-console details.sift-add > summary::-webkit-details-marker {
+  display: none;
+}
+.sift-console details.sift-add[open] > summary {
+  margin-bottom: var(--sift-space-3);
+}
+.sift-variant-add > .sift-rows {
+  margin: var(--sift-space-4) 0;
+}
+.sift-console details.sift-variant-previews {
+  margin-top: var(--sift-space-3);
+}
+.sift-console details.sift-variant-previews > summary {
+  cursor: pointer;
+  color: var(--sift-link);
+  font-size: 0.875rem;
+}
+
+/* Icon buttons: a row's quiet actions, named for screen readers and on hover. */
+.sift-console .sift-icon-action {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--sift-quiet);
+  cursor: pointer;
+}
+.sift-console .sift-icon-action:hover {
+  background: var(--sift-surface);
+  border-color: var(--sift-hairline);
+  color: var(--sift-loud);
+}
+.sift-console .sift-icon-action.sift-danger-action:hover {
+  color: var(--sift-danger-fg);
+}
+.sift-console .sift-icon-action .sift-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+.sift-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+/* A remove checkbox drawn as a trash button: ticked, the row is struck. */
+.sift-console label.sift-icon-action:has(input:checked) {
+  color: var(--sift-danger-fg);
+  border-color: currentColor;
+}
+.sift-console label.sift-icon-action:has(input:focus-visible) {
+  outline: 2px solid var(--sift-link);
+}
+tr:has(.sift-remove input:checked) > td:not(:last-child) {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+/* Empty states: a sentence and what to do. */
+.sift-console .sift-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 0.6rem;
+  padding: 2rem 1.25rem;
+  border: 1px dashed var(--sift-border);
+  border-radius: var(--sift-radius);
+  color: var(--sift-quiet);
+  text-align: center;
+}
+.sift-card .sift-empty-state {
+  margin: 0.25rem var(--sift-pad) var(--sift-pad);
+}
+.sift-console .sift-empty-state p {
+  margin: 0;
+  max-width: 36rem;
+}
+
+/* Tabs: the parts of a section, as links. */
+.sift-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0 0 var(--sift-space-5);
+  padding: 0;
+  border-bottom: 1px solid var(--sift-hairline);
+  list-style: none;
+}
+.sift-tabs li {
+  list-style: none;
+  margin: 0;
+}
+.sift-console .sift-tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: -1px;
+  padding: 0.55rem 0.8rem;
+  border-bottom: 2px solid transparent;
+  color: var(--sift-quiet);
+  font-weight: 500;
+  text-decoration: none !important;
+}
+.sift-console .sift-tabs a:hover {
+  color: var(--sift-loud);
+}
+.sift-console .sift-tabs a[aria-current="page"] {
+  border-bottom-color: var(--sift-link);
+  color: var(--sift-loud);
+  font-weight: 600;
+}
+.sift-tab-count {
+  min-width: 1.3rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: var(--sift-surface);
+  color: var(--sift-quiet);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* Tags: words typed as chips, written to a plain field the server reads. */
+.sift-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.5rem;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--sift-border);
+  border-radius: 6px;
+  background: var(--sift-bg);
+  cursor: text;
+}
+.sift-tags:focus-within {
+  outline: 2px solid var(--sift-link);
+  outline-offset: 1px;
+}
+.sift-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.1rem 0.15rem 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: var(--sift-selected);
+  color: var(--sift-loud);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.sift-console .sift-tag-chip button {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--sift-quiet);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.sift-console .sift-tag-chip button:hover {
+  background: var(--sift-hairline);
+  color: var(--sift-loud);
+}
+.sift-console .sift-tags input.sift-tags-input {
+  flex: 1 1 8rem;
+  width: auto;
+  min-width: 6rem;
+  min-height: 1.8rem;
+  margin: 0;
+  padding: 0.1rem 0.3rem;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: var(--sift-text);
+  font: inherit;
+}
+
+/* Pages of settings read best at a settings page's width. */
+.sift-narrow {
+  max-width: 60rem;
+}
+.sift-console .sift-weight .sift-weight-times {
+  padding-inline: 0.5rem 0;
+}
+.sift-console .sift-weight input {
+  width: 2.6rem;
+  padding-inline: 0.1rem 0.3rem;
+  text-align: start;
+}
+
+/* Relevance: try a search, in one line above the tabs. */
+.sift-try {
+  margin: 0 0 var(--sift-space-4);
+}
+.sift-console .sift-try-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  max-width: none;
+}
+.sift-console .sift-try-title {
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: var(--sift-loud);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sift-console .sift-try-row input[type="search"] {
+  flex: 1 1 16rem;
+  max-width: 28rem;
+}
+.sift-console .sift-explained {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sift-console .sift-explained li {
+  list-style: none;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  background: var(--sift-info-bg);
+  color: var(--sift-text);
+  font-size: 0.85rem;
+}
+
+/* Labels over a control, and short ones beside it. */
+.sift-console .sift-field-label {
+  display: block;
+  margin: 0 0 0.35rem;
+  padding: 0;
+  font-weight: 600;
+  color: var(--sift-loud);
+  float: none;
+  width: auto;
+}
+.sift-console .sift-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--sift-quiet);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.sift-console .sift-inline-label select,
+.sift-console .sift-inline-label input {
+  font-size: 0.875rem;
+}
+
+/* A card's foot: its "Add …" button, and a quiet link. */
+.sift-card-foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  font-size: 0.875rem;
+}
+.sift-card-foot-row .sift-btn {
+  font-size: 0.9rem;
+}
+
+/* Lists of weights: a field, its weight, and a remove button. */
+.sift-console .sift-weights th[scope="row"] {
+  font-weight: 500;
+  color: var(--sift-loud);
+  width: 100%;
+}
+.sift-console .sift-weights thead th:nth-child(2) {
+  padding-inline-start: 2.6rem;
+}
+.sift-console .sift-weights select {
+  min-width: 14rem;
+  max-width: 100%;
+}
+.sift-console .sift-remove input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.sift-console .sift-remove {
+  position: relative;
+}
+.sift-card > .sift-banner {
+  margin: 0 var(--sift-pad) var(--sift-space-3);
+}
+
+/* Synonym rules: their words as chips, and quiet actions on the right. */
+.sift-rule-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sift-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0;
+  padding: 0.7rem var(--sift-pad);
+  border-top: 1px solid var(--sift-hairline);
+  list-style: none;
+}
+.sift-rule-main {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.sift-rule-off .sift-rule-words {
+  opacity: 0.5;
+}
+.sift-rule-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.sift-word {
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: var(--sift-selected);
+  color: var(--sift-loud);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.sift-word-sep {
+  color: var(--sift-quiet);
+}
+.sift-word-arrow {
+  padding: 0 0.15rem;
+  color: var(--sift-quiet);
+  font-weight: 600;
+}
+.sift-console .sift-rule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.35rem 0 0;
+  color: var(--sift-quiet);
+  font-size: 0.85rem;
+}
+.sift-rule-edit {
+  flex-basis: 100%;
+  padding: 0.75rem 0 0.25rem;
+}
+.sift-synonym-editor {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: var(--sift-space-4);
+}
+.sift-synonym-editor .sift-sub {
+  margin: 0.35rem 0 0;
+}
+.sift-synonym-plain input {
+  width: 100%;
+  max-width: 36rem;
+}
+.sift-synonym-way {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.sift-synonym-way .sift-field-label {
+  margin: 0;
+}
+.sift-synonym-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+}
+.sift-synonym-note {
+  flex: 1 1 14rem;
+}
+.sift-synonym-note input {
+  width: 100%;
+}
+@media (max-width: 600px) {
+  .sift-synonym-way {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* An on/off button drawn as a switch (it posts the change). */
+.sift-console button.sift-switch-button {
+  position: relative;
+  flex: none;
+  width: 2.4rem;
+  height: 1.4rem;
+  min-height: 0;
+  margin: 0 0.35rem 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sift-quiet) 45%, var(--sift-bg));
+  cursor: pointer;
+}
+.sift-console button.sift-switch-button::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: calc(1.4rem - 6px);
+  height: calc(1.4rem - 6px);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+}
+.sift-console button.sift-switch-button[aria-checked="true"] {
+  background: var(--sift-accent);
+}
+.sift-console button.sift-switch-button[aria-checked="true"]::before {
+  transform: translateX(1rem);
+}
+
+/* Stopwords shared by every index, under the index's own. */
+.sift-shared {
+  margin-top: var(--sift-space-4);
+  padding-top: var(--sift-space-3);
+  border-top: 1px solid var(--sift-hairline);
+}
+.sift-shared .sift-sub {
+  margin: 0 0 0.4rem;
+}
+
+/* Other kinds of search, each with its fields. */
+.sift-profile-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sift-profile-list > li {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0.85rem var(--sift-pad);
+  border-top: 1px solid var(--sift-hairline);
+  list-style: none;
+}
+.sift-profile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.6rem;
+}
+.sift-console a.sift-profile-name {
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-chip strong {
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-console .sift-btn {
+  white-space: nowrap;
+}
+
+/* A search compared as saved and with changes, side by side. */
+.sift-compare-card {
+  margin-top: var(--sift-space-5);
+}
+.sift-compare-try input {
+  width: 16rem;
+  max-width: 100%;
+}
+.sift-console .sift-compare {
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.5rem 2rem;
+  margin: 0;
+}
+.sift-console .sift-compare h3 {
+  margin: 0 0 0.15rem;
+  padding: 0;
+  background: none;
+  font-size: 0.9rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sift-console .sift-compare .sift-sub {
+  margin: 0 0 0.35rem;
+  font-size: 0.85rem;
+}
+.sift-moved {
+  flex: none;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--sift-quiet);
+  font-variant-numeric: tabular-nums;
+}
+.sift-moved-up {
+  color: var(--sift-ok-fg);
+}
+.sift-console .sift-synonym-note input {
+  width: 100%;
+}
+
+.sift-nowrap {
+  white-space: nowrap;
+}
+.sift-field-list .sift-sub code {
+  font-size: 0.8rem;
+  color: var(--sift-quiet);
+}
+
+/* Adding fields: a row per attribute; ticked, its name and label open under it. */
+.sift-candidate-more {
+  display: none;
+}
+.sift-candidate:has(input[name$="-add"]:checked) .sift-candidate-more {
+  display: table-row;
+}
+.sift-list .sift-candidate-more td {
+  border-top: 0;
+  padding-top: 0;
+}
+.sift-candidate:has(input[name$="-add"]:checked) > tr {
+  background: var(--sift-surface);
+}
+.sift-candidate-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+}
+.sift-candidate-fields input[type="text"] {
+  width: 11rem;
+}
+.sift-examples {
+  display: block;
+  max-width: 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sift-quiet);
+}
+.sift-console .sift-candidate-name {
+  display: block;
+  margin: 0;
+  padding: 0;
+  float: none;
+  width: auto;
+  cursor: pointer;
+}

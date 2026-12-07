@@ -46,5 +46,5 @@ def test_sub_fields_show_under_their_object_or_nested_field():
     assert (rows["title"].group, rows["title"].short) == ("", "")
     assert (rows["maker.name"].group, rows["maker.name"].short) == ("maker", "name")
     assert rows["variants.color"].group == "variants"
-    assert "nested" in rows["variants.color"].group_kind
+    assert "each kept whole" in rows["variants.color"].group_kind
     assert rows["maker.name"].group_kind == "object"

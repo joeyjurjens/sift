@@ -134,5 +134,5 @@ def test_the_console_lists_a_translated_field_once(registered, admin_client):
     assert "per language:" in page
     assert f'href="{fields}title_nl/"' in page
     member = admin_client.get(fields + "title_nl/").content.decode()
-    assert "title in “nl”" in member
+    assert "the settings for “nl”" in member
     assert f'href="{fields}title_en/"' in member and 'aria-current="page">nl' in member
