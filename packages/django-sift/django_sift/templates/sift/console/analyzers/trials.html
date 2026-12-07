@@ -1,30 +1,30 @@
 {% load i18n %}{% comment %}
-Analyzers side by side: each one's tokens after every step, for the text as
-stored and the search, and whether the search meets the text.
+Analyzers side by side: whether the search finds the text, the words each
+one stores and searches, and every step tucked away.
 {% endcomment %}{% if error %}<p class="sift-error-text" role="status">{{ error }}</p>
-{% elif not state.backends %}<p class="sift-sub">{% translate "None of the configured engines applies analyzers (Elasticsearch, OpenSearch and Solr do), so there's nothing to try them on." %}</p>
 {% elif not state.text %}<p class="sift-sub">{% translate "Type some text to see what each analyzer makes of it." %}</p>
 {% else %}
 <p class="sift-visually-hidden" role="status">{% blocktranslate count count=trials|length %}{{ count }} analyzer tried{% plural %}{{ count }} analyzers tried{% endblocktranslate %}</p>
 <div class="sift-trials">
   {% for trial in trials %}
   <section class="sift-trial" aria-label="{{ trial.label }}">
-    <h3>{{ trial.label }}{% if trial.name != "draft" and trial.name|lower != trial.label|lower %} <span class="sift-sub">{{ trial.name }}</span>{% endif %}</h3>
+    <h3>{{ trial.label }}</h3>
     {% if trial.error %}<p class="sift-error-text">{{ trial.error }}</p>{% else %}
     {% if trial.finds is True %}<p><span class="sift-status sift-status-ok">{% translate "The search finds the text" %}</span></p>
     {% elif trial.finds is False %}<p><span class="sift-status sift-status-warn">{% translate "The search misses the text" %}</span></p>{% endif %}
-    <p class="sift-eyebrow">{% translate "Stored" %}</p>
-    <ol class="sift-stages">
-      {% for stage in trial.stored %}<li><span class="sift-stage-label" title="{{ stage.explanation }}">{{ stage.label }}</span><span class="sift-tokens">{% for token in stage.tokens %}<code class="sift-token">{{ token }}</code>{% empty %}<span class="sift-sub">{% translate "nothing" %}</span>{% endfor %}</span></li>{% endfor %}
-    </ol>
-    {% if trial.searched %}
-    <p class="sift-eyebrow">{% translate "Searched" %}</p>
-    <ol class="sift-stages">
-      {% for stage in trial.searched %}<li><span class="sift-stage-label" title="{{ stage.explanation }}">{{ stage.label }}</span><span class="sift-tokens">{% for token in stage.tokens %}<code class="sift-token">{{ token }}</code>{% empty %}<span class="sift-sub">{% translate "nothing" %}</span>{% endfor %}</span></li>{% endfor %}
-    </ol>
-    <p class="sift-eyebrow">{% translate "Where they meet" %}</p>
-    <p class="sift-tokens">{% for token, met in trial.tokens %}<code class="sift-token{% if met %} sift-token-met{% endif %}">{{ token }}{% if met %}<span class="sift-visually-hidden"> ({% translate "met" %})</span>{% endif %}</code>{% endfor %}</p>
-    {% endif %}
+    <dl class="sift-trial-words">
+      <dt>{% translate "The text is stored as" %}</dt>
+      <dd class="sift-tokens">{% for token, met in trial.tokens %}<code class="sift-token{% if met %} sift-token-met{% endif %}">{{ token }}{% if met %}<span class="sift-visually-hidden"> ({% translate "found by the search" %})</span>{% endif %}</code>{% empty %}<span class="sift-sub">{% translate "nothing" %}</span>{% endfor %}</dd>
+      {% if trial.searched %}{% with last=trial.searched|last %}
+      <dt>{% translate "The search looks for" %}</dt>
+      <dd class="sift-tokens">{% for token in last.tokens %}<code class="sift-token">{{ token }}</code>{% empty %}<span class="sift-sub">{% translate "nothing" %}</span>{% endfor %}</dd>
+      {% endwith %}{% endif %}
+    </dl>
+    <details class="sift-analyzer-steps"><summary>{% translate "Step by step" %}</summary>
+      <ol class="sift-stages">
+        {% for stage in trial.stored %}<li><span class="sift-stage-label" title="{{ stage.explanation }}">{{ stage.label }}</span><span class="sift-tokens">{% for token in stage.tokens %}<code class="sift-token">{{ token }}</code>{% empty %}<span class="sift-sub">{% translate "nothing" %}</span>{% endfor %}</span></li>{% endfor %}
+      </ol>
+    </details>
     {% endif %}
   </section>
   {% endfor %}

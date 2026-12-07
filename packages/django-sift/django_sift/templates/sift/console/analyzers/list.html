@@ -1,55 +1,33 @@
 {% extends "sift/console/global.html" %}
 {% load i18n %}
 
-{% block heading %}<h1>{% translate "Analyzers" %}</h1><p>{% translate "How text becomes the words searches compare: cut into words, then lowercased, accents ignored, stemmed, cut into prefixes for search as you type. Try them side by side on your own text, and see what each engine does with them." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Analyzers" %}</h1>
+<p>{% translate "Analyzers decide which searches find which text: whether “running” finds “run”, whether “Zoë” finds “zoe”, whether “wd40” finds “WD-40”. Each text field uses one, and you pick it on the field's page." %}</p>
+{% if ignoring %}<p class="sift-sub">{% blocktranslate with engines=ignoring|capfirst %}{{ engines }} doesn't use analyzers: fields stored there are matched its own way.{% endblocktranslate %}</p>{% endif %}
+{% endblock %}
 
 {% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% translate "New analyzer" %}</a>{% endif %}{% endblock %}
 
 {% block page %}
-<section class="sift-card" aria-labelledby="sift-engines-title">
-  <header>
-    <h2 id="sift-engines-title">{% translate "What each engine does" %}</h2>
-    <p>{% translate "Analyzers apply on engines that analyse text field by field; the others have their own analysis and ignore them (sift check warns). Synonyms and stopwords work everywhere: in the engine where it can, otherwise sift rewrites the search before sending it." %}</p>
-  </header>
-  <div class="sift-card-body sift-flush">
-    <table class="sift-list">
-      <thead><tr>
-        <th scope="col">{% translate "Backend" %}</th>
-        <th scope="col">{% translate "Analyzers" %}</th>
-        <th scope="col">{% translate "Synonyms" %}</th>
-        <th scope="col">{% translate "Stopwords" %}</th>
-      </tr></thead>
-      <tbody>
-      {% for engine in engines %}
-        <tr>
-          <th scope="row">{{ engine.alias }}</th>
-          {% if engine.error %}<td colspan="3" class="sift-error-text">{{ engine.error|truncatechars:160 }}</td>{% else %}
-          <td>{% if engine.analyzers %}<span class="sift-status sift-status-ok">{% translate "Applied" %}</span>{% else %}<span class="sift-sub">{% translate "Ignored: its own analysis" %}</span>{% endif %}</td>
-          <td>{% if engine.synonyms == "native" %}{% translate "In the engine" %}{% else %}{% translate "Searches expanded by sift" %}{% endif %}</td>
-          <td>{% if engine.stopwords == "native" %}{% translate "In the engine" %}{% else %}{% translate "Left out of searches by sift" %}{% endif %}</td>
-          {% endif %}
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
-
 <section class="sift-card" aria-labelledby="sift-try-title" data-sift-analyzer-try data-try-url="{{ try_url }}">
   <header>
-    <h2 id="sift-try-title">{% translate "Try them" %}</h2>
-    <p>{% translate "Text as a document holds it, and a search for it: each analyzer's words after every step, and whether the search meets the text. Up to three side by side." %}</p>
+    <h2 id="sift-try-title">{% translate "Try it" %}</h2>
+    <p>{% translate "Type some text and a search for it, and see whether each analyzer lets the search find the text." %}</p>
   </header>
   <div class="sift-card-body">
-    <form method="get" class="sift-try-form" data-sift-try-form>{% csrf_token %}
-      <div class="sift-setting"><label class="sift-setting-label" for="sift-try-text">{% translate "Text" %}<small>{% translate "As stored, e.g. a title." %}</small></label><div><input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" placeholder="{% translate 'Walking routes in the Alps' %}"></div></div>
-      <div class="sift-setting"><label class="sift-setting-label" for="sift-try-q">{% translate "Search" %}<small>{% translate "What a visitor types." %}</small></label><div><input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" placeholder="{% translate 'walk route' %}"></div></div>
-      <fieldset class="sift-setting">
-        <legend class="sift-setting-label">{% translate "Analyzers" %}<small>{% translate "Pick up to three." %}</small></legend>
-        <div class="sift-check-grid">{% for value, label in choices %}<label class="sift-check"><input type="checkbox" name="analyzer" value="{{ value }}"{% if value in state.chosen %} checked{% endif %}> {{ label }}</label>{% endfor %}</div>
+    <form method="get" class="sift-analyzer-try" data-sift-try-form>{% csrf_token %}
+      <div class="sift-analyzer-try-inputs">
+        <label for="sift-try-text">{% translate "Text" %}<small>{% translate "e.g. a title" %}</small></label>
+        <input type="text" id="sift-try-text" name="text" value="{{ state.text }}" maxlength="500" placeholder="{% translate 'Running shoes for the winter' %}">
+        <label for="sift-try-q">{% translate "Search" %}<small>{% translate "what a visitor types" %}</small></label>
+        <input type="text" id="sift-try-q" name="q" value="{{ state.query }}" maxlength="500" placeholder="{% translate 'run shoe' %}">
+      </div>
+      <fieldset class="sift-analyzer-pick">
+        <legend>{% translate "Compare up to three" %}</legend>
+        {% for value, label in choices %}<label class="sift-check"><input type="checkbox" name="analyzer" value="{{ value }}"{% if value in state.chosen %} checked{% endif %}> {{ label }}</label>{% endfor %}
       </fieldset>
       {% if state.backends|length > 1 %}
-      <div class="sift-setting"><label class="sift-setting-label" for="sift-try-backend">{% translate "On" %}</label><div><select id="sift-try-backend" name="backend">{% for alias in state.backends %}<option value="{{ alias }}"{% if alias == state.backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select></div></div>
+      <label class="sift-analyzer-engine">{% translate "On" %} <select name="backend">{% for alias in state.backends %}<option value="{{ alias }}"{% if alias == state.backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select></label>
       {% elif state.backend %}<input type="hidden" name="backend" value="{{ state.backend }}">{% endif %}
       <noscript><button type="submit" class="sift-btn">{% translate "Try" %}</button></noscript>
     </form>
@@ -57,50 +35,54 @@
   </div>
 </section>
 
-<section class="sift-card" aria-labelledby="sift-mine-title">
-  <header>
-    <h2 id="sift-mine-title">{% translate "Yours" %}</h2>
-    <p>{% translate "Analyzers made for this site. A field uses one when its page picks it, or its code names it; changing one needs those fields rebuilt." %}</p>
-  </header>
-  <div class="sift-card-body sift-flush">
-    <table class="sift-list">
-      <thead><tr><th scope="col">{% translate "Analyzer" %}</th><th scope="col">{% translate "Steps" %}</th><th scope="col">{% translate "Used by" %}</th></tr></thead>
-      <tbody>
-      {% for item in mine %}
-        <tr>
-          <td><a class="sift-row-link" href="{{ item.url }}">{{ item.analyzer.label|default:item.analyzer.name }}</a><span class="sift-sub">{{ item.analyzer.name }}</span></td>
-          <td>{% include "sift/console/analyzers/steps.html" with spec=item.spec %}</td>
-          <td>{% for use in item.used %}<a href="{{ use.url }}">{{ use.label }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="sift-sub">{% translate "No field yet" %}</span>{% endfor %}</td>
-        </tr>
-      {% empty %}
-        <tr><td colspan="3" class="sift-empty">{% translate "None yet. Start from a built-in one below, or a new one." %}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
-
 <section class="sift-card" aria-labelledby="sift-presets-title">
   <header>
     <h2 id="sift-presets-title">{% translate "Built in" %}</h2>
-    <p>{% translate "Ready to use on any field. To change one, copy it: the copy is yours to edit." %}</p>
+    <p>{% translate "Ready to use on any text field. To change one, copy it: the copy is yours to edit." %}</p>
   </header>
   <div class="sift-card-body sift-flush">
-    <table class="sift-list">
-      <thead><tr><th scope="col">{% translate "Analyzer" %}</th><th scope="col">{% translate "Good for" %}</th><th scope="col">{% translate "Steps" %}</th><th scope="col">{% translate "Used by" %}</th><th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th></tr></thead>
+    <table class="sift-list sift-analyzer-list">
+      <thead><tr><th scope="col">{% translate "Analyzer" %}</th><th scope="col">{% translate "For example" %}</th><th scope="col">{% translate "Used by" %}</th><th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th></tr></thead>
       <tbody>
       {% for item in presets %}
         <tr>
-          <td><strong>{{ item.spec.label|default:item.spec.name }}</strong><span class="sift-sub">{{ item.spec.name }}</span></td>
-          <td>{{ item.spec.good_for }}{% if item.spec.example %}<span class="sift-sub">{% blocktranslate with text=item.spec.example.0 search=item.spec.example.1 %}“{{ search }}” finds “{{ text }}”{% endblocktranslate %}</span>{% endif %}</td>
-          <td>{% include "sift/console/analyzers/steps.html" with spec=item.spec %}</td>
-          <td>{% for use in item.used %}<a href="{{ use.url }}">{{ use.label }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="sift-sub">—</span>{% endfor %}</td>
-          <td class="sift-row-actions">{% if can_edit %}<a class="sift-btn" href="{{ item.copy_url }}">{% translate "Copy" %}</a>{% endif %}</td>
+          <td>
+            <strong>{{ item.spec.label|default:item.spec.name }}</strong>
+            <span class="sift-sub">{{ item.spec.good_for }}</span>
+            {% include "sift/console/analyzers/steps.html" with steps=item.steps %}
+          </td>
+          <td>{% if item.spec.example %}{% blocktranslate with text=item.spec.example.0 search=item.spec.example.1 %}“{{ search }}” finds “{{ text }}”{% endblocktranslate %}{% endif %}</td>
+          <td>{% for use in item.used %}<a href="{{ use.url }}">{{ use.label }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="sift-sub">{% translate "No field yet" %}</span>{% endfor %}</td>
+          <td class="sift-row-actions">{% if can_edit %}<a class="sift-btn" href="{{ item.copy_url }}" aria-label="{% blocktranslate with label=item.spec.label %}Copy {{ label }} to change it{% endblocktranslate %}">{% translate "Copy to change" %}</a>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
-{% endblock %}
 
+<section class="sift-card" aria-labelledby="sift-mine-title">
+  <header>
+    <h2 id="sift-mine-title">{% translate "Your own" %}</h2>
+    <p>{% translate "Analyzers made for this site. Changing one needs the fields that use it rebuilt." %}</p>
+  </header>
+  {% if mine %}
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list sift-analyzer-list">
+      <thead><tr><th scope="col">{% translate "Analyzer" %}</th><th scope="col">{% translate "Used by" %}</th></tr></thead>
+      <tbody>
+      {% for item in mine %}
+        <tr>
+          <td><a class="sift-row-link" href="{{ item.url }}">{{ item.analyzer.label|default:item.analyzer.name }}</a>{% if item.analyzer.description %}<span class="sift-sub">{{ item.analyzer.description }}</span>{% endif %}
+            {% include "sift/console/analyzers/steps.html" with steps=item.steps %}</td>
+          <td>{% for use in item.used %}<a href="{{ use.url }}">{{ use.label }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="sift-sub">{% translate "No field yet" %}</span>{% endfor %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="sift-card-body"><p class="sift-sub">{% translate "None yet. Copy a built-in one to change it, or start a new one." %}</p></div>
+  {% endif %}
+</section>
+{% endblock %}

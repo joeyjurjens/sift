@@ -1,14 +1,14 @@
-"""Analyzers: how text becomes the tokens searches compare, for the whole
+"""Analyzers: how text becomes the words searches compare, for the whole
 site rather than one index.
 
-The page says what each configured engine does with them (Elasticsearch,
-OpenSearch and Solr apply them; the others analyse text their own way and
-ignore them), lists the built-in analyzers and the project's own with the
-fields that use each, and tries text and a search through several side by
-side on a real engine: the tokens after every step, and whether the search
-meets the text. An analyzer of your own is edited on its page, with the
-same try-out of the unsaved steps. Saving goes through
-``django_sift.configuration.changes``, as the assistant's tools do.
+Only engines that apply analyzers per field (Elasticsearch, OpenSearch,
+Solr) get the section; elsewhere it isn't offered (``capabilities``). The
+page first tries some text and a search through a few analyzers on a real
+engine, then lists the built-in analyzers by what each is good for, and
+the project's own, with the fields that use each. An analyzer of your own
+is edited on its page, with the same try-out of the unsaved steps. Saving
+goes through ``django_sift.configuration.changes``, as the assistant's
+tools do.
 """
 
 from dataclasses import dataclass, field
@@ -22,15 +22,16 @@ from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from django_sift.configuration import changes, rewrites
-from django_sift.console import access
+from django_sift.configuration import changes
+from django_sift.console import access, capabilities
 from django_sift.console.base import ConsolePage
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
-from python_sift.backends.base.features import Feature, Support
+from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
 from python_sift.registry import registry
 from python_sift.text.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
 from python_sift.text.analysis import Analyzer as Spec
+from python_sift.text.languages import LANGUAGES
 
 MAX_TEXT = 500
 MAX_COMPARED = 3
@@ -38,43 +39,43 @@ DEFAULT_COMPARED = ("standard", "language")
 EXTRA_STEPS = 1
 
 
-@dataclass
-class Engine:
-    """What one configured backend does with text settings."""
-
-    alias: str
-    analyzers: bool
-    """Applies analyzers (and steps) itself."""
-    synonyms: str
-    """``native``: the engine expands them; ``expanded``: sift expands searches."""
-    stopwords: str
-    """``native`` or ``removed`` (sift leaves them out of searches)."""
-    analyze: bool
-    """Can show a field's tokens (``Feature.TEXT_ANALYZE``)."""
-    error: str = ""
+SPLITTING = {
+    "standard": gettext_lazy("Cut into words"),
+    "whitespace": gettext_lazy("Cut at spaces only"),
+    "keyword": gettext_lazy("Keep the whole value as one"),
+}
+"""How each tokenizer reads as the first step of an analyzer."""
 
 
-def engines() -> list[Engine]:
-    found = []
-    for alias in backends:
-        try:
-            backend = backends[alias]
-        except Exception as exc:  # noqa: BLE001 - a misconfigured alias is shown
-            found.append(Engine(alias, False, "", "", False, str(exc)))
-            continue
-        features = backend.features
-        found.append(
-            Engine(
-                alias,
-                features.has(Feature.TEXT_ANALYZERS),
-                "native" if rewrites.native_synonyms(backend) else "expanded",
-                "native"
-                if features.support(Feature.TEXT_STOPWORDS) is Support.NATIVE
-                else "removed",
-                features.has(Feature.TEXT_ANALYZE),
-            )
+def plain_steps(spec: Spec) -> list[str]:
+    """An analyzer's steps as people read them: "Cut into words",
+    "Lowercase", "Stemming (English)"."""
+    tokenizer = spec.tokenizer.kind
+    found = [
+        str(
+            SPLITTING.get(tokenizer)
+            or (TOKENIZERS[tokenizer].label if tokenizer in TOKENIZERS else tokenizer)
         )
+    ]
+    for step in spec.filters:
+        label = FILTERS[step.kind].label if step.kind in FILTERS else step.kind
+        language = step.options.get("language")
+        if language:
+            name = LANGUAGES[language].name if language in LANGUAGES else language
+            label = f"{label} ({name})"
+        found.append(label)
     return found
+
+
+def ignoring() -> str:
+    """The configured engines that match text their own way and ignore
+    analyzers, for one sentence; empty when every engine applies them."""
+    return capabilities.listed(
+        name
+        for alias in backends
+        if not (found := capabilities.of_backends([alias])).analyzers
+        for name in found.engines
+    )
 
 
 @dataclass
@@ -154,11 +155,8 @@ def trying(specs: list[Spec], text: str, query: str, alias: str) -> list[Trial]:
 
 def _choices() -> list[tuple[str, str]]:
     return [
-        *((name, f"{spec.label or name} ({name})") for name, spec in PRESETS.items()),
-        *(
-            (mine.name, f"{mine.label or mine.name} ({mine.name})")
-            for mine in Analyzer.objects.all()
-        ),
+        *((name, spec.label or name) for name, spec in PRESETS.items()),
+        *((mine.name, mine.label or mine.name) for mine in Analyzer.objects.all()),
     ]
 
 
@@ -186,25 +184,29 @@ class Analyzers(ConsolePage):
         used = uses(self.host)
         state = _try_state(request.GET)
         specs = [spec for name in state["chosen"] if (spec := spec_of(name))]
+        mine = []
+        for analyzer in Analyzer.objects.prefetch_related("steps"):
+            spec = analyzer.to_spec()
+            mine.append(
+                {
+                    "analyzer": analyzer,
+                    "steps": plain_steps(spec),
+                    "used": used.get(analyzer.name, []),
+                    "url": self.host.url("analyzer", analyzer.name),
+                }
+            )
         context.update(
-            engines=engines(),
+            ignoring=ignoring(),
             presets=[
                 {
                     "spec": spec,
+                    "steps": plain_steps(spec),
                     "used": used.get(name, []),
                     "copy_url": f"{self.host.url('analyzer_new')}?preset={name}",
                 }
                 for name, spec in PRESETS.items()
             ],
-            mine=[
-                {
-                    "analyzer": mine,
-                    "spec": mine.to_spec(),
-                    "used": used.get(mine.name, []),
-                    "url": self.host.url("analyzer", mine.name),
-                }
-                for mine in Analyzer.objects.prefetch_related("steps")
-            ],
+            mine=mine,
             choices=_choices(),
             state=state,
             trials=trying(specs, state["text"], state["query"], state["backend"])

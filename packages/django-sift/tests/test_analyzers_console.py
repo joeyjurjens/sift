@@ -1,6 +1,6 @@
-"""The console's Analyzers: what each engine does with them, the built-in
-and the project's own with the fields using each, try-outs side by side,
-and an editor that tries unsaved steps."""
+"""The console's Analyzers: offered only where an engine applies them; the
+built-in and the project's own with the fields using each, try-outs side
+by side, and an editor that tries unsaved steps."""
 
 from django.contrib.auth.models import Permission, User
 from django.test import Client
@@ -29,7 +29,7 @@ def explaining(settings):
     configuration.loader.invalidate()
 
 
-def test_the_page_says_what_each_engine_does_and_lists_analyzers(
+def test_the_page_lists_analyzers_and_names_engines_that_ignore_them(
     explaining, admin_client: Client
 ):
     prefixes()
@@ -38,11 +38,16 @@ def test_the_page_says_what_each_engine_does_and_lists_analyzers(
     )
     configuration.loader.invalidate()
     page = admin_client.get(BASE).content.decode()
-    assert "What each engine does" in page
-    assert "Ignored: its own analysis" in page, "the memory backend"
-    assert "Applied" in page, "the explaining backend"
+    assert "The memory backend doesn't use analyzers" in page
     assert "Typing" in page and "testapp.article.title" in page
+    assert "Cut into words" in page and "Stemming (English)" in page, (
+        "the steps, in words"
+    )
     assert f"{BASE}new/?preset=names" in page, "built-ins are copied to edit"
+    assert (
+        f'href="{BASE}"'
+        in admin_client.get("/admin/django_sift/searchindex/").content.decode()
+    )
 
 
 def test_try_outs_compare_analyzers_side_by_side(explaining, admin_client: Client):
@@ -67,9 +72,19 @@ def test_the_try_out_compares_two_built_in_analyzers_until_others_are_picked(
     assert page.count('class="sift-trial"') == 2
 
 
-def test_without_an_analyzing_engine_the_try_out_says_so(admin_client: Client):
-    page = admin_client.get(BASE, {"text": "Desk"}).content.decode()
-    assert "None of the configured engines applies analyzers" in page
+def test_without_an_analyzing_engine_analyzers_arent_offered(admin_client: Client):
+    home = admin_client.get("/admin/django_sift/searchindex/").content.decode()
+    assert f'href="{BASE}"' not in home, "no Analyzers in the sidebar"
+    for page in (BASE, BASE + "new/"):
+        answer = admin_client.get(page, follow=True)
+        assert answer.redirect_chain[0] == ("/admin/django_sift/searchindex/", 302)
+        assert (
+            "available: the memory backend doesn&#x27;t support it"
+            in answer.content.decode()
+        )
+    assert admin_client.post(BASE + "try/", {"text": "Desk"}).status_code == 302
+    admin = admin_client.get("/admin/").content.decode()
+    assert "/admin/django_sift/analyzer/" not in admin, "nor in the admin's index"
 
 
 def test_the_editor_saves_steps_in_order_and_tries_them_unsaved(
@@ -112,7 +127,7 @@ def test_the_editor_saves_steps_in_order_and_tries_them_unsaved(
     assert not Analyzer.objects.exists()
 
 
-def test_editing_needs_its_permissions(client: Client):
+def test_editing_needs_its_permissions(explaining, client: Client):
     viewer = User.objects.create_user("viewer", is_staff=True, password="x")
     viewer.user_permissions.add(
         *Permission.objects.filter(codename__in=["view_indexjob", "view_analyzer"])

@@ -1551,7 +1551,21 @@ ol.sift-curation-results > li::before { counter-increment: result; content: coun
 .sift-token-met { border: 2px solid var(--sift-ok-fg); font-weight: 600; }
 fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding: 0; margin: 0; }
 .sift-check-grid { margin-top: .5rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .25rem .75rem; }
-.sift-steps-chain { align-items: center; gap: .25rem; }
+.sift-analyzer-try { display: grid; gap: .75rem; margin-bottom: 1rem; }
+.sift-analyzer-try-inputs { display: grid; grid-template-columns: max-content minmax(0, 28rem); gap: .5rem .75rem; align-items: center; }
+.sift-analyzer-try-inputs label { font-weight: 600; }
+.sift-analyzer-try-inputs label small { display: block; font-weight: normal; color: var(--sift-quiet); }
+.sift-analyzer-pick { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem 1.25rem; }
+.sift-analyzer-pick legend { font-weight: 600; margin-bottom: .35rem; padding: 0; }
+.sift-analyzer-steps { margin-top: .35rem; }
+.sift-analyzer-steps > summary { cursor: pointer; color: var(--sift-link); font-size: .85rem; }
+.sift-analyzer-steps ol { margin: .35rem 0 0; padding-inline-start: 1.5rem; color: var(--sift-quiet); font-size: .9rem; }
+.sift-analyzer-steps .sift-stages { padding: 0; }
+.sift-trial-words { margin: 0 0 .5rem; }
+.sift-trial-words dt { color: var(--sift-quiet); font-size: .85rem; margin-top: .5rem; }
+.sift-trial-words dd { margin: .2rem 0 0; }
+.sift-analyzer-list td:first-child { min-width: 16rem; }
+@media (max-width: 700px) { .sift-analyzer-try-inputs { grid-template-columns: 1fr; } }
 .sift-step-rows { list-style: none; margin: 0 0 .75rem; padding: 0; display: grid; gap: .5rem; counter-reset: step; }
 .sift-step-row { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; padding: .5rem .75rem; border: 1px solid var(--sift-hairline); border-radius: var(--sift-radius); }
 .sift-step-row::before { counter-increment: step; content: counter(step) "."; color: var(--sift-quiet); min-width: 1.5em; }
