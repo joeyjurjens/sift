@@ -4,7 +4,7 @@ Each entry of the form's code is a row, followed by the facets the admin
 added. Settings left empty keep what the code says; saving writes
 ``FormSetting`` rows, removing those left with nothing but defaults.
 ``tried()`` gives the rows as they stand, saved or not, for the builder's
-preview (``managed_forms.trying``).
+preview (``django_sift.forms.managed.trying``).
 """
 
 import json
@@ -19,7 +19,7 @@ from django_sift import configuration
 from django_sift import widgets as sift_widgets
 from django_sift.configuration import changes
 from django_sift.forms import FacetField, QueryField, RangeField, SearchInput, SortField
-from django_sift.managed_forms import ManagedForm, index_field_of
+from django_sift.forms.managed import ManagedForm, index_field_of
 from django_sift.models import FormSetting
 from sift import params
 from sift.configuration import grouped_name
@@ -384,7 +384,7 @@ class FormEditor:
 
     def tried(self) -> dict[str, configuration.FormEntry]:
         """The entries as the page stands, saved or not, once valid: what
-        ``managed_forms.trying`` previews."""
+        ``django_sift.forms.managed.trying`` previews."""
         entries: dict[str, configuration.FormEntry] = {}
         for row in self.rows:
             if row.locked:

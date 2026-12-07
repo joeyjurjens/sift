@@ -34,16 +34,15 @@ from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
+from django_sift.indexing.settings import BATCH_SIZE, Changes, batch_window, config
+from django_sift.indexing.sync import sync
 from django_sift.models import PendingChange
 
 logger = logging.getLogger(__name__)
 
-BATCH_SIZE = 500
 BACKOFF_SECONDS = 5
 MAX_BACKOFF_SECONDS = 3600
 SCHEDULED_KEY = "sift:outbox:scheduled:{using}"
-
-type Changes = dict[str, str]
 
 
 def backoff(attempts: int) -> dt.timedelta:
@@ -83,11 +82,8 @@ def _task(config: dict[str, Any]) -> Any:
 def schedule(*, using: str = DEFAULT_DB_ALIAS, at: dt.datetime | None = None) -> None:
     """Enqueue a flush of database ``using``'s outbox: deduplicated per
     window where the task backend can defer."""
-    from django_sift.indexing.tracking import DEFAULT_BATCH_WINDOW, _config
-
-    config = _config()
-    task = _task(config)
-    window = float(config.get("batch_window", DEFAULT_BATCH_WINDOW))
+    task = _task(config())
+    window = batch_window()
     if not task.get_backend().supports_defer:
         # Without deferral a retry can't wait; the next flush or `sift flush`
         # picks it up instead.
@@ -133,8 +129,6 @@ def flush(
 
     ``include_waiting`` also takes rows still backing off from a failure.
     """
-    from django_sift.indexing.tracking import sync
-
     pending = PendingChange.objects.using(using)
     report = FlushReport()
     seen: set[int] = set()

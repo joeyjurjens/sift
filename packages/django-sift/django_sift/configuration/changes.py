@@ -15,8 +15,8 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from django_sift import configuration, managed_forms
-from django_sift.managed_forms import ManagedForm
+from django_sift import configuration
+from django_sift.forms.managed import ManagedForm, forms_for, index_field_of
 from django_sift.models import (
     Analyzer,
     AnalyzerStep,
@@ -420,7 +420,7 @@ def remove_added_field(index: type[Index], name: str) -> None:
             f"{name} has variants ({', '.join(variants)}): remove them first, "
             "on their own field pages."
         )
-    titles = {form.key: form.title for form in managed_forms.forms_for(index)}
+    titles = {form.key: form.title for form in forms_for(index)}
     entries = FormSetting.objects.filter(form__in=titles, field=name)
     if entries.exists():
         used = ", ".join(f"{entry.name} on {titles[entry.form]}" for entry in entries)
@@ -582,7 +582,7 @@ def entry_source(form: ManagedForm, name: str) -> Field[Any] | None:
     fields = form.index.get_fields()
     base = form.form_class.base_fields.get(name)
     if base is not None:
-        source = managed_forms.index_field_of(base)
+        source = index_field_of(base)
         return fields.get(source.name, source) if source is not None else None
     row = FormSetting.objects.filter(form=form.key, name=name).first()
     return fields.get(row.field) if row is not None and row.field else None

@@ -11,7 +11,7 @@ A backend subclasses `sift.BaseBackend` and implements a small contract:
 | `_upsert_into(target, index, docs)`, `_delete_from(target, index, ids)` | Write to `target`: the live index, or a rebuild's storage. Each returns a `WriteResult` |
 | `_clear(index)` | Remove every document of the live index |
 | `_start_rebuild(index)`, `_find_rebuild(index)` | With `Feature.INDEXING_ATOMIC_REBUILD`: start a `Rebuild`, and find a running one's storage in the engine |
-| `check()` | Health findings for `manage.py check` |
+| `check()` | Health findings (such as whether the engine answers) for `manage.py check --deploy` |
 
 The public methods (`upsert`, `delete`, `clear`, `start_rebuild`, `execute`, and their async twins `aupsert`, ..., `aexecute`) validate, cache, embed and follow running rebuilds around these hooks, so a backend only talks to its engine.
 

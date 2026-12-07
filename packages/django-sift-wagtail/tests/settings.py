@@ -20,6 +20,8 @@ INSTALLED_APPS = [
     "django_sift_modelsearch",
     "django_sift_wagtail",
     "tests.site",
+    # A snippet translated the Wagtail way, for the locale adapter.
+    "tests.wagtailapp",
 ]
 
 DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}

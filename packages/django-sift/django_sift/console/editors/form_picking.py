@@ -7,7 +7,7 @@ from django import forms
 from django.utils.translation import gettext as _
 
 from django_sift.configuration import changes
-from django_sift.managed_forms import ManagedForm
+from django_sift.forms.managed import ManagedForm
 
 CHOICES = {"": None, "together": True, "apart": False}
 

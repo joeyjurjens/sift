@@ -5,18 +5,14 @@ finding only the visitor's language's."""
 from django.utils import translation
 
 import pytest
+from wagtail.models import Locale
 
 import django_sift as sift
-from django_sift.translations import WagtailLocales, configured
+from django_sift_wagtail.translations import WagtailLocales
 from sift import indexing
 from sift.schema import translations
 from sift.schema.translations import Combined
-
-pytest.importorskip("wagtail")
-
-from wagtail.models import Locale  # noqa: E402
-
-from tests.wagtailapp.models import Notice  # noqa: E402
+from tests.wagtailapp.models import Notice
 
 pytestmark = pytest.mark.django_db
 
@@ -45,8 +41,9 @@ def notices(settings):
     indexing.clear(NoticeIndex)
 
 
-def test_wagtail_is_found_among_the_installed_packages():
-    source = configured()
+def test_the_app_adds_wagtails_locales_to_the_project_source():
+    # django_sift's ready() installed its source before this app's ran.
+    source = translations.source()
     assert isinstance(source, Combined)
     assert any(isinstance(each, WagtailLocales) for each in source.sources)
     assert WagtailLocales().has_object_languages(Notice)

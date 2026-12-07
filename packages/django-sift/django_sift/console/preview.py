@@ -22,12 +22,12 @@ from django.http import (
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 
-from django_sift import managed_forms
 from django_sift.configuration import rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search, partition_choices
 from django_sift.forms import FacetField, SortField
-from django_sift.views import describe_facet_values
+from django_sift.forms.managed import forms_for
+from django_sift.searching import facet_values_json
 from sift.backends.base.handler import backends
 from sift.exceptions import SiftError
 from sift.schema.fields import TextField
@@ -100,7 +100,7 @@ class Preview(IndexPage):
             # Results show every stored field: that's a permission of its own.
             context.update(title=f"Search preview · {name}", not_allowed=True)
             return self.respond(request, context)
-        forms = managed_forms.forms_for(self.index)
+        forms = forms_for(self.index)
         chosen = next(
             (form for form in forms if form.key == request.GET.get("sift_form")),
             forms[0],
@@ -205,7 +205,7 @@ class Preview(IndexPage):
             buckets = search.facet_values(field.index_field, text, size=10)
         except SiftError as exc:
             return JsonResponse({"error": str(exc)}, status=400)
-        return JsonResponse(describe_facet_values(form, name, field, buckets))
+        return JsonResponse(facet_values_json(form, name, field, buckets))
 
     def _cards(self, results: Any, pinned: set[str]) -> list[ResultCard]:
         title_field = _title_field(self.index)

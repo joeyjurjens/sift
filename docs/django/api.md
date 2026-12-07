@@ -56,13 +56,16 @@ class ArticleViewSet(viewsets.ReadOnlyModelViewSet):  # an existing viewset
     search_index = ArticleIndex  # ?q=... narrows to hits, in relevance order
 ```
 
-`SearchAPIView` responds like DRF's page-number pagination, with facets added:
+`SearchAPIView` responds like DRF's page-number pagination, with facets and a "did you mean" added:
 
 ```json
 {"count": 42, "next": "...?page=3", "previous": "...?page=1",
  "results": [{"id": "7", "score": 3.2, "highlights": {}, "document": {...}}],
- "facets": {"category": [{"value": "dev", "label": "Development (12)", "count": 12, "selected": true}]}}
+ "facets": {"category": [{"value": "dev", "label": "Development (12)", "count": 12, "selected": true}]},
+ "suggestion": null}
 ```
+
+It handles a search as the JSON view does (both use `django_sift.searching.SearchRequest`): facets are keyed by the form's names, with the widget's labels and the values' looks; a search the admin redirects answers `{"redirect": url}` (`follow_redirects = False` turns that off; never while `sift_typing` is sent); a `sift_remove` redirects to the clean URL; and searches are recorded for analytics, with reformulations, except those made while typing.
 
 It's built on DRF's extension points: a `GenericAPIView` (`get_serializer()`, `pagination_class`), with `SearchPagination` extending `PageNumberPagination` (page size parameters, links and the paginated OpenAPI schema come from DRF), and a schema class that documents the form's fields as OpenAPI query parameters.
 

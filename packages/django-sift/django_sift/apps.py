@@ -15,11 +15,15 @@ class SiftConfig(AppConfig):
 
         from django_sift import configuration, orm
         from django_sift.cache import result_cache
-        from django_sift.checks import check_backends, check_searches
+        from django_sift.checks import (
+            check_backend_settings,
+            check_backends_reachable,
+            check_searches,
+        )
         from django_sift.configuration import rewrites
         from django_sift.indexing import tracking
         from sift.backends.base.handler import backends
-        from sift.query import cursor, stopwords, synonyms
+        from sift.query import cursor, rewrite, stopwords, synonyms
         from sift.query.rewrite import register_resolver, register_rewriter
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
@@ -37,7 +41,9 @@ class SiftConfig(AppConfig):
         # Only cursors this site issued are accepted (see sift.query.cursor).
         cursor.set_secret(settings.SECRET_KEY)
         backends.cache_factory = result_cache
-        checks.register(check_backends, "search")
+        checks.register(check_backend_settings, "search")
+        # Asks each engine over the network: not on every runserver start.
+        checks.register(check_backends_reachable, "search", deploy=True)
         checks.register(check_searches, "search")
         # Each app's sift.py: its indexes, registered with @sift.register.
         autodiscover_modules(AUTODISCOVER_MODULE)
@@ -47,5 +53,7 @@ class SiftConfig(AppConfig):
         register_rewriter(rewrites.apply)
         # A queryset filter as document ids, on backends that can't run SQL.
         register_resolver(orm.resolve)
+        # Both read the ORM: from async searches, as Django runs ORM calls.
+        rewrite.run_blocking = rewrites.run_blocking
         synonyms.rules.source = rewrites.index_synonyms
         stopwords.rules.source = rewrites.index_stopwords

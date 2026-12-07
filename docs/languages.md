@@ -167,7 +167,7 @@ class PerObject:
 
 - **A package registers one** (`sift.schema.translations.register(...)`, as above): that one.
 - **Else `SEARCH_TRANSLATIONS = "path.to.Source"`** in Django settings.
-- **Else django-sift picks for you:** adapters for the i18n packages installed (`django_sift.translations.ModelTranslation`, `Parler`, `WagtailLocales`, combined when there are several), or, with none, `DjangoColumns`: the site's `LANGUAGES` and a column per language, for fields marked `translate=True`.
+- **Else django-sift picks for you:** adapters for the i18n packages installed (`django_sift.translations.ModelTranslation`, `Parler`) and those other packages add with `django_sift.translations.add_adapter()` (django-sift-wagtail adds `WagtailLocales`), combined when there are several, or, with none, `DjangoColumns`: the site's `LANGUAGES` and a column per language, for fields marked `translate=True`.
 - **Several packages at once** (modeltranslation for products, Wagtail for pages): `sift.schema.translations.Combined(ModelTranslationSource(), WagtailSource())` asks each in turn which classes it translates.
 - **No i18n:** nothing changes; no field is translated unless an index marks it.
 
@@ -230,6 +230,6 @@ class ProductIndex(sift.ModelIndex):
 
 ## Wagtail and other one-object-per-language models
 
-Wagtail's localized pages (and similar models) keep each translation as an object of its own with a locale. A source that knows each object's language (`language_of()`; Django's `WagtailLocales` for `TranslatableMixin` models) makes the index store it in a `language` field, and every search then finds only its language's objects: the request's, `search.language()`'s, else the default's. No fields per language and no partitions: each object is already in one language.
+Wagtail's localized pages (and similar models) keep each translation as an object of its own with a locale. A source that knows each object's language (`language_of()`; django-sift-wagtail's `WagtailLocales` for `TranslatableMixin` models) makes the index store it in a `language` field, and every search then finds only its language's objects: the request's, `search.language()`'s, else the default's. No fields per language and no partitions: each object is already in one language.
 
-With `wagtail` installed, `WagtailLocales` joins the sources by itself. Its languages are `WAGTAIL_CONTENT_LANGUAGES` (else `LANGUAGES`); an object's is its locale's `language_code`. Pages and snippets alike: any model with `TranslatableMixin`. The adapter is tested against Wagtail itself, with a translated snippet (`copy_for_translation()`), so a Wagtail upgrade that changes it shows in sift's suite.
+With `django_sift_wagtail` in `INSTALLED_APPS`, `django_sift_wagtail.translations.WagtailLocales` joins the sources by itself. Its languages are `WAGTAIL_CONTENT_LANGUAGES` (else `LANGUAGES`); an object's is its locale's `language_code`. Pages and snippets alike: any model with `TranslatableMixin`. The adapter is tested against Wagtail itself, with a translated snippet (`copy_for_translation()`), so a Wagtail upgrade that changes it shows in sift's suite.

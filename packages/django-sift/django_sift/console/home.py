@@ -12,11 +12,12 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views import View
 
-from django_sift import configuration, managed_forms
+from django_sift import configuration
 from django_sift.console import access
 from django_sift.console.base import GLOBAL_NAV
 from django_sift.console.hosts import Host
 from django_sift.console.status import backend_statuses
+from django_sift.forms.managed import forms_for
 from django_sift.models import IndexJob, PendingChange
 from sift.registry import registry
 
@@ -82,7 +83,7 @@ class Home(View):
                     "source": _source(index),
                     "backends": statuses,
                     "fields": len(index.get_fields()),
-                    "pages": len(managed_forms.forms_for(index)),
+                    "pages": len(forms_for(index)),
                     "waiting": sum(len(status.pending) for status in statuses),
                     "unsynced": unsynced,
                     "failing": failing,

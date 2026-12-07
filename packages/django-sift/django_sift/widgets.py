@@ -15,7 +15,7 @@ admin, the assistant and code check them the same way:
 """
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from django import forms
 from django.utils.translation import gettext_lazy as _
@@ -107,7 +107,55 @@ def clean_options(
     }
 
 
-class FacetWidget(forms.CheckboxSelectMultiple):
+class FacetWidget(Protocol):
+    """What a Django widget needs to show facets and be chosen by name, in
+    code and in the admin (``register``). ``Checkboxes`` and ``Dropdown``
+    are examples to start from."""
+
+    name: ClassVar[str]
+    title: ClassVar[Any]
+    """Shown in the admin; may be lazily translated."""
+    description: ClassVar[Any]
+    field_template: ClassVar[str]
+    """The whole facet's template, for ``{{ field.as_field_group }}``."""
+    option_template: ClassVar[str | None]
+    """One value's markup, also sent for values a search box finds; None
+    when the widget can't add values (a dropdown)."""
+    shows: ClassVar[tuple[str, ...]]
+    """The kinds of look (``sift.display.looks``) shown beside each label."""
+    options_form: ClassVar[type[forms.Form] | None]
+    """The widget's options as a form (``clean_options``); None for none."""
+    searchable: bool
+    """Whether the facet offers a search box over its values, as shown now."""
+
+    @classmethod
+    def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
+        """Whether this widget can show a facet of ``source``; ``bucketed``
+        when its values are named ranges."""
+        ...
+
+    def facet_choices(
+        self, field: "FacetField", buckets: tuple[Bucket, ...]
+    ) -> list[Any]:
+        """The ``(value, label)`` choices for the facet's buckets."""
+        ...
+
+    def chip(self, field: "FacetField", value: Any) -> str | None:
+        """How a selected value reads among the active filters; ``None``
+        leaves just the field's label."""
+        ...
+
+    def configure(self, options: Mapping[str, Any]) -> None:
+        """Take options as ``clean_options()`` gives them."""
+        ...
+
+    @property
+    def configured(self) -> dict[str, Any]:
+        """The options as set, for the JSON a form describes."""
+        ...
+
+
+class Checkboxes(forms.CheckboxSelectMultiple):
     """Checkboxes, one per value: the default. A value with a colour, an
     image or a symbol (a flag) shows it beside its label, the checkbox staying a checkbox; the
     facet hands each option's looks over in ``looks``, by choice value."""
@@ -185,7 +233,7 @@ class FacetWidget(forms.CheckboxSelectMultiple):
         return option
 
 
-class Toggle(FacetWidget):
+class Toggle(Checkboxes):
     """One checkbox for a yes/no field, under the field's heading: the box
     says what yes means (“In stock (241)”), not True and False."""
 
@@ -221,7 +269,7 @@ class Toggle(FacetWidget):
         return named if named not in ("True", "true") else None
 
 
-class Stars(FacetWidget):
+class Stars(Checkboxes):
     """Rating buckets as stars: “★★★★☆ & up (136)” for a band from 4. The
     stars are drawn from each band's lower bound; the band's label stays for
     screen readers."""
@@ -274,8 +322,9 @@ class Dropdown(forms.Select):
     description: ClassVar[Any] = _("Pick one value from a list.")
     field_template: ClassVar[str] = "sift/widgets/dropdown.html"
     option_template: ClassVar[str | None] = None
+    shows: ClassVar[tuple[str, ...]] = ()
     options_form: ClassVar[type[forms.Form] | None] = None
-    searchable = False
+    searchable: bool = False
 
     @classmethod
     def fits(cls, source: Field[Any], *, bucketed: bool) -> bool:
@@ -311,8 +360,6 @@ class Dropdown(forms.Select):
             ),
         ]
 
-    shows: ClassVar[tuple[str, ...]] = ()
-
     def chip(self, field: "FacetField", value: Any) -> str:
         return field.param.label(value)
 
@@ -325,28 +372,26 @@ class Dropdown(forms.Select):
         return [str(v) for v in value or []][:1]
 
 
-WIDGETS: dict[str, type[Any]] = {}
+WIDGETS: dict[str, type[FacetWidget]] = {}
 
 
-def register(widget: type[Any]) -> type[Any]:
-    """Make a widget choosable by name, in code and in the admin. It needs
-    ``name``, ``title``, ``description``, ``field_template``,
-    ``options_form``, ``fits()``, ``facet_choices()`` and ``configure()``,
-    like ``FacetWidget``."""
+def register[W: type[FacetWidget]](widget: W) -> W:
+    """Make a widget (a Django widget implementing ``FacetWidget``)
+    choosable by name, in code and in the admin."""
     WIDGETS[widget.name] = widget
     return widget
 
 
-for builtin in (FacetWidget, Toggle, Stars, Dropdown):
+for builtin in (Checkboxes, Toggle, Stars, Dropdown):
     register(builtin)
 
 
 def default_for(source: Field[Any], *, bucketed: bool) -> str:
     """The widget a facet gets when nobody chose one: one box for yes/no,
     checkboxes otherwise."""
-    return Toggle.name if Toggle.fits(source, bucketed=bucketed) else FacetWidget.name
+    return Toggle.name if Toggle.fits(source, bucketed=bucketed) else Checkboxes.name
 
 
-def choices_for(source: Field[Any], *, bucketed: bool) -> list[type[Any]]:
+def choices_for(source: Field[Any], *, bucketed: bool) -> list[type[FacetWidget]]:
     """The widgets that can show a facet of ``source``."""
     return [w for w in WIDGETS.values() if w.fits(source, bucketed=bucketed)]

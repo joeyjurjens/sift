@@ -9,9 +9,10 @@ from django.template.loader import render_to_string
 import pytest
 
 import sift
-from django_sift import configuration, managed_forms
+from django_sift import configuration
 from django_sift.configuration import changes
 from django_sift.forms import FacetField, QueryField, SearchForm
+from django_sift.forms.managed import forms_for
 from sift.backends.base.handler import backends
 
 pytestmark = pytest.mark.django_db
@@ -95,9 +96,7 @@ def test_colours_and_images_show_beside_a_real_checkbox():
 
 
 def test_the_admin_picks_a_widget_that_fits():
-    managed = next(
-        f for f in managed_forms.forms_for(ShopIndex) if f.key == "widgets-shop"
-    )
+    managed = next(f for f in forms_for(ShopIndex) if f.key == "widgets-shop")
     with pytest.raises(changes.ChangeError, match="can't show as toggle"):
         changes.save_entry(managed, "colour", changes.EntryValues(widget="toggle"))
     with pytest.raises(changes.ChangeError, match="no widget 'carousel'"):
@@ -292,9 +291,7 @@ def test_a_search_box_when_the_list_is_cut_short():
 
 
 def test_the_admin_sets_widget_options():
-    managed = next(
-        f for f in managed_forms.forms_for(ShopIndex) if f.key == "widgets-shop"
-    )
+    managed = next(f for f in forms_for(ShopIndex) if f.key == "widgets-shop")
     with pytest.raises(changes.ChangeError, match="no option columns"):
         changes.save_entry(
             managed, "colour", changes.EntryValues(widget_options={"columns": 3})

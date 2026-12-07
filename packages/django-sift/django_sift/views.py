@@ -14,10 +14,13 @@ They build on Django's own mixins, so the usual hooks work: ``FormMixin``'s
 ``load_objects = True``. The ``Async*`` variants await the search.
 """
 
+import asyncio
+import hashlib
 import html
 from collections.abc import Collection, Sequence
 from typing import Any, Literal, cast
 
+from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Page, Paginator
 from django.http import (
@@ -37,10 +40,16 @@ from django.views.generic.edit import FormMixin
 
 from asgiref.sync import sync_to_async
 
-from django_sift import analytics, managed_forms
+from django_sift import analytics
 from django_sift.analytics import conversions
-from django_sift.configuration import rewrites
-from django_sift.forms import CLEAR, FacetField, QueryField, SearchForm
+from django_sift.forms import CLEAR, FacetField, SearchForm
+from django_sift.forms.managed import default_form
+from django_sift.searching import (
+    SearchRequest,
+    asuggestion_for,
+    facet_values_json,
+    suggestion_for,
+)
 from django_sift.throttling import ThrottleMixin
 from sift.exceptions import InvalidCursor
 from sift.query.nodes import Autocomplete
@@ -55,9 +64,6 @@ ALL_FIELDS = "__all__"
 
 SETTLED = "sift_settled"
 """A beacon's field: the search in the query string settled while typing."""
-PREVIOUS = "sift_previous"
-"""Sent by sift.js with a search: the visitor's search before it, for
-counting reformulations (``analytics.record_reformulation``)."""
 CLICK = "sift_click"
 """A click beacon's field: the clicked result's position, 1 for the first."""
 HIT = "sift_hit"
@@ -65,9 +71,6 @@ HIT = "sift_hit"
 CONVERT = "sift_convert"
 """A beacon's field: a conversion kind counted at once, from a button on a result."""
 CLICK_SCOPE = "click"
-TYPING = "sift_typing"
-"""Set by sift.js on searches made while typing: those show results even
-when the admin redirects the search, so typing doesn't jump away."""
 
 
 class SearchMixin(FormMixin):
@@ -101,9 +104,9 @@ class SearchMixin(FormMixin):
 
     def get_form_class(self) -> type[SearchForm]:
         """``form_class``, or the index's default form, generated from its
-        fields and adjustable in the admin (``managed_forms.default_form``)."""
+        fields and adjustable in the admin (``default_form``)."""
         if self.form_class is None and self.index is not None:
-            return managed_forms.default_form(self.index)
+            return default_form(self.index)
         return super().get_form_class()
 
     def get_form_kwargs(self) -> dict[str, Any]:
@@ -137,42 +140,24 @@ class SearchMixin(FormMixin):
         """The index searched: ``index``, or the form class's ``Meta.index``."""
         if self.index is not None:
             return self.index
-        index = getattr(getattr(self.get_form_class(), "Meta", None), "index", None)
-        if index is None:
-            raise ImproperlyConfigured(
-                f"{type(self).__name__} needs an index, or a form_class with Meta.index."
-            )
-        return index
+        return self.get_form_class().get_index()
 
-    def typed(self, form: SearchForm) -> str:
-        """The text the visitor searched for, from the form's search boxes."""
-        if not form.is_valid():
-            return ""
-        return " ".join(
-            str(form.cleaned_data.get(name) or "")
-            for name, field in form.fields.items()
-            if isinstance(field, QueryField)
-        ).strip()
+    def search_request(self, form: SearchForm) -> SearchRequest:
+        """What every search endpoint does with ``form`` and this request
+        (``django_sift.searching``)."""
+        return SearchRequest(form, self.request.GET, self.request.path)
 
     def search_redirect(self, form: SearchForm) -> str:
-        """Where the admin sends this search instead of showing results (a
-        curation's "redirect to", e.g. “returns” to the returns page);
-        "" to show results. Only a search with nothing ticked: someone
-        filtering wants results."""
-        if not self.follow_redirects or TYPING in self.request.GET:
+        """Where the admin sends this search instead of showing results; ""
+        to show results (``SearchRequest.admin_redirect``)."""
+        if not self.follow_redirects:
             return ""
-        text = self.typed(form)
-        if not text or form.selected():
-            return ""
-        return rewrites.redirect_for(form.index._meta.name, text)
+        return self.search_request(form).admin_redirect()
 
     def removal_redirect(self, form: SearchForm) -> HttpResponse | None:
-        """After a ``sift_remove`` button: the clean URL of what's left, so
-        the address can be shared and never carries the button."""
-        if not form.removed:
-            return None
-        query = form.query().urlencode()
-        return HttpResponseRedirect(self.request.path + (f"?{query}" if query else ""))
+        """After a ``sift_remove`` button: to the clean URL of what's left."""
+        url = self.search_request(form).removal_url()
+        return HttpResponseRedirect(url) if url is not None else None
 
     def redirect_to(self, url: str) -> HttpResponse:
         """The answer for a search the admin redirects; JSON views say where."""
@@ -273,28 +258,19 @@ class SearchMixin(FormMixin):
         """A paginator over the total; the backend already returned the page itself."""
         return self.paginator_class(cast(Sequence[Any], range(count)), per_page)
 
-    def after_search(self, results: Results[Any]) -> Suggestion | None:
+    def after_search(
+        self, form: SearchForm, results: Results[Any]
+    ) -> Suggestion | None:
         """Record the search (``SEARCH_ANALYTICS``) and, when it found nothing,
         look up a "did you mean" suggestion (it's an extra query)."""
-        self.record(results)
-        return results.suggest() if not results.total else None
+        self.search_request(form).record(results)
+        return suggestion_for(results)
 
-    async def aafter_search(self, results: Results[Any]) -> Suggestion | None:
-        await sync_to_async(self.record)(results)
-        return await results.asuggest() if not results.total else None
-
-    def record(self, results: Results[Any]) -> None:
-        """For analytics: the search, and what it rephrased (``sift_previous``,
-        sent by sift.js). Not searches made while typing: "cop", "copp" and
-        "coppe" aren't what anyone searched for."""
-        if TYPING in self.request.GET:
-            return
-        analytics.record(results)
-        previous = self.request.GET.get(PREVIOUS, "")
-        if previous and results.query_text and results.page == 1:
-            analytics.record_reformulation(
-                results.index._meta.name, previous, results.query_text
-            )
+    async def aafter_search(
+        self, form: SearchForm, results: Results[Any]
+    ) -> Suggestion | None:
+        await sync_to_async(self.search_request(form).record)(results)
+        return await asuggestion_for(results)
 
     def get_search_context(
         self,
@@ -323,21 +299,6 @@ class SearchMixin(FormMixin):
         if objects is not None:
             context["object_list"] = objects
         return self.get_context_data(**context)
-
-
-def describe_facet_values(
-    form: SearchForm, name: str, field: FacetField, buckets: Sequence[Bucket]
-) -> dict[str, Any]:
-    """A facet's found values as JSON, each with ``key`` (its checkbox's
-    value) and ``html`` (its markup from the widget's option template)."""
-    field.show(tuple(buckets))
-    markup = field.option_html(form[name])
-    values = field.param.describe_buckets(buckets)
-    for item, bucket in zip(values, buckets, strict=True):
-        item["key"] = field.param.key(bucket.value)
-        if item["key"] in markup:
-            item["html"] = markup[item["key"]]
-    return {"facet": name, "values": values}
 
 
 class FacetValuesMixin(ThrottleMixin, SearchMixin):
@@ -398,7 +359,7 @@ class FacetValuesMixin(ThrottleMixin, SearchMixin):
     def get_facet_values_json(
         self, form: SearchForm, name: str, field: FacetField, buckets: Sequence[Bucket]
     ) -> dict[str, Any]:
-        return describe_facet_values(form, name, field, buckets)
+        return facet_values_json(form, name, field, buckets)
 
     def facet_values(self, form: SearchForm) -> HttpResponse | None:
         """The answer when the request asks for a facet's values, else None."""
@@ -481,7 +442,7 @@ class ClickMixin(ThrottleMixin, SearchMixin):
         except ValueError:
             return HttpResponse(status=400)
         form = self.get_form()
-        text = self.typed(form)
+        text = form.typed()
         index_name = form.index._meta.name
         kind = request.POST.get(CONVERT, "")
         if kind:
@@ -499,7 +460,7 @@ class ClickMixin(ThrottleMixin, SearchMixin):
         form = self.get_form()
         if analytics.enabled() and form.is_valid():
             search = self.build_search(form).page(1, size=1)
-            self.record(search.execute())
+            self.search_request(form).record(search.execute())
         return HttpResponse(status=204)
 
 
@@ -531,7 +492,7 @@ class SearchView(ClickMixin, FacetValuesMixin, TemplateResponseMixin, View):
         if answer := self.early_response(form):
             return answer
         results = self.get_search(form).execute()
-        suggestion = self.after_search(results)
+        suggestion = self.after_search(form, results)
         objects = results.objects() if self.load_objects else None
         return self.respond(form, results, objects, suggestion)
 
@@ -549,7 +510,7 @@ class AsyncSearchView(SearchView):
         if answer := await self.aearly_response(form):
             return answer
         results = await self.get_search(form).aexecute()
-        suggestion = await self.aafter_search(results)
+        suggestion = await self.aafter_search(form, results)
         objects = await results.aobjects() if self.load_objects else None
         return self.respond(form, results, objects, suggestion)
 
@@ -601,31 +562,7 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, View):
         data = results.to_json(self.get_document_fields())
         data["next_cursor"] = results.next_cursor
         data["suggestion"] = suggestion.text if suggestion else None
-        for name, field in form.fields.items():
-            source = getattr(getattr(field, "param", None), "field", None)
-            if (
-                isinstance(field, FacetField)
-                and source is not None
-                and source.name != name
-                and source.name in data["facets"]
-            ):
-                # A grouped facet: keyed by the form's (and the URL's) name.
-                data["facets"][name] = data["facets"].pop(source.name)
-            if name in data["facets"] and isinstance(field, FacetField):
-                buckets = results.facets[field.param.field.name].buckets
-                element = field.index_field.element
-                # The widget's labels: a toggle's yes says what yes means.
-                choices: Any = field.choices
-                chosen = {str(key): str(label) for key, label in choices}
-                for item, bucket in zip(data["facets"][name], buckets, strict=True):
-                    item["value"] = field.param.json_value(element, bucket.value)
-                    item["label"] = chosen.get(
-                        field.param.key(bucket.value), field.label_for(bucket)
-                    )
-                    for kind in sorted(field.param.kinds() - {"label"}):
-                        found = field.param.look(kind, bucket.value)
-                        if found is not None:
-                            item[kind] = found
+        data["facets"] = self.search_request(form).facets_json(results, data["facets"])
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
         data["form"] = form.describe()
         # Each with ``remove``, the value of a ``sift_remove`` button that
@@ -663,7 +600,7 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, View):
         if answer := self.early_response(form):
             return answer
         results = self.get_search(form).execute()
-        return self.respond(form, results, None, self.after_search(results))
+        return self.respond(form, results, None, self.after_search(form, results))
 
 
 class AsyncSearchJsonView(SearchJsonView):
@@ -679,7 +616,9 @@ class AsyncSearchJsonView(SearchJsonView):
         if answer := await self.aearly_response(form):
             return answer
         results = await self.get_search(form).aexecute()
-        return self.respond(form, results, None, await self.aafter_search(results))
+        return self.respond(
+            form, results, None, await self.aafter_search(form, results)
+        )
 
 
 class FacetValuesView(FacetValuesMixin, View):
@@ -734,6 +673,8 @@ class AutocompleteView(ThrottleMixin, View):
     searches: int = 5
     """How many searches people made to suggest as well (``searches`` in the
     JSON; see ``analytics.popular_searches``); 0 for none."""
+    searches_timeout: int = 60
+    """Seconds the searches suggested for a start are kept in the cache."""
     using: str | None = None
 
     def get_index(self) -> type[Index]:
@@ -793,16 +734,50 @@ class AutocompleteView(ThrottleMixin, View):
             suggestions.append(suggestion)
         return {"results": suggestions, "searches": searches}
 
+    def _searches_key(self, typed: str) -> str:
+        digest = hashlib.blake2b(typed.encode(), digest_size=16).hexdigest()
+        return f"sift:popular:{self.index._meta.name}:{self.searches}:{digest}"
+
+    def popular_searches(self, typed: str) -> list[str]:
+        """``analytics.popular_searches`` for ``typed``, kept in Django's cache
+        for ``searches_timeout`` seconds: each keystroke asks again, and
+        everyone typing the same start gets the same answer."""
+        key = self._searches_key(typed)
+        found = cache.get(key)
+        if found is None:
+            found = analytics.popular_searches(
+                self.index._meta.name, typed, self.searches
+            )
+            cache.set(key, found, self.searches_timeout)
+        return found
+
+    async def apopular_searches(self, typed: str) -> list[str]:
+        key = self._searches_key(typed)
+        found = await cache.aget(key)
+        if found is None:
+            found = await sync_to_async(analytics.popular_searches)(
+                self.index._meta.name, typed, self.searches
+            )
+            await cache.aset(key, found, self.searches_timeout)
+        return found
+
     def searches_for(self, text: str) -> list[dict[str, str]]:
         """Searches people made that start like ``text``, each with
         ``highlighted``: safe HTML, the typed start in ``<mark>``."""
-        if not text or not self.searches:
-            return []
         typed = analytics.normalise(text)
+        if not typed or not self.searches:
+            return []
+        return self.searches_json(typed, self.popular_searches(typed))
+
+    async def asearches_for(self, text: str) -> list[dict[str, str]]:
+        typed = analytics.normalise(text)
+        if not typed or not self.searches:
+            return []
+        return self.searches_json(typed, await self.apopular_searches(typed))
+
+    def searches_json(self, typed: str, queries: list[str]) -> list[dict[str, str]]:
         found = []
-        for query in analytics.popular_searches(
-            self.index._meta.name, text, self.searches
-        ):
+        for query in queries:
             start = 0 if query.startswith(typed) else query.find(f" {typed}") + 1
             end = start + len(typed)
             found.append(
@@ -834,7 +809,7 @@ class AsyncAutocompleteView(AutocompleteView):
             return text
         if len(text) < self.min_length:
             return JsonResponse(self.get_json(None, []))
-        searches = await sync_to_async(self.searches_for)(text)
-        return JsonResponse(
-            self.get_json(await self.get_search(text).aexecute(), searches)
+        searches, results = await asyncio.gather(
+            self.asearches_for(text), self.get_search(text).aexecute()
         )
+        return JsonResponse(self.get_json(results, searches))

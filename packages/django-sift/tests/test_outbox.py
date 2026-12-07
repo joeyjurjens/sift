@@ -11,10 +11,7 @@ import pytest
 
 pytest.importorskip("django.tasks")
 
-from django_sift.indexing import (
-    outbox,
-    tracking,  # noqa: E402
-)
+from django_sift.indexing import outbox  # noqa: E402
 from django_sift.models import PendingChange  # noqa: E402
 from tests.testapp.models import Article  # noqa: E402
 from tests.testapp.sift import ArticleIndex  # noqa: E402
@@ -78,7 +75,7 @@ def test_backoff_grows_and_is_capped():
 def test_changes_during_a_flush_are_not_lost(settings, monkeypatch):
     settings.TASKS = DEFERRING  # nothing runs on commit; we flush by hand
     article = Article.objects.create(title="Alpha", category="dev")
-    original = tracking.sync
+    original = outbox.sync
 
     def sync_while_it_changes(name, changes, *, using):
         original(name, changes, using=using)
@@ -86,7 +83,7 @@ def test_changes_during_a_flush_are_not_lost(settings, monkeypatch):
             changed_at=timezone.now() + dt.timedelta(seconds=1)
         )
 
-    monkeypatch.setattr(tracking, "sync", sync_while_it_changes)
+    monkeypatch.setattr(outbox, "sync", sync_while_it_changes)
     assert outbox.flush().synced == 1
     assert PendingChange.objects.filter(object_pk=str(article.pk)).exists()
 

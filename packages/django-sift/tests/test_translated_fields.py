@@ -9,8 +9,8 @@ from django.utils import translation
 import pytest
 
 import django_sift as sift
-from django_sift import managed_forms
 from django_sift.forms import FacetField
+from django_sift.forms.managed import default_form
 from django_sift.translations import ModelTranslation, Parler
 from sift import indexing
 from sift.backends.base.handler import backends
@@ -104,7 +104,7 @@ def test_parler_fields_are_translated_by_themselves():
 
 
 def test_the_default_form_has_one_facet_per_translated_field():
-    form_class = managed_forms.default_form(ShopIndex)
+    form_class = default_form(ShopIndex)
     assert "category" in form_class.base_fields
     assert "category_nl" not in form_class.base_fields
     form = form_class(data={"category": ["Keuken"]})

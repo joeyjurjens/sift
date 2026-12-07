@@ -99,6 +99,23 @@ def test_async_search_uses_admin_rewrites(settings):
 
 
 @pytest.mark.django_db
+def test_async_search_reads_admin_rewrites_inside_the_tests_transaction(settings):
+    from asgiref.sync import async_to_sync
+
+    from tests.testapp.models import Article
+
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Television guide", category="dev")
+    indexing.update(ArticleIndex)
+    SynonymRule.objects.create(rule="tv, television")
+
+    async def run():
+        return await ArticleIndex.search("tv").aexecute()
+
+    assert async_to_sync(run)().total == 1
+
+
+@pytest.mark.django_db
 class TestRewriteAdmin:
     @pytest.fixture
     def client(self):

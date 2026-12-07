@@ -5,9 +5,9 @@ from typing import Any
 
 from django.http import HttpRequest, HttpResponse
 
-from django_sift import managed_forms
 from django_sift.console import access
 from django_sift.console.base import IndexPage
+from django_sift.forms.managed import forms_for
 from django_sift.models import IndexJob
 from sift.backends.base.features import Feature, Support
 from sift.backends.base.handler import backends
@@ -74,7 +74,7 @@ class Overview(IndexPage):
             cards=cards,
             documents=max((s.documents or 0 for s in statuses), default=0),
             field_count=sum(1 for f in fields.values() if not f.grouped_from),
-            form_count=len(managed_forms.forms_for(self.index)),
+            form_count=len(forms_for(self.index)),
             jobs=IndexJob.objects.filter(index_name=name).select_related(
                 "requested_by"
             )[:8],

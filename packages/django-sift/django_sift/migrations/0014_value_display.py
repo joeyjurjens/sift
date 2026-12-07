@@ -9,22 +9,24 @@ def swatches_to_display(apps, schema_editor):
     """Group colours were presentation: they move to value display, keyed by
     the group's label, and leave the groups (which are data)."""
     ValueDisplay = apps.get_model("django_sift", "ValueDisplay")
+    db = schema_editor.connection.alias
     for model, name_of in (("FieldSetting", "field_name"), ("AddedField", "name")):
-        for row in apps.get_model("django_sift", model).objects.exclude(groups=[]):
+        rows = apps.get_model("django_sift", model).objects.using(db)
+        for row in rows.exclude(groups=[]):
             field = getattr(row, name_of)
             changed = False
             for group in row.groups or []:
                 swatch = group.pop("swatch", "")
                 changed = True
                 if swatch and group.get("label"):
-                    ValueDisplay.objects.update_or_create(
+                    ValueDisplay.objects.using(db).update_or_create(
                         index_name=row.index_name,
                         field_name=field,
                         value=group["label"],
                         defaults={"swatch": swatch},
                     )
             if changed:
-                row.save(update_fields=["groups"])
+                row.save(using=db, update_fields=["groups"])
 
 
 class Migration(migrations.Migration):

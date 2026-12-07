@@ -121,10 +121,10 @@ def test_one_facet_alone_has_nothing_to_pick_with():
 def test_the_admin_can_let_each_facet_stand_on_its_own(
     django_capture_on_commit_callbacks,
 ):
-    from django_sift import managed_forms
     from django_sift.configuration import changes
+    from django_sift.forms.managed import managed_form
 
-    managed = managed_forms.get(Shirts, "tests.shirts")
+    managed = managed_form(Shirts, "tests.shirts")
     assert managed is not None
     [picking] = changes.pickings(managed)
     assert (picking.field, picking.facets, picking.default) == ("variants", 2, True)
@@ -140,24 +140,24 @@ def test_the_admin_can_let_each_facet_stand_on_its_own(
 
 @pytest.mark.django_db
 def test_the_builder_previews_the_choice_before_it_is_saved():
-    from django_sift import managed_forms
     from django_sift.console.editors.form_picking import PickingEditor
+    from django_sift.forms.managed import managed_form, trying
 
-    managed = managed_forms.get(Shirts, "tests.shirts")
+    managed = managed_form(Shirts, "tests.shirts")
     assert managed is not None
     editor = PickingEditor(managed, {"picking-variants": "apart"})
     assert editor.is_valid()
-    with managed_forms.trying(managed.key, {}, (), editor.tried()):
+    with trying(managed.key, {}, (), editor.tried()):
         _form, results = run(PlainShirtForm, {"color": ["red"], "size": ["M"]})
     assert sorted(hit.doc.name for hit in results) == ["Cotton shirt", "Linen shirt"]
 
 
 @pytest.mark.django_db
 def test_pickings_are_plain_values():
-    from django_sift import managed_forms
     from django_sift.configuration import changes
+    from django_sift.forms.managed import managed_form
 
-    managed = managed_forms.get(Shirts, "tests.shirts")
+    managed = managed_form(Shirts, "tests.shirts")
     assert managed is not None
     [picking] = changes.pickings(managed)
     assert isinstance(picking, changes.Picking)
@@ -165,11 +165,11 @@ def test_pickings_are_plain_values():
 
 @pytest.mark.django_db
 def test_a_picking_naming_an_unknown_field_saves_nothing():
-    from django_sift import managed_forms
     from django_sift.configuration import changes
+    from django_sift.forms.managed import managed_form
     from django_sift.models import FormPicking
 
-    managed = managed_forms.get(Shirts, "tests.shirts")
+    managed = managed_form(Shirts, "tests.shirts")
     assert managed is not None
     with pytest.raises(changes.ChangeError, match="no nested field 'bogus'"):
         changes.save_picking(managed, {"variants": False, "bogus": True})

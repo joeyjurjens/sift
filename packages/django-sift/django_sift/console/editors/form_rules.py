@@ -9,7 +9,7 @@ from django.utils.translation import gettext_lazy as _
 
 from django_sift import configuration
 from django_sift.configuration import changes
-from django_sift.managed_forms import ManagedForm
+from django_sift.forms.managed import ManagedForm
 from django_sift.models import FormRule
 
 EXTRA = 2

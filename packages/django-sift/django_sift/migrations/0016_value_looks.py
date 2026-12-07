@@ -7,16 +7,18 @@ from django.db import migrations, models
 def display_to_looks(apps, schema_editor):
     ValueDisplay = apps.get_model("django_sift", "ValueDisplay")
     ValueLook = apps.get_model("django_sift", "ValueLook")
-    for row in ValueDisplay.objects.all():
+    db = schema_editor.connection.alias
+    looks = ValueLook.objects.using(db)
+    for row in ValueDisplay.objects.using(db):
         key = {
             "index_name": row.index_name,
             "field_name": row.field_name,
             "value": row.value,
         }
         if row.label:
-            ValueLook.objects.create(**key, kind="label", data=row.label)
+            looks.create(**key, kind="label", data=row.label)
         if row.swatch:
-            ValueLook.objects.create(**key, kind="colour", data=row.swatch.lower())
+            looks.create(**key, kind="colour", data=row.swatch.lower())
 
 
 class Migration(migrations.Migration):

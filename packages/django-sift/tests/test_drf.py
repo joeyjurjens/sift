@@ -108,3 +108,38 @@ def test_browsable_api_with_a_filterset():
     response = APIClient().get("/api/search/filtered/", HTTP_ACCEPT="text/html")
     assert response.status_code == 200
     assert 'name="min_views"' in response.content.decode()
+
+
+def test_search_api_suggests_a_correction_when_nothing_is_found():
+    data = get("/api/search/", q="serch").json()
+    assert data["count"] == 0 and data["suggestion"] == "search"
+    assert get("/api/search/", q="search").json()["suggestion"] is None
+
+
+def test_search_api_follows_the_admins_redirects_unless_typing():
+    from django_sift.configuration import rewrites
+    from django_sift.models import Curation
+
+    Curation.objects.create(
+        index_name="testapp.article", query="returns", redirect="/help/returns/"
+    )
+    rewrites.loader.invalidate()
+    assert get("/api/search/", q="Returns").json() == {"redirect": "/help/returns/"}
+    typing = get("/api/search/", q="returns", sift_typing="1").json()
+    assert "results" in typing, "while typing, results show"
+
+
+def test_search_api_redirects_a_removed_filter_to_the_clean_url():
+    response = get("/api/search/", q="search", category="dev", sift_remove="category")
+    assert response.status_code == 302
+    assert response["Location"] == "/api/search/?q=search"
+
+
+def test_search_api_records_searches_but_not_those_typed_live(settings):
+    from django_sift.models import SearchQuery
+
+    settings.SEARCH_ANALYTICS = {"enabled": True}
+    get("/api/search/", q="engines", sift_typing="1")
+    assert not SearchQuery.objects.exists()
+    get("/api/search/", q="engines")
+    assert list(SearchQuery.objects.values_list("query", flat=True)) == ["engines"]

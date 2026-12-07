@@ -100,15 +100,15 @@ class ModelIndex(Index, abstract=True):
 
     @classmethod
     def load_objects(cls, ids: Sequence[str]) -> list[Any]:
-        by_pk = {
-            str(pk): obj for pk, obj in cls.get_queryset().in_bulk(list(ids)).items()
-        }
-        return [by_pk[doc_id] for doc_id in ids if doc_id in by_pk]
+        return _in_order(cls.get_queryset().in_bulk(list(ids)), ids)
 
     @classmethod
     async def aload_objects(cls, ids: Sequence[str]) -> list[Any]:
-        by_pk = {
-            str(obj.pk): obj
-            async for obj in cls.get_queryset().filter(pk__in=list(ids))
-        }
-        return [by_pk[doc_id] for doc_id in ids if doc_id in by_pk]
+        return _in_order(await cls.get_queryset().ain_bulk(list(ids)), ids)
+
+
+def _in_order(found: Mapping[Any, Any], ids: Sequence[str]) -> list[Any]:
+    """The objects ``in_bulk`` found, in the order of the hits' ids; those
+    gone from the queryset since they were indexed are left out."""
+    by_pk = {str(pk): obj for pk, obj in found.items()}
+    return [by_pk[doc_id] for doc_id in ids if doc_id in by_pk]

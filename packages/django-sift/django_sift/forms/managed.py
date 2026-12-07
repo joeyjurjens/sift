@@ -34,7 +34,8 @@ from typing import TYPE_CHECKING, Any
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.datastructures import MultiValueDict
 
-from django_sift import configuration
+from django_sift import configuration, widgets
+from django_sift.forms.fields import BoundsField, FacetField, QueryField, RangeField
 from sift import configuration as sift_configuration
 from sift import params
 from sift.configuration import grouped_name
@@ -44,7 +45,7 @@ from sift.schema.fields import Field, Filterable
 from sift.schema.index import Index
 
 if TYPE_CHECKING:
-    from django_sift.forms import SearchForm
+    from django_sift.forms.form import SearchForm
 
 _registry: dict[str, type["SearchForm"]] = {}
 
@@ -103,7 +104,8 @@ def forms_for(index: type[Index]) -> list[ManagedForm]:
     return found
 
 
-def get(index: type[Index], key: str) -> ManagedForm | None:
+def managed_form(index: type[Index], key: str) -> ManagedForm | None:
+    """The form under ``key`` the admin can adjust for ``index``, if any."""
     return next((form for form in forms_for(index) if form.key == key), None)
 
 
@@ -115,7 +117,7 @@ def default_form(index: type[Index]) -> type["SearchForm"]:
     text field (its value groups, when it has some), a range per filterable
     number or date field and a sort over the sortable fields, in the
     index's order. Rebuilt when the index's fields change."""
-    from django_sift.forms import form_for
+    from django_sift.forms.factories import form_for
 
     settings = sift_configuration.settings_for(index)
     version = settings.version if settings else ""
@@ -315,8 +317,6 @@ def with_rules(
 def _use_widget(field: Any, name: str) -> None:
     """The admin's widget for a facet, when it still fits the facet (the
     field may have changed since); otherwise the form's own stays."""
-    from django_sift import widgets
-    from django_sift.forms import FacetField
 
     chosen = widgets.WIDGETS.get(name)
     if not isinstance(field, FacetField) or chosen is None:
@@ -328,7 +328,6 @@ def _use_widget(field: Any, name: str) -> None:
 def _use_profile(field: Any, profile: str, index: type[Index]) -> None:
     """The admin's search profile for a search box, while the index still
     has it; the param is shared, so the field gets its own copy."""
-    from django_sift.forms import QueryField
 
     if (
         isinstance(field, QueryField)
@@ -342,7 +341,6 @@ def _use_profile(field: Any, profile: str, index: type[Index]) -> None:
 def _configure_widget(field: Any, options: dict[str, Any]) -> None:
     """The admin's options for a facet's widget; those the widget doesn't
     take (it may have changed since) are left out."""
-    from django_sift.forms import FacetField
 
     if isinstance(field, FacetField):
         field.configure_widget(options, strict=False)
@@ -351,7 +349,6 @@ def _configure_widget(field: Any, options: dict[str, Any]) -> None:
 def _displayed(field: Any, index_name: str) -> Any:
     """A facet with the admin's looks for its values (labels, colours,
     images) ahead of the code's, so a value set in the admin wins."""
-    from django_sift.forms import FacetField
 
     if not isinstance(field, FacetField) or isinstance(field.param, params.Buckets):
         return field
@@ -371,12 +368,11 @@ def _adjusted(
     fields: Mapping[str, Field[Any]],
     grouped_default: bool,
 ) -> Any:
-    from django_sift.forms import FacetField, RangeField
 
     if entry is not None and entry.label:
         field.label = entry.label
     source = index_field_of(field)
-    if source is None or not isinstance(field, FacetField | RangeField):
+    if source is None or not isinstance(field, FacetField | BoundsField):
         return field
     effective = fields.get(source.name, source)
     if (
@@ -436,7 +432,6 @@ def _added(
 ) -> Any:
     """A form field for an entry the admin added, or ``None`` when its index
     field no longer fits (the admin page says so)."""
-    from django_sift.forms import FacetField, RangeField
 
     source = fields.get(entry.field)
     if source is None:

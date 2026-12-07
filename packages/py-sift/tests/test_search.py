@@ -204,6 +204,23 @@ class TestRegistry:
         assert registry.get(PlaceIndex._meta.name) is CustomPlaceIndex
         assert "rating" in CustomPlaceIndex.get_fields()
 
+    def test_listeners_hear_of_indexes_registered_before_and_after(self):
+        registry = Registry()
+        registry.register(PlaceIndex)
+        heard = []
+        registry.subscribe(heard.append)
+        registry.subscribe(heard.append)  # once is enough
+
+        class OtherPlaceIndex(sift.Index):
+            title = sift.TextField()
+
+            class Meta:
+                name = "other_places"
+
+        registry.register(OtherPlaceIndex)
+        registry.register(OtherPlaceIndex)  # again: nothing new
+        assert heard == [PlaceIndex, OtherPlaceIndex]
+
 
 def test_async_hybrid_searches_run_both_sides_at_once():
     from sift.query import hybrid

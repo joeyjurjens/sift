@@ -1,6 +1,6 @@
 """Search pages: the forms visitors search with, and a builder per page.
 
-A search page is a managed form (``managed_forms``): its code decides the
+A search page is a managed form (``django_sift.forms.managed``): its code decides the
 entries, and the builder adjusts them on top (order, labels, what shows,
 facet sizes, buckets, value groups, widgets and their options) and adds
 filters on other fields. The builder previews the page's filters as they
@@ -26,7 +26,6 @@ from django.http import (
 from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
 
-from django_sift import managed_forms
 from django_sift.configuration import changes
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
@@ -34,11 +33,12 @@ from django_sift.console.editors.form_entries import FormEditor
 from django_sift.console.editors.form_picking import PickingEditor
 from django_sift.console.editors.form_rules import RuleEditor
 from django_sift.forms import FacetField, QueryField, SortField
+from django_sift.forms.managed import ManagedForm, forms_for, managed_form, trying
 from django_sift.models import FormSetting
 from sift.exceptions import SiftError
 
 
-def _code_path(managed: managed_forms.ManagedForm) -> str:
+def _code_path(managed: ManagedForm) -> str:
     return f"{managed.form_class.__module__}.{managed.form_class.__qualname__}"
 
 
@@ -49,7 +49,7 @@ class SearchPages(IndexPage):
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         context = self.context(request)
         pages = []
-        for managed in managed_forms.forms_for(self.index):
+        for managed in forms_for(self.index):
             form = managed.form_class()
             adjusted = FormSetting.objects.filter(form=managed.key)
             pages.append(
@@ -79,8 +79,8 @@ class SearchPageBuilder(IndexPage):
         super().setup(request, *args, **kwargs)
         self.key = kwargs["key"]
 
-    def managed(self) -> managed_forms.ManagedForm:
-        found = managed_forms.get(self.index, self.key)
+    def managed(self) -> ManagedForm:
+        found = managed_form(self.index, self.key)
         if found is None:
             raise Http404(f"No search page {self.key!r} for {self.index._meta.name}.")
         return found
@@ -129,7 +129,7 @@ class SearchPageBuilder(IndexPage):
     def _page(
         self,
         request: HttpRequest,
-        managed: managed_forms.ManagedForm,
+        managed: ManagedForm,
         editor: FormEditor,
         rules: RuleEditor,
         picking: PickingEditor,
@@ -174,15 +174,13 @@ class SearchPagePreview(SearchPageBuilder):
         if not editor.is_valid() or not rules.is_valid() or not picking.is_valid():
             preview = {"error": _("Fix the marked entries to preview them.")}
         else:
-            with managed_forms.trying(
-                managed.key, editor.tried(), rules.tried(), picking.tried()
-            ):
+            with trying(managed.key, editor.tried(), rules.tried(), picking.tried()):
                 preview = page_preview(managed, tried, about.dict())
         return TemplateResponse(request, self.template_name, {"preview": preview})
 
 
 def page_preview(
-    managed: managed_forms.ManagedForm,
+    managed: ManagedForm,
     data: QueryDict | None = None,
     about: dict[str, str] | None = None,
 ) -> dict[str, Any]:

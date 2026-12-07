@@ -11,10 +11,10 @@ from django.test import Client
 
 import pytest
 
-from django_sift import configuration, managed_forms
+from django_sift import configuration
 from django_sift.configuration import changes
 from django_sift.console.editors.form_entries import FormEditor
-from django_sift.forms import FacetField, QueryField, RangeField, SearchForm
+from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, managed
 from django_sift.models import FieldConfig, FormSetting
 from sift import indexing, params
 from tests.testapp.forms import ManagedArticleForm
@@ -48,8 +48,8 @@ def articles(settings) -> None:
     indexing.update(ArticleIndex)
 
 
-def managed(key: str = "testapp.articles") -> managed_forms.ManagedForm:
-    found = managed_forms.get(ArticleIndex, key)
+def articles_page(key: str = "testapp.articles") -> managed.ManagedForm:
+    found = managed.managed_form(ArticleIndex, key)
     assert found is not None
     return found
 
@@ -64,7 +64,7 @@ def form_page_data(key: str = "testapp.articles", **changed: Any) -> dict[str, A
     applied (prefixed names: ``e-category-label``, ``add-field``)."""
     from django import forms as django_forms
 
-    editor = FormEditor(managed(key))
+    editor = FormEditor(articles_page(key))
     data: dict[str, Any] = {}
     for form in [row.form for row in editor.rows] + [editor.add_form]:
         for bound in form:
@@ -83,7 +83,7 @@ def form_page_data(key: str = "testapp.articles", **changed: Any) -> dict[str, A
 
 
 def test_manageable_forms_are_listed_with_the_default_form():
-    listed = managed_forms.forms_for(ArticleIndex)
+    listed = managed.forms_for(ArticleIndex)
     assert [(form.key, form.default) for form in listed] == [
         ("testapp.article", True),
         ("testapp.articles", False),
@@ -114,13 +114,13 @@ def test_a_subclass_in_code_is_the_same_form_extended():
         extra = QueryField(required=False)
 
     try:
-        assert managed().form_class is ProjectForm
+        assert articles_page().form_class is ProjectForm
         setting("category", label="Section")
         assert ProjectForm().fields["category"].label == "Section", (
             "the admin's settings apply to the extension too"
         )
     finally:
-        managed_forms._registry["testapp.articles"] = ManagedArticleForm
+        managed._registry["testapp.articles"] = ManagedArticleForm
 
 
 def test_the_code_is_the_default_and_the_admin_adjusts_on_top():
@@ -151,7 +151,7 @@ def test_locked_entries_ignore_settings():
     form = ManagedArticleForm()
     assert "q" in form.fields and form.fields["q"].label != "Nope"
     with pytest.raises(changes.ChangeError, match="locked"):
-        changes.save_entry(managed(), "q", changes.EntryValues(hidden=True))
+        changes.save_entry(articles_page(), "q", changes.EntryValues(hidden=True))
 
 
 def test_buckets_replace_a_range_on_the_page(articles, client: Client):
@@ -171,16 +171,16 @@ def test_buckets_replace_a_range_on_the_page(articles, client: Client):
 
 
 def test_added_entries_are_facets_on_other_index_fields(articles, client: Client):
-    changes.add_entry(managed(), field="topics", label="Subjects")
+    changes.add_entry(articles_page(), field="topics", label="Subjects")
     configuration.loader.invalidate()
     topics = ManagedArticleForm().fields["topics"]
     assert isinstance(topics, FacetField) and topics.label == "Subjects"
     with pytest.raises(changes.ChangeError, match="isn't a facet"):
-        changes.add_entry(managed(), field="views", name="views_facet")
-    changes.add_entry(managed(), field="views", name="views_range", kind="range")
+        changes.add_entry(articles_page(), field="views", name="views_facet")
+    changes.add_entry(articles_page(), field="views", name="views_range", kind="range")
     configuration.loader.invalidate()
     assert isinstance(ManagedArticleForm().fields["views_range"], RangeField)
-    changes.remove_entry(managed(), "topics")
+    changes.remove_entry(articles_page(), "topics")
     configuration.loader.invalidate()
     assert "topics" not in ManagedArticleForm().fields
 
@@ -199,7 +199,7 @@ def test_value_groups_are_offered_by_choice(articles):
     category = ManagedArticleForm().fields["category"]
     assert isinstance(category, FacetField)
     assert category.param.field.name == "category_grouped"
-    default = managed_forms.default_form(ArticleIndex)().fields["category"]
+    default = managed.default_form(ArticleIndex)().fields["category"]
     assert isinstance(default, FacetField)
     assert default.param.field.name == "category_grouped", "the default form groups"
 
@@ -347,13 +347,13 @@ def test_a_search_box_reads_with_the_profile_its_page_picks(articles):
     )
     ProfileField.objects.create(profile=profile, field="title", boost=1, match="phrase")
     setting("q", form="testapp.article", profile="tags_only")
-    form = managed_forms.default_form(ArticleIndex)(data={"q": "search engines"})
+    form = managed.default_form(ArticleIndex)(data={"q": "search engines"})
     spec = form.get_search(ArticleIndex.search()).spec
     assert "Phrase" in type(spec.query).__name__, "read as the profile says"
     # A profile deleted since: the search box goes back to the form's own.
     profile.delete()
     configuration.loader.invalidate()
-    form = managed_forms.default_form(ArticleIndex)(data={"q": "search engines"})
+    form = managed.default_form(ArticleIndex)(data={"q": "search engines"})
     assert (
         "Phrase" not in type(form.get_search(ArticleIndex.search()).spec.query).__name__
     )
@@ -364,7 +364,7 @@ def rule(name: str, when: str = "category", equals: str = "food", **values: Any)
 
 
 def save_rules(*rules: configuration.FormRuleEntry) -> None:
-    changes.save_rules(managed(), list(rules))
+    changes.save_rules(articles_page(), list(rules))
     configuration.loader.invalidate()
 
 

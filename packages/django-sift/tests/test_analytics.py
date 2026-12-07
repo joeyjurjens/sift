@@ -1,6 +1,7 @@
 import datetime as dt
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -213,6 +214,9 @@ def test_the_autocomplete_suggests_searches_people_made(enabled):
         index_name="testapp.article", query="search engines", hidden=True
     )
     SuggestedSearch.objects.create(index_name="testapp.article", query="seasonal")
+    cached = Client().get("/async/autocomplete/", {"q": "sea"}).json()
+    assert cached["searches"] == data["searches"], "kept briefly, for every keystroke"
+    cache.clear()
     data = Client().get("/async/autocomplete/", {"q": "sea"}).json()
     assert [s["query"] for s in data["searches"]] == [
         "seasonal",

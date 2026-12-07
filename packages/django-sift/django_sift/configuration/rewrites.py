@@ -14,7 +14,7 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
+
+from asgiref.sync import sync_to_async
 
 from sift.backends.base.features import Feature, Support
 from sift.exceptions import InvalidRule
@@ -245,6 +247,13 @@ def apply(
     if synonyms and not native_synonyms(backend):
         spec = replace(spec, query=expand(spec.query, synonyms))
     return spec
+
+
+async def run_blocking(work: Callable[[], "SearchSpec"]) -> "SearchSpec":
+    """Rewriting for an async search (``sift.query.rewrite.run_blocking``):
+    the rules and queryset filters are read with the ORM, whose connections
+    belong to a thread, so it runs as any ORM call from async code does."""
+    return await sync_to_async(work)()
 
 
 def index_synonyms(index: type["Index"]) -> Synonyms:

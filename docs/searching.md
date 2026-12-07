@@ -436,4 +436,6 @@ How each backend runs async searches:
 - **PostgreSQL without Django:** on an async engine when `OPTIONS["async_url"]` or `async_engine` is set (tested with psycopg), otherwise in a worker thread. SQLite without Django runs in a worker thread: its SQL functions are registered on sync connections.
 - **Everything else** (memory): in a worker thread.
 
+Rewriters (synonyms, curations, your own) may read a database, so an async search runs them off the event loop: in a worker thread, or with django-sift through `sync_to_async`, like any ORM call from async code. Another framework sets `sift.query.rewrite.run_blocking` to its own.
+
 Indexing is synchronous. It runs after commit, in a task, or from a command, so it doesn't block requests. DRF views are synchronous, so `SearchAPIView` is too.

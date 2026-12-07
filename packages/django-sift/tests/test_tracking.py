@@ -6,7 +6,6 @@ from django.db import transaction
 import pytest
 
 import django_sift as sift
-from django_sift.indexing import tracking
 from tests.testapp.models import (
     Amenity,
     Article,
@@ -241,8 +240,8 @@ class ListingIndex(sift.ModelIndex):
 def listings():
     from sift.registry import registry
 
+    # Registered after startup: tracking follows it without connecting again.
     registry.register(ListingIndex)
-    tracking.connect()
     yield
     registry.unregister(ListingIndex)
 

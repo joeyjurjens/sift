@@ -14,11 +14,6 @@ INSTALLED_APPS = [
     "tests.testapp",
     "parler",
     "tests.i18napp",
-    # Real Wagtail, for its translation adapter (tests/test_wagtail.py).
-    "taggit",
-    "modelcluster",
-    "wagtail",
-    "tests.wagtailapp",
 ]
 
 LANGUAGE_CODE = "en"
@@ -37,8 +32,6 @@ DATABASES = {
     "other": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": ":memory:",
-        # Tables made from the models: the migrations' data steps read "default".
-        "TEST": {"MIGRATE": False},
     },
 }
 

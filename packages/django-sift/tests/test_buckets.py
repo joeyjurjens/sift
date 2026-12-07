@@ -11,7 +11,7 @@ import pytest
 from django_sift import configuration
 from django_sift.configuration import changes
 from django_sift.forms import FacetField, searchform_factory
-from django_sift.managed_forms import default_form
+from django_sift.forms.managed import default_form
 from django_sift.models import FieldConfig, FormSetting
 from sift import indexing, params
 from tests.test_field_configuration import API, reload

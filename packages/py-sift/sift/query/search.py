@@ -30,7 +30,7 @@ from sift.query.nodes import (
 )
 from sift.query.profiles import MAIN, Profile
 from sift.query.ranking import Boost
-from sift.query.rewrite import resolvers, rewrite, rewriters
+from sift.query.rewrite import arewrite, rewrite
 from sift.query.sorting import SCORE, Sort, by_score
 from sift.results import Bucket, trimmed
 from sift.schema.fields import Field, ListField
@@ -518,11 +518,7 @@ class Search[I: "Index"]:
         return rewrite(self.stored_index(), self.spec, self.get_backend())
 
     async def _arewritten(self) -> SearchSpec:
-        # Rewriters and resolvers may read from a database; keep that off
-        # the event loop.
-        if rewriters or resolvers:
-            return await asyncio.to_thread(self.rewritten)
-        return self.rewritten()
+        return await arewrite(self.stored_index(), self.spec, self.get_backend())
 
     def pick_within(self, *fields: type[Object]) -> Self:
         """Facet selections on these nested fields' sub-fields hold within
