@@ -29,7 +29,7 @@ runs on a Django database instead.
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
@@ -151,17 +151,38 @@ def _matches(vector: Expr, query: Expr) -> Condition:
     return vector.op("@@", is_comparison=True)(query)
 
 
+@dataclass(frozen=True)
+class Headlines:
+    """Highlights of what any of ``queries`` (a tsquery per text search
+    configuration) matches."""
+
+    compiler: "TextCompiler"
+    queries: tuple[Callable[[Expr], Expr], ...]
+
+    def __call__(self, name: str) -> Expr:
+        config = self.compiler.config(name)
+        return sa.func.ts_headline(
+            config,
+            sa.func.coalesce(self.compiler.backend.scalar(name), ""),
+            _any(query(config) for query in self.queries),
+            _HEADLINE_OPTIONS,
+        )
+
+    def __or__(self, other: "Headlines") -> "Headlines":
+        return Headlines(self.compiler, self.queries + other.queries)
+
+
 class TextCompiler(SqlTextCompiler["PostgresBackend"]):
     """Text nodes as a ``tsvector`` match, a rank and a headline query."""
 
-    def _config(self, name: str | None = None) -> Expr:
+    def config(self, name: str | None = None) -> Expr:
         """A field's text search configuration: its language's, else the
         backend's ``config``."""
         return _regconfig(self.backend.config_for(self.index, name))
 
     def _vector(self, name: str) -> Expr:
         return sa.func.to_tsvector(
-            self._config(name), sa.func.coalesce(self.backend.scalar(name), "")
+            self.config(name), sa.func.coalesce(self.backend.scalar(name), "")
         )
 
     def _text(
@@ -198,23 +219,14 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
                 boost.boost
                 * getattr(sa.func, self.backend.rank)(
                     self._vector(boost.field),
-                    query_in(self._config(boost.field)),
+                    query_in(self.config(boost.field)),
                     self.backend.rank_normalization,
                 )
                 for boost in fields
             ),
             start=sa.literal(0.0),
         )
-        return TextPart(condition, rank, lambda name: self._headline(name, query_in))
-
-    def _headline(self, name: str, query_in: Callable[[Expr], Expr]) -> Expr:
-        config = self._config(name)
-        return sa.func.ts_headline(
-            config,
-            sa.func.coalesce(self.backend.scalar(name), ""),
-            query_in(config),
-            _HEADLINE_OPTIONS,
-        )
+        return TextPart(condition, rank, Headlines(self, (query_in,)))
 
     @handles(Match)
     def match(self, node: Match) -> TextPart:

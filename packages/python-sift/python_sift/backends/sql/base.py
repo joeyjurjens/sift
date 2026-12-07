@@ -7,10 +7,12 @@ tables and says how to read a field, cast it and compare it.
 """
 
 import json
+import operator
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, ClassVar
+from functools import reduce
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -77,14 +79,24 @@ _OPERATORS: dict[Comparison, Callable[[Expr, Expr], Condition]] = {
 }
 
 
+class Highlighter(Protocol):
+    """A field name's highlighted fragment. ``a | b`` marks what either
+    marks, so a combined query (typed syntax, a profile's ways of matching)
+    highlights all of its words."""
+
+    def __call__(self, name: str) -> Expr: ...
+
+    def __or__(self, other: Self) -> Self: ...
+
+
 @dataclass
 class TextPart:
     """A compiled text query: which rows match, their rank, how to highlight."""
 
     condition: Condition
     rank: Expr
-    highlight: Callable[[str], Expr] | None = None
-    """A field name's highlighted fragment, or None under a negation."""
+    highlight: Highlighter | None = None
+    """None under a negation."""
 
 
 @dataclass
@@ -362,14 +374,13 @@ class SqlTextCompiler[B: "SqlBackend"](Compiler[TextPart]):
 
     @staticmethod
     def combine(parts: Sequence[TextPart], logic: Callable[..., Condition]) -> TextPart:
-        """Parts joined by ``logic``, ranked by their summed ranks; the first
-        highlightable part marks the terms, which is good enough for combined
-        queries (they rarely highlight)."""
+        """Parts joined by ``logic``, ranked by their summed ranks, marking
+        what any of them marks."""
         highlighters = [part.highlight for part in parts if part.highlight is not None]
         return TextPart(
             logic(*(part.condition for part in parts)),
             sum((part.rank for part in parts), start=sa.literal(0.0)),
-            highlighters[0] if highlighters else None,
+            reduce(operator.or_, highlighters) if highlighters else None,
         )
 
     def closest(
@@ -793,10 +804,11 @@ class SqlBackend(BaseBackend):
             }
         headlines = request.extra["headlines"]
         hits = []
+        typed = highlight.Typed.of(spec.query)
         for doc_id, data, score, *rest in rows:
             marked, key_values = rest[:headlines], rest[headlines:]
             highlights = {
-                name: highlight.fragments(fragment, spec.snippets)
+                name: highlight.fragments(fragment, spec.snippets, typed)
                 for name, fragment in zip(spec.highlight, marked, strict=False)
                 if highlight.has_match(fragment)
             }

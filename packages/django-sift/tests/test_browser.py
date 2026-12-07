@@ -74,6 +74,7 @@ def test_autocomplete_suggests_highlights_and_selects_with_the_keyboard(
     option = page.get_by_role("listbox").get_by_role("option")
     expect(option).to_have_count(1)
     expect(option.locator("mark").first).to_have_text("Search")
+    expect(option.locator("mark").nth(1)).to_have_text("eng")
     expect(page.locator("[name=q]")).to_have_attribute("aria-expanded", "true")
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")

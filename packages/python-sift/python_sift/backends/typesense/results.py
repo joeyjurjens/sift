@@ -75,6 +75,7 @@ def hit[I: "Index"](index: type[I], spec: "SearchSpec", raw: Json) -> Hit[I]:
     document = raw["document"]
     data = {name: document.get(name) for name in index.get_fields()}
     highlights = {}
+    typed = highlight.Typed.of(spec.query)
     for name in spec.highlight:
         entry = (raw.get("highlight") or {}).get(name)
         entries = entry if isinstance(entry, list) else [entry]
@@ -82,7 +83,7 @@ def hit[I: "Index"](index: type[I], spec: "SearchSpec", raw: Json) -> Hit[I]:
             part
             for item in entries
             if isinstance(item, dict) and highlight.has_match(item.get("value"))
-            for part in highlight.fragments(item["value"], spec.snippets)
+            for part in highlight.fragments(item["value"], spec.snippets, typed)
         )
         if marked:
             highlights[name] = marked

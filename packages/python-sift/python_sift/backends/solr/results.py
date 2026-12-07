@@ -64,6 +64,7 @@ def parse_response[I: "Index"](
     natives = variants.native_variants(index)
     readers = _sort_readers(index, spec)
     next_mark = body.get("nextCursorMark")
+    typed = highlight.Typed.of(spec.query)
     hits = []
     for position, doc in enumerate(docs):
         doc_id = str(doc["id"])
@@ -89,7 +90,7 @@ def parse_response[I: "Index"](
                         part
                         for fragment in fragments.get(solr_name(name), [])
                         if highlight.has_match(fragment)
-                        for part in highlight.fragments(fragment, spec.snippets)
+                        for part in highlight.fragments(fragment, spec.snippets, typed)
                     )
                     for name in spec.highlight
                     if fragments.get(solr_name(name))

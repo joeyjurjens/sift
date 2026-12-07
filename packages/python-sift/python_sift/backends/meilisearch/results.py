@@ -93,6 +93,7 @@ def hit[I: "Index"](
     doc_id = str(raw[ID_FIELD])
     formatted = raw.get("_formatted") or {}
     highlights = {}
+    typed = highlight.Typed.of(spec.query)
     for name in spec.highlight:
         value = formatted.get(name)
         fragments = value if isinstance(value, list) else [value]
@@ -100,7 +101,7 @@ def hit[I: "Index"](
             part
             for fragment in fragments
             if isinstance(fragment, str) and highlight.has_match(fragment)
-            for part in highlight.fragments(fragment, spec.snippets)
+            for part in highlight.fragments(fragment, spec.snippets, typed)
         )
         if marked:
             highlights[name] = marked

@@ -29,6 +29,7 @@ import datetime as dt
 import json
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from itertools import batched
 from typing import TYPE_CHECKING, Any
 
@@ -130,6 +131,33 @@ def _path(name: str) -> str:
     return f'$."{name}"'
 
 
+@dataclass(frozen=True)
+class Marks:
+    """Highlights of what the FTS5 ``expression`` matches."""
+
+    backend: "SQLiteBackend"
+    expression: str
+
+    def __call__(self, name: str) -> Expr:
+        fts, table = self.backend.fts, self.backend.table
+        marked = sa.func.highlight(
+            sa.literal_column(self.backend.fts_name), 3, highlight.START, highlight.END
+        )
+        return (
+            sa.select(marked)
+            .where(
+                fts.c.content.op("MATCH", is_comparison=True)(self.expression),
+                fts.c.index_name == table.c.index_name,
+                fts.c.doc_id == table.c.doc_id,
+                fts.c.field == name,
+            )
+            .scalar_subquery()
+        )
+
+    def __or__(self, other: "Marks") -> "Marks":
+        return Marks(self.backend, f"({self.expression}) OR ({other.expression})")
+
+
 class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
     """Text nodes as joined, scored FTS5 subqueries.
 
@@ -188,7 +216,7 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         return TextPart(
             subquery.c.doc_id.is_not(None),
             sa.func.coalesce(subquery.c.score, 0),
-            lambda name: self._highlight(name, expression),
+            Marks(self.backend, expression),
         )
 
     def _every_term(self, fields: tuple[FieldBoost, ...], terms: list[str]) -> TextPart:
@@ -211,22 +239,6 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
             for start in range(0, len(lookups), _COMPOUND_SELECTS)
         ]
         return self._subquery(fields, " OR ".join(terms), within=within)
-
-    def _highlight(self, name: str, expression: str) -> Expr:
-        fts, table = self.backend.fts, self.backend.table
-        marked = sa.func.highlight(
-            sa.literal_column(self.backend.fts_name), 3, highlight.START, highlight.END
-        )
-        return (
-            sa.select(marked)
-            .where(
-                fts.c.content.op("MATCH", is_comparison=True)(expression),
-                fts.c.index_name == table.c.index_name,
-                fts.c.doc_id == table.c.doc_id,
-                fts.c.field == name,
-            )
-            .scalar_subquery()
-        )
 
     @handles(Match)
     def match(self, node: Match) -> TextPart:

@@ -40,6 +40,7 @@ def parse_response[I: "Index"](
     index: type[I], spec: "SearchSpec", body: Json
 ) -> "Results[I]":
     natives = native_variants(index)
+    typed = highlight.Typed.of(spec.query)
     hits = tuple(
         Hit(
             id=hit["_id"],
@@ -55,7 +56,7 @@ def parse_response[I: "Index"](
                 name: tuple(
                     part
                     for fragment in fragments
-                    for part in highlight.fragments(fragment, spec.snippets)
+                    for part in highlight.fragments(fragment, spec.snippets, typed)
                 )
                 for name, fragments in hit.get("highlight", {}).items()
             },

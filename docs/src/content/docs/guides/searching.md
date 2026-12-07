@@ -104,6 +104,8 @@ ArticleIndex.search(sift.Match("night trai", prefix_last=True))
 
 A whole word ranks above words it only starts. When someone has typed "train", an article with "train" comes before one with "training".
 
+[Highlights](#highlighting) mark only what was typed of a word that matched as a start: "hen" shows "Lars <mark>Hen</mark>riksen", and "night trai" shows "<mark>night</mark> <mark>trai</mark>n". A word that matched whole stays marked whole. Case and accents don't count, so "zo" marks "<mark>Zo</mark>ë". A word that is the typed word with an ending such as "s", "ed" or "ing", like "runs" or "running" for "run", is marked whole, because engines that store stems match it as the same word. This works the same on every backend.
+
 The rest of the search works as it does for plain text. The text is read with the index's `main` [search profile](relevance.md#search-profiles), or the `profile` or `fields` you pass. Synonyms apply to every word, and a synonym of the last word is matched whole. A last word that is a stopword is matched whole too, so "cabin the" doesn't find every word that starts with "the".
 
 `UserQuery(text, prefix_last=True)` does the same for [search box syntax](#search-box-syntax), when the text ends in a plain word. A last word in quotes, or one excluded with `-`, is matched whole.
@@ -295,6 +297,8 @@ ArticleIndex.search("climate").highlight(ArticleIndex.title, ArticleIndex.body)
 `hit.highlights["title"]` is a tuple of HTML strings with the matches wrapped in `<mark>`. sift escapes the field's text first and adds the `<mark>` tags after that, so the strings are safe to render as HTML, for example with `|safe` in a template.
 
 Only fields with a match appear in `hit.highlights`.
+
+When the last word is matched as the start of a word (`prefix_last=True`, or `Autocomplete`), only the typed part of a word it starts is marked: "Lars <mark>Hen</mark>riksen" for "hen". See [Words that are still being typed](#words-that-are-still-being-typed).
 
 ### Snippets
 

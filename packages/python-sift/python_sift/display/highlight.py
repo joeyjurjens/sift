@@ -4,10 +4,21 @@ Backends mark matches with two private-use characters instead of HTML, and
 ``render`` HTML-escapes the whole fragment before turning the markers into
 ``<mark>`` tags. Highlights are therefore always safe to render as HTML, even
 when indexed text contains markup, whatever the engine does with it.
+
+A last word matched as a prefix (``Match(prefix_last=True)``,
+``Autocomplete``) marks only what was typed: "hen" shows
+"Lars <mark>Hen</mark>riksen". Engines mark whole tokens (or, like
+Meilisearch, only the prefix), so ``narrow`` makes them agree.
 """
 
 import html
+import re
 from dataclasses import dataclass
+
+from python_sift.query import syntax
+from python_sift.query.nodes import Autocomplete, Match, Node, TextNode, UserQuery
+from python_sift.text.normalizers import Normalizer
+from python_sift.text.words import WORD, WORD_CHARACTER
 
 START = ""
 END = ""
@@ -93,7 +104,121 @@ def snippet(marked: str, options: Snippets) -> list[str]:
     return fragments
 
 
-def fragments(marked: str, options: Snippets | None) -> tuple[str, ...]:
+_FOLDING = Normalizer("lowercase", "asciifolding")
+_WORD_CHARACTER = re.compile(WORD_CHARACTER)
+
+
+def _fold(text: str) -> str:
+    return _FOLDING(text)
+
+
+@dataclass(frozen=True)
+class Typed:
+    """The words a search typed, folded as fields compare them (case,
+    accents), and the last words typed as prefixes."""
+
+    words: frozenset[str] = frozenset()
+    prefixes: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, query: Node | None) -> "Typed":
+        words: set[str] = set()
+        prefixes: set[str] = set()
+        for node in query.walk() if query is not None else ():
+            if not isinstance(node, TextNode):
+                continue
+            if isinstance(node, UserQuery):
+                parsed = syntax.parse(node.text)
+                items = [item for group in parsed.groups for item in group]
+                typed = [_fold(word) for item in items for word in item.words]
+                prefixed = node.prefix_last and parsed.ends_in_word
+            else:
+                typed = [_fold(word) for word in WORD.findall(node.text)]
+                prefixed = isinstance(node, Autocomplete) or (
+                    isinstance(node, Match) and node.prefix_last
+                )
+            words.update(typed)
+            if prefixed and typed:
+                prefixes.add(typed[-1])
+        return cls(frozenset(words), frozenset(prefixes))
+
+
+_ENDINGS = ("s", "es", "ed", "ing")
+
+
+def _inflects(word: str, base: str) -> bool:
+    """Whether ``word`` is ``base`` with an ending ("runs", "running" of
+    "run"): stemming engines match those whole, so they stay marked whole
+    rather than as a prefix. Short bases are left out, since "ca" isn't a
+    stem of "cats"."""
+    if len(base) < 3 or not word.startswith(base):
+        return False
+    rest = word[len(base) :]
+    if rest[:1] == base[-1] and rest[1:] in ("ing", "ed"):
+        rest = rest[1:]
+    return rest in _ENDINGS
+
+
+def _whole(word: str, typed: Typed) -> bool:
+    return word in typed.words or any(_inflects(word, base) for base in typed.words)
+
+
+def _length_on(text: str, folded_length: int) -> int:
+    """How many characters of ``text`` fold to ``folded_length`` characters:
+    "Zoë" folds to "zoe", so the prefix "zo" is "Zo", and "zoe" is "Zoë"."""
+    length = 0
+    for position, character in enumerate(text):
+        if length >= folded_length and _fold(character):
+            return position
+        length += len(_fold(character))
+    return len(text)
+
+
+def _remarked(inner: str, rest: str, typed: Typed) -> str:
+    """A mark of ``inner``, followed in the text by the word characters
+    ``rest``, marked as what was typed matched it."""
+    token = inner + rest
+    first = WORD.match(token)
+    word = _fold(first.group()) if first else ""
+    if word and _whole(word, typed):
+        return f"{START}{token}{END}"
+    prefix = max((p for p in typed.prefixes if word.startswith(p)), key=len, default="")
+    if not prefix:
+        return f"{START}{inner}{END}{rest}"
+    cut = _length_on(token, len(prefix))
+    return f"{START}{token[:cut]}{END}{token[cut:]}"
+
+
+def narrow(marked: str, typed: Typed) -> str:
+    """Words matched only by the typed prefix marked as far as the prefix
+    goes, and words matched whole marked whole. Marks of phrases, and marks
+    that start inside a word, stay as the engine made them."""
+    if not typed.prefixes:
+        return marked
+    parts: list[str] = []
+    position = 0
+    while (start := marked.find(START, position)) != -1:
+        end = marked.find(END, start)
+        if end == -1:
+            break
+        inner = marked[start + 1 : end]
+        tail = WORD.match(marked, end + 1)
+        rest = tail.group() if tail else ""
+        parts.append(marked[position:start])
+        if any(c.isspace() for c in inner) or (
+            start and _WORD_CHARACTER.fullmatch(marked[start - 1])
+        ):
+            parts.append(marked[start : end + 1])
+            position = end + 1
+        else:
+            parts.append(_remarked(inner, rest, typed))
+            position = end + 1 + len(rest)
+    parts.append(marked[position:])
+    return "".join(parts)
+
+
+def fragments(marked: str, options: Snippets | None, typed: Typed) -> tuple[str, ...]:
     """A field's marked text as safe HTML: whole, or as snippets."""
+    marked = narrow(marked, typed)
     parts = [marked] if options is None else snippet(marked, options)
     return tuple(render(part) for part in parts)

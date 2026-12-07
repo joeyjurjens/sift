@@ -213,6 +213,7 @@ ROUTES = [
     {"id": "train", "title": "The slow night train over the mountains to Vienna"},
     {"id": "training", "title": "Training runs in the mountains"},
     {"id": "trail", "title": "A mountain trail"},
+    {"id": "walks", "title": "Walks with Lars Henriksen and Zoë"},
 ]
 
 

@@ -162,6 +162,35 @@ class TextConformance(ConformanceBase):
         assert found[0] == "train", "the whole word, in a longer title, first"
         assert "training" in found
 
+    def test_highlights_mark_only_the_typed_start_of_a_word_matched_as_a_prefix(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.RESULTS_HIGHLIGHT)
+        routes = loaded.ensure(backend, ConformanceRouteIndex, ROUTES)
+        title = ConformanceRouteIndex.title
+
+        def marked(query: str | UserQuery, found: str) -> str:
+            typed = routes.query(query, prefix_last=not isinstance(query, UserQuery))
+            hit = next(h for h in typed.highlight(title).execute() if h.id == found)
+            (fragment,) = hit.highlights["title"]
+            return fragment
+
+        assert "Lars <mark>Hen</mark>riksen" in marked("hen", "walks")
+        assert "<mark>Zo</mark>ë" in marked("zo", "walks"), "accents kept"
+        typing = marked("night trai", "train")
+        assert "<mark>night</mark> <mark>trai</mark>n" in typing, "mixed"
+        assert "<mark>night</mark> <mark>train</mark>" in marked("night train", "train")
+        assert "<mark>runs</mark>" in marked("run", "training"), "an ending is whole"
+        syntax = UserQuery("lars hen", prefix_last=True)
+        assert "<mark>Lars</mark> <mark>Hen</mark>riksen" in marked(syntax, "walks")
+
+        async def amarked() -> str:
+            typed = routes.query("hen", prefix_last=True).highlight(title)
+            (fragment,) = (await typed.aexecute()).hits[0].highlights["title"]
+            return fragment
+
+        assert "Lars <mark>Hen</mark>riksen" in asyncio.run(amarked())
+
     def test_a_last_word_prefix_works_with_filters_facets_and_highlights(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

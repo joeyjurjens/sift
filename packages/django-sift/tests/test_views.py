@@ -247,7 +247,7 @@ class TestAutocomplete:
                 {
                     "id": str(Article.objects.get(title="Search engines").pk),
                     "label": "Search engines",
-                    "highlighted": "<mark>Search</mark> <mark>engines</mark>",
+                    "highlighted": "<mark>Search</mark> <mark>eng</mark>ines",
                     "document": {"category": "dev"},
                 }
             ],

@@ -444,13 +444,14 @@ class MemoryBackend(BaseBackend):
         start = 0 if spec.after is not None else (spec.page - 1) * spec.page_size
         page = ordered[start : start + spec.page_size]
         terms, prefixes = self._query_terms(spec.query)
+        typed = highlight.Typed.of(spec.query)
         hits = tuple(
             Hit(
                 id=doc_id,
                 doc=index.from_document(Document(doc_id, data)),
                 score=score,
                 highlights=self._highlights(
-                    data, spec.highlight, terms, prefixes, spec.snippets
+                    data, spec.highlight, terms, prefixes, typed, spec.snippets
                 ),
                 sort_key=self._encode_key(key, keys, fields),
             )
@@ -602,6 +603,7 @@ class MemoryBackend(BaseBackend):
         fields: tuple[str, ...],
         terms: set[str],
         prefixes: set[str],
+        typed: highlight.Typed,
         snippets: highlight.Snippets | None = None,
     ) -> Highlights:
         if not terms and not prefixes:
@@ -625,7 +627,7 @@ class MemoryBackend(BaseBackend):
                     text,
                 )
                 if marked != text:
-                    fragments.extend(highlight.fragments(marked, snippets))
+                    fragments.extend(highlight.fragments(marked, snippets, typed))
             if fragments:
                 result[name] = tuple(fragments)
         return result
