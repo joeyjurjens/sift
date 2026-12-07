@@ -69,6 +69,21 @@ class TestAdminManagedRewrites:
             SynonymRule.objects.all().delete()
         assert self.ids("tv") == []
 
+    def test_rules_apply_before_the_transaction_commits(self):
+        assert self.ids("tv") == []
+        SynonymRule.objects.create(rule="tv, television")
+        assert len(self.ids("tv")) == 2
+
+    def test_a_rolled_back_rule_does_not_stay_loaded(self):
+        from django.db import transaction
+
+        assert self.ids("tv") == []
+        with pytest.raises(RuntimeError), transaction.atomic():
+            SynonymRule.objects.create(rule="tv, television")
+            assert len(self.ids("tv")) == 2
+            raise RuntimeError
+        assert self.ids("tv") == []
+
     def test_validation(self):
         from django.core.exceptions import ValidationError
 

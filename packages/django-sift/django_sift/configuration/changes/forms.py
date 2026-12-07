@@ -318,4 +318,4 @@ def save_rules(form: ManagedForm, rules: list[configuration.FormRuleEntry]) -> N
             for rule in rules
         )
         # bulk_create sends no signals: tell every process the rules changed.
-        transaction.on_commit(configuration.loader.invalidate)
+        configuration.loader.changed()

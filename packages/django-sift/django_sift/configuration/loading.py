@@ -1,8 +1,10 @@
 """Admin rows cached per process, reloaded when another process changes them.
 
-Saving or deleting a row bumps a version key in Django's cache; every
-process checks that key at most every ``CHECK_INTERVAL`` seconds and
-reloads when it moved. The process that saved reloads at once.
+Saving or deleting a row bumps a version key in Django's cache once the
+change is committed; every process checks that key at most every
+``CHECK_INTERVAL`` seconds and reloads when it moved. The thread that made
+the change reads it at once, also before the commit (inside ``TestCase``,
+an ``atomic()`` block or a view running in a transaction).
 """
 
 import asyncio
@@ -13,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from django.core.cache import cache
 from django.core.exceptions import SynchronousOnlyOperation
-from django.db import DatabaseError, close_old_connections
+from django.db import DatabaseError, close_old_connections, transaction
 
 CHECK_INTERVAL = 1.0
 """Seconds between checks of a loader's version key."""
@@ -39,6 +41,14 @@ class VersionedLoader[T]:
         self._loaded: T | None = None
         self._version: object = None
         self._checked_at = 0.0
+        self._uncommitted = threading.local()
+
+    def changed(self) -> None:
+        """Rows changed in the current transaction. Until it ends, this
+        thread reads them afresh on every ``get()`` and caches nothing, so a
+        rolled-back change isn't kept. Once it commits, every process reloads."""
+        self._uncommitted.active = True
+        transaction.on_commit(self.invalidate)
 
     def invalidate(self) -> None:
         """Tell every process to reload; call it once the change is committed."""
@@ -50,6 +60,12 @@ class VersionedLoader[T]:
         self._loaded = None
 
     def get(self) -> T:
+        if getattr(self._uncommitted, "active", False):
+            if transaction.get_connection().in_atomic_block:
+                loaded = self._load_safely()
+                return self.empty() if loaded is None else loaded
+            self._uncommitted.active = False
+            self.forget()
         now = time.monotonic()
         if self._loaded is not None and now - self._checked_at < CHECK_INTERVAL:
             return self._loaded

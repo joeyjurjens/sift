@@ -22,8 +22,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from django.db import transaction
-
 from django_sift.configuration.loading import VersionedLoader
 from python_sift import configuration, params
 from python_sift.configuration import *  # noqa: F403
@@ -449,5 +447,4 @@ def connect() -> None:
 
 
 def _changed(sender: Any, **kwargs: Any) -> None:
-    # After commit, so no process reloads the old rows under the new version.
-    transaction.on_commit(loader.invalidate)
+    loader.changed()
