@@ -14,10 +14,13 @@ sift is a search library for Python. You define an index as a class, put documen
 | Solr | Solr in SolrCloud mode |
 | Memory | The Python process, for tests |
 
-Here is an index of news articles and a search on it:
+Here is an index of news articles. The example puts three articles in it and searches them, using the memory backend so it runs without a search engine:
 
 ```python
+import datetime as dt
+
 import python_sift as sift
+from python_sift import indexing
 
 
 class ArticleIndex(sift.Index):
@@ -30,13 +33,54 @@ class ArticleIndex(sift.Index):
         name = "articles"
 
 
+articles = [
+    {
+        "id": 1,
+        "title": "Climate policy after the summit",
+        "body": "Leaders agreed on new targets.",
+        "section": "politics",
+        "published_at": dt.datetime(2026, 11, 20, tzinfo=dt.UTC),
+    },
+    {
+        "id": 2,
+        "title": "A greener city budget",
+        "body": "The council's climate policy funds new parks.",
+        "section": "local",
+        "published_at": dt.datetime(2026, 11, 28, tzinfo=dt.UTC),
+    },
+    {
+        "id": 3,
+        "title": "Cup final ends in a draw",
+        "body": "Extra time settled nothing.",
+        "section": "sport",
+        "published_at": dt.datetime(2026, 11, 30, tzinfo=dt.UTC),
+    },
+]
+
+sift.search_backends.configure(
+    {"default": {"BACKEND": "python_sift.backends.memory.MemoryBackend"}}
+)
+indexing.rebuild(ArticleIndex, articles)
+
 results = (
     ArticleIndex.search("climate policy")
-    .filter(ArticleIndex.published_at >= last_month)
+    .filter(ArticleIndex.published_at >= dt.datetime(2026, 11, 1, tzinfo=dt.UTC))
     .facet(ArticleIndex.section.terms())
     .execute()
 )
+
+for hit in results:
+    print(hit.doc.title)
+# Climate policy after the summit
+# A greener city budget
+
+for bucket in results.facets[ArticleIndex.section].buckets:
+    print(bucket.value, bucket.count)
+# local 1
+# politics 1
 ```
+
+The first article ranks higher because the words match in its title, which has `boost=3`. The sport article doesn't match the text, so it isn't in the results or the facet counts. The [Quick start](start/quick-start.md) goes through each step.
 
 ## The core library
 
