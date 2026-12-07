@@ -34,18 +34,20 @@ class Titled(sift.Index):
 
 def test_within_keeps_what_both_offer_at_the_lesser_level():
     mine = Features(
-        supported=frozenset({Feature.TEXT_MATCH, Feature.SYNONYMS, Feature.COLLAPSE}),
+        supported=frozenset(
+            {Feature.TEXT_MATCH, Feature.TEXT_SYNONYMS, Feature.RESULTS_COLLAPSE}
+        ),
         limits=Limits(max_total_hits=None, max_page_size=500),
     )
     theirs = Features(
         supported=frozenset({Feature.TEXT_MATCH}),
-        emulated=frozenset({Feature.SYNONYMS}),
+        emulated=frozenset({Feature.TEXT_SYNONYMS}),
         limits=Limits(max_total_hits=1000),
     )
     both = mine.within(theirs)
     assert both.support(Feature.TEXT_MATCH) is Support.NATIVE
-    assert both.support(Feature.SYNONYMS) is Support.EMULATED
-    assert not both.has(Feature.COLLAPSE)
+    assert both.support(Feature.TEXT_SYNONYMS) is Support.EMULATED
+    assert not both.has(Feature.RESULTS_COLLAPSE)
     assert both.limits == Limits(max_total_hits=1000, max_page_size=500)
 
 

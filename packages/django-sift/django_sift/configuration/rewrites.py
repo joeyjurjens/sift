@@ -4,7 +4,7 @@ Rows are loaded once per process and kept until they change. Saving or
 deleting one bumps a version key in Django's cache, so other processes reload
 within ``CHECK_INTERVAL`` seconds; the process that saved reloads at once.
 
-Engines with native synonyms (``Feature.SYNONYMS``: Meilisearch, Typesense)
+Engines with native synonyms (``Feature.TEXT_SYNONYMS``: Meilisearch, Typesense)
 get the rules pushed to them when rules change and whenever an index is set
 up or rebuilt; for them, queries aren't expanded. Every other backend gets
 expanded queries.
@@ -162,11 +162,11 @@ def stopwords_for(rules: Rules, index_name: str) -> frozenset[str]:
 
 
 def native_stopwords(backend: "BaseBackend") -> bool:
-    return backend.features.support(Feature.STOPWORDS) is Support.NATIVE
+    return backend.features.support(Feature.TEXT_STOPWORDS) is Support.NATIVE
 
 
 def native_synonyms(backend: "BaseBackend") -> bool:
-    return backend.features.support(Feature.SYNONYMS) is Support.NATIVE
+    return backend.features.support(Feature.TEXT_SYNONYMS) is Support.NATIVE
 
 
 _trying: ContextVar[tuple[str, int | None, curation.Curation] | None] = ContextVar(

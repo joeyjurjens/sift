@@ -1,4 +1,4 @@
-"""Variants the engine fills itself (``Feature.NATIVE_VARIANTS``).
+"""Variants the engine fills itself (``Feature.INDEXING_NATIVE_VARIANTS``).
 
 A variant (``Field(variant_of="title")``) stores its field's value another
 way. sift fills it when indexing, so a document carries the value twice;
@@ -25,15 +25,11 @@ source's value when reading them back (``filled``), as indexing would.
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from sift.schema.fields import Field, ListField, VectorField
+from sift.schema.fields import ListField, VectorField
 from sift.schema.objects import ElementsField, nested_parent
 
 if TYPE_CHECKING:
     from sift.schema.index import Index
-
-
-def _element(field: Field[Any]) -> Field[Any]:
-    return field.inner if isinstance(field, ListField) else field
 
 
 def native_variants(index: type["Index"]) -> dict[str, str]:
@@ -50,8 +46,8 @@ def native_variants(index: type["Index"]) -> dict[str, str]:
             or nested_parent(field) is not None
             or nested_parent(source) is not None
             or isinstance(field, ListField) != isinstance(source, ListField)
-            or _element(field).type_name != "text"
-            or _element(source).type_name not in ("text", "keyword")
+            or field.element.type_name != "text"
+            or source.element.type_name not in ("text", "keyword")
         ):
             continue
         found[name] = source.name

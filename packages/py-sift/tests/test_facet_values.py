@@ -6,7 +6,7 @@ import pytest
 import sift
 from sift import indexing
 from sift.backends.base.facet_values import value_matches
-from sift.backends.esfamily.base import word_prefix_pattern
+from sift.backends.esfamily.compiler import word_prefix_pattern
 from sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex

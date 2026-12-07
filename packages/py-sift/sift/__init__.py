@@ -22,7 +22,7 @@ from sift.backends.base.features import (
     Support,
     WriteVisibility,
 )
-from sift.backends.base.highlight import Snippets
+from sift.display.highlight import Snippets
 from sift.display.looks import (
     ColourNames,
     Colours,

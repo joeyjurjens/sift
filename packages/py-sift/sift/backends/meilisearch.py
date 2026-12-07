@@ -47,14 +47,7 @@ from typing import TYPE_CHECKING, Any
 import meilisearch
 from meilisearch.errors import MeilisearchApiError
 
-from sift.backends.base import highlight
-from sift.backends.base.base import (
-    BaseBackend,
-    Issue,
-    Level,
-    Rebuild,
-    WriteResult,
-)
+from sift.backends.base.base import BaseBackend
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from sift.backends.base.features import (
@@ -63,11 +56,12 @@ from sift.backends.base.features import (
     Limits,
     WriteVisibility,
 )
+from sift.backends.base.health import Issue, Level
 from sift.backends.base.vectors import find_nearest
+from sift.backends.base.writes import Rebuild, WriteResult
 from sift.backends.hosted import (
     NUMBER_PREFIX,
     NUMERIC_SHADOW,
-    element,
     facet_value,
     from_number,
     histogram_buckets,
@@ -75,6 +69,7 @@ from sift.backends.hosted import (
     numbers,
     stored_number,
 )
+from sift.display import highlight
 from sift.exceptions import SiftError, UnsupportedFeature
 from sift.query import spelling, stopwords, synonyms, syntax
 from sift.query.facets import HistogramFacet, RangeFacet, StatsFacet, TermsFacet
@@ -151,7 +146,7 @@ def geo_field(index: type["Index"]) -> str | None:
 
 def attribute(index: type["Index"], name: str) -> str:
     """The attribute filters and sorting use for a field."""
-    if element(index.get_field(name)).type_name in NUMERIC_SHADOW:
+    if index.get_field(name).element.type_name in NUMERIC_SHADOW:
         return NUMBER_PREFIX + name
     return name
 
@@ -164,7 +159,7 @@ def to_meili(index: type["Index"], doc: Document) -> Json:
         )
     body = {**index.to_json(doc.data), ID_FIELD: doc.id}
     for name, declared in index.get_fields().items():
-        if element(declared).type_name in NUMERIC_SHADOW:
+        if declared.element.type_name in NUMERIC_SHADOW:
             body[NUMBER_PREFIX + name] = numbers(declared, doc.data.get(name))
     geo = geo_field(index)
     if geo is not None:
@@ -272,7 +267,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     localized = [
         {"attributePatterns": [name], "locales": [language.iso3]}
         for name, declared in fields.items()
-        if (language := languages.get(getattr(element(declared), "language", None)))
+        if (language := languages.get(getattr(declared.element, "language", None)))
     ]
     # Tokenization per language; Meilisearch doesn't stem.
     settings["localizedAttributes"] = localized or None
@@ -311,7 +306,7 @@ class FilterCompiler(Compiler[str]):
         self.alias = alias
 
     def _value(self, name: str, value: Any) -> str:
-        inner = element(self.index.get_field(name))
+        inner = self.index.get_field(name).element
         if inner.type_name in NUMERIC_SHADOW:
             return quote(number(inner, value))
         return quote(inner.to_json(value))
@@ -782,33 +777,30 @@ class MeilisearchRebuild(Rebuild):
         self.backend = backend
         self.index = index
         self.live = backend.index_uid(index)
-        self.staging = staging_uid(self.live)
-        if backend.index_exists(self.staging):
-            backend.wait(backend.client.delete_index(self.staging))  # interrupted
-        backend.create_index(index, self.staging)
-        backend.note_rebuild(index, self.staging)
+        self.target = staging_uid(self.live)
+        if backend.index_exists(self.target):
+            backend.wait(backend.client.delete_index(self.target))  # interrupted
+        backend.create_index(index, self.target)
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
-        return self.backend.add_documents(self.staging, self.index, list(docs))
+        return self.backend.add_documents(self.target, self.index, list(docs))
 
     def promote(self) -> None:
         client = self.backend.client
         if self.backend.index_exists(self.live):
             self.backend.wait(
-                client.swap_indexes([{"indexes": [self.live, self.staging]}])
+                client.swap_indexes([{"indexes": [self.live, self.target]}])
             )
-            self.backend.wait(client.delete_index(self.staging))
+            self.backend.wait(client.delete_index(self.target))
         else:
             self.backend.wait(
                 client.swap_indexes(
-                    [{"indexes": [self.staging, self.live], "rename": True}]
+                    [{"indexes": [self.target, self.live], "rename": True}]
                 )
             )
-        self.backend.note_rebuild(self.index, None)
 
     def abort(self) -> None:
-        self.backend.wait(self.backend.client.delete_index(self.staging))
-        self.backend.note_rebuild(self.index, None)
+        self.backend.wait(self.backend.client.delete_index(self.target))
 
 
 def staging_uid(uid: str) -> str:
@@ -827,27 +819,27 @@ class MeilisearchBackend(BaseBackend):
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_GEO_POLYGON,
-                Feature.SORT_GEO,
+                Feature.SORT_GEO_DISTANCE,
                 Feature.FACET_TERMS,
                 Feature.FACET_SEARCH,
-                Feature.HIGHLIGHT,
-                Feature.ATOMIC_REBUILD,
-                Feature.VECTOR_SEARCH,
-                Feature.SYNONYMS,
-                Feature.STOPWORDS,
-                Feature.CURSOR_PAGINATION,
-                Feature.COLLAPSE,
-                Feature.USER_SYNTAX,
+                Feature.RESULTS_HIGHLIGHT,
+                Feature.INDEXING_ATOMIC_REBUILD,
+                Feature.VECTOR_NEAREST,
+                Feature.TEXT_SYNONYMS,
+                Feature.TEXT_STOPWORDS,
+                Feature.PAGINATION_CURSOR,
+                Feature.RESULTS_COLLAPSE,
+                Feature.TEXT_USER_SYNTAX,
             }
         ),
         emulated=frozenset(
             {
-                Feature.PINNED,
+                Feature.RANKING_PINNED,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
-                Feature.SUGGEST,
+                Feature.TEXT_SUGGEST,
             }
         ),
         write_visibility=WriteVisibility.TASK,
@@ -946,11 +938,8 @@ class MeilisearchBackend(BaseBackend):
             self.alias, len(docs), waiter=lambda timeout: self.wait(task, timeout)
         )
 
-    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
-        return self.add_documents(self.index_uid(index), index, docs)
-
-    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
-        return self._delete_in(self.index_uid(index), index, ids)
+    def _live_target(self, index: type["Index"]) -> str:
+        return self.index_uid(index)
 
     def _delete_in(self, uid: str, index: type["Index"], ids: list[str]) -> WriteResult:
         if not ids:
@@ -1018,7 +1007,7 @@ class MeilisearchBackend(BaseBackend):
         """
         search_plan = self.plan(index, spec)
         common = search_plan.common
-        if element(index.get_field(field)).type_name not in TEXT_TYPES or (
+        if index.get_field(field).element.type_name not in TEXT_TYPES or (
             "vector" in common or "hybrid" in common
         ):
             return super()._facet_values(index, spec, field, prefix, size)
@@ -1083,7 +1072,7 @@ class MeilisearchBackend(BaseBackend):
         }
         planned: list[tuple[str, Any, Any, Any]] = []  # field, key, lower, upper
         for facet in facets:
-            declared = element(index.get_field(facet.field))
+            declared = index.get_field(facet.field).element
             if isinstance(facet, HistogramFacet):
                 found = bounds.get(facet.field)
                 if found is None:
@@ -1131,7 +1120,7 @@ class MeilisearchBackend(BaseBackend):
             found_buckets[name].append(Bucket(key, response["totalHits"]))
         results = {}
         for facet in facets:
-            declared = element(index.get_field(facet.field))
+            declared = index.get_field(facet.field).element
             stats = None
             if facet.field in bounds:
                 found = bounds[facet.field] or {}
@@ -1263,7 +1252,7 @@ class MeilisearchBackend(BaseBackend):
     def _facet(
         self, index: type["Index"], facet: TermsFacet, distribution: Mapping[str, int]
     ) -> FacetResult:
-        inner = element(index.get_field(facet.field))
+        inner = index.get_field(facet.field).element
         ranked = sorted(distribution.items(), key=lambda item: (-item[1], item[0]))
         counts = {facet_value(inner, key): count for key, count in ranked[: facet.size]}
         for value in facet.selected:

@@ -38,7 +38,7 @@ from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.sql.selectable import TableValuedAlias
 
-from sift.backends.base import highlight, vectors
+from sift.backends.base import vectors
 from sift.backends.base.compiler import handles
 from sift.backends.base.features import Feature, Features
 from sift.backends.sql.base import (
@@ -50,6 +50,7 @@ from sift.backends.sql.base import (
     TextPart,
 )
 from sift.backends.sql.connection import SqlConnection
+from sift.display import highlight
 from sift.exceptions import ConfigurationError
 from sift.query import spelling
 from sift.query.facets import CalendarInterval, HistogramFacet
@@ -250,25 +251,25 @@ class SQLiteBackend(SqlBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
-                Feature.PINNED,
+                Feature.RANKING_PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_GEO_POLYGON,
                 Feature.FILTER_NESTED,
-                Feature.SORT_GEO,
+                Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
-                Feature.COLLAPSE,
-                Feature.SUGGEST,
+                Feature.RESULTS_COLLAPSE,
+                Feature.TEXT_SUGGEST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
-                Feature.HIGHLIGHT,
-                Feature.ATOMIC_REBUILD,
-                Feature.CURSOR_PAGINATION,
-                Feature.CURSOR_BY_RELEVANCE,
-                Feature.VECTOR_SEARCH,
+                Feature.RESULTS_HIGHLIGHT,
+                Feature.INDEXING_ATOMIC_REBUILD,
+                Feature.PAGINATION_CURSOR,
+                Feature.PAGINATION_CURSOR_BY_RELEVANCE,
+                Feature.VECTOR_NEAREST,
             }
         ),
         emulated=frozenset({Feature.FACET_SEARCH}),

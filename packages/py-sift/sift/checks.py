@@ -22,8 +22,9 @@ vector search) are reported instead of silently ignored.
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sift.backends.base.base import BaseBackend, Issue, Level
+from sift.backends.base.base import BaseBackend
 from sift.backends.base.features import Feature
+from sift.backends.base.health import Issue, Level
 from sift.exceptions import SiftError
 from sift.query.nodes import Autocomplete
 from sift.query.profiles import MAIN
@@ -47,7 +48,7 @@ def check_index(index: type["Index"], backend: BaseBackend) -> list[Issue]:
         inner = declared.element
         where = f"{name}.{field_name}"
         if getattr(inner, "analyzer", None) and not backend.features.has(
-            Feature.ANALYZERS
+            Feature.TEXT_ANALYZERS
         ):
             issues.append(
                 Issue(
@@ -71,7 +72,7 @@ def check_index(index: type["Index"], backend: BaseBackend) -> list[Issue]:
                 )
             )
         if inner.type_name == "vector" and not backend.features.has(
-            Feature.VECTOR_SEARCH
+            Feature.VECTOR_NEAREST
         ):
             issues.append(
                 Issue(

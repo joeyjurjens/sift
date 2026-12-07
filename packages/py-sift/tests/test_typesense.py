@@ -85,7 +85,9 @@ class TestTypesenseBackend(BackendConformance):
     def test_native_synonyms(self, backend, search) -> None:
         from sift.query.synonyms import parse
 
-        assert backend.features.support(sift.Feature.SYNONYMS) is sift.Support.NATIVE
+        assert (
+            backend.features.support(sift.Feature.TEXT_SYNONYMS) is sift.Support.NATIVE
+        )
         backend.set_synonyms(ConformancePlaceIndex, parse(["hut, cabin"]))
         try:
             assert [hit.id for hit in search.query("hut").execute()] == ["3"]

@@ -135,5 +135,13 @@ class BackendHandler:
                 backend.close()
             self._backends.clear()
 
+    async def aclose_all(self) -> None:
+        """Close every backend, including the running event loop's async clients."""
+        with self._lock:
+            opened = list(self._backends.values())
+            self._backends.clear()
+        for backend in opened:
+            await backend.aclose()
+
 
 backends = BackendHandler()

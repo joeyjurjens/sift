@@ -9,7 +9,7 @@
 Anything else is taken as plain words, so input can't break a search. The
 result is a tree of ``Match``/``Phrase`` nodes for backends that combine text
 queries; Meilisearch and Typesense, which take one query string, get the
-syntax they understand themselves (``Feature.USER_SYNTAX``).
+syntax they understand themselves (``Feature.TEXT_USER_SYNTAX``).
 """
 
 import re

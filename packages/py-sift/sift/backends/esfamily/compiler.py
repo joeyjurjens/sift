@@ -1,0 +1,558 @@
+"""Query nodes and search specs as Elasticsearch-family request JSON."""
+
+from typing import TYPE_CHECKING, Any
+
+from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.pinning import PINNED_SCORE
+from sift.backends.esfamily.mapping import (
+    ID_FIELD,
+    Json,
+    autocomplete_names,
+    native_variants,
+)
+from sift.display import highlight
+from sift.exceptions import UnsupportedFeature
+from sift.query.facets import (
+    CalendarInterval,
+    Facet,
+    HistogramFacet,
+    RangeFacet,
+    StatsFacet,
+    TermsFacet,
+)
+from sift.query.nodes import (
+    And,
+    AnyOf,
+    Autocomplete,
+    Compare,
+    Comparison,
+    DocumentIds,
+    Everything,
+    Exists,
+    FieldBoost,
+    Fuzzy,
+    GeoBox,
+    GeoDistance,
+    GeoPolygon,
+    Match,
+    Not,
+    Operator,
+    Or,
+    Phrase,
+    Pinned,
+    Range,
+    SimilarTo,
+    StartsWith,
+    TextNode,
+    Within,
+)
+from sift.query.ranking import Boost
+from sift.query.sorting import SCORE, by_score
+
+if TYPE_CHECKING:
+    from sift.query.search import SearchSpec
+    from sift.schema.index import Index
+
+_RANGE_KEYS = {
+    Comparison.GT: "gt",
+    Comparison.GTE: "gte",
+    Comparison.LT: "lt",
+    Comparison.LTE: "lte",
+}
+# Stats of these types are read back from strings in these formats.
+STAT_FORMATS = {"date": "yyyy-MM-dd", "datetime": "strict_date_time"}
+
+
+def _each_word(text: str, fields: list[str]) -> Json:
+    """Every whitespace-separated word of ``text``, each in any of ``fields``.
+
+    A word the analyzer drops (a stopword) leaves no terms; ``zero_terms_query``
+    keeps it from vetoing the whole search.
+    """
+    return bool_query(
+        must=[
+            {
+                "multi_match": {
+                    "query": word,
+                    "fields": fields,
+                    "type": "most_fields",
+                    "operator": "and",
+                    "zero_terms_query": "all",
+                }
+            }
+            for word in text.split()
+        ]
+    )
+
+
+def bool_query(**clauses: list[Json]) -> Json:
+    return {"bool": clauses}
+
+
+class FilterCompiler(Compiler[Json]):
+    def __init__(self, index: type["Index"]) -> None:
+        self.index = index
+
+    def _value(self, name: str, value: Any) -> Any:
+        return self.index.get_field(name).element.to_json(value)
+
+    @handles(And)
+    def and_(self, node: And) -> Json:
+        return bool_query(filter=[self.compile(child) for child in node.children])
+
+    @handles(Or)
+    def or_(self, node: Or) -> Json:
+        return {
+            "bool": {
+                "should": [self.compile(child) for child in node.children],
+                "minimum_should_match": 1,
+            }
+        }
+
+    @handles(Not)
+    def not_(self, node: Not) -> Json:
+        return bool_query(must_not=[self.compile(node.child)])
+
+    @handles(Compare)
+    def compare(self, node: Compare) -> Json:
+        value = self._value(node.field, node.value)
+        if node.op is Comparison.EQ:
+            return {"term": {node.field: value}}
+        if node.op is Comparison.NE:
+            # must_not keeps documents without the field, like the other backends.
+            return bool_query(must_not=[{"term": {node.field: value}}])
+        return {"range": {node.field: {_RANGE_KEYS[node.op]: value}}}
+
+    @handles(AnyOf)
+    def any_of(self, node: AnyOf) -> Json:
+        return {
+            "terms": {node.field: [self._value(node.field, v) for v in node.values]}
+        }
+
+    @handles(Range)
+    def range(self, node: Range) -> Json:
+        bounds = {
+            key: self._value(node.field, value)
+            for key, value in (("gte", node.gte), ("lte", node.lte))
+            if value is not None
+        }
+        return {"range": {node.field: bounds}} if bounds else {"match_all": {}}
+
+    @handles(Exists)
+    def exists(self, node: Exists) -> Json:
+        return {"exists": {"field": node.field}}
+
+    @handles(Within)
+    def within(self, node: Within) -> Json:
+        return {"nested": {"path": node.path, "query": self.compile(node.child)}}
+
+    @handles(StartsWith)
+    def startswith(self, node: StartsWith) -> Json:
+        return {"prefix": {node.field: node.value}}
+
+    @handles(GeoDistance)
+    def geo_distance(self, node: GeoDistance) -> Json:
+        return {
+            "geo_distance": {
+                "distance": f"{node.km}km",
+                node.field: {"lat": node.lat, "lon": node.lon},
+            }
+        }
+
+    @handles(GeoBox)
+    def geo_box(self, node: GeoBox) -> Json:
+        return {
+            "geo_bounding_box": {
+                node.field: {
+                    "top_left": {"lat": node.top, "lon": node.left},
+                    "bottom_right": {"lat": node.bottom, "lon": node.right},
+                }
+            }
+        }
+
+    @handles(GeoPolygon)
+    def geo_polygon(self, node: GeoPolygon) -> Json:
+        ring = [[lon, lat] for lat, lon in node.points]
+        ring.append(ring[0])  # GeoJSON rings are closed
+        shape = {"type": "polygon", "coordinates": [ring]}
+        return {"geo_shape": {node.field: {"shape": shape, "relation": "intersects"}}}
+
+    @handles(DocumentIds)
+    def document_ids(self, node: DocumentIds) -> Json:
+        return {"ids": {"values": list(node.ids)}}
+
+    @handles(TextNode)
+    def text(self, node: TextNode) -> Json:
+        raise TypeError("Text queries belong in search(), not filter().")
+
+
+class TextCompiler(Compiler[Json]):
+    """Text and vector queries. Engines subclass it for what they do their
+    own way: vector queries, pinning."""
+
+    def __init__(
+        self,
+        backend: str,
+        default_fields: tuple[FieldBoost, ...],
+        shingled: frozenset[str] = frozenset(),
+        filters: list[Json] | None = None,
+    ) -> None:
+        self.backend = backend
+        self.default_fields = default_fields
+        self.shingled = shingled
+        self.filters = filters or []
+
+    def query(self, spec: "SearchSpec") -> Json:
+        """The request's ``query``: the spec's query, within its filters."""
+        text = self.compile(spec.query) if spec.query is not None else None
+        return bool_query(must=[text] if text is not None else [], filter=self.filters)
+
+    @handles(Everything)
+    def everything(self, node: Everything) -> Json:
+        return {"match_all": {}}
+
+    @handles(Pinned)
+    def pinned(self, node: Pinned) -> Json:
+        # Each pinned id matches on its own with a score above any real
+        # relevance score, decreasing in pin order.
+        organic = self.compile(node.query)
+        return {
+            "bool": {
+                "should": [
+                    organic,
+                    *(
+                        {
+                            "constant_score": {
+                                "filter": {"ids": {"values": [doc_id]}},
+                                "boost": PINNED_SCORE - position,
+                            }
+                        }
+                        for position, doc_id in enumerate(node.ids)
+                    ),
+                ],
+                "minimum_should_match": 1,
+            }
+        }
+
+    def _fields(self, node: TextNode) -> list[str]:
+        return [
+            f"{boost.field}^{boost.boost}"
+            for boost in node.fields or self.default_fields
+        ]
+
+    @handles(Match)
+    def match(self, node: Match) -> Json:
+        # most_fields sums the per-field scores, like the database backends.
+        fields = self._fields(node)
+        if node.operator is Operator.AND:
+            # multi_match's "and" holds per field; every word must be found,
+            # but each may be in another field (a title word, a body word).
+            return _each_word(node.text, fields)
+        return {
+            "multi_match": {
+                "query": node.text,
+                "fields": fields,
+                "type": "most_fields",
+                "operator": node.operator.value,
+            }
+        }
+
+    @handles(SimilarTo)
+    def similar_to(self, node: SimilarTo) -> Json:
+        # more_like_this can't read search_as_you_type (autocomplete) fields.
+        fields = [
+            boost.field
+            for boost in node.fields or self.default_fields
+            if boost.field not in self.shingled
+        ]
+        if not fields:
+            raise UnsupportedFeature(
+                "more like this on autocomplete fields only",
+                backend=self.backend,
+                hint="Include a field without autocomplete=True.",
+            )
+        return {
+            "more_like_this": {
+                "fields": fields,
+                "like": [{"_id": doc_id} for doc_id in node.ids],
+                "max_query_terms": node.terms,
+                # Small indexes would otherwise find no term frequent enough.
+                "min_term_freq": 1,
+                "min_doc_freq": 1,
+            }
+        }
+
+    @handles(Autocomplete)
+    def autocomplete(self, node: Autocomplete) -> Json:
+        fields = []
+        for boost in node.fields or self.default_fields:
+            names = [boost.field]
+            if boost.field in self.shingled:
+                names += [f"{boost.field}._2gram", f"{boost.field}._3gram"]
+            fields += [f"{name}^{boost.boost}" for name in names]
+        words = node.text.split()
+        last = {
+            "multi_match": {
+                "query": words[-1] if words else node.text,
+                "fields": fields,
+                "type": "bool_prefix",
+            }
+        }
+        if len(words) < 2:
+            return last
+        # The typed words before the last are whole words, each in any field;
+        # the whole text again scores word order (the shingled fields).
+        whole = {
+            "multi_match": {"query": node.text, "fields": fields, "type": "bool_prefix"}
+        }
+        # One word has no shingles: the plain fields only, or a word clause
+        # would match everything (zero terms).
+        plain = self._fields(node)
+        return bool_query(
+            must=[*_each_word(" ".join(words[:-1]), plain)["bool"]["must"], last],
+            should=[whole],
+        )
+
+    @handles(Phrase)
+    def phrase(self, node: Phrase) -> Json:
+        return {
+            "multi_match": {
+                "query": node.text,
+                "fields": self._fields(node),
+                "type": "phrase",
+            }
+        }
+
+    @handles(Fuzzy)
+    def fuzzy(self, node: Fuzzy) -> Json:
+        return {
+            "multi_match": {
+                "query": node.text,
+                "fields": self._fields(node),
+                "type": "most_fields",
+                "fuzziness": "AUTO" if node.distance is None else node.distance,
+            }
+        }
+
+    @handles(And)
+    def and_(self, node: And) -> Json:
+        return bool_query(must=[self.compile(child) for child in node.children])
+
+    @handles(Or)
+    def or_(self, node: Or) -> Json:
+        return {
+            "bool": {
+                "should": [self.compile(child) for child in node.children],
+                "minimum_should_match": 1,
+            }
+        }
+
+    @handles(Not)
+    def not_(self, node: Not) -> Json:
+        return bool_query(must_not=[self.compile(node.child)])
+
+
+def build_body(
+    index: type["Index"],
+    spec: "SearchSpec",
+    compiler: TextCompiler,
+    filters: FilterCompiler,
+) -> Json:
+    """The search request body for a spec, before ``native()`` hooks."""
+    body: Json = {
+        "query": compiler.query(spec),
+        "from": (spec.page - 1) * spec.page_size,
+        "size": spec.page_size,
+        "track_total_hits": True,
+        "track_scores": spec.query is not None,
+    }
+    if spec.boosts:
+        # score x (1 + sum of boosts); without text, just 1 + sum of boosts.
+        body["query"] = {
+            "function_score": {
+                "query": body["query"],
+                "functions": [{"weight": 1}, *(_boost(boost) for boost in spec.boosts)],
+                "score_mode": "sum",
+                "boost_mode": "multiply" if spec.query is not None else "replace",
+            }
+        }
+        body["track_scores"] = True
+    selections = {
+        facet.field: filters.compile(AnyOf(facet.field, facet.selected))
+        for facet in spec.facets
+        if isinstance(facet, TermsFacet) and facet.selected
+    }
+    if selections:
+        # post_filter narrows hits without narrowing the aggregations, which
+        # each apply the selections they should see themselves.
+        body["post_filter"] = bool_query(filter=list(selections.values()))
+    if spec.collapse is not None:
+        body["collapse"] = {"field": spec.collapse}
+        # The group count, within the facet selections like the hits.
+        body.setdefault("aggs", {})["sift_groups"] = {
+            "filter": bool_query(filter=list(selections.values())),
+            "aggs": {"count": {"cardinality": {"field": spec.collapse}}},
+        }
+    if spec.facets:
+        body.setdefault("aggs", {})
+        body["aggs"] |= {
+            f"facet_{facet.field}": _aggregation(index, facet, selections)
+            for facet in spec.facets
+        }
+    sort = [
+        {"_score": {"order": "desc" if item.descending else "asc"}}
+        if item.field == SCORE
+        else {
+            "_geo_distance": {
+                item.field: {"lat": item.origin[0], "lon": item.origin[1]},
+                "order": "desc" if item.descending else "asc",
+                "unit": "km",
+            }
+        }
+        if item.origin is not None
+        else {
+            item.field: {
+                "order": "desc" if item.descending else "asc",
+                "missing": "_last",
+            }
+        }
+        for item in spec.sort
+    ]
+    if not sort and by_score(spec):
+        sort = [{"_score": {"order": "desc"}}]
+    body["sort"] = [*sort, {ID_FIELD: {"order": "asc"}}]
+    if spec.after is not None:
+        body["search_after"] = list(spec.after)
+        body["from"] = 0
+    if spec.fields is not None:
+        # A natively filled variant isn't in _source: its field's value is.
+        natives = native_variants(index)
+        wanted = dict.fromkeys(natives.get(name, name) for name in spec.fields)
+        body["_source"] = {"includes": [*wanted, ID_FIELD]}
+    if spec.highlight:
+        body["highlight"] = {
+            "pre_tags": [highlight.START],
+            "post_tags": [highlight.END],
+            "number_of_fragments": 0,
+            "fields": {
+                name: _highlight_field(index, spec, name) for name in spec.highlight
+            },
+        }
+    return body
+
+
+def _boost(boost: Boost) -> Json:
+    if boost.half_life is None:
+        return {
+            "field_value_factor": {
+                "field": boost.field,
+                "modifier": "ln1p",
+                "missing": 0,
+            },
+            "weight": boost.weight,
+        }
+    return {
+        "exp": {
+            boost.field: {
+                "origin": "now",
+                "scale": f"{max(1, round(boost.half_life))}s",
+                "decay": 0.5,
+            }
+        },
+        "weight": boost.weight,
+    }
+
+
+def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Json:
+    """Per-field highlight settings.
+
+    Autocomplete's prefixes are matched on a search_as_you_type field's hidden
+    ``_index_prefix`` subfield, so highlighting must consider it too. Only for
+    autocomplete searches: for normal ones it would mark words that merely
+    start with a search term.
+    """
+    autocompleting = spec.query is not None and any(
+        isinstance(node, Autocomplete) for node in spec.query.walk()
+    )
+    if autocompleting and name in autocomplete_names(index):
+        return {"matched_fields": [name, f"{name}._index_prefix"]}
+    return {}
+
+
+def word_prefix_pattern(prefix: str) -> str:
+    """A Lucene regular expression for values with a word starting with
+    ``prefix``, ignoring case (``include`` patterns have no flag for it)."""
+
+    def char(c: str) -> str:
+        if c.lower() != c.upper():
+            return f"[{c.lower()}{c.upper()}]"
+        return c if c.isalnum() else "\\" + c
+
+    return "(.*[^a-zA-Z0-9])?" + "".join(map(char, prefix)) + ".*"
+
+
+def _aggregation(
+    index: type["Index"], facet: Facet, selections: dict[str, Json]
+) -> Json:
+    element = index.get_field(facet.field).element
+    own_excluded = isinstance(facet, TermsFacet) and facet.multi
+    active = [
+        selection
+        for name, selection in selections.items()
+        if not (own_excluded and name == facet.field)
+    ]
+    inner: Json = {}
+    if isinstance(facet, TermsFacet):
+        terms: Json = {
+            "field": facet.field,
+            "size": facet.size,
+            "order": [{"_count": "desc"}, {"_key": "asc"}],
+        }
+        if element.type_name == "date":
+            terms["format"] = "yyyy-MM-dd"
+        inner["values"] = {"terms": terms}
+        if facet.selected:
+            inner["selected"] = {
+                "filters": {
+                    "filters": {
+                        str(position): {"term": {facet.field: element.to_json(value)}}
+                        for position, value in enumerate(facet.selected)
+                    }
+                }
+            }
+    elif isinstance(facet, RangeFacet):
+        ranges = []
+        for n, (lower, upper) in enumerate(facet.ranges):
+            bounds: Json = {"key": f"r{n}"}
+            if lower is not None:
+                bounds["from"] = element.to_json(lower)
+            if upper is not None:
+                bounds["to"] = element.to_json(upper)
+            ranges.append(bounds)
+        inner["values"] = {
+            "range": {"field": facet.field, "ranges": ranges, "keyed": True}
+        }
+    elif isinstance(facet, HistogramFacet):
+        if isinstance(facet.interval, CalendarInterval):
+            inner["values"] = {
+                "date_histogram": {
+                    "field": facet.field,
+                    "calendar_interval": facet.interval.value,
+                    "min_doc_count": 1,
+                    "format": "yyyy-MM-dd",
+                }
+            }
+        else:
+            inner["values"] = {
+                "histogram": {
+                    "field": facet.field,
+                    "interval": facet.interval,
+                    "min_doc_count": 1,
+                }
+            }
+    if isinstance(facet, StatsFacet) or (isinstance(facet, RangeFacet) and facet.stats):
+        stats: Json = {"field": facet.field}
+        if element.type_name in STAT_FORMATS:
+            stats["format"] = STAT_FORMATS[element.type_name]
+        inner["stats"] = {"stats": stats}
+    return {"filter": bool_query(filter=active), "aggs": inner}

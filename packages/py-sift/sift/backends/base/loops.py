@@ -25,5 +25,9 @@ class PerLoop[T]:
             client = self._clients[loop] = self.factory()
         return client
 
+    def pop(self) -> T | None:
+        """The running loop's client, forgotten here, if it has one."""
+        return self._clients.pop(asyncio.get_running_loop(), None)
+
     def clear(self) -> None:
         self._clients.clear()

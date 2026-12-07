@@ -48,22 +48,16 @@ from urllib.parse import urlsplit
 import typesense
 from typesense.exceptions import ObjectNotFound
 
-from sift.backends.base import highlight
-from sift.backends.base.base import (
-    BaseBackend,
-    Issue,
-    Level,
-    Rebuild,
-    WriteResult,
-)
+from sift.backends.base.base import BaseBackend
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from sift.backends.base.features import Feature, Features, Limits
+from sift.backends.base.health import Issue, Level
 from sift.backends.base.loops import PerLoop
+from sift.backends.base.writes import Rebuild, WriteResult
 from sift.backends.hosted import (
     NUMBER_PREFIX,
     NUMERIC_SHADOW,
-    element,
     facet_value,
     from_number,
     histogram_buckets,
@@ -71,6 +65,7 @@ from sift.backends.hosted import (
     numbers,
     stored_number,
 )
+from sift.display import highlight
 from sift.exceptions import (
     ConfigurationError,
     FieldError,
@@ -169,7 +164,7 @@ def attribute(index: type["Index"], name: str) -> str:
     declared = index.get_field(name)
     if isinstance(declared, GeoPointField):
         return GEO_PREFIX + name
-    if element(declared).type_name in NUMERIC_SHADOW:
+    if declared.element.type_name in NUMERIC_SHADOW:
         return NUMBER_PREFIX + name
     return name
 
@@ -178,7 +173,7 @@ def schema_fields(index: type["Index"]) -> list[Json]:
     searchable = {boost.field for boost in index.searchable_fields()}
     fields: list[Json] = []
     for name, declared in index.get_fields().items():
-        inner = element(declared)
+        inner = declared.element
         many = isinstance(declared, ListField)
         indexed = name in searchable or declared.filterable or declared.facetable
         if isinstance(declared, VectorField):
@@ -256,7 +251,7 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         for attr, leaf in nested.leaves.items():
             if not leaf.filterable:
                 continue
-            inner = element(leaf)
+            inner = leaf.element
             kind = (
                 ("float" if inner.type_name == "decimal" else "int64")
                 if inner.type_name in NUMERIC_SHADOW
@@ -290,7 +285,7 @@ def elements_name(name: str) -> str:
 
 
 def _element_value(declared: Field[Any], value: Any) -> Any:
-    inner = element(declared)
+    inner = declared.element
     if value is None:
         return None
     if inner.type_name in NUMERIC_SHADOW:
@@ -347,7 +342,7 @@ def to_typesense(index: type["Index"], doc: Document) -> Json:
         if isinstance(declared, GeoPointField):
             if value is not None:
                 body[GEO_PREFIX + name] = [value.lat, value.lon]
-        elif element(declared).type_name in NUMERIC_SHADOW:
+        elif declared.element.type_name in NUMERIC_SHADOW:
             body[NUMBER_PREFIX + name] = numbers(declared, value)
     body[PRESENT_FIELD] = present
     for name, nested in nested_fields(index).items():
@@ -428,7 +423,7 @@ class FilterCompiler(Compiler[str]):
         self.alias = alias
 
     def _value(self, name: str, value: Any) -> str:
-        inner = element(self.index.get_field(name))
+        inner = self.index.get_field(name).element
         if inner.type_name in NUMERIC_SHADOW:
             return literal(number(inner, value))
         return literal(inner.to_json(value))
@@ -821,26 +816,23 @@ class TypesenseRebuild(Rebuild):
         stale = backend.alias_target(self.marker)
         if stale is not None:  # left by an interrupted rebuild
             backend.drop_collection(stale)
-        self.collection = backend.create_collection(index)
-        backend.client.aliases.upsert(self.marker, {"collection_name": self.collection})
-        backend.note_rebuild(index, self.collection)
+        self.target = backend.create_collection(index)
+        backend.client.aliases.upsert(self.marker, {"collection_name": self.target})
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
-        return self.backend.import_documents(self.collection, self.index, list(docs))
+        return self.backend.import_documents(self.target, self.index, list(docs))
 
     def promote(self) -> None:
         backend = self.backend
         previous = backend.alias_target(self.alias)
-        backend.client.aliases.upsert(self.alias, {"collection_name": self.collection})
+        backend.client.aliases.upsert(self.alias, {"collection_name": self.target})
         backend.client.aliases[self.marker].delete()
-        if previous is not None and previous != self.collection:
+        if previous is not None and previous != self.target:
             backend.drop_collection(previous)
-        backend.note_rebuild(self.index, None)
 
     def abort(self) -> None:
         self.backend.client.aliases[self.marker].delete()
-        self.backend.drop_collection(self.collection)
-        self.backend.note_rebuild(self.index, None)
+        self.backend.drop_collection(self.target)
 
 
 def rebuild_marker(alias: str) -> str:
@@ -857,21 +849,21 @@ class TypesenseBackend(BaseBackend):
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
-                Feature.PINNED,
+                Feature.RANKING_PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_GEO_POLYGON,
                 Feature.FILTER_NESTED,
-                Feature.SORT_GEO,
+                Feature.SORT_GEO_DISTANCE,
                 Feature.FACET_TERMS,
                 Feature.FACET_SEARCH,
-                Feature.HIGHLIGHT,
-                Feature.ATOMIC_REBUILD,
-                Feature.VECTOR_SEARCH,
-                Feature.SYNONYMS,
-                Feature.STOPWORDS,
-                Feature.COLLAPSE,
-                Feature.USER_SYNTAX,
+                Feature.RESULTS_HIGHLIGHT,
+                Feature.INDEXING_ATOMIC_REBUILD,
+                Feature.VECTOR_NEAREST,
+                Feature.TEXT_SYNONYMS,
+                Feature.TEXT_STOPWORDS,
+                Feature.RESULTS_COLLAPSE,
+                Feature.TEXT_USER_SYNTAX,
             }
         ),
         emulated=frozenset(
@@ -880,7 +872,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
-                Feature.SUGGEST,
+                Feature.TEXT_SUGGEST,
             }
         ),
         limits=Limits(max_page_size=MAX_PAGE_SIZE),
@@ -1041,11 +1033,8 @@ class TypesenseBackend(BaseBackend):
             )
         return WriteResult(self.alias, len(docs))
 
-    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
-        return self.import_documents(self.alias_name(index), index, docs)
-
-    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
-        return self._delete_in(self.alias_name(index), index, ids)
+    def _live_target(self, index: type["Index"]) -> str:
+        return self.alias_name(index)
 
     def _delete_in(
         self, collection: str, index: type["Index"], ids: list[str]
@@ -1123,7 +1112,7 @@ class TypesenseBackend(BaseBackend):
         size: int,
     ) -> list[Bucket]:
         """Typesense's ``facet_query``, within the search's query and filters."""
-        inner = element(index.get_field(field))
+        inner = index.get_field(field).element
         if inner.type_name not in TEXT_TYPES:
             return super()._facet_values(index, spec, field, prefix, size)
         search_plan = self.plan(index, spec)
@@ -1186,7 +1175,7 @@ class TypesenseBackend(BaseBackend):
             bounds[facet.field] = entry.get("stats") or {}
         searches, planned = [], []
         for facet in facets:
-            declared = element(index.get_field(facet.field))
+            declared = index.get_field(facet.field).element
             whole = declared.type_name not in ("decimal", "float")
 
             def bound(value: Any, whole: bool = whole) -> str:
@@ -1243,7 +1232,7 @@ class TypesenseBackend(BaseBackend):
                 buckets = [bucket for bucket in buckets if bucket.count]
             results[facet.field] = FacetResult(facet.field, tuple(buckets))
         for facet in facets:
-            declared = element(index.get_field(facet.field))
+            declared = index.get_field(facet.field).element
             stats = None
             if facet.field in bounds:
                 found = bounds[facet.field]
@@ -1363,7 +1352,7 @@ class TypesenseBackend(BaseBackend):
     def _facet(
         self, index: type["Index"], facet: TermsFacet, entries: list[Json]
     ) -> FacetResult:
-        inner = element(index.get_field(facet.field))
+        inner = index.get_field(facet.field).element
         raw = {str(entry["value"]): entry["count"] for entry in entries}
         ranked = sorted(raw.items(), key=lambda item: (-item[1], item[0]))
         values = {facet_value(inner, key): count for key, count in ranked[: facet.size]}

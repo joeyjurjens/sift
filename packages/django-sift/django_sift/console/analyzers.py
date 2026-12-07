@@ -51,7 +51,7 @@ class Engine:
     stopwords: str
     """``native`` or ``removed`` (sift leaves them out of searches)."""
     analyze: bool
-    """Can show a field's tokens (``Feature.ANALYZE``)."""
+    """Can show a field's tokens (``Feature.TEXT_ANALYZE``)."""
     error: str = ""
 
 
@@ -67,12 +67,12 @@ def engines() -> list[Engine]:
         found.append(
             Engine(
                 alias,
-                features.has(Feature.ANALYZERS),
+                features.has(Feature.TEXT_ANALYZERS),
                 "native" if rewrites.native_synonyms(backend) else "expanded",
                 "native"
-                if features.support(Feature.STOPWORDS) is Support.NATIVE
+                if features.support(Feature.TEXT_STOPWORDS) is Support.NATIVE
                 else "removed",
-                features.has(Feature.ANALYZE),
+                features.has(Feature.TEXT_ANALYZE),
             )
         )
     return found
@@ -165,7 +165,7 @@ def _choices() -> list[tuple[str, str]]:
 
 def _try_state(data: Any) -> dict[str, Any]:
     """The try-out's inputs from a query string or form, within limits."""
-    aliases = backends.supporting(Feature.ANALYZERS)
+    aliases = backends.supporting(Feature.TEXT_ANALYZERS)
     alias = data.get("backend", "")
     chosen = [n for n in data.getlist("analyzer") if n][:MAX_COMPARED]
     return {

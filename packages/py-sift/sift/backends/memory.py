@@ -10,14 +10,16 @@ import functools
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from sift.backends.base import highlight, vectors
-from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
+from sift.backends.base import vectors
+from sift.backends.base.base import BaseBackend
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.base.features import Feature, Features
 from sift.backends.base.pinning import PINNED_SCORE
+from sift.backends.base.writes import Rebuild, WriteResult
+from sift.display import highlight
 from sift.exceptions import InvalidCursor
 from sift.query import ranking, spelling
 from sift.query.evaluate import (
@@ -236,30 +238,28 @@ class TextCompiler(Compiler[Scorer]):
         return score
 
 
-class MemoryRebuild(Rebuild):
+class MemoryRebuild(Rebuild["MemoryBackend"]):
+    """Fill documents kept under a staging name, then put them in place."""
+
     def __init__(self, backend: "MemoryBackend", index: type["Index"]) -> None:
         self.backend = backend
         self.index = index
-        self.staged: dict[str, Data] = {}
-        backend.rebuilds[index._meta.name] = self
-        backend.note_rebuild(index, index._meta.name)
+        self.target = staging_name(index)
+        backend.store[self.target] = {}
 
-    def upsert(self, docs: Iterable[Document]) -> WriteResult:
-        docs = list(docs)
-        self.staged.update((doc.id, dict(doc.data)) for doc in docs)
-        return WriteResult(self.backend.alias, len(docs))
+    def upsert(self, docs: list[Document]) -> WriteResult:
+        return self.backend._upsert_into(self.target, self.index, docs)
 
     def promote(self) -> None:
-        self.backend._store[self.index._meta.name] = self.staged
-        self._done()
+        store = self.backend.store
+        store[self.index._meta.name] = store.pop(self.target)
 
     def abort(self) -> None:
-        self.staged = {}
-        self._done()
+        self.backend.store.pop(self.target, None)
 
-    def _done(self) -> None:
-        self.backend.rebuilds.pop(self.index._meta.name, None)
-        self.backend.note_rebuild(self.index, None)
+
+def staging_name(index: type["Index"]) -> str:
+    return f"{index._meta.name}#rebuild"
 
 
 class MemoryBackend(BaseBackend):
@@ -270,25 +270,25 @@ class MemoryBackend(BaseBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
-                Feature.PINNED,
+                Feature.RANKING_PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_GEO_POLYGON,
                 Feature.FILTER_NESTED,
-                Feature.SORT_GEO,
+                Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
-                Feature.SUGGEST,
-                Feature.COLLAPSE,
+                Feature.TEXT_SUGGEST,
+                Feature.RESULTS_COLLAPSE,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
-                Feature.HIGHLIGHT,
-                Feature.ATOMIC_REBUILD,
-                Feature.CURSOR_PAGINATION,
-                Feature.CURSOR_BY_RELEVANCE,
-                Feature.VECTOR_SEARCH,
+                Feature.RESULTS_HIGHLIGHT,
+                Feature.INDEXING_ATOMIC_REBUILD,
+                Feature.PAGINATION_CURSOR,
+                Feature.PAGINATION_CURSOR_BY_RELEVANCE,
+                Feature.VECTOR_NEAREST,
             }
         ),
         emulated=frozenset({Feature.FACET_SEARCH}),
@@ -296,26 +296,32 @@ class MemoryBackend(BaseBackend):
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
-        self.rebuilds: dict[str, MemoryRebuild] = {}
-        self._store: dict[str, dict[str, Data]] = {}
+        self.store: dict[str, dict[str, Data]] = {}
+        """Documents by index name (or a rebuild's staging name), then id."""
 
     def documents(self, index: type["Index"]) -> dict[str, Data]:
-        return self._store.setdefault(index._meta.name, {})
+        return self.store.setdefault(index._meta.name, {})
 
-    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
-        store = self.documents(index)
+    def _live_target(self, index: type["Index"]) -> str:
+        return index._meta.name
+
+    def _upsert_into(
+        self, target: str, index: type["Index"], docs: list[Document]
+    ) -> WriteResult:
+        store = self.store.setdefault(target, {})
         for doc in docs:
             store[doc.id] = dict(doc.data)
         return WriteResult(self.alias, len(docs))
 
-    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
-        store = self.documents(index)
+    def _delete_from(
+        self, target: str, index: type["Index"], ids: list[str]
+    ) -> WriteResult:
+        store = self.store.setdefault(target, {})
         removed = sum(store.pop(doc_id, None) is not None for doc_id in ids)
         return WriteResult(self.alias, removed)
 
     def _clear(self, index: type["Index"]) -> WriteResult:
-        removed = len(self.documents(index))
-        self._store.pop(index._meta.name, None)
+        removed = len(self.store.pop(index._meta.name, {}))
         return WriteResult(self.alias, removed)
 
     def _spelling_candidates(
@@ -340,28 +346,12 @@ class MemoryBackend(BaseBackend):
             for word in words
         }
 
-    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild[Any]:
         return MemoryRebuild(self, index)
 
     def _find_rebuild(self, index: type["Index"]) -> str | None:
-        return index._meta.name if index._meta.name in self.rebuilds else None
-
-    def _upsert_into(
-        self, target: str, index: type["Index"], docs: list[Document]
-    ) -> WriteResult:
-        rebuild = self.rebuilds.get(target)
-        if rebuild is not None:
-            rebuild.staged.update((doc.id, dict(doc.data)) for doc in docs)
-        return WriteResult(self.alias, len(docs))
-
-    def _delete_from(
-        self, target: str, index: type["Index"], ids: list[str]
-    ) -> WriteResult:
-        rebuild = self.rebuilds.get(target)
-        if rebuild is not None:
-            for doc_id in ids:
-                rebuild.staged.pop(doc_id, None)
-        return WriteResult(self.alias, len(ids))
+        staging = staging_name(index)
+        return staging if staging in self.store else None
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         filters = PredicateCompiler()

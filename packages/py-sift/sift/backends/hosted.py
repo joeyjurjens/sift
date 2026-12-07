@@ -22,10 +22,6 @@ NUMBER_PREFIX = "sift_n_"
 NUMERIC_SHADOW = frozenset({"date", "datetime", "decimal"})
 
 
-def element(field: Field[Any]) -> Field[Any]:
-    return field.inner if isinstance(field, ListField) else field
-
-
 def number(field: Field[Any], value: Any) -> float | int:
     """Dates (epoch seconds), datetimes (epoch milliseconds) and decimals as numbers."""
     if field.type_name == "date":
@@ -38,7 +34,7 @@ def number(field: Field[Any], value: Any) -> float | int:
 
 def numbers(field: Field[Any], value: Any) -> Any:
     """The numeric shadow of a (possibly list) field's value."""
-    inner = element(field)
+    inner = field.element
     if value is None:
         return None
     if isinstance(field, ListField):

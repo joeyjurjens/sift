@@ -19,29 +19,37 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from opensearchpy import AsyncOpenSearch, NotFoundError, OpenSearch, RequestError
-from opensearchpy import helpers as os_helpers
+from opensearchpy import (
+    AsyncOpenSearch,
+    NotFoundError,
+    OpenSearch,
+    RequestError,
+    helpers,
+)
 from opensearchpy.helpers.query import Query
 from opensearchpy.helpers.search import Search
 
+from sift.backends.base.compiler import handles
 from sift.backends.base.features import Feature
-from sift.backends.base.loops import PerLoop
-from sift.backends.esfamily.base import (
-    ESFamilyBackend,
-    Json,
-    expired_snapshot,
-    has_vectors,
-    mapping_for,
-)
+from sift.backends.esfamily.backend import ESFamilyBackend
+from sift.backends.esfamily.compiler import TextCompiler, bool_query
+from sift.backends.esfamily.mapping import Json, has_vectors, mapping_for
 from sift.exceptions import ConfigurationError
 from sift.query.cursor import Snapshot
-from sift.query.nodes import Hybrid
+from sift.query.embedding import find_text
+from sift.query.nodes import Hybrid, Nearest, NearestText, Similarity
 from sift.schema.fields import VectorField
 from sift.schema.index import Document
 
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
     from sift.schema.index import Index
+
+_SPACES = {
+    Similarity.COSINE: "cosinesimil",
+    Similarity.DOT_PRODUCT: "innerproduct",
+    Similarity.L2: "l2",
+}
 
 
 class HybridQuery(Query):
@@ -92,27 +100,113 @@ def model_spec(declared: VectorField) -> Json | None:
     return dict(configured)
 
 
-class OpenSearchBackend(ESFamilyBackend):
+class OpenSearchTextCompiler(TextCompiler):
+    models: dict[str, str] = {}
+    """The engine's embedding models by vector field, for ``nearest_text()``."""
+
+    def query(self, spec: "SearchSpec") -> Json:
+        if not isinstance(spec.query, Hybrid):
+            return super().query(spec)
+        # OpenSearch's hybrid query: top-level, filters inside each side.
+        return {
+            "hybrid": {
+                "queries": [
+                    bool_query(
+                        must=[self.compile(spec.query.text)], filter=self.filters
+                    ),
+                    self.compile(spec.query.vector),
+                ],
+                "pagination_depth": min(10_000, spec.page * spec.page_size),
+            }
+        }
+
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> Json:
+        # Filters go inside the kNN query too, so neighbours are picked among
+        # matching documents rather than filtered out afterwards.
+        clause: Json = {"vector": list(node.vector), "k": node.k}
+        if self.filters:
+            clause["filter"] = bool_query(filter=self.filters)
+        return {"knn": {node.field: clause}}
+
+    @handles(NearestText)
+    def nearest_text(self, node: NearestText) -> Json:
+        model = self.models.get(node.field)
+        if model is None:
+            raise TypeError(f"{node.field!r} isn't embedded by the engine.")
+        clause: Json = {"query_text": node.text, "model_id": model, "k": node.k}
+        if self.filters:
+            clause["filter"] = bool_query(filter=self.filters)
+        return {"neural": {node.field: clause}}
+
+
+class OpenSearchBackend(ESFamilyBackend[OpenSearch, AsyncOpenSearch]):
     """OpenSearch; vector fields with ``options={"opensearch": {"model": ...}}``
     are embedded by OpenSearch's ML Commons (an ingest pipeline at indexing,
     ``neural`` queries at search time)."""
 
     family = "opensearch"
-    # Pins are emulated with constant scores (native_pinned is False).
+    client_class = OpenSearch
+    async_client_class = AsyncOpenSearch
+    helpers = helpers
+    search_class = Search
+    not_found = NotFoundError
+    bad_request = RequestError
+    text_compiler = OpenSearchTextCompiler
+    # Pins are emulated with constant scores.
     features = replace(
         ESFamilyBackend.features,
-        supported=ESFamilyBackend.features.supported - {Feature.PINNED},
-        emulated=ESFamilyBackend.features.emulated | {Feature.PINNED},
+        supported=ESFamilyBackend.features.supported - {Feature.RANKING_PINNED},
+        emulated=ESFamilyBackend.features.emulated | {Feature.RANKING_PINNED},
     )
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
-        self._client: OpenSearch | None = None
-        self._async_clients: PerLoop[AsyncOpenSearch] = PerLoop(
-            lambda: AsyncOpenSearch(self.hosts, **self.client_options)
-        )
         self.model_timeout: float = float(self.options.get("model_timeout", 600))
         self._models: dict[tuple[str, str], str] = {}
+
+    def vector_mapping(self, field: VectorField, dims: int) -> Json:
+        return {
+            "type": "knn_vector",
+            "dimension": dims,
+            # Lucene's HNSW filters while searching, so filtered searches
+            # still find k neighbours.
+            "method": {
+                "name": "hnsw",
+                "engine": "lucene",
+                "space_type": _SPACES[field.similarity],
+            },
+        }
+
+    def compiler(self, index: type["Index"], spec: "SearchSpec") -> TextCompiler:
+        compiler = super().compiler(index, spec)
+        assert isinstance(compiler, OpenSearchTextCompiler)
+        if find_text(spec.query):
+            compiler.models = self.embedding_models(index)
+        return compiler
+
+    def build_body(self, index: type["Index"], spec: "SearchSpec") -> Json:
+        body = super().build_body(index, spec)
+        if isinstance(spec.query, Hybrid):
+            # Hybrid results come ranked by the mixed score, unsorted.
+            del body["sort"]
+            ratio = spec.query.semantic_ratio
+            # Scores normalised per side, then mixed by semantic_ratio, in a
+            # search pipeline that comes with the request.
+            body["search_pipeline"] = {
+                "phase_results_processors": [
+                    {
+                        "normalization-processor": {
+                            "normalization": {"technique": "min_max"},
+                            "combination": {
+                                "technique": "arithmetic_mean",
+                                "parameters": {"weights": [1 - ratio, ratio]},
+                            },
+                        }
+                    }
+                ]
+            }
+        return body
 
     def settings_for(self, index: type["Index"]) -> Json:
         # Vector fields need the k-NN plugin enabled on the index.
@@ -290,125 +384,23 @@ class OpenSearchBackend(ESFamilyBackend):
                     "OpenSearch embeds it with."
                 )
             dims[name] = int(size)
-        return mapping_for(index, self.family, dims)
+        return mapping_for(index, self.family, self.vector_mapping, dims)
 
-    def source_for(self, index: type["Index"], doc: Document) -> Json:
-        source = super().source_for(index, doc)
-        for name in self.model_fields(index):
-            if isinstance(source.get(name), str):
-                # The ingest pipeline embeds this text into the vector field.
-                source[text_attribute(name)] = source.pop(name)
-        return source
-
-    @property
-    def client(self) -> OpenSearch:
-        """The native client, for anything sift doesn't cover."""
-        if self._client is None:
-            self._client = OpenSearch(self.hosts, **self.client_options)
-        return self._client
-
-    @property
-    def async_client(self) -> AsyncOpenSearch:
-        return self._async_clients.get()
-
-    def close(self) -> None:
-        if self._client is not None:
-            self._client.close()
-            self._client = None
-        # The async client must be closed from its own event loop; drop it so
-        # a new one binds to the next loop.
-        self._async_clients.clear()
-
-    def request_object(self, body: Json) -> Search:
-        return Search.from_dict(body)
-
-    def request_body(self, request: Search) -> Json:
-        return request.to_dict()
-
-    def create_index(self, name: str, mapping: Json, settings: Json) -> None:
-        body: Json = {"mappings": mapping}
-        if settings:
-            body["settings"] = settings
-        self.client.indices.create(index=name, body=body)
-
-    def alias_exists(self, alias: str) -> bool:
-        return bool(self.client.indices.exists_alias(name=alias))
-
-    def alias_indices(self, alias: str) -> list[str]:
-        try:
-            return list(self.client.indices.get_alias(name=alias))
-        except NotFoundError:
-            return []
-
-    def put_alias(self, index: str, alias: str) -> None:
-        self.client.indices.put_alias(index=index, name=alias)
-
-    def put_mapping(self, alias: str, mapping: Json) -> None:
-        try:
-            self.client.indices.put_mapping(index=alias, body=mapping)
-        except RequestError as exc:
-            raise ConfigurationError(
-                f"The mapping of {alias!r} can't be changed in place ({exc.error}). "
-                "Run `manage.py sift rebuild` to apply it."
-            ) from exc
-
-    def update_aliases(self, actions: list[Json]) -> None:
-        self.client.indices.update_aliases(body={"actions": actions})
-
-    def delete_index(self, name: str) -> None:
-        self.client.indices.delete(index=name, ignore_unavailable=True)
-
-    def refresh(self, name: str) -> None:
-        self.client.indices.refresh(index=name)
-
-    def bulk(self, actions: list[Json], *, raise_on_error: bool) -> int:
-        succeeded, _errors = os_helpers.bulk(
-            self.client, actions, raise_on_error=raise_on_error
-        )
-        return succeeded
-
-    def delete_all(self, alias: str) -> int:
-        response = self.client.delete_by_query(
-            index=alias,
-            body={"query": {"match_all": {}}},
-            conflicts="proceed",
-            refresh=True,
-            ignore_unavailable=True,
-        )
-        return response.get("deleted", 0)
-
-    def explain_request(self, body: Json) -> Json:
-        return self.client.indices.analyze(body=body)
-
-    def analyze_text(self, alias: str, field: str, text: str) -> list[str]:
-        response = self.client.indices.analyze(
-            index=alias, body={"field": field, "text": text}
-        )
-        return [token["token"] for token in response["tokens"]]
-
-    def search(self, alias: str, body: Json) -> Json:
-        return self.client.search(index=alias, body=body)
-
-    async def asearch(self, alias: str, body: Json) -> Json:
-        return await self.async_client.search(index=alias, body=body)
+    def sources_for(self, index: type["Index"], docs: list[Document]) -> list[Json]:
+        found = super().sources_for(index, docs)
+        embedded = list(self.model_fields(index))
+        for source in found:
+            for name in embedded:
+                if isinstance(source.get(name), str):
+                    # The ingest pipeline embeds this text into the vector field.
+                    source[text_attribute(name)] = source.pop(name)
+        return found
 
     def open_snapshot(self, alias: str, keep_alive: str) -> str:
         response = self.client.create_pit(
             index=alias, params={"keep_alive": keep_alive}
         )
         return response["pit_id"]
-
-    def search_snapshot(self, body: Json) -> Json:
-        try:
-            return self.client.search(body=body)
-        except NotFoundError as error:
-            raise expired_snapshot() from error
-
-    async def asearch_snapshot(self, body: Json) -> Json:
-        try:
-            return await self.async_client.search(body=body)
-        except NotFoundError as error:
-            raise expired_snapshot() from error
 
     def close_snapshot(self, snapshot: Snapshot) -> None:
         if snapshot.id is not None:

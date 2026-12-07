@@ -18,7 +18,6 @@ a modified copy, so the whole DSL (and anything it can't express, via
 See ``esfamily`` for the behaviour shared with OpenSearch.
 """
 
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from elasticsearch import (
@@ -26,53 +25,68 @@ from elasticsearch import (
     BadRequestError,
     Elasticsearch,
     NotFoundError,
+    helpers,
 )
-from elasticsearch import helpers as es_helpers
 from elasticsearch.dsl import Search
 
-from sift.backends.base.loops import PerLoop
-from sift.backends.esfamily.base import (
-    ESFamilyBackend,
-    Json,
-    expired_snapshot,
-    has_vectors,
-)
-from sift.exceptions import ConfigurationError
+from sift.backends.base.compiler import handles
+from sift.backends.esfamily.backend import ESFamilyBackend
+from sift.backends.esfamily.compiler import TextCompiler
+from sift.backends.esfamily.mapping import Json, has_vectors
 from sift.query.cursor import Snapshot
+from sift.query.nodes import Nearest, Pinned, Similarity
+from sift.schema.fields import VectorField
 
 if TYPE_CHECKING:
     from sift.schema.index import Index
 
+_SIMILARITIES = {
+    Similarity.COSINE: "cosine",
+    Similarity.DOT_PRODUCT: "dot_product",
+    Similarity.L2: "l2_norm",
+}
 
-class ElasticsearchBackend(ESFamilyBackend):
+
+class ElasticsearchTextCompiler(TextCompiler):
+    @handles(Nearest)
+    def nearest(self, node: Nearest) -> Json:
+        # Filters go inside the kNN query too, so neighbours are picked among
+        # matching documents rather than filtered out afterwards.
+        return {
+            "knn": {
+                "field": node.field,
+                "query_vector": list(node.vector),
+                "k": node.k,
+                "num_candidates": min(10_000, max(100, node.k * 2)),
+                **({"filter": self.filters} if self.filters else {}),
+            }
+        }
+
+    @handles(Pinned)
+    def pinned(self, node: Pinned) -> Json:
+        return {"pinned": {"ids": list(node.ids), "organic": self.compile(node.query)}}
+
+
+class ElasticsearchBackend(ESFamilyBackend[Elasticsearch, AsyncElasticsearch]):
     family = "elasticsearch"
-    native_pinned = True  # the `pinned` query; OpenSearch emulates it
+    client_class = Elasticsearch
+    async_client_class = AsyncElasticsearch
+    helpers = helpers
+    search_class = Search
+    not_found = NotFoundError
+    bad_request = BadRequestError
+    text_compiler = ElasticsearchTextCompiler
 
-    def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
-        super().__init__(alias, params)
-        self._client: Elasticsearch | None = None
-        self._async_clients: PerLoop[AsyncElasticsearch] = PerLoop(
-            lambda: AsyncElasticsearch(self.hosts, **self.client_options)
-        )
+    def json(self, response: Any) -> Json:
+        return response.body
 
-    @property
-    def client(self) -> Elasticsearch:
-        """The native client, for anything sift doesn't cover."""
-        if self._client is None:
-            self._client = Elasticsearch(self.hosts, **self.client_options)
-        return self._client
-
-    @property
-    def async_client(self) -> AsyncElasticsearch:
-        return self._async_clients.get()
-
-    def close(self) -> None:
-        if self._client is not None:
-            self._client.close()
-            self._client = None
-        # The async client must be closed from its own event loop; drop it so
-        # a new one binds to the next loop.
-        self._async_clients.clear()
+    def vector_mapping(self, field: VectorField, dims: int) -> Json:
+        return {
+            "type": "dense_vector",
+            "dims": dims,
+            "index": True,
+            "similarity": _SIMILARITIES[field.similarity],
+        }
 
     def settings_for(self, index: type["Index"]) -> Json:
         settings = super().settings_for(index)
@@ -82,90 +96,8 @@ class ElasticsearchBackend(ESFamilyBackend):
             return {"index.mapping.exclude_source_vectors": False, **settings}
         return settings
 
-    def request_object(self, body: Json) -> Search:
-        return Search.from_dict(body)
-
-    def request_body(self, request: Search) -> Json:
-        return request.to_dict()
-
-    def create_index(self, name: str, mapping: Json, settings: Json) -> None:
-        self.client.indices.create(
-            index=name, mappings=mapping, settings=settings or None
-        )
-
-    def alias_exists(self, alias: str) -> bool:
-        return bool(self.client.indices.exists_alias(name=alias))
-
-    def alias_indices(self, alias: str) -> list[str]:
-        try:
-            return list(self.client.indices.get_alias(name=alias))
-        except NotFoundError:
-            return []
-
-    def put_alias(self, index: str, alias: str) -> None:
-        self.client.indices.put_alias(index=index, name=alias)
-
-    def put_mapping(self, alias: str, mapping: Json) -> None:
-        try:
-            self.client.indices.put_mapping(index=alias, **mapping)
-        except BadRequestError as exc:
-            raise ConfigurationError(
-                f"The mapping of {alias!r} can't be changed in place ({exc.message}). "
-                "Run `manage.py sift rebuild` to apply it."
-            ) from exc
-
-    def update_aliases(self, actions: list[Json]) -> None:
-        self.client.indices.update_aliases(actions=actions)
-
-    def delete_index(self, name: str) -> None:
-        self.client.indices.delete(index=name, ignore_unavailable=True)
-
-    def refresh(self, name: str) -> None:
-        self.client.indices.refresh(index=name)
-
-    def bulk(self, actions: list[Json], *, raise_on_error: bool) -> int:
-        succeeded, _errors = es_helpers.bulk(
-            self.client, actions, raise_on_error=raise_on_error
-        )
-        return succeeded
-
-    def delete_all(self, alias: str) -> int:
-        response = self.client.delete_by_query(
-            index=alias,
-            query={"match_all": {}},
-            conflicts="proceed",
-            refresh=True,
-            ignore_unavailable=True,
-        )
-        return response.get("deleted", 0)
-
-    def explain_request(self, body: Json) -> Json:
-        return self.client.indices.analyze(**body).body
-
-    def analyze_text(self, alias: str, field: str, text: str) -> list[str]:
-        response = self.client.indices.analyze(index=alias, field=field, text=text)
-        return [token["token"] for token in response["tokens"]]
-
-    def search(self, alias: str, body: Json) -> Json:
-        return self.client.search(index=alias, body=body).body
-
-    async def asearch(self, alias: str, body: Json) -> Json:
-        return (await self.async_client.search(index=alias, body=body)).body
-
     def open_snapshot(self, alias: str, keep_alive: str) -> str:
         return self.client.open_point_in_time(index=alias, keep_alive=keep_alive)["id"]
-
-    def search_snapshot(self, body: Json) -> Json:
-        try:
-            return self.client.search(body=body).body
-        except NotFoundError as error:
-            raise expired_snapshot() from error
-
-    async def asearch_snapshot(self, body: Json) -> Json:
-        try:
-            return (await self.async_client.search(body=body)).body
-        except NotFoundError as error:
-            raise expired_snapshot() from error
 
     def close_snapshot(self, snapshot: Snapshot) -> None:
         if snapshot.id is not None:

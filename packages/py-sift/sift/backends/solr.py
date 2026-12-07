@@ -27,13 +27,16 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from sift.backends.base import highlight, variants
-from sift.backends.base.base import BaseBackend, Issue, Level, Rebuild, WriteResult
+from sift.backends.base import variants
+from sift.backends.base.base import BaseBackend
 from sift.backends.base.compiler import Compiler, handles
 from sift.backends.base.features import Feature, Features, WriteVisibility
+from sift.backends.base.health import Issue, Level
 from sift.backends.base.histograms import edge, numeric_buckets
 from sift.backends.base.loops import PerLoop
 from sift.backends.base.pinning import PINNED_SCORE
+from sift.backends.base.writes import Rebuild, WriteResult
+from sift.display import highlight
 from sift.exceptions import (
     ConfigurationError,
     InvalidCursor,
@@ -141,10 +144,6 @@ def solr_name(name: str) -> str:
     return name.replace(".", "__")
 
 
-def element(declared: Field[Any]) -> Field[Any]:
-    return declared.inner if isinstance(declared, ListField) else declared
-
-
 def escape(text: str) -> str:
     """``text`` as literal words in Solr's query syntax."""
     return _SPECIAL.sub(r"\\\1", text)
@@ -156,7 +155,7 @@ def quoted(value: str) -> str:
 
 def solr_value(declared: Field[Any], value: Any) -> Any:
     """A value as Solr indexes it (and as filters compare it)."""
-    inner = element(declared)
+    inner = declared.element
     encoded = inner.to_json(value)
     if encoded is None:
         return None
@@ -178,7 +177,7 @@ def solr_value(declared: Field[Any], value: Any) -> Any:
 
 def from_solr(declared: Field[Any], value: Any) -> Any:
     """A value Solr returns (facet keys, stats, sort values) as sift's."""
-    inner = element(declared)
+    inner = declared.element
     kind = inner.type_name
     if value is None:
         return None
@@ -329,10 +328,10 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
             fields.append(
                 {
                     "name": element_field(name, attr),
-                    "type": _TYPES[element(sub).type_name],
+                    "type": _TYPES[sub.element.type_name],
                     "stored": False,
                     "multiValued": isinstance(sub, ListField),
-                    "docValues": element(sub).type_name != "text",
+                    "docValues": sub.element.type_name != "text",
                 }
             )
     for name, declared in index.get_fields().items():
@@ -349,7 +348,7 @@ def schema_for(index: type["Index"]) -> tuple[list[Json], list[Json]]:
             }
             fields.append({"name": solr_name(name), "type": kind, "stored": False})
             continue
-        inner = element(declared)
+        inner = declared.element
         language = languages.get(inner.language) if inner.type_name == "text" else None
         field_type = _TYPES[inner.type_name]
         if inner.type_name == "text" and inner.analyzer is not None:
@@ -661,7 +660,6 @@ class SolrRebuild(Rebuild):
         self.alias = backend.alias_name(index)
         self.target = backend.create_collection(index)
         backend.create_alias(rebuild_marker(self.alias), self.target)
-        backend.note_rebuild(index, self.target)
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
         return self.backend.add_documents(self.target, self.index, list(docs))
@@ -671,14 +669,12 @@ class SolrRebuild(Rebuild):
         previous = self.backend.alias_target(self.alias)
         self.backend.create_alias(self.alias, self.target)
         self.backend.delete_alias(rebuild_marker(self.alias))
-        self.backend.note_rebuild(self.index, None)
         if previous and previous != self.target:
             self.backend.delete_collection(previous)
 
     def abort(self) -> None:
         self.backend.delete_alias(rebuild_marker(self.alias))
         self.backend.delete_collection(self.target)
-        self.backend.note_rebuild(self.index, None)
 
 
 def rebuild_marker(alias: str) -> str:
@@ -696,37 +692,37 @@ class SolrBackend(BaseBackend):
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
-                Feature.ANALYZERS,
-                Feature.NATIVE_VARIANTS,
-                Feature.USER_SYNTAX,
-                Feature.SYNONYMS,
-                Feature.STOPWORDS,
+                Feature.TEXT_ANALYZERS,
+                Feature.INDEXING_NATIVE_VARIANTS,
+                Feature.TEXT_USER_SYNTAX,
+                Feature.TEXT_SYNONYMS,
+                Feature.TEXT_STOPWORDS,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_NESTED,
                 Feature.FILTER_GEO_POLYGON,
-                Feature.SORT_GEO,
+                Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
-                Feature.HIGHLIGHT,
-                Feature.ATOMIC_REBUILD,
-                Feature.CURSOR_PAGINATION,
-                Feature.CURSOR_BY_RELEVANCE,
-                Feature.VECTOR_SEARCH,
-                Feature.COLLAPSE,
-                Feature.SUGGEST,
-                Feature.ANALYZE,
+                Feature.RESULTS_HIGHLIGHT,
+                Feature.INDEXING_ATOMIC_REBUILD,
+                Feature.PAGINATION_CURSOR,
+                Feature.PAGINATION_CURSOR_BY_RELEVANCE,
+                Feature.VECTOR_NEAREST,
+                Feature.RESULTS_COLLAPSE,
+                Feature.TEXT_SUGGEST,
+                Feature.TEXT_ANALYZE,
             }
         ),
         emulated=frozenset(
             {
-                Feature.PINNED,
+                Feature.RANKING_PINNED,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_SEARCH,
-                Feature.HYBRID_SEARCH,
+                Feature.VECTOR_HYBRID,
             }
         ),
         write_visibility=WriteVisibility.REFRESH,
@@ -971,11 +967,8 @@ class SolrBackend(BaseBackend):
             self.alias, len(ids), waiter=lambda timeout: self.commit(collection)
         )
 
-    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
-        return self.add_documents(self.alias_name(index), index, docs)
-
-    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
-        return self.delete_documents(self.alias_name(index), ids)
+    def _live_target(self, index: type["Index"]) -> str:
+        return self.alias_name(index)
 
     def _clear(self, index: type["Index"]) -> WriteResult:
         alias = self.alias_name(index)
@@ -1374,7 +1367,7 @@ def histogram_request(
     start: float = edge(buckets.start, interval)
     end: float = edge(buckets.stop, interval)
     if (
-        element(index.get_field(facet.field)).type_name == "integer"
+        index.get_field(facet.field).element.type_name == "integer"
         and interval.is_integer()
     ):
         # Integer fields take integer bounds.
@@ -1414,15 +1407,15 @@ def histogram_result(
         value = bucket["val"]
         if isinstance(facet.interval, CalendarInterval):
             key: Any = from_solr(declared, value)
-            if element(declared).type_name == "datetime":
+            if declared.element.type_name == "datetime":
                 key = key.date()
         elif (
-            element(declared).type_name == "integer"
+            declared.element.type_name == "integer"
             and float(facet.interval).is_integer()
         ):
             key = int(value)
-        elif element(declared).type_name == "decimal":
-            key = element(declared).decode(str(value))
+        elif declared.element.type_name == "decimal":
+            key = declared.element.decode(str(value))
         else:
             key = float(value)
         buckets.append(Bucket(key, int(bucket["count"])))
@@ -1498,7 +1491,7 @@ def _cursor_value(declared: Field[Any], value: Any) -> Any:
     if value is None:
         return None
     sift_value = from_solr(declared, value)
-    encoded = element(declared).to_json(sift_value)
+    encoded = declared.element.to_json(sift_value)
     return encoded
 
 

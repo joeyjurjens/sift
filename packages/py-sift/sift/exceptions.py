@@ -83,3 +83,7 @@ class InvalidParams(SiftError):
         super().__init__(
             "; ".join(f"{name}: {error}" for name, e in errors.items() for error in e)
         )
+
+
+class RebuildRunning(SiftError):
+    """Another rebuild of the index is running, or one was interrupted."""

@@ -194,7 +194,7 @@ class Results[I: "Index"]:
     def suggest(self) -> "Suggestion | None":
         """Spelling suggestion ("did you mean"): the typed text, corrected, or None.
 
-        None also when the backend has no suggestions (``Feature.SUGGEST``)
+        None also when the backend has no suggestions (``Feature.TEXT_SUGGEST``)
         or there was no text. It's an extra request, so call it when the
         search found little, e.g. ``if not results.total``.
         """
@@ -218,7 +218,7 @@ class Results[I: "Index"]:
         if not self.alias or not self.query_text:
             return None
         backend = backends[self.alias]
-        return backend if backend.features.has(Feature.SUGGEST) else None
+        return backend if backend.features.has(Feature.TEXT_SUGGEST) else None
 
     def to_json(self, fields: Collection[str] | None = None) -> dict[str, Any]:
         """Hits, totals, paging and facets as JSON-compatible data; see ``Hit.to_json``."""

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
 from sift.backends.base.features import Feature
-from sift.backends.base.highlight import Snippets
+from sift.display.highlight import Snippets
 from sift.exceptions import FieldError
 from sift.query import cursor as cursor_tokens
 from sift.query import localize, matching, picking, profiles
@@ -320,7 +320,7 @@ class Search[I: "Index"]:
     def scan(self, *, size: int = 500) -> "Iterator[Hit[I]]":
         """Every hit, a page of ``size`` at a time, for exports and batch jobs.
 
-        Pages with cursors (``Feature.CURSOR_PAGINATION``), over a snapshot
+        Pages with cursors (``Feature.PAGINATION_CURSOR``), over a snapshot
         where the backend has one, which is closed at the end. Facets and
         highlights are left out.
         """
@@ -359,7 +359,7 @@ class Search[I: "Index"]:
                 await asyncio.to_thread(backend.close_snapshot, snapshot)
 
     def _scanning(self, backend: "BaseBackend", size: int) -> Self:
-        backend.require(Feature.CURSOR_PAGINATION, hint="scan() pages with cursors.")
+        backend.require(Feature.PAGINATION_CURSOR, hint="scan() pages with cursors.")
         # Ticked facet values narrow the hits; without the facets, they
         # become filters.
         search = self._with(
@@ -373,10 +373,13 @@ class Search[I: "Index"]:
         search = search.page(1, size=size)
         if by_score(self.spec) and not self.spec.sort:
             backend.require(
-                Feature.CURSOR_BY_RELEVANCE,
+                Feature.PAGINATION_CURSOR_BY_RELEVANCE,
                 hint="Order the search by fields to scan it on this backend.",
             )
-        if backend.features.has(Feature.SNAPSHOT) and self.spec.snapshot is None:
+        if (
+            backend.features.has(Feature.PAGINATION_SNAPSHOT)
+            and self.spec.snapshot is None
+        ):
             search = search.snapshot()
         return search
 

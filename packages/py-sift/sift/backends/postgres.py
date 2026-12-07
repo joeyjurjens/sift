@@ -39,7 +39,6 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.sql.selectable import TableValuedAlias
 from sqlalchemy.types import UserDefinedType
 
-from sift.backends.base import highlight
 from sift.backends.base.compiler import handles
 from sift.backends.base.features import Feature, Features
 from sift.backends.base.vectors import find_nearest
@@ -50,8 +49,8 @@ from sift.backends.sql.base import (
     SqlBackend,
     SqlTextCompiler,
     TextPart,
-    element,
 )
+from sift.display import highlight
 from sift.exceptions import ConfigurationError
 from sift.query.facets import CalendarInterval, HistogramFacet
 from sift.query.nodes import (
@@ -289,24 +288,24 @@ class PostgresBackend(SqlBackend):
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
-                Feature.PINNED,
+                Feature.RANKING_PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_GEO_POLYGON,
                 Feature.FILTER_NESTED,
-                Feature.SORT_GEO,
+                Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
-                Feature.COLLAPSE,
-                Feature.ANALYZE,
+                Feature.RESULTS_COLLAPSE,
+                Feature.TEXT_ANALYZE,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
-                Feature.HIGHLIGHT,
-                Feature.ATOMIC_REBUILD,
-                Feature.CURSOR_PAGINATION,
-                Feature.CURSOR_BY_RELEVANCE,
+                Feature.RESULTS_HIGHLIGHT,
+                Feature.INDEXING_ATOMIC_REBUILD,
+                Feature.PAGINATION_CURSOR,
+                Feature.PAGINATION_CURSOR_BY_RELEVANCE,
             }
         ),
         emulated=frozenset({Feature.FACET_SEARCH}),
@@ -345,9 +344,9 @@ class PostgresBackend(SqlBackend):
         self.vectors: bool = self.options.get("vectors", False)
         self._iterative: bool | None = None
         # Fuzzy matching and spelling suggestions both need pg_trgm.
-        extra = {Feature.TEXT_FUZZY, Feature.SUGGEST} if self.fuzzy else set()
+        extra = {Feature.TEXT_FUZZY, Feature.TEXT_SUGGEST} if self.fuzzy else set()
         if self.vectors:
-            extra.add(Feature.VECTOR_SEARCH)
+            extra.add(Feature.VECTOR_NEAREST)
         if extra:
             self.features = replace(
                 type(self).features, supported=type(self).features.supported | extra
@@ -401,7 +400,7 @@ class PostgresBackend(SqlBackend):
 
     def equals(self, index: type["Index"], name: str, value: Any) -> Condition | None:
         declared = index.get_field(name)
-        inner = element(declared)
+        inner = declared.element
         if inner.type_name == "decimal":
             return None  # "1.50" and "1.5" are equal numbers but not equal JSON
         encoded = inner.to_json(value)
@@ -591,7 +590,7 @@ class PostgresBackend(SqlBackend):
         PostgreSQL ships one, else ``config``."""
         declared = index.get_fields().get(name) if name is not None else None
         if declared is not None:
-            found = languages.get(getattr(element(declared), "language", None))
+            found = languages.get(getattr(declared.element, "language", None))
             if found is not None and found.postgres:
                 return found.postgres
         return self.config

@@ -18,6 +18,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
+from sift.backends.base.steps import Call, Steps
+
 if TYPE_CHECKING:
     from sift.query.search import SearchSpec
     from sift.results import Results
@@ -60,47 +62,42 @@ class ResultCache:
     def dirty_key(self, alias: str, index: type["Index"]) -> str:
         return f"{self.prefix}:dirty:{alias}:{index._meta.name}"
 
-    def generation(self, alias: str, index: type["Index"]) -> str:
-        key = self.generation_key(alias, index)
-        token = self.store.get(key)
-        dirty = (
-            self.store.get(self.dirty_key(alias, index)) if self.max_staleness else None
+    def get(self, key: str) -> Call[Any]:
+        return Call(lambda: self.store.get(key), lambda: self.store.aget(key))
+
+    def set(self, key: str, value: Any, timeout: float | None) -> Call[None]:
+        return Call(
+            lambda: self.store.set(key, value, timeout),
+            lambda: self.store.aset(key, value, timeout),
         )
-        if token is None or (
-            dirty is not None and self.clock() - dirty >= self.max_staleness
-        ):
-            token = uuid.uuid4().hex
-            self.store.set(key, token, None)
-            if dirty is not None:
-                self.store.set(self.dirty_key(alias, index), None, None)
-        return token
 
-    async def ageneration(self, alias: str, index: type["Index"]) -> str:
+    def generation(self, alias: str, index: type["Index"]) -> Steps[str]:
+        """The token that cache keys of ``index`` on ``alias`` include now."""
         key = self.generation_key(alias, index)
-        token = await self.store.aget(key)
         dirty_key = self.dirty_key(alias, index)
-        dirty = await self.store.aget(dirty_key) if self.max_staleness else None
+        token = yield self.get(key)
+        dirty = (yield self.get(dirty_key)) if self.max_staleness else None
         if token is None or (
             dirty is not None and self.clock() - dirty >= self.max_staleness
         ):
             token = uuid.uuid4().hex
-            await self.store.aset(key, token, None)
+            yield self.set(key, token, None)
             if dirty is not None:
-                await self.store.aset(dirty_key, None, None)
+                yield self.set(dirty_key, None, None)
         return token
 
-    def invalidate(self, alias: str, index: type["Index"]) -> None:
+    def invalidate(self, alias: str, index: type["Index"]) -> Steps[None]:
         """Make the cached results of ``index`` on ``alias`` stale.
 
         Immediately, or with ``max_staleness`` at the end of the window that
         the first write since the last turnover started.
         """
         if not self.max_staleness:
-            self.store.set(self.generation_key(alias, index), uuid.uuid4().hex, None)
+            yield self.set(self.generation_key(alias, index), uuid.uuid4().hex, None)
             return
         dirty_key = self.dirty_key(alias, index)
-        if self.store.get(dirty_key) is None:
-            self.store.set(dirty_key, self.clock(), None)
+        if (yield self.get(dirty_key)) is None:
+            yield self.set(dirty_key, self.clock(), None)
 
     def entry(self, results: "Results[Any]") -> "Results[Any]":
         """What gets stored for a result: without the raw response unless ``store_raw``."""

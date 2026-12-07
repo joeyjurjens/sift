@@ -150,7 +150,7 @@ class NativeSynonymsBackend(MemoryBackend):
     features = replace(
         MemoryBackend.features,
         supported=MemoryBackend.features.supported
-        | {Feature.SYNONYMS, Feature.STOPWORDS},
+        | {Feature.TEXT_SYNONYMS, Feature.TEXT_STOPWORDS},
     )
 
     def set_synonyms(self, index, rules):

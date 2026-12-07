@@ -23,13 +23,13 @@ from typing import Any
 
 import pytest
 
-from sift import configuration
+from sift import configuration, indexing
 from sift.backends.base.base import BaseBackend
 from sift.backends.base.features import Feature
 from sift.backends.base.handler import backends
-from sift.backends.base.highlight import Snippets
 from sift.configuration import AddedField, FieldSettings, IndexSettings
-from sift.exceptions import InvalidCursor, UnsupportedFeature
+from sift.display.highlight import Snippets
+from sift.exceptions import InvalidCursor, RebuildRunning, UnsupportedFeature
 from sift.query.facets import CalendarInterval
 from sift.query.nodes import (
     Autocomplete,
@@ -395,7 +395,7 @@ class BackendConformance:
         assert found("sea garden") == ["1"], "all words"
         assert found("sea -apartment") == ["1", "2"], "-word excludes"
         assert found('"sea view"') == ["4"], "quotes make a phrase"
-        if not backend.features.has(Feature.USER_SYNTAX):
+        if not backend.features.has(Feature.TEXT_USER_SYNTAX):
             assert found("cabin or loft") == ["2", "3"], "or joins neighbours"
 
     def test_phrase(
@@ -441,7 +441,7 @@ class BackendConformance:
     def test_autocomplete_highlights_the_completed_word(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.TEXT_AUTOCOMPLETE, Feature.HIGHLIGHT)
+        _requires(backend, Feature.TEXT_AUTOCOMPLETE, Feature.RESULTS_HIGHLIGHT)
         index = ConformancePlaceIndex
         hit = (
             search.query(Autocomplete("cott")).highlight(index.title).execute().hits[0]
@@ -456,7 +456,7 @@ class BackendConformance:
     def test_pinned_documents_lead_even_without_matching(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.PINNED, Feature.TEXT_MATCH)
+        _requires(backend, Feature.RANKING_PINNED, Feature.TEXT_MATCH)
         results = search.query(Pinned(("3", "2"), Match("sea"))).execute()
         found = [hit.id for hit in results]
         assert found[:2] == ["3", "2"], "pinned, in their order; 3 doesn't match 'sea'"
@@ -466,7 +466,7 @@ class BackendConformance:
     def test_pinned_documents_lead_without_text(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.PINNED)
+        _requires(backend, Feature.RANKING_PINNED)
         assert search.query(Everything()).execute().total == 4, "like no query"
         results = search.query(Pinned(("3", "2"), Everything())).execute()
         found = [hit.id for hit in results]
@@ -486,7 +486,7 @@ class BackendConformance:
     def test_nearest_vectors(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.VECTOR_SEARCH)
+        _requires(backend, Feature.VECTOR_NEAREST)
         embedding = ConformancePlaceIndex.embedding
         assert ids(search.query(embedding.nearest((1, 0, 0), k=4))) == [
             "1",
@@ -504,7 +504,7 @@ class BackendConformance:
     def test_nearest_vectors_after_filters(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.VECTOR_SEARCH)
+        _requires(backend, Feature.VECTOR_NEAREST)
         index = ConformancePlaceIndex
         nearest = search.query(index.embedding.nearest((1, 0, 0), k=2))
         assert ids(nearest.filter(index.kind == "apartment")) == ["4", "2"]
@@ -512,7 +512,7 @@ class BackendConformance:
     def test_hybrid_fuses_text_and_vector_rankings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.HYBRID_SEARCH)
+        _requires(backend, Feature.VECTOR_HYBRID)
         index = ConformancePlaceIndex
         near_forest = index.embedding.nearest((0, 1, 0), k=4)
         # "sea" finds 1, 2, 4; the vector ranks 3 (forest) first.
@@ -529,7 +529,7 @@ class BackendConformance:
     def test_spelling_suggestions(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.SUGGEST)
+        _requires(backend, Feature.TEXT_SUGGEST)
         suggestion = search.suggest("cotage by the sea")
         assert suggestion is not None
         assert suggestion.text == "cottage by the sea"
@@ -647,7 +647,7 @@ class BackendConformance:
     def test_sort_by_distance(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.SORT_GEO)
+        _requires(backend, Feature.SORT_GEO_DISTANCE)
         index = ConformancePlaceIndex
         utrecht = GeoPoint(52.09, 5.12)
         nearest = search.order_by(index.location.by_distance(utrecht))
@@ -678,7 +678,7 @@ class BackendConformance:
     def test_collapse_keeps_the_best_hit_per_group(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.COLLAPSE)
+        _requires(backend, Feature.RESULTS_COLLAPSE)
         index = ConformancePlaceIndex
         by_price = search.order_by(index.price.desc()).collapse(index.kind).execute()
         assert [hit.id for hit in by_price] == ["2", "1", "3"]
@@ -730,7 +730,7 @@ class BackendConformance:
     def test_cursor_pagination_walks_every_hit_once(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.CURSOR_PAGINATION)
+        _requires(backend, Feature.PAGINATION_CURSOR)
         index = ConformancePlaceIndex
         for ordered in (
             search.order_by(index.price.desc()),
@@ -745,7 +745,7 @@ class BackendConformance:
     def test_cursor_pagination_with_relevance(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.CURSOR_BY_RELEVANCE, Feature.TEXT_MATCH)
+        _requires(backend, Feature.PAGINATION_CURSOR_BY_RELEVANCE, Feature.TEXT_MATCH)
         ranked = search.query("sea")
         everything = [hit.id for hit in ranked.page(1, size=10).execute()]
         assert self._walk(ranked, 1) == everything
@@ -753,7 +753,9 @@ class BackendConformance:
     def test_cursor_pagination_ordered_by_boosts_alone(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.CURSOR_BY_RELEVANCE, Feature.RANKING_BOOST)
+        _requires(
+            backend, Feature.PAGINATION_CURSOR_BY_RELEVANCE, Feature.RANKING_BOOST
+        )
         boosted = search.boost(ConformancePlaceIndex.price)
         everything = [hit.id for hit in boosted.page(1, size=10).execute()]
         assert everything == ["2", "4", "1", "3"]
@@ -763,7 +765,7 @@ class BackendConformance:
     def test_cursor_pages_keep_the_total_and_facet_counts(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.CURSOR_PAGINATION, Feature.FACET_TERMS)
+        _requires(backend, Feature.PAGINATION_CURSOR, Feature.FACET_TERMS)
         index = ConformancePlaceIndex
         ordered = search.order_by(index.price.desc()).facet(index.kind.terms())
         first = ordered.page(1, size=2).execute()
@@ -776,7 +778,7 @@ class BackendConformance:
     def test_cursors_must_match_the_sort(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.CURSOR_PAGINATION)
+        _requires(backend, Feature.PAGINATION_CURSOR)
         index = ConformancePlaceIndex
         cursor = (
             search.order_by(index.price.desc()).page(1, size=1).execute().next_cursor
@@ -1086,7 +1088,7 @@ class BackendConformance:
     def test_snapshot_pages_ignore_later_writes(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.SNAPSHOT)
+        _requires(backend, Feature.PAGINATION_SNAPSHOT)
         index = ConformancePlaceIndex
         ordered = search.order_by(index.price.asc()).snapshot().page(1, size=2)
         first = ordered.execute()
@@ -1111,7 +1113,7 @@ class BackendConformance:
     def test_scan_returns_every_hit(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.CURSOR_PAGINATION)
+        _requires(backend, Feature.PAGINATION_CURSOR)
         index = ConformancePlaceIndex
         scanned = [hit.id for hit in search.order_by(index.price.asc()).scan(size=3)]
         assert scanned == ["3", "1", "4", "2"]
@@ -1129,7 +1131,7 @@ class BackendConformance:
     def test_scan_keeps_ticked_facet_values(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.CURSOR_PAGINATION, Feature.FACET_TERMS)
+        _requires(backend, Feature.PAGINATION_CURSOR, Feature.FACET_TERMS)
         index = ConformancePlaceIndex
         apartments = search.facet(index.kind.terms().select("apartment")).order_by(
             index.price.asc()
@@ -1196,10 +1198,10 @@ class BackendConformance:
         (hit,) = results.hits
         assert (hit.doc.title, hit.doc.kind) == ("Forest cabin", "cabin")
         assert hit.doc.body is None and hit.doc.price is None
-        if backend.features.has(Feature.HIGHLIGHT):
+        if backend.features.has(Feature.RESULTS_HIGHLIGHT):
             marked = search.query("forest").only(index.kind).highlight(index.body)
             assert "forest" in marked.execute().hits[0].highlights["body"][0].lower()
-        if backend.features.has(Feature.CURSOR_PAGINATION):
+        if backend.features.has(Feature.PAGINATION_CURSOR):
             ordered = (
                 search.order_by(index.price.asc()).only(index.title).page(1, size=2)
             )
@@ -1328,7 +1330,7 @@ class BackendConformance:
             assert [hit.id for hit in words.execute()] == ["kettle"]
             # A text variant reads like its field wherever it's stored, and
             # hits show it, whether sift or the engine filled it
-            # (Feature.NATIVE_VARIANTS).
+            # (Feature.INDEXING_NATIVE_VARIANTS).
             titled = search.query(
                 Match("stand", fields=(index.title_words.boosted(1),))
             )
@@ -1337,7 +1339,7 @@ class BackendConformance:
             assert found.hits[0].doc.title_words == "Kettle stand"
             only = titled.only(index.title_words).execute().hits[0]
             assert only.doc.title_words == "Kettle stand"
-            if backend.features.has(Feature.HIGHLIGHT):
+            if backend.features.has(Feature.RESULTS_HIGHLIGHT):
                 marked = titled.highlight(index.title_words).execute().hits[0]
                 (fragment,) = marked.highlights["title_words"]
                 assert "<mark>stand</mark>" in fragment.lower()
@@ -1472,7 +1474,7 @@ class BackendConformance:
 
     def test_custom_analyzers(self, backend: BaseBackend, alias: str) -> None:
         """Prefixes are stored, not searched: "lam" finds lamp, not lantern."""
-        _requires(backend, Feature.ANALYZERS)
+        _requires(backend, Feature.TEXT_ANALYZERS)
         index = ConformanceTypingIndex
         backend.setup(index)
         backend.clear(index).wait()
@@ -1493,7 +1495,7 @@ class BackendConformance:
 
     def test_preset_examples_hold(self, backend: BaseBackend) -> None:
         """The admin shows each preset's example; the engine must agree."""
-        _requires(backend, Feature.ANALYZERS)
+        _requires(backend, Feature.TEXT_ANALYZERS)
         for preset in PRESETS.values():
             assert preset.example is not None, f"{preset.name} has no example"
             stored, query = preset.example
@@ -1599,7 +1601,7 @@ class BackendConformance:
     def test_highlight_marks_terms(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.TEXT_MATCH, Feature.HIGHLIGHT)
+        _requires(backend, Feature.TEXT_MATCH, Feature.RESULTS_HIGHLIGHT)
         index = ConformancePlaceIndex
         hit = search.query("cabin").highlight(index.title).execute().hits[0]
         assert any("<mark>cabin</mark>" in f.lower() for f in hit.highlights["title"])
@@ -1607,7 +1609,7 @@ class BackendConformance:
     def test_highlight_snippets(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.TEXT_MATCH, Feature.HIGHLIGHT)
+        _requires(backend, Feature.TEXT_MATCH, Feature.RESULTS_HIGHLIGHT)
         index = ConformancePlaceIndex
         body = "quiet words " * 40 + "a hidden lake nearby " + "more words " * 40
         backend.upsert(
@@ -1625,7 +1627,7 @@ class BackendConformance:
     def test_highlights_escape_indexed_markup(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.TEXT_MATCH, Feature.HIGHLIGHT)
+        _requires(backend, Feature.TEXT_MATCH, Feature.RESULTS_HIGHLIGHT)
         index = ConformancePlaceIndex
         hostile = {**PLACES[2], "id": 5, "title": "<img src=x onerror=alert(1)> cabin"}
         backend.upsert(index, [index.prepare(hostile)]).wait()
@@ -1650,6 +1652,17 @@ class BackendConformance:
         assert {b.value: b.count for b in again.facets[index.kind].buckets} == {
             "apartment": 2
         }
+
+    def test_async_close_lets_later_searches_reconnect(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        async def search_then_close() -> int:
+            total = (await search.aexecute()).total
+            await backend.aclose()
+            return total
+
+        assert asyncio.run(search_then_close()) == 4
+        assert asyncio.run(search.aexecute()).total == 4
 
     def test_results_survive_pickling(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -1677,7 +1690,7 @@ class BackendConformance:
     def test_rebuild_swaps_documents_in_one_step(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.ATOMIC_REBUILD)
+        _requires(backend, Feature.INDEXING_ATOMIC_REBUILD)
         index = ConformancePlaceIndex
         rebuild = backend.start_rebuild(index)
         rebuild.upsert([index.prepare({**PLACES[0], "id": 9, "title": "New"})]).wait()
@@ -1688,25 +1701,25 @@ class BackendConformance:
     def test_writes_during_a_rebuild_survive_the_swap(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.ATOMIC_REBUILD)
+        _requires(backend, Feature.INDEXING_ATOMIC_REBUILD)
         index = ConformancePlaceIndex
         rebuild = backend.start_rebuild(index)
         rebuild.upsert([index.prepare(PLACES[0]), index.prepare(PLACES[1])]).wait()
         # As another process would: find the rebuild in the backend's storage.
-        backend._rebuild_checks.clear()
+        backend.forget_rebuild_checks()
         backend.upsert(index, [index.prepare({**PLACES[2], "price": 95})]).wait()
-        backend._rebuild_checks.clear()
+        backend.forget_rebuild_checks()
         backend.delete(index, ["2"]).wait()
         rebuild.promote()
         assert sorted(ids(search)) == ["1", "3"]
         assert ids(search.filter(ConformancePlaceIndex.price == 95)) == ["3"]
-        backend._rebuild_checks.clear()
+        backend.forget_rebuild_checks()
         assert backend.rebuilding(index) is None
 
     def test_aborted_rebuild_leaves_the_index_alone(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        _requires(backend, Feature.ATOMIC_REBUILD)
+        _requires(backend, Feature.INDEXING_ATOMIC_REBUILD)
         index = ConformancePlaceIndex
         rebuild = backend.start_rebuild(index)
         rebuild.upsert([index.prepare({**PLACES[0], "id": 9})]).wait()
@@ -1716,6 +1729,77 @@ class BackendConformance:
         again.upsert([index.prepare(PLACES[1])]).wait()
         again.promote()
         assert ids(search) == ["2"]
+
+    def test_a_second_rebuild_is_refused_while_one_runs(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.INDEXING_ATOMIC_REBUILD)
+        index = ConformancePlaceIndex
+        running = backend.start_rebuild(index)
+        try:
+            with pytest.raises(RebuildRunning, match="force=True"):
+                backend.start_rebuild(index)
+            forced = backend.start_rebuild(index, force=True)
+            forced.upsert([index.prepare(PLACES[3])]).wait()
+            forced.promote()
+        except BaseException:
+            running.abort()
+            raise
+        assert ids(search) == ["4"]
+
+    def test_async_writes_are_visible_once_awaited(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+
+        async def write() -> None:
+            await backend.asetup(index)
+            await (await backend.adelete(index, ["1", "2"]))
+            assert sorted(ids(search)) == ["3", "4"]
+            updated = {**PLACES[2], "price": 999}
+            await (await backend.aupsert(index, [index.prepare(updated)]))
+            assert ids(search.filter(index.price == 999)) == ["3"]
+            await (await backend.aclear(index))
+
+        asyncio.run(write())
+        assert search.execute().total == 0
+
+    def test_async_rebuild_keeps_writes_made_meanwhile(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        _requires(backend, Feature.INDEXING_ATOMIC_REBUILD)
+        index = ConformancePlaceIndex
+
+        async def rebuild() -> None:
+            staged = await backend.astart_rebuild(index)
+            await (await staged.aupsert([index.prepare(PLACES[0])]))
+            backend.forget_rebuild_checks()
+            await (await backend.aupsert(index, [index.prepare(PLACES[1])]))
+            assert search.execute().total == 4, "the old documents stay meanwhile"
+            await staged.apromote()
+
+        asyncio.run(rebuild())
+        assert sorted(ids(search)) == ["1", "2"]
+
+    def test_indexing_runs_async_too(
+        self, alias: str, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        index = ConformancePlaceIndex
+        sizes: list[int] = []
+
+        async def index_places() -> None:
+            for result in await indexing.arebuild(
+                index, PLACES[:3], using=[alias], batch_size=2, progress=sizes.append
+            ):
+                await result
+            for result in await indexing.adelete(index, ["1"], using=[alias]):
+                await result
+            for result in await indexing.aupdate(index, PLACES[3:], using=[alias]):
+                await result
+
+        asyncio.run(index_places())
+        assert sizes == [2, 1]
+        assert sorted(ids(search)) == ["2", "3", "4"]
 
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -1728,8 +1812,8 @@ class BackendConformance:
             Feature.FACET_HISTOGRAM: search.facet(index.price.histogram(interval=10)),
             Feature.FACET_RANGES: search.facet(index.price.ranges([(None, 100)])),
             Feature.FACET_STATS: search.facet(index.price.stats()),
-            Feature.HIGHLIGHT: search.query("sea").highlight(index.title),
-            Feature.VECTOR_SEARCH: search.query(index.embedding.nearest((1, 0, 0))),
+            Feature.RESULTS_HIGHLIGHT: search.query("sea").highlight(index.title),
+            Feature.VECTOR_NEAREST: search.query(index.embedding.nearest((1, 0, 0))),
         }
         for feature, probe in probes.items():
             if not backend.features.has(feature):

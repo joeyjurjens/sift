@@ -7,7 +7,7 @@ tables and says how to read a field, cast it and compare it.
 """
 
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -17,12 +17,19 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import TableValuedAlias
 
-from sift.backends.base import highlight
-from sift.backends.base.base import BaseBackend, Rebuild, WriteResult
+from sift.backends.base.base import BaseBackend
 from sift.backends.base.compiler import Compiler, handles
+from sift.backends.base.writes import Rebuild, WriteResult
 from sift.backends.sql.connection import EngineConnection, SqlConnection
+from sift.display import highlight
 from sift.exceptions import ConfigurationError, InvalidCursor
-from sift.query.facets import Facet, HistogramFacet, RangeFacet, StatsFacet, TermsFacet
+from sift.query.facets import (
+    Facet,
+    HistogramFacet,
+    RangeFacet,
+    StatsFacet,
+    TermsFacet,
+)
 from sift.query.nodes import (
     And,
     AnyOf,
@@ -67,10 +74,6 @@ _OPERATORS: dict[Comparison, Callable[[Expr, Expr], Condition]] = {
     Comparison.LT: lambda a, b: a < b,
     Comparison.LTE: lambda a, b: a <= b,
 }
-
-
-def element(declared: Field[Any]) -> Field[Any]:
-    return declared.inner if isinstance(declared, ListField) else declared
 
 
 @dataclass
@@ -311,7 +314,7 @@ class ElementFilterCompiler(FilterCompiler):
         attr = name.removeprefix(self.prefix)
         return (
             self.backend.element_value(self.elements.c.value, attr),
-            element(self.index.get_field(name)),
+            self.index.get_field(name).element,
         )
 
     def on_values(
@@ -416,7 +419,7 @@ REBUILDING = "__sift_rebuilding__"
 """Document id of the row that marks a running rebuild under its staging name."""
 
 
-class StagedRebuild(Rebuild):
+class StagedRebuild(Rebuild["SqlBackend"]):
     """Rebuild into rows under a staging name, then swap them in one transaction.
 
     A marker row under the staging name tells every process a rebuild is
@@ -426,26 +429,22 @@ class StagedRebuild(Rebuild):
     def __init__(self, backend: "SqlBackend", index: type["Index"]) -> None:
         self.backend = backend
         self.index = index
-        self.staging = staging_name(index)
+        self.target = staging_name(index)
         backend.setup(index)
-        backend.remove_all(self.staging)  # leftovers of an interrupted rebuild
-        backend.write(self.staging, index, [Document(REBUILDING, {})])
-        backend.note_rebuild(index, self.staging)
+        backend.remove_all(self.target)  # leftovers of an interrupted rebuild
+        backend.write(self.target, index, [Document(REBUILDING, {})])
 
-    def upsert(self, docs: Iterable[Document]) -> WriteResult:
-        count = self.backend.write(self.staging, self.index, list(docs))
-        return WriteResult(self.backend.alias, count)
+    def upsert(self, docs: list[Document]) -> WriteResult:
+        return self.backend._upsert_into(self.target, self.index, docs)
 
     def promote(self) -> None:
         backend = self.backend
         with backend.connection.atomic():
-            backend.remove(self.staging, [REBUILDING])
-            backend.replace(self.index._meta.name, self.staging)
-        backend.note_rebuild(self.index, None)
+            backend.remove(self.target, [REBUILDING])
+            backend.replace(self.index._meta.name, self.target)
 
     def abort(self) -> None:
-        self.backend.remove_all(self.staging)
-        self.backend.note_rebuild(self.index, None)
+        self.backend.remove_all(self.target)
 
 
 def staging_name(index: type["Index"]) -> str:
@@ -616,8 +615,8 @@ class SqlBackend(BaseBackend):
         """Delete documents ``ids`` stored under ``name`` (an index or its staging)."""
         raise NotImplementedError
 
-    def _delete(self, index: type["Index"], ids: list[str]) -> WriteResult:
-        return WriteResult(self.alias, self.remove(index._meta.name, ids))
+    def _live_target(self, index: type["Index"]) -> str:
+        return index._meta.name
 
     def _find_rebuild(self, index: type["Index"]) -> str | None:
         staging = staging_name(index)
@@ -662,13 +661,10 @@ class SqlBackend(BaseBackend):
     def decode_data(self, data: Any) -> dict[str, Any]:
         return json.loads(data) if isinstance(data, str | bytes) else dict(data)
 
-    def _upsert(self, index: type["Index"], docs: list[Document]) -> WriteResult:
-        return WriteResult(self.alias, self.write(index._meta.name, index, docs))
-
     def _clear(self, index: type["Index"]) -> WriteResult:
         return WriteResult(self.alias, self.remove_all(index._meta.name))
 
-    def _start_rebuild(self, index: type["Index"]) -> Rebuild:
+    def _start_rebuild(self, index: type["Index"]) -> Rebuild[Any]:
         return StagedRebuild(self, index)
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> dict[str, Any]:
@@ -901,7 +897,7 @@ class SqlBackend(BaseBackend):
         selections: dict[str, Condition],
     ) -> FacetResult:
         declared = index.get_field(facet.field)
-        inner = element(declared)
+        inner = declared.element
         own_excluded = isinstance(facet, TermsFacet) and facet.multi
         where = [
             *base,

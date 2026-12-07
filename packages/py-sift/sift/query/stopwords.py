@@ -2,7 +2,7 @@
 
 Removal touches ``Match`` text only; phrases keep every word, and a query
 made of nothing but stopwords is kept as typed. Engines with native
-stopwords (``Feature.STOPWORDS``) get the list instead (``set_stopwords``).
+stopwords (``Feature.TEXT_STOPWORDS``) get the list instead (``set_stopwords``).
 """
 
 from collections.abc import Iterable
@@ -47,7 +47,7 @@ def _apply(
     return replace(spec, query=remove(spec.query, stopwords))
 
 
-rules = RuleSource(frozenset[str](), _apply, native=Feature.STOPWORDS)
+rules = RuleSource(frozenset[str](), _apply, native=Feature.TEXT_STOPWORDS)
 """Stopwords left out of every search:
 ``stopwords.rules.use(lambda index: parse("the, a"))``. Engines with native
 stopwords get the list on setup and rebuild (and ``backend.set_stopwords()``

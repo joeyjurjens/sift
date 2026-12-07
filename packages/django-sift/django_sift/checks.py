@@ -18,8 +18,8 @@ from typing import Any
 from django.core import checks
 
 from sift import checks as sift_checks
-from sift.backends.base.base import Issue, Level
 from sift.backends.base.handler import backends
+from sift.backends.base.health import Issue, Level
 from sift.exceptions import SiftError
 from sift.query.search import Search
 from sift.registry import registry
