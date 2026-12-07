@@ -1,8 +1,16 @@
 # sift
 
-A search library for Python. You define an index as a class and query it with the same API on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL or SQLite.
+sift is a search library for Python, Django and Wagtail. You define an index as a class and query it with the same API on Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL or SQLite.
 
-> Early development. The API may still change.
+It supports full-text search, filters, facets, sorting, highlighting, autocomplete, synonyms, and vector and hybrid search. If a search uses something the backend can't do, sift raises an error instead of returning different results.
+
+> sift is in early development. The API may still change.
+
+## Python
+
+```bash
+pip install "python-sift[meilisearch]"
+```
 
 ```python
 import python_sift as sift
@@ -31,31 +39,59 @@ results = (
 )
 ```
 
-It supports full-text search, filters, facets, sorting, highlighting, autocomplete, synonyms, vector and hybrid search. If a search uses something the backend can't do, it raises an error instead of returning different results.
+Each engine's client is an extra: `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `solr`, and `sql` for PostgreSQL and SQLite.
 
-## Install
+## Django
 
 ```bash
-pip install "python-sift[meilisearch]"
+pip install django-sift
 ```
 
-Extras: `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `solr`, and `sql` for PostgreSQL and SQLite (install your database driver too).
+django-sift indexes your models and keeps the index up to date when they're saved or deleted. It also has search forms and views, a JavaScript helper for live filtering, Django REST Framework and django-filter support, and a search console in the Django admin for synonyms, pinned results, relevance and analytics. The PostgreSQL and SQLite backends run on your Django database, so you can start without a search engine.
 
-## Django and Wagtail
+```python
+# shop/sift.py
+import django_sift as sift
 
-These are optional packages on top of the core:
+from .models import Product
 
-| Package | Adds |
-|---|---|
-| [`django-sift`](packages/django-sift) | Indexes for models that stay in sync, search forms and views, DRF and django-filter support, and a search console in the admin |
-| [`django-sift-modelsearch`](packages/django-sift-modelsearch) | A django-modelsearch backend, so `Model.objects.search()` runs on sift |
-| [`django-sift-wagtail`](packages/django-sift-wagtail) | Wagtail's search on sift, and the search console in Wagtail's admin |
+
+@sift.register
+class ProductIndex(sift.ModelIndex):
+    title = sift.TextField(boost=3)
+    brand = sift.KeywordField(filterable=True, facetable=True)
+    price = sift.DecimalField(filterable=True, sortable=True)
+
+    class Meta:
+        model = Product
+```
+
+See the [Django quick start](https://joeyjurjens.github.io/sift/start/quick-start/).
+
+## Wagtail
+
+```bash
+pip install django-sift-wagtail
+```
+
+django-sift-wagtail makes sift the search backend for Wagtail. Your pages keep their `search_fields`, and Wagtail's admin search, choosers, snippet listings and `Page.objects.search()` run on sift. The search console shows up in Wagtail's admin.
+
+```python
+WAGTAILSEARCH_BACKENDS = {"default": {"BACKEND": "django_sift_modelsearch.backend"}}
+```
+
+For Django projects that use django-modelsearch without Wagtail, install `django-sift-modelsearch`. See [Wagtail and django-modelsearch](https://joeyjurjens.github.io/sift/guides/wagtail/).
 
 ## Documentation
 
-[joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/). Start with the [quick start](docs/src/content/docs/start/quick-start.md) or [choosing a backend](docs/src/content/docs/start/choosing-a-backend.md).
+The documentation is at [joeyjurjens.github.io/sift](https://joeyjurjens.github.io/sift/). Good places to start:
 
-The [demo](demo) is a Django shop and a Wagtail site running on sift.
+- [Installation](https://joeyjurjens.github.io/sift/start/installation/)
+- [Quick start](https://joeyjurjens.github.io/sift/start/quick-start/)
+- [Choosing a backend](https://joeyjurjens.github.io/sift/start/choosing-a-backend/)
+- [Features per backend](https://joeyjurjens.github.io/sift/reference/backends/)
+
+The [demo](demo) is a Django shop and a Wagtail site that use sift.
 
 ## License
 
