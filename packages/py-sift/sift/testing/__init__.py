@@ -318,6 +318,40 @@ class ConformancePricedIndex(Index):
         name = "sift_conformance_priced"
 
 
+TRICKY: dict[str, str] = {
+    # Document id: a value that is also the document's label and title.
+    "a) || (id:=x": "a) || (id:=x",
+    'x" OR "1"="1': 'x" OR "1"="1',
+    "{!terms f=id}1": "{!terms f=id}1",
+    "*:*": "*:*",
+    "NOT x": "NOT x",
+    "x AND y": "x AND y",
+    "it's": 'it\'s "quoted"',
+    "back\\slash\\": "back\\slash\\",
+    "tick": "back`tick` here",
+    "punctuation": "a, b: c; d = e < f > g",
+    "brackets": "(round) [square] {curly}",
+    "operators": "&& || ! - + * ? ~ ^ /",
+    "c++": "c++",
+    "c#": "c#",
+    "100% _under_ #hash": "100% _under_ #hash",
+    "line\nbreak": "line\nbreak",
+    "padded": "  padded  ",
+    "東京 🎉": "Café 東京 🎉 שלום",
+    "l" * 400: "long " + "x" * 5000,
+}
+"""Values with quotes, escapes and the engines' own syntax, which every
+backend must store and find exactly."""
+
+
+class ConformanceTrickyIndex(Index):
+    title = TextField()
+    label = KeywordField(filterable=True, facetable=True)
+
+    class Meta:
+        name = "sift_conformance_tricky"
+
+
 class _GroupPrices:
     def keys(self) -> list[str]:
         return ["retail", "wholesale"]
@@ -332,7 +366,7 @@ class _GroupPrices:
         return obj["prices"].get(key)
 
 
-def ids(search: Search[ConformancePlaceIndex]) -> list[str]:
+def ids[I: Index](search: Search[I]) -> list[str]:
     return [hit.id for hit in search.execute()]
 
 
@@ -1819,6 +1853,145 @@ class BackendConformance:
         asyncio.run(index_places())
         assert sizes == [2, 1]
         assert sorted(ids(search)) == ["2", "3", "4"]
+
+    @pytest.fixture
+    def tricky(self, backend: BaseBackend) -> Iterator[Search[ConformanceTrickyIndex]]:
+        index = ConformanceTrickyIndex
+        backend.setup(index)
+        backend.clear(index).wait()
+        documents = [
+            index.prepare({"id": doc_id, "title": value, "label": value})
+            for doc_id, value in TRICKY.items()
+        ]
+        backend.upsert(index, documents).wait()
+        yield index.search().using(backend.alias).page(1, size=len(TRICKY) + 10)
+        backend.clear(index).wait()
+
+    def test_tricky_values_are_stored_and_filtered_exactly(
+        self, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        label = ConformanceTrickyIndex.label
+        assert {hit.id: hit.doc.label for hit in tricky.execute()} == TRICKY
+        for doc_id, value in TRICKY.items():
+            assert ids(tricky.filter(label == value)) == [doc_id], value[:40]
+            others = sorted(ids(tricky.exclude(label == value)))
+            assert others == sorted(set(TRICKY) - {doc_id}), value[:40]
+        pair = ["a) || (id:=x", "c++"]
+        found = ids(tricky.filter(label.any_of(TRICKY[key] for key in pair)))
+        assert sorted(found) == sorted(pair)
+        everything = ids(tricky.filter(label.any_of(TRICKY.values())))
+        assert sorted(everything) == sorted(TRICKY)
+
+    def test_tricky_values_match_by_prefix(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        _requires(backend, Feature.FILTER_STARTSWITH)
+        label = ConformanceTrickyIndex.label
+        for doc_id, value in TRICKY.items():
+            prefix = value[:6]
+            assert doc_id in ids(tricky.filter(label.startswith(prefix))), prefix
+
+    def test_tricky_values_are_facet_values(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        _requires(backend, Feature.FACET_TERMS, Feature.FACET_DISJUNCTIVE)
+        label = ConformanceTrickyIndex.label
+        facet = label.terms(size=len(TRICKY), multi=True)
+
+        def shown(value: str) -> str:
+            return value[:255]  # Typesense cuts facet values to 255 characters
+
+        results = tricky.facet(facet).execute()
+        counts = {shown(b.value): b.count for b in results.facets[label].buckets}
+        assert counts == {shown(value): 1 for value in TRICKY.values()}
+        for doc_id, value in TRICKY.items():
+            chosen = tricky.facet(facet.select(value)).execute()
+            assert [hit.id for hit in chosen] == [doc_id], value[:40]
+            buckets = chosen.facets[label].buckets
+            assert [shown(b.value) for b in buckets if b.selected] == [shown(value)]
+
+    def test_tricky_text_is_searched_as_words(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        _requires(backend, Feature.TEXT_MATCH)
+        for doc_id, value in TRICKY.items():
+            if any(char.isalnum() for char in value):
+                assert doc_id in ids(tricky.query(value)), value[:40]
+        # Syntax is read as words, never as syntax: nothing matches everything.
+        for text in ["*:*", "*", "x AND y", "NOT x", 'x" OR "1"="1', "-x"]:
+            for node in (Match(text), Autocomplete(text)):
+                if node.requires and not backend.features.has(node.requires):
+                    continue
+                assert len(ids(tricky.query(node))) < len(TRICKY), (node, text)
+        # Sift's own search syntax: words, phrases and -exclusions only.
+        if backend.features.has(Feature.TEXT_USER_SYNTAX):
+            assert ids(tricky.query(UserQuery('"x" AND y'))) == ["x AND y"]
+            excluded = ids(tricky.query(UserQuery("x -AND")))
+            assert "x AND y" not in excluded and "NOT x" in excluded
+        every_word = Match("NOT x", operator=Operator.AND)
+        assert "NOT x" in ids(tricky.query(every_word))
+        assert ids(tricky.query(Match("salt NOT x", operator=Operator.AND))) == []
+
+    def test_tricky_ids_filter_pin_and_delete(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        chosen = ("a) || (id:=x", 'x" OR "1"="1', "{!terms f=id}1", "*:*")
+        assert sorted(ids(tricky.filter(DocumentIds(chosen)))) == sorted(chosen)
+        rest = sorted(ids(tricky.exclude(DocumentIds(chosen))))
+        assert rest == sorted(set(TRICKY) - set(chosen))
+        if backend.features.has(Feature.RANKING_PINNED):
+            pinned = ids(tricky.query(Pinned(chosen[::-1], Everything())))
+            assert pinned[:4] == list(chosen[::-1])
+        backend.delete(ConformanceTrickyIndex, list(chosen)).wait()
+        assert sorted(ids(tricky)) == sorted(set(TRICKY) - set(chosen))
+
+    def test_pins_may_repeat_and_run_past_a_hundred(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Elasticsearch's pinned query refuses both; a repeat keeps its first place."""
+        _requires(backend, Feature.RANKING_PINNED)
+        repeated = search.query(Pinned(("3", "2", "3"), Everything()))
+        assert ids(repeated)[:2] == ["3", "2"]
+        many = ("4", *(f"missing-{n}" for n in range(120)))
+        assert ids(search.query(Pinned(many, Everything())))[0] == "4"
+
+    def test_ids_an_engine_cant_filter_by_are_refused_and_still_deleted(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        """Typesense's id filter can't express some ids (``*``, backticks,
+        spaces at either end): filtering by them is refused, deleting works."""
+        index = ConformanceTrickyIndex
+        odd = ["*", " padded ", "back`tick", "a,b", "slash\\"]
+        documents = [
+            index.prepare({"id": doc_id, "title": "odd", "label": "odd"})
+            for doc_id in odd
+        ]
+        backend.upsert(index, documents).wait()
+        for doc_id in odd:
+            try:
+                found = ids(tricky.filter(DocumentIds((doc_id,))))
+            except UnsupportedFeature as refusal:
+                assert "document id" in str(refusal)
+            else:
+                assert found == [doc_id], doc_id
+        backend.delete(index, odd).wait()
+        assert sorted(ids(tricky)) == sorted(TRICKY)
+
+    def test_empty_strings_are_values_or_refused(
+        self, backend: BaseBackend, tricky: Search[ConformanceTrickyIndex]
+    ) -> None:
+        """Typesense matches string filters by their words; a blank value
+        has none, so filtering by it is refused."""
+        index = ConformanceTrickyIndex
+        backend.upsert(
+            index, [index.prepare({"id": "empty", "title": "", "label": ""})]
+        ).wait()
+        try:
+            found = ids(tricky.filter(index.label == ""))
+        except UnsupportedFeature as refusal:
+            assert "blank" in str(refusal)
+        else:
+            assert found == ["empty"]
 
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
