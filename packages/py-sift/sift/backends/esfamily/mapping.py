@@ -4,11 +4,12 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from sift.backends.base import variants
+from sift.backends.esfamily import analysis
 from sift.exceptions import ConfigurationError
 from sift.schema.fields import Field, TextField, VectorField
 from sift.schema.index import Document
 from sift.schema.objects import ElementsField, nested_parent
-from sift.text import analysis, languages
+from sift.text import languages
 from sift.text.analysis import Analyzer
 
 if TYPE_CHECKING:
@@ -108,11 +109,11 @@ def _field_mapping(field: Field[Any], family: str, *, autocomplete: bool) -> Jso
     if mapping.get("type") in ("text", "search_as_you_type"):
         if inner.analyzer is not None:
             # A configured analyzer; searches skip its index-only steps.
-            mapping["analyzer"] = analysis.engine_name(inner.analyzer)
-            mapping["search_analyzer"] = analysis.search_name(inner.analyzer)
+            mapping["analyzer"] = analysis.analyzer_name(inner.analyzer)
+            mapping["search_analyzer"] = analysis.search_analyzer_name(inner.analyzer)
         elif language is not None:
             # The language's built-in analyzer, unless the options name another.
-            mapping["analyzer"] = language.elasticsearch
+            mapping["analyzer"] = analysis.language_analyzer(language)
     mapping.update(field.options.get(family, {}))
     return _named(mapping)
 
@@ -212,11 +213,9 @@ def analysis_for(index: type["Index"], family: str) -> Json:
                 raise ConfigurationError(
                     f"{index._meta.name} uses two different analyzers named "
                     f"{configured.name!r}; engines would know both as "
-                    f"{analysis.engine_name(configured)!r}. Rename one."
+                    f"{analysis.analyzer_name(configured)!r}. Rename one."
                 )
-            definitions = merge(
-                definitions, analysis.elasticsearch_definition(configured)
-            )
+            definitions = merge(definitions, analysis.definition(configured))
     return definitions
 
 

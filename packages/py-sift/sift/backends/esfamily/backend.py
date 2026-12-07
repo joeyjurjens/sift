@@ -26,6 +26,7 @@ from sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from sift.backends.base.features import Feature, Features, Limits, WriteVisibility
 from sift.backends.base.steps import Call, Offload, Steps, arun, run
 from sift.backends.base.writes import AliasRebuild, Rebuild, WriteResult, rebuild_marker
+from sift.backends.esfamily import analysis
 from sift.backends.esfamily.compiler import (
     FilterCompiler,
     TextCompiler,
@@ -49,7 +50,6 @@ from sift.query.sorting import SCORE, by_score
 from sift.results import Bucket
 from sift.schema.fields import TextField, VectorField
 from sift.schema.index import Document
-from sift.text import analysis
 from sift.text.analysis import Analyzer, Stage
 
 if TYPE_CHECKING:
@@ -384,11 +384,11 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         return [token["token"] for token in self.json(response)["tokens"]]
 
     def _explain(self, analyzer: Analyzer, text: str, searching: bool) -> list[Stage]:
-        request = analysis.elasticsearch_explain_request(
+        request = analysis.explain_request(
             analyzer, text[:MAX_ANALYZE_TEXT], searching=searching
         )
         response = self.json(self.client.indices.analyze(body=request))
-        return analysis.elasticsearch_stages(analyzer, response, searching=searching)
+        return analysis.stages(analyzer, response, searching=searching)
 
     def _spelling_candidates(
         self, index: type["Index"], words: list[str], fields: list[str]

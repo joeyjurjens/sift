@@ -72,7 +72,7 @@ class TestMeilisearchBackend(BackendConformance):
             nearest.order_by(index.price.asc()).execute()
 
     def test_list_fields_tokenize_in_their_language(self, backend) -> None:
-        from sift.backends.meilisearch import settings_for
+        from sift.backends.meilisearch.schema import settings_for
 
         class NotesIndex(sift.Index):
             tags = sift.ListField(sift.TextField(language="nl"))

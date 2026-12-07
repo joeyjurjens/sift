@@ -305,6 +305,16 @@ class Index(Record):
         return found
 
     @classmethod
+    def nested_fields(cls) -> dict[str, NestedField[Any]]:
+        """The nested fields, by name: lists of elements that ``match()``
+        filters one at a time, which engines index apart."""
+        return {
+            name: composite
+            for name, composite in cls._objects.items()
+            if isinstance(composite, NestedField)
+        }
+
+    @classmethod
     def field(cls, name: str) -> Any:
         """A field by name, for fields configuration adds (``ProductIndex.field(
         "color").terms()``). Their types come from configuration, not code,

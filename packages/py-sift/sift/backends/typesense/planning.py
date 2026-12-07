@@ -1,0 +1,160 @@
+"""The searches a search becomes, sent together in multi-search requests."""
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from sift.backends.hosted import facets
+from sift.backends.hosted.numbers import Span
+from sift.backends.typesense.compiler import FilterCompiler, text_params
+from sift.backends.typesense.values import GEO_PREFIX, Json, attribute, joined
+from sift.display import highlight
+from sift.query.sorting import SCORE
+
+if TYPE_CHECKING:
+    from sift.query.search import SearchSpec
+    from sift.schema.index import Index
+
+MAX_FACET_VALUES = 1_000_000
+"""For range facets, which this also caps the distinct values of: all."""
+
+
+def sort_by(index: type["Index"], spec: "SearchSpec") -> str | None:
+    parts = []
+    for item in spec.sort:
+        direction = "desc" if item.descending else "asc"
+        if item.field == SCORE:
+            parts.append(f"_text_match:{direction}")
+        elif item.origin is not None:
+            lat, lon = item.origin
+            parts.append(f"{GEO_PREFIX}{item.field}({lat!r}, {lon!r}):{direction}")
+        else:
+            name = attribute(index, item.field)
+            parts.append(f"{name}(missing_values: last):{direction}")
+    return ",".join(parts) or None
+
+
+@dataclass
+class Plan:
+    """The main search plus one per terms facet that can't be counted by it
+    (``hosted.facets.split_terms``)."""
+
+    main: Json
+    common: Json
+    """The collection and text parameters, for follow-up searches."""
+    narrowed: str | None
+    """Filters plus facet selections, for follow-up searches."""
+    facets: dict[str, Json] = field(default_factory=dict)
+
+    def queries(self) -> list[Json]:
+        return [self.main, *self.facets.values()]
+
+    def counting(self) -> Json:
+        """A search counting the matches, without hits or pins."""
+        query = {**self.common, "per_page": 0, "highlight_fields": "none"}
+        query.pop("pinned_hits", None)
+        if self.narrowed is not None:
+            query["filter_by"] = self.narrowed
+        return query
+
+
+def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) -> Plan:
+    filters = FilterCompiler(index, alias)
+    text = text_params(index, spec.query, alias)
+    base = [filters.compile(node) for node in spec.filters]
+    chosen = facets.selections(spec, filters.compile)
+    narrowed = joined([*base, *chosen.values()])
+    common: Json = {"collection": collection, **text}
+    if text.get("q", "*") != "*":
+        common["stopwords"] = f"{collection}-stopwords"
+    main: Json = {**common, "page": spec.page, "per_page": spec.page_size}
+    if narrowed is not None:
+        main["filter_by"] = narrowed
+    if (sort := sort_by(index, spec)) is not None:
+        main["sort_by"] = sort
+    if spec.fields is not None:
+        main["include_fields"] = ",".join(["id", *spec.fields])
+    if spec.highlight:
+        names = ",".join(spec.highlight)
+        main.update(
+            highlight_fields=names,
+            highlight_full_fields=names,
+            highlight_start_tag=highlight.START,
+            highlight_end_tag=highlight.END,
+        )
+    else:
+        main["highlight_fields"] = "none"
+    plain, separate = facets.split_terms(spec)
+    if plain:
+        main["facet_by"] = ",".join(facet.field for facet in plain)
+        main["max_facet_values"] = max(facet.size for facet in plain)
+    if spec.collapse is not None:
+        main.update(group_by=spec.collapse, group_limit=1)
+    result = Plan(main, common=common, narrowed=narrowed)
+    for facet in separate:
+        query = {
+            **result.counting(),
+            "facet_by": facet.field,
+            "max_facet_values": facet.size,
+        }
+        query.pop("filter_by", None)
+        if (
+            narrowed_others := joined([*base, *facets.narrowing(chosen, facet)])
+        ) is not None:
+            query["filter_by"] = narrowed_others
+        result.facets[facet.field] = query
+    return result
+
+
+class RangeCounting:
+    """Numeric facets on Typesense: bounds from a facet's ``stats``, and one
+    range facet per field counting all its spans."""
+
+    def __init__(self, index: type["Index"], search_plan: Plan) -> None:
+        self.index = index
+        self.plan = search_plan
+
+    def stats_query(self, field: str) -> Json:
+        return {**self.plan.counting(), "facet_by": attribute(self.index, field)}
+
+    def bounds(self, field: str, response: Json) -> tuple[Any, Any] | None:
+        entry = next(iter(response.get("facet_counts") or []), {})
+        found = entry.get("stats") or {}
+        return (found["min"], found.get("max")) if "min" in found else None
+
+    def count_queries(self, field: str, spans: Sequence[Span]) -> list[Json]:
+        if not spans:
+            return []
+        whole = self.index.get_field(field).element.type_name not in (
+            "decimal",
+            "float",
+        )
+
+        def bound(value: float | None) -> str:
+            # Lower bounds are inclusive and upper ones exclusive, so on
+            # whole numbers both round up: [89.5, 120.5) holds 90 to 120.
+            if value is None:
+                return ""
+            return str(math.ceil(value)) if whole else repr(float(value))
+
+        ranges = ", ".join(
+            f"b{n}:[{bound(span.lower)}, {bound(span.upper)}]"
+            for n, span in enumerate(spans)
+        )
+        return [
+            {
+                **self.plan.counting(),
+                "facet_by": f"{attribute(self.index, field)}({ranges})",
+                "max_facet_values": MAX_FACET_VALUES,
+            }
+        ]
+
+    def counts(
+        self, field: str, spans: Sequence[Span], responses: Sequence[Json]
+    ) -> list[int]:
+        if not responses:
+            return [0] * len(spans)
+        entry = next(iter(responses[0].get("facet_counts") or []), {})
+        found = {item["value"]: item["count"] for item in entry.get("counts", [])}
+        return [found.get(f"b{n}", 0) for n in range(len(spans))]

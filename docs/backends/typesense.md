@@ -64,7 +64,7 @@ Typesense ranks by its text match score.
 
 | | |
 |---|---|
-| **Emulated** | multi-select facets (extra queries in one multi-search), histograms (stats, then range facets; ≤ 100 buckets), "did you mean" (from the words typo-tolerant searches matched) |
+| **Emulated** | multi-select facets, range facets and stats (extra searches in the search's multi-search), histograms (stats with the search, then range facets in a second request; ≤ 100 buckets), "did you mean" (from the words typo-tolerant searches matched) |
 | **Unsupported** | combined text queries (`a \| b`); `boost()`; cursors (Typesense filters can't compare text values, which keyset paging needs); excluding by `startswith` or geo (filters have no NOT, so sift rewrites negations into the opposite comparisons, and these have none); negations inside `match()` and excluding by `match()` (Typesense evaluates `!=` within an element over the whole document); pinning ids that contain `,` or `:` (`pinned_hits` can't express them) |
 | **Limits** | at most 250 hits per page; no limit on paging depth |
 | **Vectors** | cosine or inner product (`vec_dist`) |

@@ -2,6 +2,7 @@
 and the filters their selections make. What they count is in
 ``sift.results`` (``FacetResult``, ``Bucket``, ``Stats``)."""
 
+import datetime as dt
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -21,6 +22,28 @@ class CalendarInterval(StrEnum):
     WEEK = "week"
     MONTH = "month"
     YEAR = "year"
+
+    def start(self, day: dt.date) -> dt.date:
+        """The first day of the period ``day`` falls in; weeks start on Monday."""
+        match self:
+            case CalendarInterval.WEEK:
+                return day - dt.timedelta(days=day.weekday())
+            case CalendarInterval.MONTH:
+                return day.replace(day=1)
+            case CalendarInterval.YEAR:
+                return day.replace(month=1, day=1)
+        return day
+
+    def following(self, start: dt.date) -> dt.date:
+        """The first day of the period after the one starting on ``start``."""
+        match self:
+            case CalendarInterval.WEEK:
+                return start + dt.timedelta(days=7)
+            case CalendarInterval.MONTH:
+                return (start.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+            case CalendarInterval.YEAR:
+                return start.replace(year=start.year + 1)
+        return start + dt.timedelta(days=1)
 
 
 @dataclass(frozen=True)

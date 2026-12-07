@@ -510,16 +510,7 @@ class MemoryBackend(BaseBackend):
     def _bucket(value: Any, interval: float | CalendarInterval) -> Any:
         if not isinstance(interval, CalendarInterval):
             return math.floor(value / interval) * interval
-        day = value.date() if isinstance(value, dt.datetime) else value
-        match interval:
-            case CalendarInterval.DAY:
-                return day
-            case CalendarInterval.WEEK:
-                return day - dt.timedelta(days=day.weekday())
-            case CalendarInterval.MONTH:
-                return day.replace(day=1)
-            case CalendarInterval.YEAR:
-                return day.replace(month=1, day=1)
+        return interval.start(value.date() if isinstance(value, dt.datetime) else value)
 
     @staticmethod
     def _collapsed(ordered: list[Any], field: str) -> list[Any]:

@@ -7,7 +7,8 @@ import pytest
 
 import sift
 from sift.backends.base.handler import backends
-from sift.backends.solr import schema_for, solr_name
+from sift.backends.solr.schema import schema_for
+from sift.backends.solr.values import solr_name
 from sift.exceptions import InvalidCursor, UnsupportedFeature
 from sift.query import cursor
 from sift.testing import (
@@ -17,6 +18,7 @@ from sift.testing import (
     ConformancePlaceIndex,
     ConformanceProductIndex,
 )
+from sift.text.analysis import PRESETS
 
 pytestmark = pytest.mark.containers
 
@@ -86,6 +88,33 @@ class TestSolrBackend(BackendConformance):
         ).json()
         assert everything["response"]["numFound"] == 5, "2 and 3, plus 2's elements"
         backend.clear(index).wait()
+
+    def test_setup_leaves_an_unchanged_schema_alone(
+        self, backend, search, monkeypatch
+    ) -> None:
+        index = ConformancePlaceIndex
+        changes = []
+        call = backend._call
+
+        def recording(method, path, **kwargs):
+            if method == "POST" and path.endswith("/schema"):
+                changes.append(kwargs.get("json"))
+            return call(method, path, **kwargs)
+
+        monkeypatch.setattr(backend, "_call", recording)
+        backend.setup(index)
+        assert changes == [], "Solr lists the types and fields as sift sent them"
+
+    def test_analyzer_previews_leave_no_field_types_behind(self, backend) -> None:
+        collection = backend.analysis_collection()
+
+        def types() -> list[str]:
+            listed = backend.client.get(f"/{collection}/schema/fieldtypes").json()
+            return [spec["name"] for spec in listed["fieldTypes"]]
+
+        before = types()
+        assert backend.explain(PRESETS["standard"], "Lamps")[-1].tokens == ("lamps",)
+        assert types() == before
 
 
 def test_schema_fields_follow_the_index():

@@ -118,13 +118,15 @@ packages/
 │   │                      words.py (sift's own word splitting)
 │   ├── display/           how results and facet values show: highlight.py, looks.py, colours.py
 │   ├── backends/          the engines: memory, elasticsearch, opensearch, solr, meilisearch,
-│   │   │                  typesense, postgres, sqlite; esfamily/ (mapping, compiler,
-│   │   │                  results, backend), sql/ and hosted are shared by engine families
+│   │   │                  typesense, postgres, sqlite; esfamily/, sql/ and hosted/ are
+│   │   │                  shared by engine families. An engine package splits by stage:
+│   │   │                  values, schema, compiler, planning, results, backend
+│   │   │                  (plus analysis where the engine takes analyzers)
 │   │   └── base/          what every backend shares: base.py (BaseBackend), writes.py
 │   │                      (WriteResult, rebuilds), health.py, features.py, compiler.py,
-│   │                      handler.py (configured backends), steps.py (logic written once
-│   │                      for sync and async), clients.py and loops.py (engine clients),
-│   │                      cache.py, variants.py, vectors.py, facet_values.py
+│   │                      handler.py (configured backends), steps.py and exchange.py (logic
+│   │                      written once for sync and async), clients.py and loops.py (engine
+│   │                      clients), cache.py, variants.py, vectors.py, facet_values.py
 │   ├── results.py         Results, Hit, facet results (FacetResult, Bucket, Stats)
 │   ├── indexing.py        update, rebuild, delete, clear (and async twins)
 │   ├── params/            request parameters to a search, for any framework: base.py,

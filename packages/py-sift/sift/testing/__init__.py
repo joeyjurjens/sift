@@ -1533,6 +1533,25 @@ class BackendConformance:
         prices = {b.value: b.count for b in results.facets[index.price].buckets}
         assert prices == {100: 1, 200: 1}
 
+    def test_async_searches_make_the_same_follow_up_requests(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        # Histograms and pins can take requests after (or before) the search.
+        _requires(backend, Feature.FACET_HISTOGRAM, Feature.FACET_STATS)
+        index = ConformancePlaceIndex
+        faceted = search.facet(
+            index.listed.histogram(interval=CalendarInterval.MONTH),
+            index.price.stats(),
+        )
+        if backend.features.has(Feature.RANKING_PINNED):
+            faceted = faceted.query(Pinned(("3",), Everything()))
+        expected = faceted.execute()
+        results = asyncio.run(faceted.aexecute())
+        assert [hit.id for hit in results] == [hit.id for hit in expected]
+        assert results.total == expected.total
+        assert results.facets == expected.facets
+        assert results.facets[index.price].stats == Stats(90, 200)
+
     def test_selected_ranges(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

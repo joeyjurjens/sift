@@ -42,6 +42,11 @@ class InvalidSearch(SiftError, ValueError):
     """A search combines things that can't run together; raised as it's built."""
 
 
+class BackendError(SiftError):
+    """The engine refused a request or failed to carry it out; the message
+    says what the engine reported."""
+
+
 class UnsupportedFeature(SiftError):
     """Raised before a query is sent, so unsupported features never degrade silently."""
 
