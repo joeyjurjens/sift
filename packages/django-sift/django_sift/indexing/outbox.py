@@ -128,19 +128,27 @@ def flush(
     schedule retries for failures.
 
     ``include_waiting`` also takes rows still backing off from a failure.
+
+    Rows are read a page at a time, in (changed_at, id) order, each page
+    after the last one read. Rows that change during the flush move past
+    its start and are left to the flush their commit schedules.
     """
     pending = PendingChange.objects.using(using)
     report = FlushReport()
-    seen: set[int] = set()
+    started = timezone.now()
+    after = Q()
     while limit is None or report.synced + report.failed < limit:
         now = timezone.now()
-        due = pending.exclude(id__in=seen)
+        due = pending.filter(after, changed_at__lte=started)
         if not include_waiting:
             due = due.filter(Q(retry_at__isnull=True) | Q(retry_at__lte=now))
-        rows = list(due.order_by("changed_at")[:BATCH_SIZE])
+        rows = list(due.order_by("changed_at", "id")[:BATCH_SIZE])
         if not rows:
             break
-        seen.update(row.id for row in rows)
+        last = rows[-1]
+        after = Q(changed_at__gt=last.changed_at) | Q(
+            changed_at=last.changed_at, id__gt=last.id
+        )
         by_index: dict[str, list[PendingChange]] = defaultdict(list)
         for row in rows:
             by_index[row.index_name].append(row)

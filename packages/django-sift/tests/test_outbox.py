@@ -177,3 +177,41 @@ def test_jobs_are_enqueued_once_their_row_is_committed(
     callbacks[0]()
     job.refresh_from_db()
     assert job.status == IndexJob.Status.SUCCEEDED
+
+
+def test_a_large_backlog_is_flushed_page_by_page(settings):
+    settings.TASKS = DEFERRING
+    now = timezone.now()
+    PendingChange.objects.bulk_create(
+        PendingChange(
+            index_name=ArticleIndex._meta.name,
+            object_pk=str(number),
+            document_id=str(number),
+            changed_at=now,
+        )
+        for number in range(40_000)
+    )
+    report = outbox.flush()
+    assert (report.synced, report.failed) == (40_000, 0)
+    assert not PendingChange.objects.exists()
+
+
+def test_a_flush_leaves_rows_changed_after_it_started_to_the_next_one(
+    settings, monkeypatch
+):
+    settings.TASKS = DEFERRING
+    Article.objects.create(title="Alpha", category="dev")
+    original = outbox.sync
+    calls = []
+
+    def sync_while_it_keeps_changing(name, changes, *, using):
+        calls.append(changes)
+        original(name, changes, using=using)
+        PendingChange.objects.update(
+            changed_at=timezone.now() + dt.timedelta(seconds=1)
+        )
+
+    monkeypatch.setattr(outbox, "sync", sync_while_it_keeps_changing)
+    assert outbox.flush().synced == 1
+    assert len(calls) == 1
+    assert PendingChange.objects.count() == 1

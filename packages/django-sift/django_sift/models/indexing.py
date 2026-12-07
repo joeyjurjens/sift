@@ -196,6 +196,10 @@ class PendingChange(models.Model):
         ordering = ["changed_at"]
         verbose_name = _("pending index change")
         verbose_name_plural = _("pending index changes")
+        indexes = [
+            # The order a flush pages through the outbox in.
+            models.Index(fields=["changed_at", "id"], name="django_sift_pending_order")
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["index_name", "object_pk"],
