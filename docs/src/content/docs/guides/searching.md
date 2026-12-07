@@ -89,6 +89,31 @@ Text queries can be combined with `&`, `|` and `~`, for example `sift.Phrase("cl
 
 Typo tolerance differs per engine. Meilisearch and Typesense tolerate typos in every query. PostgreSQL needs its `fuzzy` option for typo tolerance. SQLite and the memory backend have none.
 
+### Words that are still being typed
+
+Plain text matches whole words, so "trai" finds nothing. On a page that searches while someone types, the last word is often unfinished. Pass `prefix_last=True` to also match the last word as the start of a word:
+
+```python
+import python_sift as sift
+
+ArticleIndex.search().query("night trai", prefix_last=True)
+ArticleIndex.search(sift.Match("night trai", prefix_last=True))
+```
+
+"night trai" now finds articles with "train", "trains" or "trail". Only the last word is matched this way. The other words match as usual: in "nig train", "nig" doesn't match "night".
+
+A whole word ranks above words it only starts. When someone has typed "train", an article with "train" comes before one with "training".
+
+The rest of the search works as it does for plain text. The text is read with the index's `main` [search profile](relevance.md#search-profiles), or the `profile` or `fields` you pass. Synonyms apply to every word, and a synonym of the last word is matched whole. A last word that is a stopword is matched whole too, so "cabin the" doesn't find every word that starts with "the".
+
+`UserQuery(text, prefix_last=True)` does the same for [search box syntax](#search-box-syntax), when the text ends in a plain word. A last word in quotes, or one excluded with `-`, is matched whole.
+
+On fields with a language, the engines compare the start of a word with the stored words, and PostgreSQL, Elasticsearch, OpenSearch and Solr store stems. A partly typed word that is longer than its stem may then find nothing until it's complete: "runni" doesn't find "running", which is stored as "run".
+
+Search parameters (`sift.params.Query`) and Django's `QueryField` turn `prefix_last` on by default, because their text comes from a search box. See [Search APIs](apis.md#declaring-parameters).
+
+`prefix_last` is different from [autocomplete](autocomplete.md). `Autocomplete` requires every word and reads the index's autocomplete fields, which suits a dropdown of suggestions. `prefix_last` keeps plain text matching: any of the words, the fields and weights of the search's profile, and its ranking. It suits a results page.
+
 ### Search box syntax
 
 `sift.UserQuery` reads text the way people type it into a search box:
