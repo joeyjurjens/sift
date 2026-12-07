@@ -9,6 +9,8 @@ type Json = dict[str, Any]
 
 # Characters with a meaning in Solr's standard query syntax.
 _SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
+# Words the parser reads as operators; escaped, they're terms again.
+_OPERATOR = re.compile(r"(?<!\S)(AND|OR|NOT)(?!\S)")
 
 
 def solr_name(name: str) -> str:
@@ -18,7 +20,7 @@ def solr_name(name: str) -> str:
 
 def escape(text: str) -> str:
     """``text`` as literal words in Solr's query syntax."""
-    return _SPECIAL.sub(r"\\\1", text)
+    return _OPERATOR.sub(r"\\\1", _SPECIAL.sub(r"\\\1", text))
 
 
 def quoted(text: str) -> str:

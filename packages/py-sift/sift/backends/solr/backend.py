@@ -43,8 +43,10 @@ _INVALID_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
 
 def _path(value: str) -> str:
-    """``value`` as one segment of a URL path."""
-    return quote(value, safe="")
+    """``value`` as one segment of a managed resource's URL path. Encoded
+    twice: the servlet decodes the path, then Solr's RestManager decodes the
+    resource id again (``+`` would become a space, ``%`` would fail)."""
+    return quote(quote(value, safe=""), safe="")
 
 
 def _same(have: Any, want: Any) -> bool:

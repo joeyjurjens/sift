@@ -100,4 +100,4 @@ Solr ranks with BM25. Text queries use `edismax` over the searched fields, combi
 |---|---|
 | **Native** | text queries and their combinations, user syntax, filters, geo (radius, box, polygon, distance sort), facets (terms, multi-select, ranges, stats), boosts, highlighting, collapse, vectors, cursors (`cursorMark`, any sort), `match()` on nested fields (block join), atomic rebuilds, "did you mean", `analyze()` |
 | **Emulated** | pinned results, histograms (two requests; numeric ones ≤ 100 buckets), facet value search, hybrid search, more like this |
-| **Unsupported** | snapshots |
+| **Unsupported** | snapshots; filtering by an empty string (the `_default` configset's update chain drops empty strings when indexing) |

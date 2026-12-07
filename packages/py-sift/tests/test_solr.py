@@ -7,7 +7,7 @@ import pytest
 
 import sift
 from sift.backends.base.handler import backends
-from sift.backends.solr.schema import schema_for
+from sift.backends.solr.schema import MANAGED, schema_for
 from sift.backends.solr.values import solr_name
 from sift.exceptions import InvalidCursor, UnsupportedFeature
 from sift.query import cursor
@@ -32,6 +32,20 @@ class TestSolrBackend(BackendConformance):
         }
         backends.close_all()
         yield "engine"
+
+    def test_managed_stopwords_with_url_syntax_are_replaced(self, backend) -> None:
+        """Solr decodes a managed word's URL path twice: ``+`` and ``%``."""
+        index = ConformancePlaceIndex
+        words = frozenset({"c++", "50%", "a/b", "x y", "é"})
+        try:
+            backend.set_stopwords(index, words)
+            backend.set_stopwords(index, frozenset({"quiet"}))
+            (collection,) = backend._collections_of(index)
+            path = f"/{collection}/schema/analysis/stopwords/{MANAGED}"
+            listed = backend._call("GET", path)["wordSet"]["managedList"]
+            assert listed == ["quiet"]
+        finally:
+            backend.setup(index)
 
     def test_native_hook_receives_the_request_body(self, search) -> None:
         def only_cabins(body):

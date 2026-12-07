@@ -48,8 +48,20 @@ if TYPE_CHECKING:
 
 MATCH_ALL: Json = {"lucene": {"query": "*:*"}}
 MATCH_NONE: Json = {"lucene": {"query": "-*:*"}}
-ID_SEPARATOR = "\x00"
-"""Splits ids for the terms parser; ids containing it are refused."""
+TERMS_SEPARATOR = "\x00"
+"""Splits values for the terms parser; values containing it are refused."""
+
+
+def _indexed(value: str) -> str:
+    """A value to compare indexed terms with; the empty string never is one."""
+    if not value:
+        raise UnsupportedFeature(
+            "filtering by the blank value ''",
+            backend="solr",
+            hint="Solr's _default configset drops empty strings when indexing "
+            "(its remove-blank update processor).",
+        )
+    return value
 
 
 class FilterCompiler(Compiler[Json]):
@@ -92,12 +104,14 @@ class FilterCompiler(Compiler[Json]):
     def compare(self, node: Compare) -> Json:
         field = self.name(node.field)
         if node.op is Comparison.EQ:
-            value = solr_value(self.index.get_field(node.field), node.value)
-            return {"term": {"f": field, "query": str(value)}}
+            value = str(solr_value(self.index.get_field(node.field), node.value))
+            return {"term": {"f": field, "query": _indexed(value)}}
         if node.op is Comparison.NE:
             # Missing values count as "not equal", as in the search engines.
             return self.not_(Not(Compare(node.field, Comparison.EQ, node.value)))
         bound = self._bound(node.field, node.value)
+        if bound == '""':
+            return self._empty_bound(node)
         query = {
             Comparison.GT: f"{field}:{{{bound} TO *]",
             Comparison.GTE: f"{field}:[{bound} TO *]",
@@ -110,20 +124,48 @@ class FilterCompiler(Compiler[Json]):
     def any_of(self, node: AnyOf) -> Json:
         if not node.values:
             return MATCH_NONE
-        return {
-            "bool": {
-                "should": [
-                    self.compare(Compare(node.field, Comparison.EQ, value))
-                    for value in node.values
-                ]
-            }
-        }
+        declared = self.index.get_field(node.field)
+        # One terms query, not a clause per value: Solr caps boolean clauses.
+        return self._terms(
+            self.name(node.field),
+            [_indexed(str(solr_value(declared, value))) for value in node.values],
+        )
 
     @handles(Range)
     def range(self, node: Range) -> Json:
-        lower = "*" if node.gte is None else self._bound(node.field, node.gte)
-        upper = "*" if node.lte is None else self._bound(node.field, node.lte)
-        return {"lucene": {"query": f"{self.name(node.field)}:[{lower} TO {upper}]"}}
+        bounds = [
+            Compare(node.field, op, value)
+            for op, value in ((Comparison.GTE, node.gte), (Comparison.LTE, node.lte))
+            if value is not None
+        ]
+        if not bounds:
+            return self.exists(Exists(node.field))
+        # A bound each: a quoted bound ending in a backslash would otherwise
+        # run on into the next one.
+        return self.and_(And(tuple(bounds)))
+
+    def _empty_bound(self, node: Compare) -> Json:
+        """A comparison with the empty string, which Lucene's range syntax
+        can't quote: every value sorts after it."""
+        equal = {"term": {"f": self.name(node.field), "query": ""}}
+        exists = self.exists(Exists(node.field))
+        return {
+            Comparison.GTE: exists,
+            Comparison.GT: {"bool": {"must": [exists], "must_not": [equal]}},
+            Comparison.LTE: equal,
+            Comparison.LT: MATCH_NONE,
+        }[node.op]
+
+    def _terms(self, field: str, values: list[str]) -> Json:
+        if any(TERMS_SEPARATOR in value for value in values):
+            raise UnsupportedFeature("values containing NUL characters", backend="solr")
+        return {
+            "terms": {
+                "f": field,
+                "query": TERMS_SEPARATOR.join(values),
+                "separator": TERMS_SEPARATOR,
+            }
+        }
 
     @handles(Exists)
     def exists(self, node: Exists) -> Json:
@@ -177,17 +219,7 @@ class FilterCompiler(Compiler[Json]):
     def document_ids(self, node: DocumentIds) -> Json:
         if not node.ids:
             return MATCH_NONE
-        if any(ID_SEPARATOR in doc_id for doc_id in node.ids):
-            raise UnsupportedFeature(
-                "document ids containing NUL characters", backend="solr"
-            )
-        return {
-            "terms": {
-                "f": "id",
-                "query": ID_SEPARATOR.join(node.ids),
-                "separator": ID_SEPARATOR,
-            }
-        }
+        return self._terms("id", list(node.ids))
 
     @handles(TextNode)
     def text(self, node: TextNode) -> Json:
@@ -232,17 +264,23 @@ class TextCompiler(Compiler[Any]):
 
     @handles(Match)
     def match(self, node: Match) -> Json:
+        if not node.text.strip():
+            return MATCH_NONE  # edismax parses blank text as no query at all
         op = "AND" if node.operator is Operator.AND else "OR"
         return self._edismax(escape(node.text), node.fields, op)
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> Json:
+        if not node.text.strip():
+            return MATCH_NONE
         return self._edismax(quoted(node.text), node.fields, "AND")
 
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> Json:
         distance = 2 if node.distance is None else min(2, node.distance)
         words = " ".join(f"{escape(word)}~{distance}" for word in node.text.split())
+        if not words:
+            return MATCH_NONE
         return self._edismax(words, node.fields, "OR")
 
     @handles(Autocomplete)
