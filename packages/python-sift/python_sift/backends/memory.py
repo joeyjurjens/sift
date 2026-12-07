@@ -76,6 +76,10 @@ type Scorer = Callable[[Data], float]
 type Row = tuple[str, Data, float | None]
 
 
+_PREFIX_SHARE = 0.5
+"""What a word that a prefix only starts scores, against the whole word."""
+
+
 def _tokens(value: Any) -> list[str]:
     if value is None:
         return []
@@ -170,13 +174,23 @@ class TextCompiler(Compiler[Scorer]):
     def match(self, node: Match) -> Scorer:
         terms = _tokens(node.text)
         fields = node.fields or self.default_fields
+        prefix = terms[-1] if node.prefix_last and terms else None
 
         def score(data: Data) -> float:
             per_term = dict.fromkeys(terms, 0.0)
             for field in fields:
-                counts = Counter(_tokens(data.get(field.field)))
+                tokens = _tokens(data.get(field.field))
+                counts = Counter(tokens)
                 for term in terms:
                     per_term[term] += counts[term] * field.boost
+                if prefix is not None:
+                    # Words the prefix only starts count for less than the word.
+                    started = sum(
+                        count
+                        for token, count in counts.items()
+                        if token != prefix and token.startswith(prefix)
+                    )
+                    per_term[prefix] += started * field.boost * _PREFIX_SHARE
             if node.operator is Operator.AND and not all(per_term.values()):
                 return 0.0
             return sum(per_term.values())
@@ -574,7 +588,10 @@ class MemoryBackend(BaseBackend):
             if not isinstance(text_node, TextNode):
                 continue
             words = _tokens(text_node.text)
-            if isinstance(text_node, Autocomplete) and words:
+            prefixed = isinstance(text_node, Autocomplete) or (
+                isinstance(text_node, Match) and text_node.prefix_last
+            )
+            if prefixed and words:
                 prefixes.add(words.pop())
             terms.update(words)
         return terms, prefixes

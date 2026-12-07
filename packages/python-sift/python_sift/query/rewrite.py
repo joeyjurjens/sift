@@ -82,7 +82,8 @@ class RuleSource[R]:
     among the other kinds, whichever is used first: curations match the
     words as typed, so they come before stopwords and synonyms change them. Backends that do this
     kind of rule themselves (``native``) are left to it: they get the rules
-    through ``for_index()`` when they set an index up.
+    through ``for_index()`` when they set an index up. ``apply_native`` is
+    what sift still does to searches on those engines.
     """
 
     def __init__(
@@ -92,11 +93,14 @@ class RuleSource[R]:
         *,
         order: int,
         native: Feature | None = None,
+        apply_native: Callable[[type["Index"], "SearchSpec", R], "SearchSpec"]
+        | None = None,
     ) -> None:
         self.empty = empty
         self.apply = apply
         self.order = order
         self.native = native
+        self.apply_native = apply_native
         self.source: Callable[[type["Index"]], R] | None = None
 
     def for_index(self, index: type["Index"]) -> R:
@@ -110,13 +114,17 @@ class RuleSource[R]:
     def __call__(
         self, index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
     ) -> "SearchSpec":
-        if self.source is None or (
+        if self.source is None:
+            return spec
+        native = (
             self.native is not None
             and backend.features.support(self.native) is Support.NATIVE
-        ):
+        )
+        apply = self.apply_native if native else self.apply
+        if apply is None:
             return spec
         found = self.source(index)
-        return self.apply(index, spec, found) if found else spec
+        return apply(index, spec, found) if found else spec
 
 
 def rewrite(
@@ -174,7 +182,9 @@ def _user_syntax(spec: "SearchSpec", backend: "BaseBackend") -> "SearchSpec":
         if not isinstance(node, UserQuery):
             return node
         # Nothing searchable typed ("!!!"): it finds what no text would.
-        return syntax.to_node(syntax.parse(node.text), node.fields) or Everything()
+        parsed = syntax.parse(node.text)
+        found = syntax.to_node(parsed, node.fields, prefix_last=node.prefix_last)
+        return found or Everything()
 
     query = transform(spec.query, expand)
     if isinstance(spec.query, UserQuery) and isinstance(query, Everything):

@@ -199,6 +199,23 @@ TYPED = [
 ]
 
 
+class ConformanceRouteIndex(Index):
+    """Words that start alike, for the last word typed as a prefix."""
+
+    title = TextField()
+
+    class Meta:
+        name = "sift_conformance_routes"
+
+
+ROUTES = [
+    # The whole word in the longer title: it must still rank first.
+    {"id": "train", "title": "The slow night train over the mountains to Vienna"},
+    {"id": "training", "title": "Training runs in the mountains"},
+    {"id": "trail", "title": "A mountain trail"},
+]
+
+
 class ConformanceTitledIndex(Index):
     """One value stored several ways, each for its own kind of search."""
 

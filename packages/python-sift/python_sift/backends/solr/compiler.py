@@ -47,6 +47,7 @@ from python_sift.query.nodes import (
     UserQuery,
     Within,
 )
+from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
     from python_sift.schema.index import Index
@@ -263,7 +264,14 @@ class TextCompiler(Compiler[Any]):
         if not node.text.strip():
             return MATCH_NONE  # edismax parses blank text as no query at all
         op = "AND" if node.operator is Operator.AND else "OR"
-        return self._edismax(escape(node.text), node.fields, op)
+        words = list(WORD.finditer(node.text))
+        if not node.prefix_last or not words:
+            return self._edismax(escape(node.text), node.fields, op)
+        # The last word as a word or a prefix. A prefix query scores a
+        # constant, so a whole word, which matches both, ranks first.
+        before, typing = node.text[: words[-1].start()], escape(words[-1].group())
+        query = f"{escape(before)} ({typing} OR {typing}*)"
+        return self._edismax(query, node.fields, op)
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> Json:
@@ -293,15 +301,22 @@ class TextCompiler(Compiler[Any]):
     @handles(UserQuery)
     def user_query(self, node: UserQuery) -> Json:
         parsed = syntax.parse(node.text)
+        typing = (
+            parsed.groups[-1][-1] if node.prefix_last and parsed.ends_in_word else None
+        )
+
+        def part(item: syntax.Item) -> str:
+            if item.phrase:
+                return quoted(" ".join(item.words))
+            if item is typing:
+                word = escape(item.words[0])
+                return f"({word} OR {word}*)"
+            return "(" + " AND ".join(escape(word) for word in item.words) + ")"
+
         # Every group is required; the items of a group are alternatives.
         groups = []
         for group in parsed.groups:
-            parts = [
-                quoted(" ".join(item.words))
-                if item.phrase
-                else "(" + " AND ".join(escape(word) for word in item.words) + ")"
-                for item in group
-            ]
+            parts = [part(item) for item in group]
             if parts:
                 groups.append("(" + " OR ".join(parts) + ")")
         query = " AND ".join(groups) or "*:*"

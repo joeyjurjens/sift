@@ -1,7 +1,8 @@
 """Stopwords: common words left out of queries, so they don't match nearly everything.
 
 Removal touches ``Match`` text only; phrases keep every word, and a query
-made of nothing but stopwords is kept as typed. Engines with native
+made of nothing but stopwords is kept as typed. A last word matched as a
+prefix (``prefix_last``) that is a stopword is left out too. Engines with native
 stopwords (``Feature.TEXT_STOPWORDS``) get the list instead (``set_stopwords``).
 """
 
@@ -37,7 +38,9 @@ def _without(node: Node, stopwords: frozenset[str]) -> Node:
         kept = [word for word in typed if word.lower() not in stopwords]
         if not kept or len(kept) == len(typed):
             return node
-        return replace(node, text=" ".join(kept))
+        # The last word left was finished, if the one after it was dropped.
+        prefix_last = node.prefix_last and typed[-1].lower() not in stopwords
+        return replace(node, text=" ".join(kept), prefix_last=prefix_last)
     return node
 
 
@@ -47,7 +50,33 @@ def _apply(
     return replace(spec, query=remove(spec.query, stopwords))
 
 
-rules = RuleSource(frozenset[str](), _apply, order=2, native=Feature.TEXT_STOPWORDS)
+def _finished(node: Node, stopwords: frozenset[str]) -> Node:
+    if isinstance(node, Match) and node.prefix_last:
+        typed = WORD.findall(node.text)
+        if typed and typed[-1].lower() in stopwords:
+            return replace(node, prefix_last=False)
+    return node
+
+
+def _apply_native(
+    index: type["Index"], spec: "SearchSpec", stopwords: frozenset[str]
+) -> "SearchSpec":
+    """Engines leave stopwords out of words, not out of prefixes: a last
+    word that is a stopword is matched as a word, so they leave it out."""
+    if spec.query is None:
+        return spec
+    return replace(
+        spec, query=transform(spec.query, lambda found: _finished(found, stopwords))
+    )
+
+
+rules = RuleSource(
+    frozenset[str](),
+    _apply,
+    order=2,
+    native=Feature.TEXT_STOPWORDS,
+    apply_native=_apply_native,
+)
 """Stopwords left out of every search:
 ``stopwords.rules.use(lambda index: parse("the, a"))``. Engines with native
 stopwords get the list on setup and rebuild (and ``backend.set_stopwords()``

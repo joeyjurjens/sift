@@ -191,8 +191,17 @@ class TextNode(Node):
 
 @dataclass(frozen=True)
 class Match(TextNode):
+    """Words, each analysed as the field is (stemmed, folded).
+
+    ``prefix_last=True`` also matches the last word as the start of a word,
+    for text that is still being typed: "trai" finds "train" and "trail".
+    The other words match as usual, and a whole-word match ranks above a
+    match on the prefix alone.
+    """
+
     requires = Feature.TEXT_MATCH
     operator: Operator = Operator.OR
+    prefix_last: bool = False
 
 
 @dataclass(frozen=True)
@@ -219,7 +228,13 @@ class Autocomplete(TextNode):
 
 @dataclass(frozen=True)
 class UserQuery(TextNode):
-    """Text with the syntax people type into search boxes; see ``python_sift.query.syntax``."""
+    """Text with the syntax people type into search boxes; see ``python_sift.query.syntax``.
+
+    ``prefix_last=True`` matches the last word as a prefix too, as
+    ``Match`` does, when it is a plain word (not quoted or excluded).
+    """
+
+    prefix_last: bool = False
 
 
 @dataclass(frozen=True)

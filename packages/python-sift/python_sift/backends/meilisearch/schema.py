@@ -64,6 +64,19 @@ def engine_embedded(index: type["Index"]) -> frozenset[str]:
     )
 
 
+def _ranked(rules: list[str]) -> list[str]:
+    """The server's ranking rules with sort first, so sorted searches keep
+    their order exactly. Exactness goes before word position where the
+    server has both, so a whole word ranks above words it only starts
+    ("train" above "training") wherever it stands in the field, as on the
+    other engines."""
+    ranked = [rule for rule in rules if rule != "sort"]
+    if "wordPosition" in ranked and "exactness" in ranked:
+        ranked.remove("exactness")
+        ranked.insert(ranked.index("wordPosition"), "exactness")
+    return ["sort", *ranked]
+
+
 def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     fields = index.get_fields()
     # Meilisearch ranks matches in earlier attributes higher; a stable sort
@@ -86,7 +99,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
         "searchableAttributes": [boost.field for boost in searchable] or ["*"],
         "filterableAttributes": sorted(filterable),
         "sortableAttributes": sorted(sortable),
-        "rankingRules": ["sort", *(rule for rule in ranking_rules if rule != "sort")],
+        "rankingRules": _ranked(ranking_rules),
     }
     localized = [
         {"attributePatterns": [name], "locales": [language.iso3]}

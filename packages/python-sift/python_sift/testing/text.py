@@ -19,13 +19,15 @@ from python_sift.query.nodes import (
     UserQuery,
 )
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, Loaded, ids, requires
+from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
 from python_sift.testing.documents import (
     DUTCH,
     PLACES,
+    ROUTES,
     TYPED,
     ConformanceDutchIndex,
     ConformancePlaceIndex,
+    ConformanceRouteIndex,
     ConformanceTitledIndex,
     ConformanceTypingIndex,
 )
@@ -129,6 +131,71 @@ class TextConformance(ConformanceBase):
         (fragment,) = hit.highlights["title"]
         assert "<mark>cott" in fragment.lower()
 
+    def test_the_last_word_matches_as_a_prefix_when_asked(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        assert ids(search.query("cott")) == [], "whole words by default"
+        assert ids(search.query("cott", prefix_last=True)) == ["1"]
+        assert asyncio.run(aids(search.query("cott", prefix_last=True))) == ["1"]
+        assert ids(search.query(Match("fore", prefix_last=True))) == ["3"]
+        assert ids(search.query("seasi", prefix_last=True)) == ["1"]
+
+    def test_only_the_last_word_matches_as_a_prefix(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        every = Match("forest cab", operator=Operator.AND, prefix_last=True)
+        assert ids(search.query(every)) == ["3"]
+        early = Match("fore cabin", operator=Operator.AND, prefix_last=True)
+        assert ids(search.query(early)) == [], "earlier words match whole"
+
+    def test_a_whole_word_ranks_above_the_words_it_starts(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        routes = loaded.ensure(backend, ConformanceRouteIndex, ROUTES)
+        started = ids(routes.query("trai", prefix_last=True))
+        assert sorted(started) == ["trail", "train", "training"]
+        # Engines that forgive typos also find "trail".
+        found = ids(routes.query("train", prefix_last=True))
+        assert found[0] == "train", "the whole word, in a longer title, first"
+        assert "training" in found
+
+    def test_a_last_word_prefix_works_with_filters_facets_and_highlights(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        index = ConformancePlaceIndex
+        typed = search.query("sea", prefix_last=True)
+        assert sorted(ids(typed)) == ["1", "2", "4"]
+        assert ids(typed.filter(index.price <= 120)) == ["1"]
+        if backend.features.has(Feature.FACET_TERMS):
+            results = typed.facet(index.kind.terms()).execute()
+            counts = {b.value: b.count for b in results.facets[index.kind].buckets}
+            assert counts == {"cottage": 1, "apartment": 2}
+        if backend.features.has(Feature.RESULTS_HIGHLIGHT):
+            marked = search.query("cott", prefix_last=True).highlight(index.title)
+            (fragment,) = marked.execute().hits[0].highlights["title"]
+            assert "<mark>cott" in fragment.lower()
+
+    def test_a_last_word_prefix_reaches_profiles_and_typed_syntax(
+        self,
+        backend: BaseBackend,
+        search: Search[ConformancePlaceIndex],
+        titled: Search[ConformanceTitledIndex],
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        typed = titled.query("cop", prefix_last=True)
+        assert sorted(ids(typed)) == ["kettle", "pan"], "the main profile's words"
+
+        def found(text: str) -> list[str]:
+            return sorted(ids(search.query(UserQuery(text, prefix_last=True))))
+
+        assert found("sea gard") == ["1"]
+        assert found("sea -vie") == ["1", "2", "4"], "an exclusion stays whole"
+        assert found('sea "gard"') == [], "a quoted word stays whole"
+
     def test_fuzzy_matches_misspellings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
@@ -222,6 +289,9 @@ class TextConformance(ConformanceBase):
         assert ids(search.query("flat")) == ["4"], "flat finds apartments"
         both = Match("quiet cabin", operator=Operator.AND)
         assert ids(search.query(both)) == ["3"], "quiet is left out"
+        assert ids(search.query("flat", prefix_last=True)) == ["4"]
+        typing = Match("cabin quiet", operator=Operator.AND, prefix_last=True)
+        assert ids(search.query(typing)) == ["3"], "a last stopword is left out"
 
     def test_profiles_choose_the_fields_a_search_reads(
         self, backend: BaseBackend, titled: Search[ConformanceTitledIndex]

@@ -48,6 +48,7 @@ from python_sift.query.nodes import (
 )
 from python_sift.query.ranking import Boost
 from python_sift.query.sorting import SCORE, by_score
+from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
     from python_sift.query.search import SearchSpec
@@ -244,6 +245,9 @@ class TextCompiler(Compiler[Json]):
     def match(self, node: Match) -> Json:
         # most_fields sums the per-field scores, like the database backends.
         fields = self._fields(node)
+        words = WORD.findall(node.text)
+        if node.prefix_last and words:
+            return self._prefix_last(node, fields, words)
         if node.operator is Operator.AND:
             # multi_match's "and" holds per field; every word must be found,
             # but each may be in another field (a title word, a body word).
@@ -256,6 +260,33 @@ class TextCompiler(Compiler[Json]):
                 "operator": node.operator.value,
             }
         }
+
+    def _prefix_last(self, node: Match, fields: list[str], words: list[str]) -> Json:
+        """The last word as a word or the start of one. A prefix query
+        scores a constant, so a whole word, which matches both, ranks
+        first."""
+        *complete, typing = words
+        prefix = {
+            "multi_match": {"query": typing, "fields": fields, "type": "bool_prefix"}
+        }
+        if node.operator is Operator.AND:
+            last = {
+                "bool": {
+                    "should": [_each_word(typing, fields), prefix],
+                    "minimum_should_match": 1,
+                }
+            }
+            before = _each_word(" ".join(complete), fields)["bool"]["must"]
+            return bool_query(must=[*before, last])
+        whole = {
+            "multi_match": {
+                "query": node.text,
+                "fields": fields,
+                "type": "most_fields",
+                "operator": "or",
+            }
+        }
+        return {"bool": {"should": [whole, prefix], "minimum_should_match": 1}}
 
     @handles(SimilarTo)
     def similar_to(self, node: SimilarTo) -> Json:
@@ -466,13 +497,14 @@ def _boost(boost: Boost) -> Json:
 def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Json:
     """Per-field highlight settings.
 
-    Autocomplete's prefixes are matched on a search_as_you_type field's hidden
-    ``_index_prefix`` subfield, so highlighting must consider it too. Only for
-    autocomplete searches: for normal ones it would mark words that merely
-    start with a search term.
+    Prefixes (autocomplete's, a last word matched as one) are matched on a
+    search_as_you_type field's hidden ``_index_prefix`` subfield, so
+    highlighting must consider it too. Only for searches with prefixes: for
+    others it would mark words that merely start with a search term.
     """
     autocompleting = spec.query is not None and any(
-        isinstance(node, Autocomplete) for node in spec.query.walk()
+        isinstance(node, Autocomplete) or (isinstance(node, Match) and node.prefix_last)
+        for node in spec.query.walk()
     )
     if autocompleting and name in autocomplete_names(index):
         return {"matched_fields": [name, f"{name}._index_prefix"]}

@@ -127,10 +127,15 @@ class Search[I: "Index"]:
         *,
         fields: Sequence[Field[Any] | FieldBoost] | None = None,
         profile: "Profile | str | None" = None,
+        prefix_last: bool = False,
     ) -> Self:
         """Search for ``query``: text, or a query node. Text is read as a
         profile says (``python_sift.query.profiles``): ``profile``, else the index's
-        ``main`` one; ``fields`` instead searches just those fields."""
+        ``main`` one; ``fields`` instead searches just those fields.
+
+        ``prefix_last=True`` matches the last word as the start of a word
+        too, for text that is still being typed (``Match.prefix_last``).
+        """
         if query is None or query == "":
             return self._with(query=None)
         if isinstance(query, str):
@@ -139,13 +144,16 @@ class Search[I: "Index"]:
             chosen = self._profile(profile)
             if fields is not None or chosen is None:
                 # No profile of its own: the backend searches the searchable fields.
-                query = Match(query, fields=self._boosts(fields))
+                query = Match(
+                    query, fields=self._boosts(fields), prefix_last=prefix_last
+                )
             else:
-                query = chosen.node(query)
-        elif fields is not None or profile is not None:
+                query = chosen.node(query, prefix_last=prefix_last)
+        elif fields is not None or profile is not None or prefix_last:
             raise TypeError(
-                "fields= only applies to plain text; give query nodes their own "
-                "fields, e.g. Phrase(text, fields=(Index.title.boosted(2),))."
+                "fields=, profile= and prefix_last= only apply to plain text; give "
+                "query nodes their own, e.g. "
+                "Match(text, fields=(Index.title.boosted(2),), prefix_last=True)."
             )
         query = self._resolve_autocomplete(query)
         self._check_nodes((query,))
