@@ -2,7 +2,7 @@
 
 django-sift-modelsearch runs [django-modelsearch](https://github.com/kaedroho/django-modelsearch) on [sift](https://joeyjurjens.github.io/sift/), a search library for Python. Your models keep their `search_fields`, and `Model.objects.search()` and `autocomplete()` run on any of sift's backends: Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL or SQLite.
 
-sift makes an index for each model from its `search_fields`. Those indexes work with sift's search console, so you can manage synonyms, pinned results, relevance and analytics in the admin. You can also search them with sift's own API, with facets, forms and views.
+sift makes an index for each model from its `search_fields`. Those indexes work with sift's search console, so you can manage synonyms, pinned results and relevance in the admin. You can also search them with sift's own API, with facets, forms and views. sift's analytics records the searches made through those views, not `Model.objects.search()` calls.
 
 Wagtail's search is built on django-modelsearch. For Wagtail sites, install [django-sift-wagtail](https://pypi.org/project/django-sift-wagtail/), which includes this package.
 

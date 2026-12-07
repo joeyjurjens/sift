@@ -8,8 +8,13 @@ class SearchableQuerySet(SearchableQuerySetMixin, models.QuerySet):
     pass
 
 
+class Country(models.Model):
+    name = models.CharField(max_length=100)
+
+
 class Brand(models.Model):
     name = models.CharField(max_length=100)
+    country = models.ForeignKey(Country, null=True, on_delete=models.SET_NULL)
 
 
 class Product(index.Indexed, models.Model):
@@ -32,7 +37,14 @@ class Product(index.Indexed, models.Model):
         index.FilterField("brand"),
         # Searched and filtered by the same name, as tags usually are.
         index.RelatedFields(
-            "brand", [index.SearchField("name"), index.FilterField("name")]
+            "brand",
+            [
+                index.SearchField("name", boost=3),
+                index.AutocompleteField("name"),
+                index.FilterField("name"),
+                # A relation of the related model, as nested RelatedFields.
+                index.RelatedFields("country", [index.SearchField("name")]),
+            ],
         ),
     ]
 

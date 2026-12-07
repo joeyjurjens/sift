@@ -22,7 +22,12 @@ class SiftModelSearchConfig(AppConfig):
     verbose_name = "sift for django-modelsearch"
 
     def ready(self) -> None:
-        from django_sift_modelsearch import indexes
+        from django.core import checks as django_checks
+
+        from django_sift_modelsearch import checks, indexes
+
+        django_checks.register(checks.check_indexes)
+        django_checks.register(checks.check_auto_update)
 
         # Listed after django_sift, so the project's sift.py indexes are
         # registered by now and win over made ones.
