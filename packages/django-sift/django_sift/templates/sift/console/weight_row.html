@@ -6,6 +6,6 @@ the page (`new`) picks its field.{% endcomment %}<tr>
     {% else %}{{ form.field.as_hidden }}<span class="sift-entry-label">{{ label }}</span>{% if match %} <span class="sift-sub sift-sub-inline">{{ match|lower }}</span>{% endif %}{% endif %}
     {{ form.match.as_hidden }}{{ form.field.errors }}
   </th>
-  <td>{% include "sift/console/weight.html" with field=form.boost %}{{ form.boost.errors }}</td>
+  <td><label class="sift-visually-hidden" for="{{ form.boost.id_for_label }}">{% if label %}{% blocktranslate %}Weight of {{ label }}{% endblocktranslate %}{% else %}{% translate "Weight" %}{% endif %}</label>{% include "sift/console/weight.html" with field=form.boost %}{{ form.boost.errors }}</td>
   <td class="sift-row-actions"><label class="sift-icon-action sift-danger-action sift-remove" title="{% translate 'Remove' %}">{{ form.DELETE }}{% include "sift/console/icon.html" with name="trash" %}<span class="sift-visually-hidden">{% if label %}{% blocktranslate %}Remove {{ label }}{% endblocktranslate %}{% else %}{% translate "Remove this field" %}{% endif %}</span></label></td>
 </tr>
