@@ -147,7 +147,7 @@ class JsonTranslations:  # values in a JSON field: product.i18n == {"nl": {"titl
         return (obj.i18n or {}).get(language, {}).get(name)
 ```
 
-For an object per language (Wagtail's pages, one per locale), the source also says each object's language; the index then stores it, and searches find only their language's objects:
+For an object per language (Wagtail's pages, one per locale), the source also says which classes' objects each have a language and what each object's is (`sift.schema.translations.ObjectLanguages`); the index then stores it, and searches find only their language's objects:
 
 ```python
 class PerObject:
@@ -155,6 +155,9 @@ class PerObject:
 
     def translated_fields(self, cls):
         return ()  # nothing per language inside one object
+
+    def has_object_languages(self, cls):
+        return issubclass(cls, Page)
 
     def language_of(self, obj):
         return obj.locale.language_code

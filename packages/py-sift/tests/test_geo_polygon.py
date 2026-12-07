@@ -1,6 +1,7 @@
 import pytest
 
 from sift import GeoPoint, indexing
+from sift.exceptions import FieldError
 from sift.schema.fields import MAX_POLYGON_POINTS
 from sift.testing import PLACES, ConformancePlaceIndex
 
@@ -28,7 +29,7 @@ def test_closed_rings_drop_the_repeated_corner():
     ],
 )
 def test_invalid_polygons_are_refused(corners):
-    with pytest.raises(ValueError):
+    with pytest.raises(FieldError):
         PlaceIndex.location.within_polygon(corners)
 
 

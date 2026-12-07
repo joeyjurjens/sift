@@ -27,7 +27,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from sift.exceptions import ConfigurationError
 from sift.text import languages
@@ -35,12 +35,15 @@ from sift.text import languages
 type Json = dict[str, Any]
 
 
+type OptionKind = Literal["language", "integer", "boolean"]
+
+
 @dataclass(frozen=True)
 class Option:
     name: str
     label: str
-    kind: str
-    """``language``, ``integer`` or ``boolean``."""
+    kind: OptionKind
+    """What the option's value is, so an admin can offer the right input."""
     default: Any = None
 
 
@@ -177,7 +180,7 @@ class Analyzer:
     filters: tuple[Step, ...] = ()
     label: str = ""
     good_for: str = ""
-    example: tuple[str, str] = ()  # ty: ignore[invalid-assignment]
+    example: tuple[str, str] | None = None
     """Stored text and a search that finds it, to show what the recipe does."""
 
     def __post_init__(self) -> None:

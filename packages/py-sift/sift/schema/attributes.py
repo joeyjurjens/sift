@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sift.exceptions import ConfigurationError
+from sift.schema.paths import read_path
 
 type Source = str | Callable[[Any], Mapping[str, Any] | None]
 
@@ -43,20 +44,9 @@ class Attributes:
 
     def values(self, obj: Any) -> Mapping[str, Any]:
         """The object's attributes; an empty mapping when it has none."""
-        if callable(self.source):
-            found = self.source(obj)
-        else:
-            found = obj
-            for part in self.source.split("."):
-                found = (
-                    found.get(part)
-                    if isinstance(found, Mapping)
-                    else getattr(found, part, None)
-                )
-                if found is None:
-                    break
-            if callable(found):
-                found = found()
+        found = (
+            self.source(obj) if callable(self.source) else read_path(obj, self.source)
+        )
         if found is None:
             return {}
         if not isinstance(found, Mapping):

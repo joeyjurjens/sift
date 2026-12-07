@@ -3,6 +3,7 @@
 import pytest
 
 from sift.display import looks
+from sift.exceptions import ConfigurationError
 from sift.params import Facet
 from sift.results import Bucket
 from sift.schema.fields import KeywordField
@@ -49,7 +50,7 @@ def test_the_css_names_match_a_browsers():
 def test_mapped_looks_match_the_value_or_its_text():
     labels = looks.Labels({"True": "In stock"})
     assert labels.of(True) == "In stock"
-    with pytest.raises(ValueError, match="#1e40af"):
+    with pytest.raises(ConfigurationError, match="#1e40af"):
         looks.Colours({"red": "red"})
 
 

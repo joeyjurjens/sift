@@ -23,6 +23,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any, ClassVar
 
 from sift.display.colours import NAMED
+from sift.exceptions import ConfigurationError
 
 LABEL = "label"
 COLOUR = "colour"
@@ -76,7 +77,7 @@ class Colours(Mapped):
         if isinstance(values, Mapping):
             wrong = [c for c in values.values() if not _HEX.match(str(c))]
             if wrong:
-                raise ValueError(f"Colours are like #1e40af, not {wrong[0]!r}.")
+                raise ConfigurationError(f"Colours are like #1e40af, not {wrong[0]!r}.")
         super().__init__(values)
 
 

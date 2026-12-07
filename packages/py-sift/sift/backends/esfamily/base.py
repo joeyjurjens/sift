@@ -137,7 +137,7 @@ def mapping_for(
         if name in natives:
             continue  # a multi-field of its source, below
         if isinstance(field, ElementsField):
-            nested = field.parent
+            nested = field.nested
             properties[name] = {
                 "type": "nested",
                 # Sub-fields are also indexed on the document itself, so

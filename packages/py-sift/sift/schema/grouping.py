@@ -19,6 +19,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from sift.exceptions import ConfigurationError
+
 MAX_GROUPS = 100
 MAX_RULES = 500
 
@@ -39,7 +41,7 @@ class ValueGroup:
 
     def __post_init__(self) -> None:
         if not self.label.strip():
-            raise ValueError("A group needs a label.")
+            raise ConfigurationError("A group needs a label.")
 
 
 @dataclass(frozen=True)
@@ -54,12 +56,12 @@ class Grouping:
 
     def __post_init__(self) -> None:
         if len(self.groups) > MAX_GROUPS:
-            raise ValueError(f"At most {MAX_GROUPS} groups.")
+            raise ConfigurationError(f"At most {MAX_GROUPS} groups.")
         labels = [normalized(group.label) for group in self.groups]
         if len(set(labels)) != len(labels):
-            raise ValueError("Two groups have the same label.")
+            raise ConfigurationError("Two groups have the same label.")
         if sum(len(g.values) + len(g.contains) for g in self.groups) > MAX_RULES:
-            raise ValueError(f"At most {MAX_RULES} values and words in all.")
+            raise ConfigurationError(f"At most {MAX_RULES} values and words in all.")
         exact: dict[str, str] = {}
         words: list[tuple[re.Pattern[str], str]] = []
         for group in self.groups:
@@ -98,10 +100,15 @@ class Grouping:
 
     @property
     def fingerprint(self) -> str:
-        """What indexed documents depend on: the rules."""
+        """What indexed documents depend on: the rules, compared as matching
+        compares them, so respelling a value or word doesn't ask for a rebuild."""
         return repr(
             [
-                (g.label, sorted(map(normalized, g.values)), g.contains)
+                (
+                    g.label,
+                    sorted(map(normalized, g.values)),
+                    sorted(filter(None, map(normalized, g.contains))),
+                )
                 for g in self.groups
             ]
         )

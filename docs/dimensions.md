@@ -149,7 +149,7 @@ A search that uses `stock` must pick a warehouse (`search.for_keys(warehouse="rt
 
 - **Picked:** `search.for_keys(customer_group="wholesale")`, usually in the view's `get_base_search()` for the request's customer.
 - **Else `sift.schema.dimensions.using(customer_group="wholesale")`** around code that searches (a management command, a task).
-- **Else the source's `active_key()`**, if it has one (optional fifth method, e.g. reading a request-local value your middleware sets).
+- **Else the source's `active_key()`**, if it has one (optional fifth method, `sift.schema.dimensions.ActiveKey`, e.g. reading a request-local value your middleware sets).
 - **Else the default key**; a dimension without one must be picked when used.
 
 ## Fields and indexes

@@ -14,12 +14,14 @@ Values are non-null unless declared ``null=True``, which types them as
 """
 
 import datetime as dt
+import math
 import sys
-from collections.abc import Iterable, Mapping, Sequence
-from decimal import Decimal
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from decimal import Decimal, InvalidOperation
 from typing import (
     TYPE_CHECKING,
     Any,
+    ClassVar,
     Literal,
     NamedTuple,
     Self,
@@ -29,7 +31,7 @@ from typing import (
     overload,
 )
 
-from sift.exceptions import ConfigurationError, FieldError
+from sift.exceptions import ConfigurationError, DocumentError, FieldError
 from sift.query.facets import (
     CalendarInterval,
     HistogramFacet,
@@ -53,6 +55,7 @@ from sift.query.nodes import (
     StartsWith,
 )
 from sift.query.sorting import Sort
+from sift.schema.paths import read_path
 
 if TYPE_CHECKING:
     from typing_extensions import TypeVar
@@ -68,11 +71,26 @@ else:
 
 
 if TYPE_CHECKING:
-    pass
+    from sift.schema.dimensions import Varying
+    from sift.schema.embedders import Embedder
+    from sift.schema.grouping import Grouping
+    from sift.schema.objects import Composite
+    from sift.schema.translations import Translate, Translation
+    from sift.text.analysis import Analyzer
+    from sift.text.normalizers import Normalizer
 
 
 MAX_POLYGON_POINTS = 100
 """Corners a ``within_polygon()`` filter may have."""
+
+MAX_EMBED_TEXT = 2000
+"""Characters of query text ``nearest_text()`` keeps."""
+
+# Values parsed from text stay within what every backend stores: 64-bit
+# integers and decimals of sane magnitude (huge exponents overflow
+# PostgreSQL's numeric and the engines' doubles).
+INTEGER_RANGE = (-(2**63), 2**63 - 1)
+MAX_DECIMAL_EXPONENT = 38
 
 
 class GeoPoint(NamedTuple):
@@ -90,8 +108,18 @@ class FieldOptions(TypedDict, total=False):
     label: str
     options: Mapping[str, Mapping[str, Any]]
     variant_of: str
-    translate: Any
-    per: Any
+    translate: "bool | Translate | None"
+    per: str | Literal[False] | None
+
+
+def check_value(value: Any, *, null: bool, field: str, document: str) -> None:
+    """Values are non-null unless declared ``null=True``; ``document`` says
+    which one is being built, for the error."""
+    if value is None and not null:
+        raise DocumentError(
+            f"{field} is None in {document}; declare the field with null=True "
+            "or provide a value."
+        )
 
 
 class Record:
@@ -102,41 +130,48 @@ class Record:
 
 class Field[V]:
     type_name: str
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "string"}
     name: str
-    parent: Any = None
+    parent: "Composite[Any] | None" = None
     """The object or nested field this is a sub-field of."""
     language: str | None = None
     """The text's language (``"en"``, ``"nl"``), for engines that analyse
     text per language; ``None`` is the backend's default."""
     attribute: tuple[str, str] | None = None
     """For fields configuration adds: the attribute source and key read."""
-    analyzer: Any = None
+    analyzer: "Analyzer | None" = None
     """A ``sift.text.analysis.Analyzer`` for the text, on engines with custom
     analysis; ``None`` uses the language's (or the backend's) analysis."""
     variant_of: str | None = None
     """The field this one is a variant of: no value of its own, the other
     field's value stored another way (exact, as you type, another language),
     so one value can serve several kinds of search."""
-    grouping: Any = None
+    grouping: "Grouping | None" = None
     """For a variant holding its field's values grouped: the
-    ``sift.display.grouping.Grouping`` applied (configuration adds these)."""
+    ``sift.schema.grouping.Grouping`` applied (configuration adds these)."""
 
-    translate: Any = None
+    translate: "bool | Translate | None" = None
     """Whether the field is stored per language (``sift.schema.translations``):
     ``None`` asks the project's translation source, ``True`` or a
     ``sift.Translate(...)`` always, ``False`` never."""
-    translation: Any = None
+    translation: "Translation | None" = None
     """For a translated field as the index uses it: its languages, where
     values come from, its fallback (a ``sift.schema.translations.Translation``)."""
     translated_from: tuple[str, str] | None = None
     """For a field a translated one became: its name and language."""
-    per: Any = None
+    per: str | Literal[False] | None = None
     """Which dimension the field has a value per (``sift.schema.dimensions``):
     ``None`` asks the registered sources, a name picks one, ``False`` none."""
-    varying: Any = None
+    varying: "Varying | None" = None
     """For a varying field as the index uses it: a ``sift.schema.dimensions.Varying``."""
     varies_from: tuple[str, str, str] | None = None
     """For a field a varying one became: its name, dimension and key."""
+    reader: "Callable[[Any], Any] | None" = None
+    """For fields whose value isn't at a path of the source object (a
+    language's or a dimension key's value, from its source): reads it."""
+    object_language: bool = False
+    """For the field holding each object's language, when the translation
+    source keeps an object per language: searches find their language's."""
     summary_of: "Field[Any] | None" = None
     """For a nested sub-field's smallest or largest value per document
     (``ListField.min()``): that sub-field; filled from the elements."""
@@ -154,8 +189,8 @@ class Field[V]:
         label: str = "",
         options: Mapping[str, Mapping[str, Any]] | None = None,
         variant_of: str | None = None,
-        translate: Any = None,
-        per: Any = None,
+        translate: "bool | Translate | None" = None,
+        per: str | Literal[False] | None = None,
     ) -> None:
         """
         ``source`` is a dotted attribute path on the source object (defaults
@@ -189,6 +224,11 @@ class Field[V]:
             self.variant_of = variant_of
 
     @property
+    def element(self) -> "Field[Any]":
+        """The field of one value: itself, or a list's ``inner`` field."""
+        return self
+
+    @property
     def grouped_from(self) -> str | None:
         """For a variant holding grouped values: the field whose values it groups."""
         return self.variant_of if self.grouping is not None else None
@@ -214,21 +254,32 @@ class Field[V]:
             return self
         return cast(V, instance._data.get(self.name))
 
+    @property
+    def display_label(self) -> str:
+        """What people call the field: its label, or its name made readable."""
+        return self.label or self.name.replace("_", " ").replace(".", " ").capitalize()
+
+    @property
+    def json_schema(self) -> dict[str, Any]:
+        """The JSON Schema of one value as text gives it, e.g. for OpenAPI."""
+        return dict(self._json_schema)
+
+    def parse(self, text: str) -> Any:
+        """A value from text people or URLs give (``"40"``, ``"2026-05-01"``).
+
+        Raises ``ValueError`` for text that isn't one, and for numbers
+        beyond what every backend stores.
+        """
+        return self.from_json(text)
+
     def boosted(self, boost: float) -> FieldBoost:
         """This field with a query-time boost, for ``search(fields=[...])``."""
         return FieldBoost(self.name, boost)
 
     def extract(self, obj: Any) -> Any:
-        value = obj
-        for part in (self.source or self.name).split("."):
-            value = (
-                value.get(part)
-                if isinstance(value, Mapping)
-                else getattr(value, part, None)
-            )
-            if value is None:
-                return None
-        return value() if callable(value) else value
+        if self.reader is not None:
+            return self.reader(obj)
+        return read_path(obj, self.source or self.name)
 
     def normalize(self, value: Any) -> Any:
         """Shape a prepared value before it's stored; runs after ``prepare_*``."""
@@ -256,17 +307,35 @@ class Field[V]:
         return f"<{type(self).__name__} {getattr(self, 'name', '?')}>"
 
 
-class Present:
-    name: str
+class FieldMixin:
+    """A set of operations field types mix in (filtering, ordering, …).
 
+    Declares, for type checkers, what the ``Field`` it's mixed into
+    provides, so code taking e.g. any ``Filterable`` field can use them.
+    """
+
+    name: str
+    if TYPE_CHECKING:
+        type_name: str
+        label: str
+
+        @property
+        def element(self) -> Field[Any]: ...
+        @property
+        def display_label(self) -> str: ...
+        @property
+        def json_schema(self) -> dict[str, Any]: ...
+        def parse(self, text: str) -> Any: ...
+        def to_json(self, value: Any) -> Any: ...
+
+
+class Present(FieldMixin):
     def exists(self) -> Exists:
         """Matches documents with a value; negate with ``~`` for missing ones."""
         return Exists(self.name)
 
 
 class Filterable[Q](Present):
-    name: str
-
     def __eq__(self, other: Q) -> Compare:  # ty: ignore[incompatible-method-override]
         return Compare(self.name, Comparison.EQ, other)
 
@@ -292,13 +361,13 @@ def _ranges(ranges: Iterable[tuple[Any, Any]]) -> tuple[tuple[Any, Any], ...]:
     result = tuple((lower, upper) for lower, upper in ranges)
     for lower, upper in result:
         if lower is not None and upper is not None and lower >= upper:
-            raise ValueError(f"Empty range: {lower!r} to {upper!r}.")
+            raise FieldError(f"Empty range: {lower!r} to {upper!r}.")
     if not result:
-        raise ValueError("Give at least one range.")
+        raise FieldError("Give at least one range.")
     return result
 
 
-class Summarised:
+class Summarised(FieldMixin):
     """``min()`` and ``max()`` of a nested field's sortable sub-field: its
     smallest and largest value per document, stored beside the elements to
     sort and filter by. ``order_by(ProductIndex.variants.price.min().asc())``
@@ -307,7 +376,6 @@ class Summarised:
     Typed as the sub-field's declared type, which the stored summary has.
     """
 
-    name: str
     summaries: "dict[str, Any] | None" = None
 
     def min(self) -> Self:
@@ -326,8 +394,6 @@ class Summarised:
 
 
 class Ordered[Q](Summarised):
-    name: str
-
     def __gt__(self, other: Q) -> Compare:
         return Compare(self.name, Comparison.GT, other)
 
@@ -344,47 +410,30 @@ class Ordered[Q](Summarised):
         """Inclusive bounds; ``None`` leaves that side open."""
         return Range(self.name, gte=lower, lte=upper)
 
+    def ranges(
+        self,
+        ranges: Iterable[tuple[Any, Any]],
+        *,
+        stats: bool = False,
+        multi: bool = False,
+    ) -> RangeFacet:
+        """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
+        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats, multi=multi)
 
-class Numeric:
-    name: str
+    def stats(self) -> StatsFacet:
+        """The smallest and largest (earliest and latest) value over the
+        matching documents."""
+        return StatsFacet(self.name)
 
+
+class Numeric(FieldMixin):
     def histogram(self, *, interval: float) -> HistogramFacet:
         return HistogramFacet(self.name, interval=interval)
 
-    def ranges(
-        self,
-        ranges: Iterable[tuple[Any, Any]],
-        *,
-        stats: bool = False,
-        multi: bool = False,
-    ) -> RangeFacet:
-        """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
-        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats, multi=multi)
 
-    def stats(self) -> StatsFacet:
-        """Minimum and maximum over the matching documents."""
-        return StatsFacet(self.name)
-
-
-class Temporal:
-    name: str
-
+class Temporal(FieldMixin):
     def histogram(self, *, interval: CalendarInterval) -> HistogramFacet:
         return HistogramFacet(self.name, interval=interval)
-
-    def ranges(
-        self,
-        ranges: Iterable[tuple[Any, Any]],
-        *,
-        stats: bool = False,
-        multi: bool = False,
-    ) -> RangeFacet:
-        """Counts per ``(lower, upper)`` range; see ``RangeFacet``."""
-        return RangeFacet(self.name, ranges=_ranges(ranges), stats=stats, multi=multi)
-
-    def stats(self) -> StatsFacet:
-        """Earliest and latest value over the matching documents."""
-        return StatsFacet(self.name)
 
 
 _Str = TypeVar("_Str", default=str)
@@ -418,7 +467,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
-        analyzer: Any = None,
+        analyzer: "Analyzer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     @overload
@@ -429,7 +478,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
-        analyzer: Any = None,
+        analyzer: "Analyzer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     def __init__(
@@ -439,7 +488,7 @@ class TextField(Field[_Str]):
         boost: float = 1.0,
         autocomplete: bool = False,
         language: str | None = None,
-        analyzer: Any = None,
+        analyzer: "Analyzer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         kwargs.setdefault("searchable", True)
@@ -458,7 +507,7 @@ class KeywordField(Field[_Str], Filterable[str]):
         self: "KeywordField[str]",
         *,
         null: Literal[False] = False,
-        normalizer: Any = None,
+        normalizer: "Normalizer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     @overload
@@ -466,14 +515,14 @@ class KeywordField(Field[_Str], Filterable[str]):
         self: "KeywordField[str | None]",
         *,
         null: Literal[True],
-        normalizer: Any = None,
+        normalizer: "Normalizer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None: ...
     def __init__(
         self,
         *,
         null: bool = False,
-        normalizer: Any = None,
+        normalizer: "Normalizer | None" = None,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         """``normalizer`` (a ``sift.Normalizer``) stores and compares values
@@ -490,6 +539,13 @@ class KeywordField(Field[_Str], Filterable[str]):
 
 class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
     type_name = "integer"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "integer"}
+
+    def parse(self, text: str) -> Any:
+        value = int(text)
+        if not INTEGER_RANGE[0] <= value <= INTEGER_RANGE[1]:
+            raise ValueError(f"{text} is beyond 64-bit integers.")
+        return value
 
     def encode(self, value: Any) -> Any:
         return int(value)
@@ -517,6 +573,13 @@ class IntegerField(Field[_Int], Filterable[int], Ordered[int], Numeric):
 
 class FloatField(Field[_Float], Filterable[float], Ordered[float], Numeric):
     type_name = "float"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "number"}
+
+    def parse(self, text: str) -> Any:
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(f"{text} isn't a finite number.")
+        return value
 
     def encode(self, value: Any) -> Any:
         return float(value)
@@ -544,6 +607,16 @@ class FloatField(Field[_Float], Filterable[float], Ordered[float], Numeric):
 
 class DecimalField(Field[_Decimal], Filterable[Decimal], Ordered[Decimal], Numeric):
     type_name = "decimal"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "string", "format": "decimal"}
+
+    def parse(self, text: str) -> Any:
+        try:
+            value = Decimal(text)
+        except InvalidOperation:
+            raise ValueError(f"{text!r} isn't a number.") from None
+        if not value.is_finite() or abs(value.adjusted()) > MAX_DECIMAL_EXPONENT:
+            raise ValueError(f"{text} is beyond the decimals every backend stores.")
+        return value
 
     def encode(self, value: Any) -> Any:
         return str(value)
@@ -571,6 +644,7 @@ class DecimalField(Field[_Decimal], Filterable[Decimal], Ordered[Decimal], Numer
 
 class BooleanField(Field[_Bool], Filterable[bool]):
     type_name = "boolean"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "boolean"}
 
     def decode(self, value: Any) -> Any:
         return (
@@ -599,6 +673,10 @@ class BooleanField(Field[_Bool], Filterable[bool]):
 
 class DateField(Field[_Date], Filterable[dt.date], Ordered[dt.date], Temporal):
     type_name = "date"
+    _json_schema: ClassVar[Mapping[str, str]] = {"type": "string", "format": "date"}
+
+    def parse(self, text: str) -> Any:
+        return dt.date.fromisoformat(text)
 
     def encode(self, value: Any) -> Any:
         return value.isoformat()
@@ -628,6 +706,13 @@ class DateTimeField(
     Field[_DateTime], Filterable[dt.datetime], Ordered[dt.datetime], Temporal
 ):
     type_name = "datetime"
+    _json_schema: ClassVar[Mapping[str, str]] = {
+        "type": "string",
+        "format": "date-time",
+    }
+
+    def parse(self, text: str) -> Any:
+        return dt.datetime.fromisoformat(text)
 
     def encode(self, value: Any) -> Any:
         return (value.astimezone(dt.UTC) if value.tzinfo else value).isoformat()
@@ -689,7 +774,7 @@ class GeoPointField(Field[_Geo], Present):
     def within_box(self, top_left: GeoPoint, bottom_right: GeoPoint) -> GeoBox:
         """Points inside the box between two corners, e.g. a map's visible area."""
         if top_left.lat < bottom_right.lat:
-            raise ValueError(
+            raise FieldError(
                 "The top-left corner must be north of the bottom-right one."
             )
         return GeoBox(
@@ -711,10 +796,10 @@ class GeoPointField(Field[_Geo], Present):
         if len(corners) > 1 and corners[0] == corners[-1]:
             corners.pop()  # a closed ring, as GeoJSON writes them
         if not 3 <= len(corners) <= MAX_POLYGON_POINTS:
-            raise ValueError(f"A polygon needs 3 to {MAX_POLYGON_POINTS} corners.")
+            raise FieldError(f"A polygon needs 3 to {MAX_POLYGON_POINTS} corners.")
         for lat, lon in corners:
             if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-                raise ValueError(
+                raise FieldError(
                     f"({lat}, {lon}) isn't a valid latitude and longitude."
                 )
         return GeoPolygon(self.name, tuple(corners))
@@ -752,7 +837,7 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
-        embedder: Any = None,
+        embedder: "Embedder | None" = None,
         embed_from: Sequence[str] = (),
         null: Literal[False] = False,
         **kwargs: Unpack[FieldOptions],
@@ -763,7 +848,7 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
-        embedder: Any = None,
+        embedder: "Embedder | None" = None,
         embed_from: Sequence[str] = (),
         null: Literal[True],
         **kwargs: Unpack[FieldOptions],
@@ -773,25 +858,27 @@ class VectorField(Field[_Vector], Present):
         *,
         dims: int | None = None,
         similarity: Similarity = Similarity.COSINE,
-        embedder: Any = None,
+        embedder: "Embedder | None" = None,
         embed_from: Sequence[str] = (),
         null: bool = False,
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         super().__init__(null=null, **kwargs)
         if dims is not None and dims < 1:
-            raise ValueError("A vector needs at least one dimension.")
+            raise ConfigurationError("A vector needs at least one dimension.")
         self._dims = dims
         self.similarity = similarity
         self.embedder = embedder
         self.embed_from = tuple(embed_from)
         if dims is None and embedder is None and not embed_from:
-            raise ValueError("A vector field needs dims, an embedder or embed_from.")
+            raise ConfigurationError(
+                "A vector field needs dims, an embedder or embed_from."
+            )
         # A dims property may load a model; only compare declared sizes.
         lazy = isinstance(getattr(type(embedder), "dims", None), property)
         embedder_dims = None if lazy else getattr(embedder, "dims", None)
         if dims is not None and embedder_dims is not None and embedder_dims != dims:
-            raise ValueError(
+            raise ConfigurationError(
                 f"The embedder makes {embedder_dims}-dimensional vectors, not {dims}."
             )
 
@@ -819,7 +906,7 @@ class VectorField(Field[_Vector], Present):
             return value  # text, embedded when written (or by the engine)
         vector = tuple(float(x) for x in value)
         if self._dims is not None and len(vector) != self._dims:
-            raise ValueError(
+            raise DocumentError(
                 f"{self.name} has {self._dims} dimensions; got a vector of {len(vector)}."
             )
         return vector
@@ -839,9 +926,9 @@ class VectorField(Field[_Vector], Present):
         by the field's Python embedder elsewhere.
         """
         if k < 1:
-            raise ValueError("k must be at least 1.")
+            raise FieldError("k must be at least 1.")
         if not text.strip():
-            raise ValueError("nearest_text() needs some text.")
+            raise FieldError("nearest_text() needs some text.")
         return NearestText(self.name, text[:MAX_EMBED_TEXT], k)
 
     def embed_query(self, node: NearestText) -> Nearest:
@@ -858,16 +945,12 @@ class VectorField(Field[_Vector], Present):
         """The ``k`` documents closest to ``vector``; use as the search's query."""
         query = tuple(float(x) for x in vector)
         if self._dims is not None and len(query) != self._dims:
-            raise ValueError(
+            raise FieldError(
                 f"{self.name} has {self._dims} dimensions; got a vector of {len(query)}."
             )
         if k < 1:
-            raise ValueError("k must be at least 1.")
+            raise FieldError("k must be at least 1.")
         return Nearest(self.name, query, k)
-
-
-MAX_EMBED_TEXT = 2000
-"""Characters of query text ``nearest_text()`` keeps."""
 
 
 class ListField[T](Field[list[T]], Filterable[T], Summarised):
@@ -880,6 +963,18 @@ class ListField[T](Field[list[T]], Filterable[T], Summarised):
         super().__init__(**kwargs)
         self.inner = inner
         self.type_name = inner.type_name
+
+    @property
+    def element(self) -> Field[T]:
+        return self.inner
+
+    @property
+    def json_schema(self) -> dict[str, Any]:
+        return self.inner.json_schema
+
+    def parse(self, text: str) -> Any:
+        """One element's value: what a list's filters compare with."""
+        return self.inner.parse(text)
 
     @property
     def boost(self) -> float:

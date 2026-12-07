@@ -105,16 +105,18 @@ Each directory holds one kind of thing; its name says which.
 packages/
 ├── py-sift/sift/          the framework-agnostic core; must not import Django
 │   ├── schema/            defining indexes: index.py (Index), fields.py, objects.py and
-│   │                      periods.py (structured values), attributes.py, dimensions.py,
-│   │                      partitions.py, translations.py, catalogs.py, embedders.py
+│   │                      periods.py (structured values), variants.py, attributes.py,
+│   │                      dimensions.py, partitions.py, translations.py, embedders.py,
+│   │                      grouping.py (value groups), names.py and paths.py
 │   ├── query/             building searches: search.py (Search, SearchSpec), nodes.py (the
 │   │                      query tree), facets.py, sorting.py, lookups.py, rewrite.py and the
-│   │                      rewrites (synonyms, curation, stopwords), matching.py and picking.py
-│   │                      (nested fields), evaluate.py (filters checked in Python),
-│   │                      profiles.py, hybrid.py, multi.py and fusion.py, cursor.py, …
+│   │                      rewrites (synonyms, curation, stopwords), localize.py (languages and
+│   │                      dimensions), matching.py and picking.py (nested fields), evaluate.py
+│   │                      (filters checked in Python), profiles.py, catalogs.py, hybrid.py,
+│   │                      multi.py and fusion.py, cursor.py, …
 │   ├── text/              how text is analysed: analysis.py, normalizers.py, languages.py,
 │   │                      words.py (sift's own word splitting)
-│   ├── display/           how facet values show: looks.py, grouping.py, colours.py
+│   ├── display/           how facet values show: looks.py, colours.py
 │   ├── backends/          the engines: memory, elasticsearch, opensearch, solr, meilisearch,
 │   │   │                  typesense, postgres, sqlite; esfamily/, sql/ and hosted.py are
 │   │   │                  shared by engine families
@@ -124,7 +126,8 @@ packages/
 │   │                      facet_values.py
 │   ├── results.py         Results, Hit, facet results (FacetResult, Bucket, Stats)
 │   ├── indexing.py        update, rebuild, delete, clear
-│   ├── params.py          request parameters to a search, for any framework
+│   ├── params/            request parameters to a search, for any framework: base.py,
+│   │                      filters.py, paging.py, declared.py (SearchParams)
 │   ├── configuration.py   settings an admin layers over the code's indexes
 │   ├── checks.py, registry.py, exceptions.py
 │   └── testing/           the shared backend test suite, container services, pytest fixtures

@@ -15,8 +15,13 @@ searches don't pay for embedding the same query again.
 import importlib
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
-from typing import Any, Protocol, runtime_checkable
+from collections.abc import Callable, Collection, Sequence
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from sift.exceptions import ConfigurationError
+
+if TYPE_CHECKING:
+    from sift.schema.index import Document, Index
 
 type Vector = Sequence[float]
 
@@ -166,3 +171,39 @@ class CachedEmbedder:
                 while len(self._cache) > self.size:
                     self._cache.popitem(last=False)
         return [found[text] for text in texts]
+
+
+def embed_documents(
+    index: type["Index"], docs: Sequence["Document"], *, skip: Collection[str] = ()
+) -> list["Document"]:
+    """``docs`` with the text of ``index``'s vector fields embedded by their
+    Python embedders, one batch per field, except fields in ``skip`` (those
+    the engine embeds).
+
+    Returns new documents; ``docs`` keep their text, so one prepared batch
+    can go to backends that embed differently.
+    """
+    from sift.schema.fields import VectorField
+    from sift.schema.index import Document
+
+    pending_fields = {
+        name: field
+        for name, field in index.get_fields().items()
+        if isinstance(field, VectorField) and name not in skip
+    }
+    if not pending_fields:
+        return list(docs)
+    embedded = [Document(doc.id, dict(doc.data)) for doc in docs]
+    for name, field in pending_fields.items():
+        pending = [doc for doc in embedded if isinstance(doc.data.get(name), str)]
+        if not pending:
+            continue
+        if field.embedder is None:
+            raise ConfigurationError(
+                f"{index._meta.name}.{name} has text to embed but no Python "
+                "embedder, and this backend's engine doesn't embed it."
+            )
+        vectors = field.embedder.embed([doc.data[name] for doc in pending])
+        for doc, vector in zip(pending, vectors, strict=True):
+            doc.data[name] = field.normalize(vector)  # ty: ignore[invalid-assignment]
+    return embedded

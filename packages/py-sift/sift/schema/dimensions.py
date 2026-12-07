@@ -34,7 +34,7 @@ A key without a value of its own stores the default key's (the fallback
 is filled in when indexing, so filters and sorting are exact on every
 engine); a dimension without a default (stock per warehouse) stores
 nothing there. A search that doesn't pick a key reads the source's active
-one (``active_key()``, optional), else the default; a dimension without a
+one (``active_key()``, optional: ``ActiveKey``), else the default; a dimension without a
 default must be picked.
 
 Languages are the same idea with their own needs (analysis per language,
@@ -42,7 +42,7 @@ text falling back at a lower weight): ``sift.schema.translations``.
 """
 
 import copy
-from collections.abc import Collection, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from sift.exceptions import ConfigurationError
 from sift.schema.fields import Field
+from sift.schema.names import FIELD_NAME_PART
 
 if TYPE_CHECKING:
     from sift.schema.index import Index
@@ -76,6 +77,14 @@ class DimensionSource(Protocol):
         ...
 
 
+@runtime_checkable
+class ActiveKey(Protocol):
+    """For dimension sources that know the current key themselves (the
+    request's customer group): searches that pick none read it."""
+
+    def active_key(self) -> str | None: ...
+
+
 _sources: dict[str, DimensionSource] = {}
 _version = 0
 
@@ -83,10 +92,7 @@ _version = 0
 def register(name: str, source: DimensionSource | None) -> None:
     """Make ``source`` the dimension ``name`` (``None`` removes it)."""
     global _version
-    if not _safe(name):
-        raise ConfigurationError(
-            f"Dimension {name!r}: lowercase letters, digits and underscores."
-        )
+    FIELD_NAME_PART.check(name, "dimension name")
     if source is None:
         _sources.pop(name, None)
     else:
@@ -102,10 +108,6 @@ def version() -> int:
     return _version
 
 
-def _safe(value: str) -> bool:
-    return bool(value) and all(c.islower() or c.isdigit() or c == "_" for c in value)
-
-
 @dataclass(frozen=True)
 class Varying:
     """A field with a value per key of one dimension, as an index uses it."""
@@ -113,9 +115,6 @@ class Varying:
     dimension: str
     keys: tuple[str, ...]
     default: str | None
-
-    def field_name(self, name: str, key: str) -> str:
-        return f"{name}_{key}"
 
 
 def varying_for(
@@ -146,16 +145,40 @@ def varying_for(
 
 def _varying(dimension: str, found: DimensionSource) -> Varying:
     keys = tuple(found.keys())
-    bad = [key for key in keys if not _safe(key)]
-    if bad:
-        raise ConfigurationError(
-            f"Dimension {dimension!r}: keys are part of field names, so lowercase "
-            f"letters, digits and underscores; not {', '.join(map(repr, bad))}."
-        )
+    for key in keys:
+        FIELD_NAME_PART.check(key, "key", owner=f"Dimension {dimension!r}")
     if not keys:
         raise ConfigurationError(f"Dimension {dimension!r} has no keys.")
     default = found.default_key()
     return Varying(dimension, keys, default if default in keys else None)
+
+
+def keyed_name(name: str, key: str) -> str:
+    """The stored field holding ``name``'s value for one key or language:
+    ``price_wholesale``, ``title_nl``."""
+    return f"{name}_{key}"
+
+
+def per_key_fields(
+    name: str,
+    logical: Field[Any],
+    keys: Iterable[str],
+    adjust: Callable[[Field[Any], str], None],
+) -> dict[str, Field[Any]]:
+    """The stored fields a field with a value per key (or per language)
+    becomes, by name: a copy per key, no longer expanded itself, which
+    ``adjust`` fits to its key (where its value comes from, its language)."""
+    made: dict[str, Field[Any]] = {}
+    for key in keys:
+        stored = copy.deepcopy(logical)
+        stored.translate = False
+        stored.translation = None
+        stored.per = False
+        stored.varying = None
+        stored.name = keyed_name(name, key)
+        adjust(stored, key)
+        made[stored.name] = stored
+    return made
 
 
 def key_fields(
@@ -163,21 +186,17 @@ def key_fields(
 ) -> dict[str, Field[Any]]:
     """The stored fields a varying field becomes, by name."""
     attribute = logical.source or name
-    made: dict[str, Field[Any]] = {}
-    for key in varying.keys:
-        stored = copy.deepcopy(logical)
-        stored.per = False
-        stored.varying = None
-        stored.name = varying.field_name(name, key)
+
+    def adjust(stored: Field[Any], key: str) -> None:
         stored.varies_from = (name, varying.dimension, key)
         stored.null = True
         stored.source = None
-        stored.extract = _reader(varying, attribute, key)
-        made[stored.name] = stored
-    return made
+        stored.reader = _reader(varying, attribute, key)
+
+    return per_key_fields(name, logical, varying.keys, adjust)
 
 
-def _reader(varying: Varying, attribute: str, key: str) -> Any:
+def _reader(varying: Varying, attribute: str, key: str) -> Callable[[Any], Any]:
     def extract(obj: Any) -> Any:
         found = _sources.get(varying.dimension)
         if found is None:
@@ -208,11 +227,10 @@ def using(**keys: str) -> Generator[None]:
 def chosen_key(varying: Varying, picked: Mapping[str, str], owner: str) -> str:
     """The key a search reads: picked, else the active one, else the default."""
     found = _sources.get(varying.dimension)
-    active = getattr(found, "active_key", None)
     for candidate in (
         picked.get(varying.dimension),
         _keys.get().get(varying.dimension),
-        active() if callable(active) else None,
+        found.active_key() if isinstance(found, ActiveKey) else None,
         varying.default,
     ):
         if candidate is not None and candidate in varying.keys:

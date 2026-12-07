@@ -2,7 +2,8 @@ import pytest
 
 import sift
 from sift import indexing
-from sift.schema.embedders import CachedEmbedder, FunctionEmbedder
+from sift.exceptions import ConfigurationError
+from sift.schema.embedders import CachedEmbedder, FunctionEmbedder, embed_documents
 
 WORDS = ("sea", "forest", "city")
 calls: list[list[str]] = []
@@ -74,9 +75,9 @@ def test_cached_embedder_remembers_queries():
 
 
 def test_misconfigurations_fail_early():
-    with pytest.raises(ValueError, match="needs dims"):
+    with pytest.raises(ConfigurationError, match="needs dims"):
         sift.VectorField()
-    with pytest.raises(ValueError, match="3-dimensional"):
+    with pytest.raises(ConfigurationError, match="3-dimensional"):
         sift.VectorField(dims=4, embedder=embedder)
 
 
@@ -129,7 +130,7 @@ def test_cache_keeps_the_texts_used_last():
 def test_documents_keep_their_text_until_written():
     (doc,) = TripIndex.prepare_many([TRIPS[0]], embed=False)
     assert doc.data["meaning"] == "Sea and more sea\nwaves"
-    (embedded,) = TripIndex.embed_documents([doc])
+    (embedded,) = embed_documents(TripIndex, [doc])
     assert isinstance(embedded.data["meaning"], tuple)
     assert doc.data["meaning"] == "Sea and more sea\nwaves", "the original is unchanged"
 

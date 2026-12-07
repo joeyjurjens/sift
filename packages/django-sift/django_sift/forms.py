@@ -31,7 +31,7 @@ the results (``update_from``). Custom fields plug in by mixing in
 import copy
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
@@ -44,33 +44,16 @@ from django.utils.translation import gettext as _
 from django_sift import managed_forms
 from django_sift import widgets as sift_widgets
 from sift import params
-from sift.params import ParamError, SearchParams
-from sift.query.facets import TermsFacet
-from sift.query.nodes import FieldBoost, Range
+from sift.exceptions import FieldError, ParamError
+from sift.params import SearchParams
+from sift.query.nodes import FieldBoost
 from sift.query.search import Search
 from sift.query.sorting import Sort
 from sift.results import Bucket, Results
-from sift.schema.fields import Field, ListField
+from sift.schema.fields import Field, Filterable, Ordered
 from sift.schema.index import Index
 
 type Labels = Mapping[Any, str] | Callable[[Any], str]
-
-
-class TermsField(Protocol):
-    """Index fields that can be faceted by value: keywords, numbers, booleans, lists."""
-
-    name: str
-
-    def terms(self, *, size: int = ..., multi: bool = ...) -> TermsFacet: ...
-
-
-class RangedField(Protocol):
-    """Index fields with ranges: numbers and dates."""
-
-    name: str
-    type_name: str
-
-    def range(self, lower: Any, upper: Any) -> Range: ...
 
 
 class SearchInput:
@@ -82,10 +65,6 @@ class SearchInput:
 
     def update_from(self, results: Results[Any], value: Any) -> None:
         """Adjust the field after the search ran, e.g. to show facet counts."""
-
-
-def _element(field: Any) -> Field[Any]:
-    return field.inner if isinstance(field, ListField) else field
 
 
 def _invalid(error: ParamError) -> ValidationError:
@@ -154,7 +133,7 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
 
     def __init__(
         self,
-        field: TermsField | None = None,
+        field: Filterable[Any] | None = None,
         *,
         multi: bool = True,
         size: int = 10,
@@ -263,7 +242,9 @@ class FacetField(SearchInput, forms.MultipleChoiceField):
             }
 
     def _default_widget(self) -> str:
-        return sift_widgets.default_for(self.param.field, bucketed=self.bucketed)
+        return sift_widgets.default_for(
+            self.param.field.element, bucketed=self.bucketed
+        )
 
     def use_widget(self, name: str) -> None:
         """Show the facet with the widget registered as ``name``."""
@@ -344,7 +325,7 @@ class BoundsField(SearchInput, forms.MultiValueField):
     left empty: what ranges and periods share. Forms read ``suffixes`` for
     the query keys a filter takes, to show, remove and count it."""
 
-    param: params.Range | params.Period
+    param: params.Range | params.PeriodFilter
     suffixes: tuple[str, str]
     kind: str
     """What ``SearchForm.describe()`` calls it, for JavaScript front ends."""
@@ -397,15 +378,17 @@ class RangeField(BoundsField):
 
     def __init__(
         self,
-        field: RangedField | None = None,
+        field: Ordered[Any] | None = None,
         *,
         param: params.Range | None = None,
         **kwargs: Any,
     ) -> None:
         if param is None:
+            if field is None:
+                raise ImproperlyConfigured("RangeField needs an index field.")
             try:
                 param = params.Range(field)
-            except TypeError as exc:
+            except FieldError as exc:
                 raise ImproperlyConfigured(
                     f"RangeField needs a number or date field, not {type(field).__name__}."
                 ) from exc
@@ -433,13 +416,13 @@ class PeriodField(BoundsField):
         field: Any = None,
         *,
         relation: Literal["covers", "overlaps", "within"] = "covers",
-        param: params.Period | None = None,
+        param: params.PeriodFilter | None = None,
         **kwargs: Any,
     ) -> None:
         if param is None:
             try:
-                param = params.Period(field, relation=relation)
-            except TypeError as exc:
+                param = params.PeriodFilter(field, relation=relation)
+            except FieldError as exc:
                 raise ImproperlyConfigured(
                     f"PeriodField needs a sift.Period field, not {field!r}."
                 ) from exc
@@ -461,13 +444,13 @@ class SortField(SearchInput, forms.ChoiceField):
         self,
         options: Mapping[str, tuple[str, Sort | Sequence[Sort]]] | None = None,
         *,
-        param: params.Sort | None = None,
+        param: params.SortChoice | None = None,
         **kwargs: Any,
     ) -> None:
         if param is None:
             if options is None:
                 raise ImproperlyConfigured("SortField needs its options.")
-            param = params.Sort(options)
+            param = params.SortChoice(options)
         self.param = param
         kwargs.setdefault("required", False)
         super().__init__(choices=list(param.labels.items()), **kwargs)
@@ -819,9 +802,9 @@ def formfield_for(param: params.Param[Any]) -> forms.Field | None:
         return FacetField(param=param, label=label)
     if isinstance(param, params.Range):
         return RangeField(param=param, label=label or f"{param.name} range")
-    if isinstance(param, params.Period):
+    if isinstance(param, params.PeriodFilter):
         return PeriodField(param=param, label=label or param.name)
-    if isinstance(param, params.Sort):
+    if isinstance(param, params.SortChoice):
         return SortField(param=param, label=label)
     return None
 

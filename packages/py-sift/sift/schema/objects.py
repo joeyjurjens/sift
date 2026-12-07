@@ -37,7 +37,9 @@ from sift.schema.fields import (
     Ordered,
     Record,
     Temporal,
+    check_value,
 )
+from sift.schema.paths import read_path
 
 
 class Object(Record):
@@ -150,7 +152,7 @@ class Composite[O: Object]:
         return leaf
 
     def extract(self, obj: Any) -> Any:
-        return _extract_path(self.source or self.name, obj)
+        return read_path(obj, self.source or self.name)
 
     def fill(self, data: MutableMapping[str, Any], value: Any, label: str) -> None:
         """Set the sub-fields of a document being prepared from ``value``."""
@@ -208,20 +210,12 @@ class ObjectField[O: Object, V](Composite[O]):
         )
 
     def fill(self, data: MutableMapping[str, Any], value: Any, label: str) -> None:
-        if value is None and not self.null:
-            raise ValueError(
-                f"{label}.{self.name} is None; declare the field with null=True "
-                "or provide a value."
-            )
+        check_value(value, null=self.null, field=self.name, document=label)
         for attr, leaf in self.leaves.items():
             item = self.schema._fields[attr]
             raw = None if value is None else _extract(item, attr, value)
             normalized = item.normalize(raw)
-            if normalized is None and not leaf.null:
-                raise ValueError(
-                    f"{label}.{leaf.name} is None; declare the field with null=True "
-                    "or provide a value."
-                )
+            check_value(normalized, null=leaf.null, field=leaf.name, document=label)
             data[leaf.name] = normalized
 
 
@@ -308,11 +302,12 @@ class NestedField[O: Object](Composite[O]):
             element = {}
             for attr, field in self.schema._fields.items():
                 element[attr] = field.normalize(_extract(field, attr, item))
-                if element[attr] is None and not field.null:
-                    raise ValueError(
-                        f"{label}.{self.name}.{attr} is None in an element; declare "
-                        "it with null=True or provide a value."
-                    )
+                check_value(
+                    element[attr],
+                    null=field.null,
+                    field=f"{self.name}.{attr}",
+                    document=f"an element of {label}",
+                )
             elements.append(element)
         data[self.name] = elements
         self.derive(data)
@@ -343,19 +338,21 @@ class ElementsField(Field[list[dict[str, Any]]]):
     def __init__(self, parent: NestedField[Any]) -> None:
         super().__init__()
         self.parent = parent
+        self.nested = parent
+        """The nested field these are the elements of (``parent``, typed)."""
 
     def normalize(self, value: Any) -> Any:
         return [] if value is None else list(value)
 
     def encode(self, value: Any) -> Any:
-        fields = self.parent.schema._fields
+        fields = self.nested.schema._fields
         return [
             {attr: fields[attr].to_json(item.get(attr)) for attr in fields}
             for item in value
         ]
 
     def decode(self, value: Any) -> Any:
-        fields = self.parent.schema._fields
+        fields = self.nested.schema._fields
         return [
             {attr: fields[attr].from_json(item.get(attr)) for attr in fields}
             for item in value
@@ -363,7 +360,7 @@ class ElementsField(Field[list[dict[str, Any]]]):
 
     def properties(self) -> dict[str, Field[Any]]:
         """Each sub-field of an element, by attribute: for nested mappings."""
-        return dict(self.parent.schema._fields)
+        return dict(self.nested.schema._fields)
 
 
 _LIST_CLASSES: dict[type[Field[Any]], type[ListField[Any]]] = {}
@@ -387,20 +384,7 @@ def list_of(inner: Field[Any]) -> type[ListField[Any]]:
 
 
 def _extract(field: Field[Any], attr: str, obj: Any) -> Any:
-    return _extract_path(field.source or attr, obj)
-
-
-def _extract_path(path: str, obj: Any) -> Any:
-    value = obj
-    for part in path.split("."):
-        value = (
-            value.get(part)
-            if isinstance(value, Mapping)
-            else getattr(value, part, None)
-        )
-        if value is None:
-            return None
-    return value() if callable(value) else value
+    return read_path(obj, field.source or attr)
 
 
 def is_leaf(field: Field[Any]) -> bool:

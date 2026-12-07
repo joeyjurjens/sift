@@ -27,7 +27,6 @@ from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
 from django_sift.console.preview import _title_field
 from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
-from sift import params
 from sift.configuration import ProfileSettings
 from sift.exceptions import InvalidRule, SiftError
 from sift.query import stopwords
@@ -236,7 +235,7 @@ class Relevance(IndexPage):
                 entries.append(
                     {
                         "name": entry.name,
-                        "label": params.label_of(declared)
+                        "label": declared.display_label
                         if declared is not None
                         else entry.name,
                         "boost": entry.boost,
@@ -315,7 +314,7 @@ def searchable_choices(index: Any) -> list[tuple[str, str]]:
     for name, declared in {**index.public_fields(), **index.get_fields()}.items():
         if not declared.searchable:
             continue
-        label = params.label_of(declared)
+        label = declared.display_label
         if declared.variant_of:
             label = _("%(label)s (variant of %(of)s)") % {
                 "label": label,

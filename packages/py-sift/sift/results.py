@@ -15,6 +15,40 @@ type Highlights = Mapping[str, tuple[str, ...]]
 """Marked-up fragments per field name."""
 
 
+def document_json(
+    index: type["Index"],
+    data: Mapping[str, Any],
+    fields: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """A document as published JSON, e.g. in API responses.
+
+    Unlike ``Index.to_json`` (the storage form), objects are nested
+    (``{"author": {"name": ...}}``) and nested fields appear only as their
+    elements. ``fields`` picks top-level names (``"author"``) or single
+    sub-fields (``"author.name"``).
+    """
+    from sift.schema.objects import ObjectField, is_leaf
+
+    encoded = index.to_json(data)
+    published: dict[str, Any] = {}
+    for name, declared in index.get_fields().items():
+        parent = declared.parent if is_leaf(declared) else None
+        if parent is None:
+            if fields is None or name in fields:
+                published[name] = encoded[name]
+        elif isinstance(parent, ObjectField) and (
+            fields is None or name in fields or parent.name in fields
+        ):
+            values = published.setdefault(parent.name, {})
+            values[name.removeprefix(f"{parent.name}.")] = encoded[name]
+    for name, composite in index._objects.items():
+        values = published.get(name)
+        if isinstance(composite, ObjectField) and isinstance(values, dict):
+            if all(value is None for value in values.values()):
+                published[name] = None
+    return published
+
+
 @dataclass(frozen=True)
 class Hit[I: "Index"]:
     id: str
@@ -37,7 +71,7 @@ class Hit[I: "Index"]:
         ``fields`` limits which document fields are included (default all);
         public APIs should pass it so internal fields never leak.
         """
-        document = type(self.doc).document_json(self.doc._data, fields)
+        document = document_json(type(self.doc), self.doc._data, fields)
         return {
             "id": self.id,
             "score": self.score,
@@ -209,7 +243,7 @@ class Results[I: "Index"]:
     def _json_value(self, name: str, value: Any) -> Any:
         """A facet value as JSON; range buckets' ``(lower, upper)`` become a pair."""
         field = self.index.get_field(name)
-        element = getattr(field, "inner", field)
+        element = field.element
         if isinstance(value, tuple):
             return [element.to_json(bound) for bound in value]
         return element.to_json(value)

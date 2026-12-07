@@ -1,6 +1,6 @@
 import asyncio
 import copy
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
@@ -9,11 +9,17 @@ from sift.exceptions import ConfigurationError, FieldError
 from sift.query import profiles
 from sift.query.nodes import FieldBoost
 from sift.query.profiles import Profile
-from sift.schema import dimensions, translations
+from sift.schema import dimensions, embedders, translations
 from sift.schema.attributes import Attributes
-from sift.schema.fields import Field, ListField, Record, TextField, VectorField
-from sift.schema.objects import Composite, NestedField, ObjectField, is_leaf
+from sift.schema.fields import (
+    Field,
+    Record,
+    TextField,
+    check_value,
+)
+from sift.schema.objects import Composite, NestedField, is_leaf
 from sift.schema.partitions import Partitions
+from sift.schema.variants import check_variants
 
 if TYPE_CHECKING:
     from sift.query.nodes import Node
@@ -236,29 +242,36 @@ class Index(Record):
         partitions = base._meta.partitions
         if partitions is None:
             raise ConfigurationError(f"{base._meta.name} isn't partitioned.")
-        if value not in partitions.all():
+        values = partitions.all()
+        if value not in values:
             raise ConfigurationError(
                 f"{base._meta.name} has no partition {value!r}; "
-                f"partitions: {', '.join(partitions.all())}."
+                f"partitions: {', '.join(values)}."
             )
-        made = base.__dict__.get("_partition_indexes")
+        return cast(type[Self], base._made_partition(value))
+
+    @classmethod
+    def _made_partition(cls, value: str) -> type[Self]:
+        """The partition ``value``'s index, made once; ``value`` is known."""
+        made = cls.__dict__.get("_partition_indexes")
         if made is None:
             made = {}
-            base._partition_indexes = made
+            cls._partition_indexes = made
         if value not in made:
-            made[value] = _partition_index(base, value)
-        return made[value]
+            made[value] = _partition_index(cls, value)
+        return cast(type[Self], made[value])
 
     @classmethod
     def partitions(cls) -> list[type[Self]]:
         """Where the index's documents are stored: an index per partition,
         or the index itself."""
         base = cls._partition_of or cls
-        if base._meta.partitions is None:
+        partitions = base._meta.partitions
+        if partitions is None:
             return [cls]
+        # The values once: a function giving them would run per partition.
         return [
-            cast(type[Self], base.in_partition(value))
-            for value in base._meta.partitions.all()
+            cast(type[Self], base._made_partition(value)) for value in partitions.all()
         ]
 
     @classmethod
@@ -308,42 +321,8 @@ class Index(Record):
 
     @classmethod
     def get_profiles(cls) -> Mapping[str, Profile]:
-        """The index's search profiles: its own, and ``main`` and
-        ``autocomplete`` made from its fields where it declares none, then
-        those configured outside the code (``configuration.ProfileSettings``),
-        which replace the code's of the same name."""
-        return {
-            **profiles.defaults(cls.searchable_fields(), cls._marked_autocomplete()),
-            **cls._profiles,
-            **cls._configured_profiles(),
-        }
-
-    @classmethod
-    def _configured_profiles(cls) -> dict[str, Profile]:
-        settings = configuration.settings_for(cls)
-        if settings is None or not settings.profiles:
-            return {}
-        # Profiles may name a translated field by its own name.
-        fields = {**cls.get_fields(), **cls._translated}
-        found = {}
-        for name, configured in settings.profiles.items():
-            # Entries that no longer fit (a field removed, or no longer
-            # searched) are left out rather than breaking every search.
-            entries = tuple(
-                entry
-                for entry in configured.entries
-                if (declared := fields.get(entry.name)) is not None
-                and declared.searchable
-                and entry.boost > 0
-            )
-            if entries:
-                found[name] = Profile.of(
-                    name,
-                    entries,
-                    label=configured.label,
-                    description=configured.description,
-                )
-        return found
+        """The index's search profiles (``sift.query.profiles.for_index``)."""
+        return profiles.for_index(cls)
 
     @classmethod
     def get_profile(cls, name: str) -> Profile:
@@ -357,27 +336,10 @@ class Index(Record):
             ) from None
 
     @classmethod
-    def _declared_profile(cls, name: str) -> Profile | None:
-        """The profile ``name`` as configured, else as the code declares it;
-        ``None`` where only the default made from the fields would be."""
-        return cls._configured_profiles().get(name) or cls._profiles.get(name)
-
-    @classmethod
-    def _marked_autocomplete(cls) -> tuple[FieldBoost, ...]:
-        return tuple(
-            FieldBoost(name, field.boost)
-            for name, field in cls.get_fields().items()
-            if isinstance(field, TextField) and field.autocomplete
-        )
-
-    @classmethod
     def autocomplete_fields(cls) -> tuple[FieldBoost, ...]:
         """Fields ``Autocomplete`` uses by default: the ``autocomplete``
         profile's, else those declared ``autocomplete=True``."""
-        declared = cls._declared_profile(profiles.AUTOCOMPLETE)
-        if declared is not None:
-            return tuple(FieldBoost(e.name, e.boost) for e in declared.entries)
-        return cls._marked_autocomplete() or cls.searchable_fields()
+        return profiles.autocomplete_fields(cls)
 
     @classmethod
     def search(
@@ -433,39 +395,7 @@ class Index(Record):
         else:
             fields = cls.get_fields()
             docs = [cls._prepare_one(obj, fields) for obj in objs]
-        return cls.embed_documents(docs) if embed else docs
-
-    @classmethod
-    def embed_documents(
-        cls, docs: Sequence[Document], *, skip: Collection[str] = ()
-    ) -> list[Document]:
-        """``docs`` with the text of vector fields embedded by their Python
-        embedders, except fields in ``skip`` (those the engine embeds).
-
-        Returns new documents; ``docs`` keep their text, so one prepared
-        batch can go to backends that embed differently.
-        """
-        pending_fields = {
-            name: field
-            for name, field in cls.get_fields().items()
-            if isinstance(field, VectorField) and name not in skip
-        }
-        if not pending_fields:
-            return list(docs)
-        embedded = [Document(doc.id, dict(doc.data)) for doc in docs]
-        for name, field in pending_fields.items():
-            pending = [doc for doc in embedded if isinstance(doc.data.get(name), str)]
-            if not pending:
-                continue
-            if field.embedder is None:
-                raise ConfigurationError(
-                    f"{cls._meta.name}.{name} has text to embed but no Python "
-                    "embedder, and this backend's engine doesn't embed it."
-                )
-            vectors = field.embedder.embed([doc.data[name] for doc in pending])
-            for doc, vector in zip(pending, vectors, strict=True):
-                doc.data[name] = field.normalize(vector)  # ty: ignore[invalid-assignment]
-        return embedded
+        return embedders.embed_documents(cls, docs) if embed else docs
 
     @classmethod
     def _prepare_one(cls, obj: Any, fields: Mapping[str, Field[Any]]) -> Document:
@@ -497,11 +427,7 @@ class Index(Record):
             if hook is None and embed_from:
                 continue  # needs the other fields; filled in below
             value = field.normalize(hook(obj) if hook else field.extract(obj))
-            if value is None and not field.null:
-                raise ValueError(
-                    f"{cls._meta.name}.{name} is None for document {doc._id!r}; "
-                    "declare the field with null=True or provide a value."
-                )
+            check_value(value, null=field.null, field=name, document=label)
             doc._data[name] = value
         for name, field in fields.items():
             if field.variant_of:
@@ -529,36 +455,6 @@ class Index(Record):
             name: field.to_json(data.get(name))
             for name, field in cls.get_fields().items()
         }
-
-    @classmethod
-    def document_json(
-        cls, data: Mapping[str, Any], fields: Collection[str] | None = None
-    ) -> dict[str, Any]:
-        """A document as published JSON, e.g. in API responses.
-
-        Unlike ``to_json`` (the storage form), objects are nested
-        (``{"author": {"name": ...}}``) and nested fields appear only as
-        their elements. ``fields`` picks top-level names (``"author"``) or
-        single sub-fields (``"author.name"``).
-        """
-        encoded = cls.to_json(data)
-        published: dict[str, Any] = {}
-        for name, field in cls.get_fields().items():
-            parent = field.parent if is_leaf(field) else None
-            if parent is None:
-                if fields is None or name in fields:
-                    published[name] = encoded[name]
-            elif isinstance(parent, ObjectField) and (
-                fields is None or name in fields or parent.name in fields
-            ):
-                values = published.setdefault(parent.name, {})
-                values[name.removeprefix(f"{parent.name}.")] = encoded[name]
-        for name, composite in cls._objects.items():
-            values = published.get(name)
-            if isinstance(composite, ObjectField) and isinstance(values, dict):
-                if all(value is None for value in values.values()):
-                    published[name] = None
-        return published
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> dict[str, Any]:
@@ -597,36 +493,6 @@ def _variant_value(field: Field[Any], data: Mapping[str, Any]) -> Any:
     return field.normalize(configuration.coerce(field, value))
 
 
-def check_variants(owner: str, fields: Mapping[str, Field[Any]]) -> None:
-    """Each variant names a field holding a value of its own, of a shape
-    the variant can store: one value can't fill a list's many, and a list
-    can't be squeezed into one value."""
-    for name, field in fields.items():
-        target = field.variant_of
-        if target is None:
-            continue
-        source = fields.get(target)
-        if source is None:
-            raise ConfigurationError(
-                f"{owner}.{name} is a variant of {target!r}, which isn't a field."
-            )
-        if source.variant_of is not None:
-            raise ConfigurationError(
-                f"{owner}.{name} is a variant of {target}, itself a variant of "
-                f"{source.variant_of}; make it a variant of {source.variant_of}."
-            )
-        if source.parent is not None:
-            raise ConfigurationError(
-                f"{owner}.{name}: variants of an object's fields aren't supported; "
-                f"{target} is part of one."
-            )
-        if isinstance(source, ListField) and not isinstance(field, ListField):
-            raise ConfigurationError(
-                f"{owner}.{name} holds one value but {target} holds several: "
-                f"declare it as a ListField."
-            )
-
-
 def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
     """``base``'s index for the partition ``value``: its own name, and its
     own copies of the fields, in the partition's language for language
@@ -654,7 +520,7 @@ def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
     fields = {}
     for name, declared in made._declared_fields.items():
         own = copy.deepcopy(declared)
-        inner = own.inner if isinstance(own, ListField) else own
+        inner = own.element
         if partitions.language and isinstance(inner, TextField) and not inner.language:
             inner.language = value
         if own.source and "{partition}" in own.source:
@@ -671,7 +537,7 @@ def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
                 own.source = translation.source.format(name=name, language=value)
             else:
                 own.source = None
-                own.extract = translations.reader(  # ty: ignore[invalid-assignment]
+                own.reader = translations.reader(
                     translation.source, declared.source or name, value
                 )
         fields[name] = own

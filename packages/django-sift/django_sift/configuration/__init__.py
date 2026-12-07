@@ -36,13 +36,16 @@ from sift.configuration import (
     IndexSettings,
     ProfileSettings,
 )
-from sift.display.grouping import Grouping
+from sift.exceptions import ConfigurationError
 from sift.query.profiles import Matching, Searched
-from sift.schema.fields import Field, ListField, TextField, VectorField
+from sift.schema.fields import Field, Ordered, TextField, VectorField
+from sift.schema.grouping import Grouping
 from sift.schema.objects import ElementsField
 from sift.text.analysis import PRESETS
 
 if TYPE_CHECKING:
+    from typing_extensions import TypeIs
+
     from sift.schema.index import Index
 
 VERSION_KEY = "sift:configuration:version"
@@ -401,7 +404,7 @@ def _add_grouping(
         return
     try:
         found.setdefault(index_name, {})[field] = Grouping.from_json(raw)
-    except (ValueError, TypeError, AttributeError):
+    except (ConfigurationError, TypeError, AttributeError):
         pass  # saved through validation; a hand-edited row mustn't break searches
 
 
@@ -413,11 +416,9 @@ def stored_buckets(raw: Any) -> tuple[tuple[str, Any, Any], ...]:
     )
 
 
-def can_have_buckets(declared: Field[Any]) -> bool:
+def can_have_buckets(declared: object) -> "TypeIs[Ordered[Any]]":
     """Number and date fields that hold one value: ranges need an order."""
-    return declared.type_name in params.RANGED_TYPES and not isinstance(
-        declared, ListField
-    )
+    return params.can_range(declared)
 
 
 def bands(
@@ -469,7 +470,7 @@ def added_problem(
 
 def code_defaults(declared: Field[Any]) -> dict[str, Any]:
     """What the code says about a field, for the settings that override it."""
-    inner = declared.inner if isinstance(declared, ListField) else declared
+    inner = declared.element
     return {
         "searchable": declared.searchable,
         "filterable": declared.filterable,

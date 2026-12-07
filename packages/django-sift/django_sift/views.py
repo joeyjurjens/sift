@@ -613,7 +613,7 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, View):
                 data["facets"][name] = data["facets"].pop(source.name)
             if name in data["facets"] and isinstance(field, FacetField):
                 buckets = results.facets[field.param.field.name].buckets
-                element = getattr(field.index_field, "inner", field.index_field)
+                element = field.index_field.element
                 # The widget's labels: a toggle's yes says what yes means.
                 choices: Any = field.choices
                 chosen = {str(key): str(label) for key, label in choices}

@@ -29,7 +29,6 @@ from sift.backends.base.features import Feature
 from sift.backends.base.handler import backends
 from sift.backends.base.highlight import Snippets
 from sift.configuration import AddedField, FieldSettings, IndexSettings
-from sift.display.grouping import Grouping, ValueGroup
 from sift.exceptions import InvalidCursor, UnsupportedFeature
 from sift.query.facets import CalendarInterval
 from sift.query.nodes import (
@@ -60,6 +59,7 @@ from sift.schema.fields import (
     TextField,
     VectorField,
 )
+from sift.schema.grouping import Grouping, ValueGroup
 from sift.schema.index import Index
 from sift.schema.objects import NestedField, Object, ObjectField
 from sift.schema.partitions import Partitions
@@ -1495,6 +1495,7 @@ class BackendConformance:
         """The admin shows each preset's example; the engine must agree."""
         _requires(backend, Feature.ANALYZERS)
         for preset in PRESETS.values():
+            assert preset.example is not None, f"{preset.name} has no example"
             stored, query = preset.example
             kept = set(backend.explain(preset, stored)[-1].tokens)
             searched = backend.explain(preset, query, searching=True)[-1].tokens

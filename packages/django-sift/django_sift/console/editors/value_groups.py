@@ -2,7 +2,7 @@
 the group it lands in, a preview of the facet visitors will see, and
 suggestions to start from.
 
-The server does the matching (``sift.display.grouping``, as indexing does), so
+The server does the matching (``sift.schema.grouping``, as indexing does), so
 what the editor shows is what the index will hold.
 """
 
@@ -12,9 +12,10 @@ from typing import Any
 
 from django_sift import configuration
 from django_sift.console.base import console_search
-from sift.display.grouping import Grouping, normalized
 from sift.display.looks import FAMILIES
 from sift.query.facets import TermsFacet
+from sift.schema.fields import ListField
+from sift.schema.grouping import Grouping, normalized
 from sift.schema.index import Index
 
 MAX_VALUES = 1000
@@ -70,7 +71,7 @@ def preview(
         entry["values"] += 1
         if label in colours:
             entry["colour"] = colours[label]
-    many = getattr(index.get_fields()[name], "inner", None) is not None
+    many = isinstance(index.get_fields()[name], ListField)
     return {
         "values": rows,
         "facet": sorted(

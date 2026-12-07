@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sift.exceptions import ConfigurationError
+from sift.schema.names import INDEX_NAME_PART
 
 activate: Callable[[str], AbstractContextManager[Any]] | None = None
 """What makes a language partition's language active while its documents
@@ -49,13 +50,12 @@ class Partitions:
     language partitions read the first, others must pick."""
 
     def all(self) -> tuple[str, ...]:
+        """The partitions now. A function giving them runs on every call, so
+        an operation over all partitions asks once and keeps the answer."""
         values = self.values
         found = values if isinstance(values, tuple) else tuple(values())
         for value in found:
-            if not value or not all(c.isalnum() or c in "-_" for c in value):
-                raise ConfigurationError(
-                    f"Partition {value!r}: use letters, digits, '-' and '_'."
-                )
+            INDEX_NAME_PART.check(value, "partition")
         return found
 
     def choose(self, owner: str, language: str | None) -> str:

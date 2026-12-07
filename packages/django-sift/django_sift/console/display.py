@@ -17,8 +17,8 @@ from django.utils.translation import gettext_lazy as _
 from django_sift import configuration
 from django_sift.configuration.looks import KINDS, SOURCES
 from django_sift.console.editors.value_groups import raw_values
-from sift.display.grouping import Grouping
 from sift.display.looks import first
+from sift.schema.grouping import Grouping
 from sift.schema.index import Index
 
 logger = logging.getLogger(__name__)

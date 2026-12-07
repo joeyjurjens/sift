@@ -4,7 +4,8 @@ import pytest
 
 import sift
 from sift import indexing
-from sift.params import Cursor, Facet, Page, Period, Range, Sort, Text
+from sift.exceptions import ConfigurationError
+from sift.params import Cursor, Facet, Page, PeriodFilter, Range, SortChoice, Text
 from sift.testing import (
     PLACES,
     PRODUCTS,
@@ -21,7 +22,7 @@ class PlaceSearch(sift.SearchParams):
     amenities = Facet(PlaceIndex.amenities, multi=False, max_selected=2)
     price = Range(PlaceIndex.price)
     listed = Range(PlaceIndex.listed)
-    sort = Sort(
+    sort = SortChoice(
         {
             "relevance": ("Relevance", sift.score.desc()),
             "cheapest": ("Cheapest", PlaceIndex.price.asc()),
@@ -120,7 +121,7 @@ def test_facets_come_back_labelled():
 
 def test_cursor_pages():
     class Feed(sift.SearchParams):
-        sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
+        sort = SortChoice({"price": ("Price", PlaceIndex.price.asc())})
         cursor = Cursor(size=3)
 
         class Meta:
@@ -162,7 +163,7 @@ def test_generated_from_an_index():
 
 
 def test_conflicting_keys_are_refused():
-    with pytest.raises(TypeError, match="price_min"):
+    with pytest.raises(ConfigurationError, match="price_min"):
 
         class Broken(sift.SearchParams):
             price = Range(PlaceIndex.price)
@@ -184,12 +185,10 @@ def test_values_engines_cant_store_are_refused(data):
 
 
 def test_decimals_of_absurd_magnitude_are_refused():
-    from sift.params import check_number
-
     field = sift.DecimalField()
-    assert check_number(field, __import__("decimal").Decimal("12.50"))
+    assert field.parse("12.50") == __import__("decimal").Decimal("12.50")
     with pytest.raises(ValueError):
-        check_number(field, __import__("decimal").Decimal("1e999999999"))
+        field.parse("1e999999999")
 
 
 class TestSignedCursors:
@@ -203,7 +202,7 @@ class TestSignedCursors:
 
     def feed(self):
         class Feed(sift.SearchParams):
-            sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
+            sort = SortChoice({"price": ("Price", PlaceIndex.price.asc())})
             cursor = Cursor(size=3)
 
             class Meta:
@@ -240,7 +239,7 @@ def test_unsigned_cursors_with_wrong_types_are_refused():
     import json
 
     class Feed(sift.SearchParams):
-        sort = Sort({"price": ("Price", PlaceIndex.price.asc())})
+        sort = SortChoice({"price": ("Price", PlaceIndex.price.asc())})
         cursor = Cursor(size=3)
 
         class Meta:
@@ -298,7 +297,7 @@ def test_cursor_param_can_start_a_snapshot():
 class VariantSearch(sift.SearchParams):
     color = Facet(ConformanceProductIndex.variants.color)
     size = Facet(ConformanceProductIndex.variants.size)
-    on_sale = Period(ConformanceProductIndex.on_sale)
+    on_sale = PeriodFilter(ConformanceProductIndex.on_sale)
 
     class Meta:
         index = ConformanceProductIndex

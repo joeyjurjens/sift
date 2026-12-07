@@ -17,7 +17,7 @@ from django.core.validators import URLValidator
 from django.utils.translation import gettext_lazy as _
 
 from sift.display import looks as core
-from sift.schema.fields import Field, ListField
+from sift.schema.fields import Field
 
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -179,5 +179,5 @@ register_source(
 
 def can_have_looks(declared: Field[Any]) -> bool:
     """Fields whose facets list values one by one: words, yes/no, whole numbers."""
-    inner = declared.inner if isinstance(declared, ListField) else declared
+    inner = declared.element
     return inner.type_name in ("keyword", "boolean", "integer")
