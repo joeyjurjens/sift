@@ -49,7 +49,7 @@ Every field takes these options. They are all keyword-only.
 | | `autocomplete` | `False` | Read by `sift.Autocomplete` |
 | | `language` | `None` | Language code for analysis |
 | | `analyzer` | `None` | A `python_sift.text.analysis.Analyzer` (Elasticsearch, OpenSearch, Solr) |
-| `KeywordField` | `normalizer` | `None` | `sift.Normalizer("lowercase", "asciifolding", "trim", "collapse_spaces")` |
+| `KeywordField` | `normalizer` | `None` | How values are stored and compared, e.g. `sift.Normalizer("lowercase", sift.Remove(" -"))`. Steps: `lowercase`, `asciifolding`, `trim`, `collapse_spaces` and `sift.Remove(characters)`. |
 | `VectorField` | `dims` | from the embedder or model | Number of dimensions |
 | | `similarity` | `Similarity.COSINE` | `COSINE`, `DOT_PRODUCT` or `L2` |
 | | `embedder` | `None` | Embeds text in Python |

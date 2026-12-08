@@ -53,7 +53,7 @@ A field's page has these parts:
 
 | Part | What you set |
 |---|---|
-| Search | Whether text searches look in the field, and its weight |
+| Search | Whether text searches look in the field, and its weight. A keyword field also offers to match it however it's typed. |
 | Filters and facets | Whether search pages can filter by the field, and whether they list its values with counts |
 | Sorting | Whether results can be sorted by the field |
 | Display | The label visitors see |
@@ -65,6 +65,8 @@ Each yes/no setting is a switch. Under a switch, **From code** means the code de
 A weight shows as "×3": a match in that field counts three times as much as one in a field at ×1. The − and + buttons change it by a half. The weight shows only while the field is searched. When the main search lists its own fields, in code or under **Relevance**, the field's page shows its weight there and links to it.
 
 A variant is the same value stored another way, for another kind of search. It starts from a recipe: exact value, whole value in searches, as you type, without accents, its words, or in another language. Each recipe shows what it would store for some of the field's values.
+
+The keyword recipes, **Exact value** and **Whole value, in searches**, ask what to ignore when values are compared: capitals, accents, extra spaces, and characters you type, such as dashes and slashes. Beside the switches, the field's own values show as they would be stored, such as "221-2411 → 2212411". Type in **Try what a visitor types** to see what a search is compared as, and which values it finds as the same value or as their start. **Whole value, in searches** also puts the variant in the text search, matching its exact value or the start of it, with a weight. On a keyword field's page, **Match however it's typed** opens this form with the recipe chosen. Once a variant matches the field, the row links to it. The page of an added keyword field has the same switches under **How values compare**. [Searching codes](searching-codes.md) walks through it.
 
 A field's page only offers what its index's backends use. **Language** shows when a backend reads text by language. **Analyzer** and the recipes as you type and without accents show when a backend applies analyzers: Elasticsearch, OpenSearch or Solr. **In another language** also needs a backend that reads text by language. **Engine options** shows on Elasticsearch, OpenSearch, Solr, Typesense and Meilisearch. On SQLite, for example, the page has none of these. When the code sets a language or an analyzer that the backend ignores, the page says so in one sentence instead of showing the control. Saving the page keeps such settings as they are.
 
@@ -119,9 +121,9 @@ The **Relevance** section has a **Try a search** box at the top. It shows what a
 
 Under it are four tabs.
 
-**Field weights** lists the fields that text searches look in, each with its weight. Change a weight with its − and + buttons, or type it. **Add a field** adds a searchable field, and a field's trash button takes it out. Saving here makes the main [search profile](../guides/relevance.md#search-profiles) the admin's, which replaces the code's. **Fine-tune how each field matches** opens that profile's page.
+**Field weights** lists the fields that text searches look in, each with its weight. Change a weight with its − and + buttons, or type it. A keyword field also says how it matches: **Exact value** or **Start of the value**. **Add a field** adds a searchable field, and a field's trash button takes it out. Saving here makes the main [search profile](../guides/relevance.md#search-profiles) the admin's, which replaces the code's. **Fine-tune how each field matches** opens that profile's page.
 
-A profile's page lists its fields with their weights and how each matches: its words in any order, as you type, despite typos, or as a phrase. Matching despite typos is offered only when one of the index's backends forgives typos. **Compare results** shows the first results as saved and with your changes, side by side, and marks the results that moved. It starts with the search visitors make most often, or with a word from the first document's title when nothing is recorded, and you can type your own. A profile's label and description are under **Advanced**.
+A profile's page lists its fields with their weights and how each matches: its words in any order, as you type, despite typos, or as a phrase. A keyword field matches its exact value or the start of it. Meilisearch and Typesense read keyword fields as words, so there they get the choices of text. Matching despite typos is offered only when one of the index's backends forgives typos. **Compare results** shows the first results as saved and with your changes, side by side, and marks the results that moved. It starts with the search visitors make most often, or with a word from the first document's title when nothing is recorded, and you can type your own. A profile's label and description are under **Advanced**.
 
 **Synonyms** lists the rules for this index and the rules for every index. A rule shows its words as chips: "tv · television · telly" means each finds the others, and "film → movie" means a search for "film" also finds "movie", but not the other way. A switch turns a rule off, the pencil edits it, and the trash button deletes it. To add a rule, type the words that mean the same, pressing Enter or a comma after each. **Only one way?** asks for the words searched and what they also find instead. A rule applies to this index unless you pick every index, and it can have a note for other editors.
 
@@ -177,6 +179,7 @@ Superusers have every permission. Other users see the pages they can view but no
 
 ## See also
 
+- [Searching codes](searching-codes.md)
 - [Relevance](../guides/relevance.md)
 - [Analytics](analytics.md)
 - [Search pages](search-pages.md)

@@ -19,6 +19,7 @@ Notes after a mark describe limits, such as "one geo field". "with `fuzzy`" mean
 |---|---|---|---|---|---|---|---|---|
 | Match, phrase, autocomplete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Combined text queries (`a \| b`) | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
+| Keyword fields matched by whole value or its start ([codes](../../django/searching-codes.md)) | ✓ | ✓ | ✓ | ✓ | ✓ | read as words | read as words | ✓ |
 | Typo tolerance (`Fuzzy`) | – | with `fuzzy` | – | ✓ | ✓ | ✓ always on | ✓ always on | ✓ |
 | Search box syntax (`UserQuery`) | E | E | E | E | E | ✓ (no `or`) | ✓ (no `or`) | ✓ |
 | Per-field `language` | – | ✓ | – | ✓ | ✓ | ✓ word splitting | ✓ | ✓ |

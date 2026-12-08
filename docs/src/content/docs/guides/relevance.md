@@ -43,7 +43,7 @@ ArticleIndex.search(
 
 ## Search profiles
 
-The same field is often searched in more than one way. A product title is matched by words on the search page and as a prefix in a suggestion box, while product codes are matched exactly.
+The same field is often searched in more than one way. A product title is matched by words on the search page and as a prefix in a suggestion box, while a product code is matched as a whole value.
 
 A search profile describes one kind of search. It lists the fields to search, how much a match in each counts, and how each field matches.
 
@@ -54,22 +54,24 @@ import python_sift as sift
 class ProductIndex(sift.Index):
     title = sift.TextField()
     title_typed = sift.TextField(variant_of="title")
-    sku = sift.TextField()
+    sku = sift.KeywordField(
+        searchable=True, normalizer=sift.Normalizer("lowercase", sift.Remove(" -"))
+    )
 
     main = sift.Profile(
         sift.Searched(title, boost=3),
         sift.Searched(title_typed, match=sift.Matching.PREFIX),
-        sku,
+        sift.Searched(sku, boost=10),
         label="Search page",
     )
-    codes = sift.Profile(sift.Searched(sku, match=sift.Matching.PHRASE))
+    lookup = sift.Profile(sift.Searched(sku, match=sift.Matching.PREFIX))
 
     class Meta:
         name = "products"
 
 
 ProductIndex.search("copper ket")  # uses the "main" profile
-ProductIndex.search().query("AB-123", profile="codes")
+ProductIndex.search().query("ab 12", profile="lookup")  # finds "AB-123"
 ```
 
 Two profile names have a special meaning. Plain text searches use `main`, and `sift.Autocomplete` queries use `autocomplete`. If an index doesn't define them, sift builds them from the fields. `main` then searches the searchable fields with their boosts, and `autocomplete` searches the fields declared with `autocomplete=True`.
@@ -83,13 +85,15 @@ Each entry in a profile matches in one of these ways:
 | `FUZZY` | Despite typos |
 | `PHRASE` | The words together, in order |
 
+A keyword field, such as `sku` above, matches the typed text as a whole value after its normalizer. `WORDS` matches the exact value and `PREFIX` also matches values that start with the text. See [Keyword fields in text searches](fields.md#keyword-fields-in-text-searches).
+
 A profile that mixes kinds of matching searches each way and adds up the scores.
 
 Search boxes use `main`. To use another profile, pass `profile` to `python_sift.params.Query`.
 
 ### Profiles on Meilisearch and Typesense
 
-Meilisearch and Typesense take a single query per search. On these engines a profile becomes one query over all its fields.
+Meilisearch and Typesense take a single query per search. On these engines a profile becomes one query over all its fields, and keyword fields are read as words.
 
 Typesense matches each field as a prefix or not, as the profile says.
 

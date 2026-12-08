@@ -134,9 +134,29 @@ brand_exact = sift.KeywordField(
 )
 ```
 
-The available steps are `lowercase`, `asciifolding`, `trim` and `collapse_spaces`. Values are normalized when they are indexed, and so is every value a search compares them with.
+The named steps are `lowercase`, `asciifolding`, `trim` and `collapse_spaces`. `sift.Remove(characters)` is a step that leaves out each of the characters you give it. It suits codes that people type with or without their separators:
+
+```python
+import python_sift as sift
+
+reference_match = sift.KeywordField(
+    variant_of="reference",
+    searchable=True,
+    normalizer=sift.Normalizer("lowercase", sift.Remove(" -/.")),
+)
+```
+
+With this normalizer, "AB-12/3", "ab 12 3" and "AB123" are all stored and compared as "ab123". The steps run in the order you give them.
+
+Values are normalized in Python when they are indexed, and so is every value a search compares them with, on every backend. That includes filters, selected facet values and text searches that read the field.
 
 Facets show the normalized values. For that reason, normalize a variant that is used for matching and sorting, and leave the field that people see as it is.
+
+### Keyword fields in text searches
+
+A searchable keyword field matches the whole text someone types, after the field's normalizer, not its single words. In a [search profile](relevance.md#search-profiles), `Matching.WORDS` matches the exact value, and `Matching.PREFIX` also matches values that start with the text. An equal value ranks above one that only starts with the text. `prefix_last=True` doesn't change how a keyword field matches: with `WORDS`, it matches complete values only.
+
+Meilisearch and Typesense take one query string for all fields, so they read keyword fields as words instead. See [Searching codes](../django/searching-codes.md) for a full example.
 
 ## Variants: one value stored several ways
 

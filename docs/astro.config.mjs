@@ -115,6 +115,7 @@ export default defineConfig({
             "django/sift-js",
             "django/drf-and-django-filter",
             "django/search-console",
+            "django/searching-codes",
             "django/analytics",
             "django/translations",
             "django/security",
