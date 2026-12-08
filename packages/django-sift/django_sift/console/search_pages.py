@@ -27,7 +27,7 @@ from django.utils.translation import gettext as _
 
 from django_sift.configuration import changes
 from django_sift.console import access
-from django_sift.console.base import IndexPage, console_search
+from django_sift.console.base import IndexPage, console_search, index_title
 from django_sift.console.editors.form_entries import FormEditor
 from django_sift.console.editors.form_picking import PickingEditor
 from django_sift.console.editors.form_rules import RuleEditor
@@ -65,7 +65,8 @@ class SearchPages(IndexPage):
                 }
             )
         context.update(
-            title=_("Search pages · %(index)s") % {"index": name}, pages=pages
+            title=_("Search pages · %(index)s") % {"index": index_title(self.index)},
+            pages=pages,
         )
         return self.respond(request, context)
 
@@ -135,7 +136,7 @@ class SearchPageBuilder(IndexPage):
         context = self.context(request)
         name = self.index._meta.name
         context.update(
-            title=f"{managed.title} · {name}",
+            title=f"{managed.title} · {index_title(self.index)}",
             chosen=managed,
             editor=editor,
             rules=rules,

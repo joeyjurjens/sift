@@ -69,10 +69,11 @@ def recipes_for(declared: Field[Any]) -> list[VariantRecipe]:
 register(
     VariantRecipe(
         "exact",
-        _("Exact value"),
+        _("Sort A to Z, filter exactly"),
         _(
-            "The whole value as one, case and accents aside: filters that match "
-            "it exactly, and sorting A to Z by it, e.g. a title list in order."
+            "Keeps the whole value as one, ignoring capitals and accents. For "
+            "sorting results by it alphabetically, such as titles in order, or "
+            "filtering on its exact value."
         ),
         "_exact",
         "keyword",
@@ -85,10 +86,11 @@ register(
 register(
     VariantRecipe(
         "whole",
-        _("Whole value, in searches"),
+        _("Match however it's typed"),
         _(
-            "Text searches match the whole value, or its start, ignoring what you "
-            "choose below: e.g. dashes and spaces in reference numbers."
+            "The search box finds the item by the whole value or its start, "
+            "ignoring what you pick below, such as dashes and spaces. For codes: "
+            "part numbers, order numbers, postcodes."
         ),
         "_match",
         "keyword",
@@ -101,10 +103,10 @@ register(
 register(
     VariantRecipe(
         "typing",
-        _("As you type"),
+        _("Match while typing"),
         _(
-            "Finds the value from the first letters of its words, for search "
-            "boxes that suggest while typing. Use it in the “As you type” search."
+            "Finds the item from the first letters of its words, so suggestions "
+            "show while visitors are still typing. Used by the “As you type” search."
         ),
         "_typing",
         "text",
@@ -118,8 +120,11 @@ register(
 register(
     VariantRecipe(
         "names",
-        _("Without accents"),
-        _("Accents and capitals don't matter. For people, places and brands."),
+        _("Ignore accents"),
+        _(
+            "Capitals and accents don't matter, so “zoe” finds “Zoë”. For names "
+            "of people, places and brands."
+        ),
         "_names",
         "text",
         analyzer="names",
@@ -132,8 +137,11 @@ register(
 register(
     VariantRecipe(
         "words",
-        _("Its words"),
-        _("A keyword's words searched like text, in any order."),
+        _("Match its words"),
+        _(
+            "Finds the item by any word of a value that's otherwise kept whole, "
+            "in any order: “italy” finds “Rome, Italy”."
+        ),
         "_words",
         "text",
         analyzer="standard",
@@ -148,8 +156,9 @@ register(
         "language",
         _("In another language"),
         _(
-            "The text searched with another language's stemming and stopwords, "
-            "e.g. Dutch visitors searching English texts."
+            "Searches the text the way another language does, its word endings "
+            "and common words included: for Dutch visitors searching English "
+            "texts, say."
         ),
         "_",
         "text",

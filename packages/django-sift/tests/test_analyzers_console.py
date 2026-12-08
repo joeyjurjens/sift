@@ -38,7 +38,7 @@ def test_the_page_lists_analyzers_and_names_engines_that_ignore_them(
     )
     configuration.loader.invalidate()
     page = admin_client.get(BASE).content.decode()
-    assert "The memory backend doesn't use analyzers" in page
+    assert "The memory backend can't apply these" in page
     assert "Typing" in page and "testapp.article.title" in page
     assert "Cut into words" in page and "Stemming (English)" in page, (
         "the steps, in words"
@@ -136,7 +136,7 @@ def test_editing_needs_its_permissions(explaining, client: Client):
     AnalyzerStep.objects.create(
         analyzer=Analyzer.objects.create(name="mine"), kind="lowercase"
     )
-    assert "changing it needs permission" in client.get(BASE + "mine/").content.decode()
+    assert "Changing it needs permission" in client.get(BASE + "mine/").content.decode()
     assert client.post(BASE + "mine/", {"action": "delete"}).status_code == 403
 
 

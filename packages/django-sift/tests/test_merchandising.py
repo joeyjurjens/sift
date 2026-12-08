@@ -81,9 +81,9 @@ def test_a_curation_is_made_from_ids_and_refuses_duplicates(admin_client):
     page = admin_client.get(f"{BASE}{saved.pk}/").content.decode()
     assert "Gardening" in page, "pinned documents show by title"
     again = admin_client.post(BASE + "new/", form(query="Search!", pinned=gardening))
-    assert "already a curation for this" in again.content.decode()
+    assert "There are pinned results for this already" in again.content.decode()
     empty = admin_client.post(BASE + "new/", form(query="garden"))
-    assert "Pin or hide at least one document" in empty.content.decode()
+    assert "Pin or hide at least one item, or send" in empty.content.decode()
 
 
 def test_the_preview_shows_unsaved_changes_in_place_of_the_saved_ones(admin_client):
@@ -181,7 +181,7 @@ def test_the_page_edits_where_a_curation_applies_and_redirects(admin_client):
     listing = admin_client.get(BASE).content.decode()
     assert "category: dev" in listing
     again = admin_client.post(BASE + "new/", data).content.decode()
-    assert "already a curation for this" in again
+    assert "There are pinned results for this already" in again
     redirect = form(query="returns", redirect="/help/returns/")
     shown = admin_client.post(BASE + "preview/", redirect).content.decode()
     assert "go to <code>/help/returns/</code>" in shown

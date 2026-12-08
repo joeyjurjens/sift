@@ -392,12 +392,12 @@ def find_exact_curation(index_name: str, text: str) -> "Curation | None":
 def inactive_reason(row: "Curation") -> str:
     """Why a curation does nothing now, or "" when it applies."""
     if not row.enabled:
-        return f"The curation for “{row.query}” is turned off."
+        return f"The pinned results for “{row.query}” are turned off."
     scheduled = ScheduledCuration(
         curation.Curation(row.query), row.active_from, row.active_until
     )
     if not scheduled.active(timezone.now()):
-        return f"The curation for “{row.query}” isn't active now, as scheduled."
+        return f"The pinned results for “{row.query}” don't apply now, as scheduled."
     return ""
 
 
@@ -438,7 +438,8 @@ def _curate(
         reason = inactive_reason(row)
         if reason:
             raise CurationError(
-                f"{reason} Turn it on or change its schedule under Merchandising first."
+                f"{reason} Turn them on, or change when they apply, under Pinned "
+                "results first."
             )
     row.pinned = [doc for doc in row.pinned if doc != document]
     row.hidden = [doc for doc in row.hidden if doc != document]

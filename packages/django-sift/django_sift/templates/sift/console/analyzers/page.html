@@ -2,14 +2,14 @@
 {% load i18n %}
 
 {% block heading %}
-<a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All analyzers" %}</a>
-<h1>{% if analyzer.pk %}{{ analyzer.label|default:analyzer.name }}{% else %}{% translate "New analyzer" %}{% endif %}</h1>
+<a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "Word handling" %}</a>
+<h1>{% if analyzer.pk %}{{ analyzer.label|default:analyzer.name }}{% else %}{% translate "Your own word handling" %}{% endif %}</h1>
 {% if analyzer.pk %}<p class="sift-meta"><code>{{ analyzer.name }}</code></p>{% endif %}
 <p>{% translate "Text is cut into words, then each step changes the words in order. The try-out shows what your unsaved steps make of some text and a search." %}</p>
 {% endblock %}
 
 {% block actions %}{% if can_edit and analyzer.pk %}
-{% if used_admin %}{% blocktranslate count count=used_admin asvar confirm %}Delete this analyzer? {{ count }} field set to use it goes back to its built-in analysis.{% plural %}Delete this analyzer? {{ count }} fields set to use it go back to their built-in analysis.{% endblocktranslate %}{% else %}{% translate "Delete this analyzer?" as confirm %}{% endif %}
+{% if used_admin %}{% blocktranslate count count=used_admin asvar confirm %}Delete this word handling? {{ count }} field set to use it goes back to its default.{% plural %}Delete this word handling? {{ count }} fields set to use it go back to their default.{% endblocktranslate %}{% else %}{% translate "Delete this word handling?" as confirm %}{% endif %}
 {% include "sift/console/delete_button.html" with form_id="sift-analyzer-form" confirm=confirm %}
 {% endif %}{% endblock %}
 
@@ -19,7 +19,7 @@
   <form method="post" class="sift-builder-main" data-sift-dirty id="sift-analyzer-form">{% csrf_token %}
     {% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
     <section class="sift-card" aria-labelledby="sift-analyzer-about">
-      <header><h2 id="sift-analyzer-about">{% translate "About it" %}</h2>{% if analyzer.pk %}<p>{% if used %}{% translate "Used by" %} {% for use in used %}<a href="{{ use.url }}">{{ use.label }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}. {% translate "Saving changes needs those fields rebuilt." %}{% else %}{% translate "No field uses it yet: pick it on a text field's page." %}{% endif %}</p>{% endif %}</header>
+      <header><h2 id="sift-analyzer-about">{% translate "About it" %}</h2>{% if analyzer.pk %}<p>{% if used %}{% translate "Used by" %} {% for use in used %}<a href="{{ use.url }}">{{ use.label }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}. {% translate "Changes apply to them after a rebuild." %}{% else %}{% translate "No field uses it yet: pick it on a text field's page." %}{% endif %}</p>{% endif %}</header>
       <div class="sift-card-body">
         <div class="sift-setting"><label class="sift-setting-label" for="{{ form.name.id_for_label }}">{{ form.name.label|capfirst }}<small>{{ form.name.help_text }}</small></label><div>{{ form.name }}{{ form.name.errors }}</div></div>
         <div class="sift-setting"><label class="sift-setting-label" for="{{ form.label.id_for_label }}">{{ form.label.label|capfirst }}<small>{{ form.label.help_text }}</small></label><div>{{ form.label }}{{ form.label.errors }}</div></div>
@@ -38,7 +38,7 @@
     </section>
 
     <section class="sift-card" aria-labelledby="sift-analyzer-steps">
-      <header><h2 id="sift-analyzer-steps">{% translate "Then, word by word" %}</h2><p>{% translate "In this order. Most analyzers lowercase first; stemming comes after stopwords; prefixes come last." %}</p></header>
+      <header><h2 id="sift-analyzer-steps">{% translate "Then, word by word" %}</h2><p>{% translate "In this order. Usually: capitals first, then common words left out, then word endings, then word starts for typing." %}</p></header>
       <div class="sift-card-body">
         <input type="hidden" name="steps-count" value="{{ editor.count }}" data-sift-steps-count>
         {{ step_options|json_script:"sift-step-options" }}
@@ -57,7 +57,7 @@
     {% translate "Unsaved changes: the try-out shows them" as dirty %}
     {% include "sift/console/savebar.html" %}
     {% else %}
-    <p class="sift-sub">{% translate "You can look at this analyzer; changing it needs permission to add, change and delete analyzers." %}</p>
+    <p class="sift-sub">{% translate "You can look at this word handling. Changing it needs permission to change word handling: ask whoever manages accounts." %}</p>
     {% endif %}
   </form>
 

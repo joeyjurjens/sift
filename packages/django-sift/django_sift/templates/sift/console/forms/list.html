@@ -1,7 +1,7 @@
 {% extends "sift/console/index.html" %}
 {% load i18n %}
 
-{% block heading %}<h1>{% translate "Search pages" %}</h1><p>{% translate "The forms visitors search with: their filters, in what order, and how each shows its values. Open a page to change it; changes apply at once, without a rebuild." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Search pages" %}</h1><p>{% translate "The pages visitors search on: the filters each offers, in what order, and how each lists its values. Open a page to change it; changes apply at once." %}</p>{% endblock %}
 
 {% block page %}
 <section class="sift-card">
@@ -10,7 +10,7 @@
       <thead>
         <tr>
           <th scope="col">{% translate "Page" %}</th>
-          <th scope="col">{% translate "Filters" %}</th>
+          <th scope="col">{% translate "What it offers" %}</th>
           <th scope="col">{% translate "Changed here" %}</th>
         </tr>
       </thead>
@@ -19,13 +19,13 @@
         <tr>
           <td>
             <a class="sift-row-link" href="{{ page.url }}">{{ page.title }}</a>
-            <span class="sift-sub">{% if page.default %}{% translate "Generated from the fields; views with this index and no form use it." %}{% else %}<code>{{ page.code }}</code>{% endif %}</span>
+            <span class="sift-sub">{% if page.default %}{% translate "Made from the fields' settings; pages your developer didn't design use it." %}{% else %}{% translate "Designed by your developer" %} · <code class="sift-code-name">{{ page.code }}</code>{% endif %}</span>
           </td>
           <td><div class="sift-chips">{% for label in page.entries %}<span class="sift-chip">{{ label }}</span>{% endfor %}</div></td>
           <td>
-            {% if page.changed %}<span class="sift-badge">{% blocktranslate count count=page.changed %}{{ count }} adjusted{% plural %}{{ count }} adjusted{% endblocktranslate %}</span>{% endif %}
+            {% if page.changed %}<span class="sift-badge">{% blocktranslate count count=page.changed %}{{ count }} changed{% plural %}{{ count }} changed{% endblocktranslate %}</span>{% endif %}
             {% if page.added %}<span class="sift-badge sift-badge-accent">{% blocktranslate count count=page.added %}{{ count }} added{% plural %}{{ count }} added{% endblocktranslate %}</span>{% endif %}
-            {% if not page.changed and not page.added %}<span class="sift-sub">{% translate "As the code says" %}</span>{% endif %}
+            {% if not page.changed and not page.added %}<span class="sift-sub">{% translate "Nothing: as your developer set it up" %}</span>{% endif %}
           </td>
         </tr>
       {% endfor %}

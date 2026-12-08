@@ -1,54 +1,54 @@
 {% extends "sift/console/app.html" %}
 {% load i18n sift_console %}
-{% comment %}The console's home: every index, how it's doing on each backend, and
-what needs attention first.{% endcomment %}
+{% comment %}The console's home: every search index, how it's doing where it's
+stored, and what needs attention first.{% endcomment %}
 
 {% block side %}
 {% include "sift/console/global_side.html" %}
 {% if elsewhere %}
 <nav aria-label="{% translate 'More search settings' %}" class="sift-home-elsewhere">
-  <p class="sift-eyebrow">{% translate "In the admin's lists" %}</p>
+  <p class="sift-eyebrow">{% translate "More, as lists" %}</p>
   <ul>{% for link in elsewhere %}<li><a href="{{ link.url }}">{{ link.label }}</a></li>{% endfor %}</ul>
 </nav>
 {% endif %}
 {% endblock %}
 
-{% block heading %}<h1>{% translate "Search indexes" %}</h1><p>{% translate "Every index and how it's doing. Open one to change what it stores and how it searches." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Search indexes" %}</h1><p>{% translate "A search index is what visitors search through: a copy of your site's items, such as products or articles, kept ready for fast searching. Open one to change how its items are found." %}</p>{% endblock %}
 
 {% block page %}
 {% for index in indexes %}
 <section class="sift-card sift-index-card" aria-labelledby="index-{{ forloop.counter }}">
   <header class="sift-card-head-row">
     <div>
-      <h2 id="index-{{ forloop.counter }}"><a class="sift-index-name" href="{{ index.url }}">{{ index.name }}</a></h2>
-      <p>{% if index.description %}{{ index.description }}{% endif %}{% if index.source %}{% if index.description %} · {% endif %}{% blocktranslate with source=index.source %}from {{ source }}{% endblocktranslate %}{% endif %}</p>
+      <h2 id="index-{{ forloop.counter }}"><a class="sift-index-name" href="{{ index.url }}">{{ index.title }}</a></h2>
+      <p>{% if index.description %}{{ index.description }} · {% endif %}<code class="sift-code-name" title="{% translate 'Its name in the code' %}">{{ index.name }}</code></p>
     </div>
     {% if index.attention %}<span class="sift-status sift-status-warn">{% translate "Needs attention" %}</span>{% else %}<span class="sift-status sift-status-ok">{% translate "Up to date" %}</span>{% endif %}
   </header>
   <div class="sift-card-body">
     <ul class="sift-index-backends">
-      {% for status in index.backends %}
+      {% for storage in index.storages %}{% with status=storage.status %}
       <li>
-        <strong>{{ status.alias }}</strong>
-        {% if status.error %}<span class="sift-error-text">{% translate "Unavailable:" %} {{ status.error|truncatechars:140 }}</span>
-        {% else %}<span>{% blocktranslate count count=status.documents|default:0 %}{{ count }} document{% plural %}{{ count }} documents{% endblocktranslate %}</span>{% if status.pending %} <span class="sift-badge sift-badge-pending">{% blocktranslate count count=status.pending|length %}{{ count }} change waiting for a rebuild{% plural %}{{ count }} changes waiting for a rebuild{% endblocktranslate %}</span>{% endif %}{% endif %}
+        <strong>{{ storage.label }}</strong>
+        {% if status.error %}<span class="sift-error-text">{% translate "Can't be reached:" %} {{ status.error|truncatechars:140 }}</span>
+        {% else %}<span>{% if index.languages.kind == "partitions" %}{% blocktranslate with names=index.languages.names count count=storage.items|default:0 %}{{ count }} item in {{ names }}{% plural %}{{ count }} items in {{ names }}{% endblocktranslate %}{% else %}{% blocktranslate count count=storage.items|default:0 %}{{ count }} item{% plural %}{{ count }} items{% endblocktranslate %}{% endif %}</span>{% if status.pending %} <span class="sift-badge sift-badge-pending">{% blocktranslate count count=status.pending|length %}{{ count }} setting waiting for a rebuild{% plural %}{{ count }} settings waiting for a rebuild{% endblocktranslate %}</span>{% endif %}{% endif %}
       </li>
-      {% endfor %}
+      {% endwith %}{% endfor %}
     </ul>
-    {% if index.failing %}<p class="sift-error-text">{% blocktranslate count count=index.failing %}{{ count }} change failed to sync and is being retried.{% plural %}{{ count }} changes failed to sync and are being retried.{% endblocktranslate %}</p>
-    {% elif index.unsynced %}<p class="sift-sub">{% blocktranslate count count=index.unsynced %}{{ count }} change waiting to sync.{% plural %}{{ count }} changes waiting to sync.{% endblocktranslate %}</p>{% endif %}
+    {% if index.failing %}<p class="sift-error-text">{% blocktranslate count count=index.failing %}{{ count }} changed item couldn't be saved to the search index yet; it's tried again.{% plural %}{{ count }} changed items couldn't be saved to the search index yet; they're tried again.{% endblocktranslate %}</p>
+    {% elif index.unsynced %}<p class="sift-sub">{% blocktranslate count count=index.unsynced %}{{ count }} changed item is on its way to the search index.{% plural %}{{ count }} changed items are on their way to the search index.{% endblocktranslate %}</p>{% endif %}
     <div class="sift-chips sift-index-links">
       <a class="sift-chip" href="{{ index.links.fields }}">{% blocktranslate count count=index.fields %}{{ count }} field{% plural %}{{ count }} fields{% endblocktranslate %}</a>
       <a class="sift-chip" href="{{ index.links.forms }}">{% blocktranslate count count=index.pages %}{{ count }} search page{% plural %}{{ count }} search pages{% endblocktranslate %}</a>
       <a class="sift-chip" href="{{ index.links.search }}">{% translate "Try a search" %}</a>
-      {% if index.last_job %}<span class="sift-sub">{% blocktranslate with action=index.last_job.get_action_display status=index.last_job.get_status_display when=index.last_job.created_at|ago %}Last job: {{ action }}, {{ status }}, {{ when }}{% endblocktranslate %}</span>{% endif %}
+      {% if index.last_job %}<span class="sift-sub">{% blocktranslate with action=index.last_job.get_action_display status=index.last_job.get_status_display|lower when=index.last_job.created_at|ago %}Last: {{ action }}, {{ status }}, {{ when }}{% endblocktranslate %}</span>{% endif %}
     </div>
   </div>
 </section>
 {% empty %}
 <div class="sift-empty-state">
   <p><strong>{% translate "No search indexes yet." %}</strong></p>
-  <p class="sift-sub">{% translate "Define them in a sift.py module of an installed app; they appear here." %}</p>
+  <p class="sift-sub">{% translate "Your developer sets them up in the site's code (a sift.py module); they appear here." %}</p>
 </div>
 {% endfor %}
 {% endblock %}

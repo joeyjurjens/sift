@@ -21,17 +21,17 @@ class PickingEditor(forms.Form):
         self.managed = managed
         for picking in changes.pickings(managed):
             default = (
-                _("Default (within one element)")
+                _("Default (within one part)")
                 if picking.default
-                else _("Default (each facet on its own)")
+                else _("Default (each filter on its own)")
             )
             self.fields[picking.field] = forms.ChoiceField(
                 label=picking.field,
                 required=False,
                 choices=[
                     ("", default),
-                    ("together", _("Within one element")),
-                    ("apart", _("Each facet on its own")),
+                    ("together", _("Within one part")),
+                    ("apart", _("Each filter on its own")),
                 ],
                 initial=next(
                     key for key, value in CHOICES.items() if value == picking.chosen

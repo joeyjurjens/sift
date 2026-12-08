@@ -106,7 +106,7 @@ def test_the_overview_lists_partitions_and_rebuilds_one(
 
     base = "/admin/django_sift/searchindex/partitioned_catalog/"
     page = admin_client.get(base).content.decode()
-    assert "Partitions" in page and "partitioned_catalog__acme" in page
+    assert "Rebuild acme" in page and "Rebuild globex" in page
     assert 'name="partition" value="globex"' in page
     indexing.clear(Catalog.in_partition("globex"))
     with django_capture_on_commit_callbacks(execute=True):
@@ -157,3 +157,65 @@ def test_synonyms_and_stopwords_apply_per_language_partition():
         assert Brochures.search().query("kookpot").execute().total == 0
         english = Brochures.search().query("de kettle").rewritten().query
         assert english is not None and "'de" not in str(english)
+
+
+@pytest.fixture
+def brochures():
+    from python_sift.registry import registry
+
+    registry.register(Brochures)
+    yield "/admin/django_sift/searchindex/partitioned_brochures/"
+    registry.unregister(Brochures)
+
+
+def test_the_overview_shows_each_language_with_its_items_and_rebuild(
+    brochures, admin_client
+):
+    page = admin_client.get(brochures).content.decode()
+    assert "One search index per language: English and Dutch" in page
+    assert "Rebuild Dutch" in page and 'name="partition" value="nl"' in page
+    assert "items in each of 2 languages" in page
+
+
+def test_synonyms_and_ignored_words_are_set_per_language_in_the_console(
+    brochures, admin_client
+):
+    from django_sift.models import StopwordList, SynonymRule
+
+    relevance = brochures + "relevance/"
+    admin_client.post(
+        relevance,
+        {
+            "new-rule": "kookpot, ketel",
+            "new-scope": "index",
+            "new-language": "nl",
+            "new-note": "",
+            "action": "save",
+        },
+    )
+    assert SynonymRule.objects.get().language == "nl"
+    page = admin_client.get(relevance, {"tab": "synonyms"}).content.decode()
+    assert "Dutch only" in page
+    admin_client.post(
+        relevance, {"action": "stopwords", "words": "", "words_nl": "de, het"}
+    )
+    assert StopwordList.objects.get().language == "nl"
+    page = admin_client.get(relevance, {"tab": "stopwords"}).content.decode()
+    assert "Ignored in Dutch searches" in page
+    tried = admin_client.get(
+        relevance, {"try": "de kookpot", "language": "nl"}
+    ).content.decode()
+    assert "“kookpot” also finds kookpot, ketel" in tried
+    assert "Ignored words: de" in tried
+    english = admin_client.get(
+        relevance, {"try": "de kookpot", "language": "en"}
+    ).content.decode()
+    assert "Searched as typed" in english
+
+
+def test_the_search_preview_searches_the_language_picked(brochures, admin_client):
+    search = brochures + "search/"
+    dutch = admin_client.get(search, {"q": "koperen", "sift_language": "nl"})
+    assert "Koperen ketel" in dutch.content.decode()
+    english = admin_client.get(search, {"q": "koperen"}).content.decode()
+    assert 'name="sift_language"' in english and "Koperen ketel" not in english

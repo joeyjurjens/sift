@@ -21,7 +21,7 @@ from django.utils.translation import gettext as _
 
 from django_sift.configuration import changes, rewrites
 from django_sift.console import access, charts
-from django_sift.console.base import IndexPage, console_search
+from django_sift.console.base import IndexPage, console_search, index_title
 from django_sift.contrib.analytics import recording
 from django_sift.contrib.analytics.models import (
     SearchConversion,
@@ -163,7 +163,9 @@ class Insights(IndexPage):
 
     def get(self, request: HttpRequest, name: str) -> HttpResponse:
         context = self.context(request)
-        context["title"] = _("Insights · %(index)s") % {"index": name}
+        context["title"] = _("Insights · %(index)s") % {
+            "index": index_title(self.index)
+        }
         if not access.has_perm(request, access.VIEW_QUERIES):
             # What people type can be personal: a permission of its own.
             context["not_allowed"] = True

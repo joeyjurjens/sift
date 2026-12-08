@@ -31,8 +31,8 @@ ADDED_POSITION = 10_000
 
 KINDS = {
     "search": _("Search box"),
-    "facet": _("Facet"),
-    "buckets": _("Buckets"),
+    "facet": _("Filter list"),
+    "buckets": _("Ranges"),
     "range": _("Range"),
     "sort": _("Sort"),
     "custom": _("Custom"),
@@ -64,7 +64,7 @@ class EntryRowForm(forms.Form):
     values = forms.ChoiceField(
         required=False,
         choices=[
-            ("", _("Form's choice")),
+            ("", _("As the page's code says")),
             ("grouped", _("Value groups")),
             ("raw", _("Each value")),
         ],
@@ -73,8 +73,8 @@ class EntryRowForm(forms.Form):
     """For the search box: a search profile of the index, or empty for the form's."""
     last_word = forms.ChoiceField(
         required=False,
-        label=_("Last word"),
-        choices=[("", _("Form's choice")), *FormSetting.LastWord.choices],
+        label=_("Last word typed"),
+        choices=[("", _("As the page's code says")), *FormSetting.LastWord.choices],
     )
     """For the search box: how the last word typed matches, or empty for the form's."""
     widget = forms.CharField(required=False, max_length=40)
@@ -85,18 +85,18 @@ class EntryRowForm(forms.Form):
         try:
             value = json.loads(self.cleaned_data.get("buckets") or "[]")
         except ValueError:
-            raise forms.ValidationError(_("The buckets aren't valid JSON.")) from None
+            raise forms.ValidationError(_("The ranges aren't valid JSON.")) from None
         if not isinstance(value, list):
-            raise forms.ValidationError(_("Buckets are a list."))
+            raise forms.ValidationError(_("Ranges are a list."))
         return value
 
 
 class AddEntryForm(forms.Form):
-    field = forms.ChoiceField(required=False, label=_("Index field"))
+    field = forms.ChoiceField(required=False, label=_("Field"))
     kind = forms.ChoiceField(
         choices=FormSetting.Kind.choices, initial=FormSetting.Kind.FACET, label=_("As")
     )
-    label = forms.CharField(required=False, max_length=100, label=_("Label"))
+    label = forms.CharField(required=False, max_length=100, label=_("Heading"))
 
 
 @dataclass
@@ -283,7 +283,7 @@ class FormEditor:
         profile = form.fields["profile"]
         assert isinstance(profile, forms.ChoiceField)
         profile.choices = [
-            ("", _("The form's (usually text search)")),
+            ("", _("As the page's code says (usually the search box's)")),
             *(
                 (key, f"{found.label or key} ({key})" if found.label else key)
                 for key, found in self.index.get_profiles().items()
@@ -341,7 +341,7 @@ class FormEditor:
             try:
                 if row.source is None:
                     raise changes.ChangeError(
-                        _("Only entries on an index field can have buckets.")
+                        _("Only filters on a field can have ranges.")
                     )
                 row.form.cleaned_data["buckets"] = changes.checked_buckets(
                     row.source, row.form.cleaned_data["buckets"]

@@ -1,5 +1,5 @@
 {% load i18n %}{% if error %}<p class="sift-sub">{{ error }}</p>
-{% elif not preview.rows %}<p class="sift-sub">{% translate "No values to show yet: the index has no documents with one." %}</p>
+{% elif not preview.rows %}<p class="sift-sub">{% translate "No values to show yet: no item has one." %}</p>
 {% else %}
 {% if preview.typed %}<p class="sift-cleaning-typed">{% blocktranslate with typed=preview.typed %}“{{ typed }}” is compared as{% endblocktranslate %} <code class="sift-token">{{ preview.searched|default:"—" }}</code></p>{% endif %}
 <ul class="sift-cleaning-rows">{% for row in preview.rows %}

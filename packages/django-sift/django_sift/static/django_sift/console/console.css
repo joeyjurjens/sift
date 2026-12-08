@@ -1719,6 +1719,13 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 .sift-meta code {
   color: var(--sift-quiet);
 }
+/* A name from the code, beside the plain one: small and quiet. */
+.sift-console code.sift-code-name {
+  padding: 0;
+  background: none;
+  color: var(--sift-quiet);
+  font-size: 0.8em;
+}
 .sift-changed {
   color: var(--sift-text);
 }
@@ -2436,6 +2443,10 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
   }
 }
 
+/* Ignored words: a list per language, each with room around it. */
+.sift-stopword-lists > div + div {
+  margin-top: var(--sift-space-4);
+}
 /* Stopwords shared by every index, under the index's own. */
 .sift-shared {
   margin-top: var(--sift-space-4);

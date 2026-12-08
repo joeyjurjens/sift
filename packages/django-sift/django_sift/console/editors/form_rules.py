@@ -30,7 +30,7 @@ class RuleForm(forms.Form):
         help_text=_("The value, as stored, e.g. “travel”."),
     )
     name = forms.ChoiceField(
-        label=_("then"), required=False, help_text=_("The entry it changes.")
+        label=_("then"), required=False, help_text=_("The filter it changes.")
     )
     show = forms.ChoiceField(
         label=_("show"),
@@ -41,7 +41,7 @@ class RuleForm(forms.Form):
     position = forms.IntegerField(
         label=_("position"),
         required=False,
-        help_text=_("Its place there, lowest first; entries are 10, 20, 30, …"),
+        help_text=_("Its place there, lowest first; filters are 10, 20, 30, …"),
     )
     label = forms.CharField(
         label=_("label"),

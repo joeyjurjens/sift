@@ -14,11 +14,13 @@ from django.http import (
     HttpResponseRedirect,
 )
 from django.urls import URLPattern, path
+from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 
-from django_sift.console import access
+from django_sift.console import access, languages
 from django_sift.console.analyzers import AnalyzerPage, Analyzers, AnalyzerTry
 from django_sift.console.api import BucketsApi, GroupsApi
-from django_sift.console.base import ANALYTICS, IndexPage
+from django_sift.console.base import ANALYTICS, IndexPage, index_title
 from django_sift.console.fields import (
     AddFieldPage,
     FieldCleaningPreview,
@@ -63,7 +65,9 @@ class RunJob(IndexPage):
             or backend not in index._meta.backends
             or (partition and (partitions is None or partition not in partitions.all()))
         ):
-            messages.error(request, "Unknown action, backend or partition.")
+            messages.error(
+                request, _("That can't be run: unknown action, storage or part.")
+            )
         else:
             job = start_job(
                 index, backend, action, user=request.user, partition=partition
@@ -73,12 +77,25 @@ class RunJob(IndexPage):
                 if job.status == IndexJob.Status.FAILED
                 else messages.SUCCESS
             )
+            part = (
+                languages.language_name(partition)
+                if partition and partitions is not None and partitions.language
+                else partition
+            )
+            done = _("%(action)s %(index)s%(part)s: %(status)s") % {
+                "action": job.get_action_display(),
+                "index": index_title(index),
+                "part": f" · {part}" if part else "",
+                "status": job.get_status_display().lower(),
+            }
+            if job.documents:
+                done += ngettext(
+                    ", %(count)d item.", ", %(count)d items.", job.documents
+                ) % {"count": job.documents}
+            else:
+                done += "."
             messages.add_message(
-                request,
-                level,
-                f"{job}: {job.get_status_display().lower()}"
-                + (f", {job.documents} documents." if job.documents else ".")
-                + (f" {job.error}" if job.error else ""),
+                request, level, done + (f" {job.error}" if job.error else "")
             )
         back = request.POST.get("next", "")
         if not back.startswith(self.host.url("detail", name)):

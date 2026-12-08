@@ -168,7 +168,7 @@
         element("span", {
           className: "sift-vg-card-stats",
           textContent: this.result ? `${stats.values} value${stats.values === 1 ? "" : "s"} · ${numbers.format(stats.documents)}` : "",
-          title: "Values in this group, and how many documents they have",
+          title: "Values in this group, and how many items have them",
         }),
       );
       if (this.canEdit) {
@@ -284,7 +284,7 @@
         this.valueList.append(element("li", { className: "help", textContent: `…and ${rows.length - 300} more: filter to find them.` }));
       }
       if (!rows.length) {
-        this.valueList.append(element("li", { className: "help", textContent: this.result.values.length ? "No values match." : "No document has a value yet." }));
+        this.valueList.append(element("li", { className: "help", textContent: this.result.values.length ? "No values match." : "No item has a value yet." }));
       }
     }
 
@@ -337,7 +337,7 @@
         this.source.textContent =
           data.source === "index"
             ? ` ${numbers.format(data.values.length)} values, counted in the index.`
-            : ` ${numbers.format(data.values.length)} values, read from the documents (the field isn't a facet, so this is a sample).`;
+            : ` ${numbers.format(data.values.length)} values, read from the items (the field isn't shown as a filter list, so this is a sample).`;
         const focused = this.groupList.contains(document.activeElement);
         if (!focused) this.renderGroups(); // counts on the cards; never under someone's cursor
         this.renderValues();

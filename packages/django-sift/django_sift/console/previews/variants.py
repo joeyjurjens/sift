@@ -126,10 +126,10 @@ def preview(
             shown.note = _("Shown once its language is picked and it's added.")
         else:
             shown.note = _(
-                "Your engines analyse text their own way; try it in the search "
-                "preview once it's added and rebuilt."
+                "Your search engine handles words its own way: try it under “Try "
+                "a search” once it's added and the index is rebuilt."
             )
         if not values and not shown.note:
-            shown.note = _("No values to show yet: the index has no documents.")
+            shown.note = _("No values to show yet: no item has one.")
         found.append(shown)
     return found

@@ -16,6 +16,8 @@ console shows on which engines is decided here.
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from django.utils.translation import gettext as _
+
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.handler import backends
 from python_sift.schema.index import Index
@@ -102,11 +104,36 @@ def listed(engines: Iterable[str]) -> str:
 
 ENGINE_NAMES = {"Postgres": "PostgreSQL", "Memory": "the memory backend"}
 """Engines whose class name (less "Backend") isn't how people call them."""
+DATABASES = {"SQLite", "PostgreSQL"}
+"""Engines that keep an index in the site's own database."""
 
 
 def _engine_name(backend: object) -> str:
     name = type(backend).__name__.removesuffix("Backend")
     return ENGINE_NAMES.get(name, name)
+
+
+def engine_name(alias: str) -> str:
+    """The engine behind a backend, as people call it: "Elasticsearch"."""
+    try:
+        return _engine_name(backends[alias])
+    except Exception:  # noqa: BLE001 - a backend that can't start says so elsewhere
+        return ""
+
+
+def stored_in(alias: str) -> str:
+    """Where a backend keeps an index, as people say it: "Stored in
+    Elasticsearch", "Stored in your database (PostgreSQL)". The alias
+    ("default") means nothing to them, so it's never the main label."""
+    try:
+        engine = _engine_name(backends[alias])
+    except Exception:  # noqa: BLE001 - a backend that can't start says so elsewhere
+        return str(_("Stored in “%(alias)s”") % {"alias": alias})
+    if engine in DATABASES:
+        return str(_("Stored in your database (%(engine)s)") % {"engine": engine})
+    if engine == ENGINE_NAMES["Memory"]:
+        return str(_("Kept in memory, until the site restarts"))
+    return str(_("Stored in %(engine)s") % {"engine": engine})
 
 
 def of_backends(aliases: Iterable[str]) -> Capabilities:

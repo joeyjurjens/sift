@@ -1,18 +1,18 @@
 {% extends "sift/console/global.html" %}
 {% load i18n %}
 
-{% block heading %}<h1>{% translate "Analyzers" %}</h1>
-<p>{% translate "Whether “running” finds “run”, “Zoë” finds “zoe”, or “e-mail” finds “email”. A text field's page picks its analyzer." %}</p>
-{% if ignoring %}<p class="sift-sub">{% blocktranslate with engines=ignoring|capfirst %}{{ engines }} doesn't use analyzers: fields stored there are matched its own way.{% endblocktranslate %}</p>{% endif %}
+{% block heading %}<h1>{% translate "Word handling" %}</h1>
+<p>{% translate "How text is cut into words and simplified before it's compared: whether “running” finds “run”, “Zoë” finds “zoe”, or “e-mail” finds “email”. Each text field's page picks one." %}</p>
+{% if ignoring %}<p class="sift-sub">{% blocktranslate with engines=ignoring|capfirst %}{{ engines }} can't apply these: fields stored there are matched its own way.{% endblocktranslate %}</p>{% endif %}
 {% endblock %}
 
-{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% include "sift/console/icon.html" with name="plus" %}{% translate "New analyzer" %}</a>{% endif %}{% endblock %}
+{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% include "sift/console/icon.html" with name="plus" %}{% translate "Make your own" %}</a>{% endif %}{% endblock %}
 
 {% block page %}
 <section class="sift-card" aria-labelledby="sift-try-title" data-sift-analyzer-try data-try-url="{{ try_url }}">
   <header>
     <h2 id="sift-try-title">{% translate "Try it" %}</h2>
-    <p>{% translate "Some text, a search for it, and whether each analyzer lets the search find it." %}</p>
+    <p>{% translate "Some text, a search for it, and whether each way of handling words lets the search find it." %}</p>
   </header>
   <div class="sift-card-body">
     <form method="get" class="sift-analyzer-try" data-sift-try-form>{% csrf_token %}
@@ -27,7 +27,7 @@
         {% for value, label in choices %}<label class="sift-check"><input type="checkbox" name="analyzer" value="{{ value }}"{% if value in state.chosen %} checked{% endif %}> {{ label }}</label>{% endfor %}
       </fieldset>
       {% if state.backends|length > 1 %}
-      <label class="sift-analyzer-engine">{% translate "On" %} <select name="backend">{% for alias in state.backends %}<option value="{{ alias }}"{% if alias == state.backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select></label>
+      <label class="sift-analyzer-engine">{% translate "In" %} <select name="backend">{% for alias in state.backends %}<option value="{{ alias }}"{% if alias == state.backend %} selected{% endif %}>{{ alias }}</option>{% endfor %}</select></label>
       {% elif state.backend %}<input type="hidden" name="backend" value="{{ state.backend }}">{% endif %}
       <noscript><button type="submit" class="sift-btn">{% translate "Try" %}</button></noscript>
     </form>
@@ -42,7 +42,7 @@
   </header>
   <div class="sift-card-body sift-flush">
     <table class="sift-list sift-analyzer-list">
-      <thead><tr><th scope="col">{% translate "Analyzer" %}</th><th scope="col">{% translate "For example" %}</th><th scope="col">{% translate "Used by" %}</th><th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th></tr></thead>
+      <thead><tr><th scope="col">{% translate "Name" %}</th><th scope="col">{% translate "For example" %}</th><th scope="col">{% translate "Used by" %}</th><th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th></tr></thead>
       <tbody>
       {% for item in presets %}
         <tr>
@@ -64,12 +64,12 @@
 <section class="sift-card" aria-labelledby="sift-mine-title">
   <header>
     <h2 id="sift-mine-title">{% translate "Your own" %}</h2>
-    <p>{% translate "Analyzers made for this site. Changing one needs the fields that use it rebuilt." %}</p>
+    <p>{% translate "Made for this site. A change applies to the fields using it after a rebuild." %}</p>
   </header>
   {% if mine %}
   <div class="sift-card-body sift-flush">
     <table class="sift-list sift-analyzer-list">
-      <thead><tr><th scope="col">{% translate "Analyzer" %}</th><th scope="col">{% translate "Used by" %}</th></tr></thead>
+      <thead><tr><th scope="col">{% translate "Name" %}</th><th scope="col">{% translate "Used by" %}</th></tr></thead>
       <tbody>
       {% for item in mine %}
         <tr>

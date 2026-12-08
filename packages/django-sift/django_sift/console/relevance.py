@@ -27,7 +27,8 @@ from django.utils.translation import gettext_lazy
 from django_sift import configuration
 from django_sift.configuration import changes, rewrites
 from django_sift.console import access
-from django_sift.console.base import ANALYTICS, IndexPage, console_search
+from django_sift.console import languages as index_languages
+from django_sift.console.base import ANALYTICS, IndexPage, console_search, index_title
 from django_sift.console.capabilities import Capabilities
 from django_sift.console.controls import WeightField, WeightInput
 from django_sift.console.search_preview import title_field
@@ -42,10 +43,10 @@ from python_sift.text.words import words
 
 ALL = "all"
 MATCH_CHOICES = [
-    (ProfileField.Match.WORDS.value, gettext_lazy("Its words, any order")),
-    (ProfileField.Match.PREFIX.value, gettext_lazy("As you type")),
+    (ProfileField.Match.WORDS.value, gettext_lazy("Its words, in any order")),
+    (ProfileField.Match.PREFIX.value, gettext_lazy("While typing (word starts)")),
     (ProfileField.Match.FUZZY.value, gettext_lazy("Despite typos")),
-    (ProfileField.Match.PHRASE.value, gettext_lazy("As a phrase")),
+    (ProfileField.Match.PHRASE.value, gettext_lazy("The words in this order")),
 ]
 """How a field of a search can match, in a few words each."""
 KEYWORD_MATCH_CHOICES = [
@@ -85,17 +86,27 @@ class SynonymForm(forms.ModelForm):
     scope = forms.ChoiceField(
         label=gettext_lazy("Applies to"),
         choices=[
-            ("index", gettext_lazy("This index")),
-            (ALL, gettext_lazy("Every index")),
+            ("index", gettext_lazy("This search index")),
+            (ALL, gettext_lazy("All search indexes")),
         ],
         initial="index",
         widget=forms.Select,
-        help_text=gettext_lazy("Rules for every index show on each index's page."),
+        help_text=gettext_lazy(
+            "Synonyms for all search indexes show on each index's page."
+        ),
+    )
+    language = forms.ChoiceField(
+        label=gettext_lazy("In"),
+        required=False,
+        help_text=gettext_lazy(
+            "Searches in which language use it: words often mean the same in one "
+            "language only."
+        ),
     )
 
     class Meta:
         model = SynonymRule
-        fields = ["rule", "note"]
+        fields = ["rule", "language", "note"]
         widgets = {
             "rule": forms.TextInput(attrs={"placeholder": "tv, television, telly"}),
             "note": forms.TextInput(
@@ -105,11 +116,32 @@ class SynonymForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args: Any, index_name: str, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        index_name: str,
+        languages: index_languages.IndexLanguages | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self.index_name = index_name
         if self.instance.pk:
             self.initial["scope"] = "index" if self.instance.index_name else ALL
+        language = self.fields["language"]
+        if languages is None and not self.instance.language:
+            del self.fields["language"]
+        elif isinstance(language, forms.ChoiceField):
+            known = languages.languages if languages is not None else ()
+            language.choices = [
+                ("", _("Every language")),
+                *((found.code, found.name) for found in known),
+                *(
+                    [(self.instance.language, self.instance.language)]
+                    if self.instance.language
+                    and all(found.code != self.instance.language for found in known)
+                    else []
+                ),
+            ]
 
     def save(self, commit: bool = True) -> SynonymRule:
         rule = super().save(commit=False)
@@ -120,17 +152,52 @@ class SynonymForm(forms.ModelForm):
 
 
 class StopwordsForm(forms.Form):
+    """The index's ignored words: for every language, and, where it has
+    languages, for each (``words_nl``)."""
+
     words = forms.CharField(
-        label=gettext_lazy("Stopwords"),
+        label=gettext_lazy("Ignored in every search"),
         required=False,
         widget=forms.Textarea(
             attrs={"rows": 3, "spellcheck": "false", "data-sift-tags": "words"}
         ),
         help_text=gettext_lazy(
-            "Separated by spaces, commas or new lines, e.g. “the, a, of, and”. Case "
-            "is ignored."
+            "Separated by spaces, commas or new lines, e.g. “the, a, of, and”. "
+            "Capitals don't matter."
         ),
     )
+
+    def __init__(
+        self,
+        *args: Any,
+        languages: index_languages.IndexLanguages | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.languages = languages.languages if languages is not None else ()
+        if self.languages:
+            self.fields["words"].label = _("Ignored in every language")
+        for language in self.languages:
+            self.fields[f"words_{language.code}"] = forms.CharField(
+                label=_("Ignored in %(language)s searches")
+                % {"language": language.name},
+                required=False,
+                widget=forms.Textarea(
+                    attrs={
+                        "rows": 2,
+                        "spellcheck": "false",
+                        "data-sift-tags": "words",
+                        "lang": language.code,
+                    }
+                ),
+            )
+
+    def by_language(self) -> dict[str, str]:
+        """The words typed, by language ("": every language)."""
+        found = {"": self.cleaned_data.get("words", "")}
+        for language in self.languages:
+            found[language.code] = self.cleaned_data.get(f"words_{language.code}", "")
+        return found
 
 
 def shown_rule(rule: str) -> dict[str, Any]:
@@ -145,12 +212,12 @@ def shown_rule(rule: str) -> dict[str, Any]:
 
 
 TABS = (
-    ("weights", gettext_lazy("Field weights")),
+    ("weights", gettext_lazy("Field importance")),
     ("synonyms", gettext_lazy("Synonyms")),
-    ("stopwords", gettext_lazy("Stopwords")),
+    ("stopwords", gettext_lazy("Ignored words")),
     ("advanced", gettext_lazy("Other kinds of search")),
 )
-"""The parts of the Relevance page: key (``?tab=``) and label."""
+"""The parts of the Ranking and synonyms page: key (``?tab=``) and label."""
 
 
 class Relevance(IndexPage):
@@ -184,7 +251,13 @@ class Relevance(IndexPage):
             )
             return HttpResponseRedirect(synonyms)
         prefix = f"rule-{found.pk}" if found is not None else "new"
-        form = SynonymForm(request.POST, instance=found, prefix=prefix, index_name=name)
+        form = SynonymForm(
+            request.POST,
+            instance=found,
+            prefix=prefix,
+            index_name=name,
+            languages=index_languages.of_index(self.index),
+        )
         if form.is_valid():
             saved = form.save()
             messages.success(request, _("Saved “%(rule)s”.") % {"rule": saved.rule})
@@ -201,16 +274,22 @@ class Relevance(IndexPage):
     def _save_stopwords(self, request: HttpRequest, here: str) -> HttpResponse:
         if not access.has_perm(request, *access.EDIT_STOPWORDS):
             raise PermissionDenied
-        form = StopwordsForm(request.POST)
+        form = StopwordsForm(
+            request.POST, languages=index_languages.of_index(self.index)
+        )
         form.is_valid()
-        words = form.cleaned_data.get("words", "")
         name = self.index._meta.name
-        if changes.save_stopwords(name, words):
-            messages.success(request, _("Saved the stopwords."))
+        kept = [
+            changes.save_stopwords(name, words, language)
+            for language, words in form.by_language().items()
+        ]
+        if any(kept):
+            messages.success(request, _("Saved the ignored words."))
         else:
             messages.success(
                 request,
-                _("%(index)s has no stopwords of its own now.") % {"index": name},
+                _("No words are ignored in %(index)s's own searches now.")
+                % {"index": index_title(self.index)},
             )
         return HttpResponseRedirect(here)
 
@@ -249,7 +328,7 @@ class Relevance(IndexPage):
                 )
             except changes.ChangeError as exc:
                 return self._page(request, weights=weights, weights_error=str(exc))
-            messages.success(request, _("Saved the field weights."))
+            messages.success(request, _("Saved the fields' importance."))
             return HttpResponseRedirect(here)
         return self._page(request, weights=weights)
 
@@ -263,7 +342,15 @@ class Relevance(IndexPage):
     ) -> HttpResponse:
         context = self.context(request)
         name = self.index._meta.name
+        languages = index_languages.of_index(self.index)
         text = request.GET.get("try", "").strip()[:200]
+        tried_language = request.GET.get("language", "")
+        if languages is None or languages.get(tried_language) is None:
+            tried_language = (
+                next((found.code for found in languages.languages if found.default), "")
+                if languages is not None
+                else ""
+            )
         # ``?rule=`` starts a rule, e.g. from a search that found nothing.
         started = request.GET.get("rule", "")[:500]
         tabs = dict(TABS)
@@ -278,13 +365,19 @@ class Relevance(IndexPage):
                 failed
                 if failed is not None and failed.instance.pk == rule.pk
                 else SynonymForm(
-                    instance=rule, prefix=f"rule-{rule.pk}", index_name=name
+                    instance=rule,
+                    prefix=f"rule-{rule.pk}",
+                    index_name=name,
+                    languages=languages,
                 )
             )
             rules.append(
                 {
                     "rule": rule,
                     "shared": not rule.index_name,
+                    "language": index_languages.language_name(rule.language)
+                    if rule.language
+                    else "",
                     "shown": shown_rule(rule.rule),
                     "form": form,
                     "open": form is failed,
@@ -293,11 +386,25 @@ class Relevance(IndexPage):
         new = (
             failed
             if failed is not None and not failed.instance.pk
-            else SynonymForm(prefix="new", index_name=name, initial={"rule": started})
+            else SynonymForm(
+                prefix="new",
+                index_name=name,
+                initial={"rule": started},
+                languages=languages,
+            )
         )
-        own = StopwordList.objects.filter(index_name=name).first()
+        own = {
+            row.language: row for row in StopwordList.objects.filter(index_name=name)
+        }
         shared = StopwordList.objects.filter(index_name="", enabled=True)
-        own_words = sorted(stopwords.parse(own.words)) if own and own.enabled else []
+        own_words = sorted(
+            {
+                word
+                for row in own.values()
+                if row.enabled
+                for word in stopwords.parse(row.words)
+            }
+        )
         weights = weights if weights is not None else self._weights()
         profiles = self._profiles()
         counts = {
@@ -307,9 +414,14 @@ class Relevance(IndexPage):
             "advanced": sum(1 for profile in profiles if profile["key"] != MAIN),
         }
         context.update(
-            title=_("Relevance · %(index)s") % {"index": name},
+            title=_("Ranking and synonyms · %(index)s")
+            % {"index": index_title(self.index)},
             text=text,
-            explained=rewrites.explain(name, text) if text else None,
+            languages=languages,
+            tried_language=tried_language,
+            explained=rewrites.explain(name, text, tried_language or None)
+            if text
+            else None,
             tabs=[
                 {
                     "key": key,
@@ -331,7 +443,17 @@ class Relevance(IndexPage):
             rules=rules,
             new_rule=new,
             new_open=new is failed or bool(started),
-            stopwords_form=StopwordsForm(initial={"words": own.words if own else ""}),
+            stopwords_form=StopwordsForm(
+                initial={
+                    "words": own[""].words if "" in own else "",
+                    **{
+                        f"words_{language}": row.words
+                        for language, row in own.items()
+                        if language
+                    },
+                },
+                languages=languages,
+            ),
             own_stopwords=own_words,
             shared_stopwords=sorted(
                 {word for row in shared for word in stopwords.parse(row.words)}
@@ -369,7 +491,7 @@ class Relevance(IndexPage):
         """Each kind of search, the fields it reads, their weights and how
         each matches."""
         fields = self.index.get_fields()
-        names = {MAIN: _("Text search"), AUTOCOMPLETE: _("As you type")}
+        names = {MAIN: _("The search box"), AUTOCOMPLETE: _("As you type")}
         matches = dict(MATCH_CHOICES)
         saved = set(
             SearchProfile.objects.filter(index_name=self.index._meta.name).values_list(
@@ -413,7 +535,7 @@ class Relevance(IndexPage):
 class ProfileEntryForm(forms.Form):
     field = forms.ChoiceField(label=gettext_lazy("Field"))
     boost = WeightField(
-        label=gettext_lazy("Weight"),
+        label=gettext_lazy("Importance"),
         min_value=0.01,
         initial=1.0,
         widget=WeightInput(attrs={"data-min": "0.5"}),
@@ -462,14 +584,15 @@ ProfileEntries = forms.formset_factory(ProfileEntryForm, extra=0, can_delete=Tru
 
 class ProfileMetaForm(forms.Form):
     key = forms.SlugField(
-        label=gettext_lazy("Key"),
+        label=gettext_lazy("Name in the code"),
         max_length=60,
         help_text=gettext_lazy(
-            "Its name in code and in search pages' settings, e.g. “lookup”."
+            "How your developer and search pages' settings refer to it: lowercase "
+            "letters, digits and dashes, e.g. “lookup”."
         ),
     )
     label = forms.CharField(
-        label=gettext_lazy("Label"),
+        label=gettext_lazy("Name"),
         max_length=100,
         required=False,
         help_text=gettext_lazy("What people call it, e.g. “Reference numbers”."),
@@ -478,7 +601,7 @@ class ProfileMetaForm(forms.Form):
         label=gettext_lazy("Description"),
         max_length=300,
         required=False,
-        help_text=gettext_lazy("What it's for, for whoever edits it next."),
+        help_text=gettext_lazy("What it's for, for whoever changes it next."),
     )
 
 
@@ -495,7 +618,7 @@ def searchable_choices(index: Any) -> list[tuple[str, str]]:
         of = fields.get(declared.variant_of) if declared.variant_of else None
         # A variant's label may name its field already ("Title, sorted").
         if of is not None and not str(label).startswith(str(of.display_label)):
-            label = _("%(label)s (a variant of %(of)s)") % {
+            label = _("%(label)s (another way to match %(of)s)") % {
                 "label": label,
                 "of": of.display_label,
             }
@@ -593,7 +716,7 @@ class ProfilePage(IndexPage):
             else:
                 messages.success(
                     request,
-                    _("%(search)s follows the code again.")
+                    _("%(search)s is as your developer set it up again.")
                     % {"search": self._label(key)},
                 )
             return HttpResponseRedirect(here)
@@ -622,7 +745,7 @@ class ProfilePage(IndexPage):
         """What people call the search ``key``: its label, else a name for
         the two every index has, else its key."""
         current = self.index.get_profiles().get(key)
-        names = {MAIN: _("Text search"), AUTOCOMPLETE: _("As you type")}
+        names = {MAIN: _("The search box"), AUTOCOMPLETE: _("As you type")}
         return (current.label if current is not None else "") or names.get(key, key)
 
     def _page(

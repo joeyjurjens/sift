@@ -51,7 +51,8 @@ def test_a_variant_is_added_filled_and_searched(admin_client, settings):
     settings.SEARCH_INDEXING = {"mode": "off"}
     Article.objects.create(title="Copper kettle", category="kitchen")
     page = admin_client.get(FIELDS + "title/").content.decode()
-    assert "Add a variant" in page and "Exact value" in page
+    assert "Extra ways to match this field" in page and "Add a way to match" in page
+    assert "Sort A to Z, filter exactly" in page
     response = admin_client.post(
         FIELDS + "title/", {"action": "add_variant", "recipe": "exact"}
     )
@@ -73,7 +74,7 @@ def test_a_variant_is_added_filled_and_searched(admin_client, settings):
         in page
     )
     variant_page = admin_client.get(FIELDS + "title_exact/").content.decode()
-    assert "a variant of" in variant_page and FIELDS + "title/" in variant_page
+    assert "an extra way to match" in variant_page and FIELDS + "title/" in variant_page
 
 
 def test_variants_are_refused_with_the_reason():
@@ -127,7 +128,7 @@ def test_a_variant_of_an_added_field_and_when_its_field_goes():
 def test_the_field_list_says_what_a_variant_is_of(admin_client):
     changes.add_variant(ArticleIndex, "title", "exact")
     configuration.loader.invalidate()
-    assert "variant of title" in admin_client.get(FIELDS).content.decode()
+    assert "an extra way to match title" in admin_client.get(FIELDS).content.decode()
 
 
 @pytest.fixture
@@ -140,7 +141,7 @@ def articles(settings):
 
 def test_recipes_show_what_they_store_for_the_fields_values(articles, admin_client):
     page = admin_client.get(FIELDS + "title/").content.decode()
-    assert "What each would store for this field" in page
+    assert "Try each on this field's values" in page
     assert '<code class="sift-token">cafe creme</code>' in page, "exact, normalized"
     tried = admin_client.post(FIELDS + "title/variants/", {"q": "CAFE crème"})
     assert (
@@ -185,7 +186,7 @@ def test_a_code_is_set_up_to_match_however_its_typed(admin_client, settings):
     assert "Match however it's typed" in page and "?variant=whole" in page
     offered = admin_client.get(FIELDS + "category/?variant=whole").content.decode()
     assert 'value="whole" data-type="keyword"' in offered
-    assert "Ignore when comparing" in offered and "In the text search" in offered
+    assert "Ignore when comparing" in offered and "In the search box" in offered
     response = admin_client.post(
         FIELDS + "category/",
         {
@@ -215,7 +216,7 @@ def test_a_code_is_set_up_to_match_however_its_typed(admin_client, settings):
     typed = ArticleIndex.search().query("ab1", prefix_last=True).execute()
     assert {hit.doc.title for hit in typed} == {"Desk lamp", "Floor lamp"}
     page = admin_client.get(FIELDS + "category/").content.decode()
-    assert "Text searches find it through “Category, as typed”" in page
+    assert "The search box finds it through “Category, as typed”" in page
 
 
 def test_an_added_keyword_fields_cleaning_is_saved_and_previewed(admin_client):
@@ -224,7 +225,7 @@ def test_an_added_keyword_fields_cleaning_is_saved_and_previewed(admin_client):
     configuration.loader.invalidate()
     indexing.update(ArticleIndex)
     page = admin_client.get(FIELDS + "category_match/").content.decode()
-    assert "How values compare" in page
+    assert "What doesn't matter" in page
     assert "Value groups" not in page, "not for a variant visitors don't see"
     shown = admin_client.post(
         FIELDS + "category_match/cleaning/",

@@ -3,7 +3,7 @@
 {% else %}
 <p class="sift-sub" role="status">{% if preview.query %}{% blocktranslate with q=preview.query count count=preview.total %}{{ count }} result for “{{ q }}”{% plural %}{{ count }} results for “{{ q }}”{% endblocktranslate %}{% else %}{% blocktranslate count count=preview.total %}{{ count }} result without search text{% plural %}{{ count }} results without search text{% endblocktranslate %}{% endif %}{% if preview.when %} · {{ preview.when.0 }}: {{ preview.when.1 }}{% endif %}{% if preview.hidden %} · {% blocktranslate count count=preview.hidden %}{{ count }} hidden{% plural %}{{ count }} hidden{% endblocktranslate %}{% endif %}</p>
 <ol class="sift-doc-list sift-curation-results">
-  {% for hit in preview.hits %}<li><span class="sift-doc-title" title="{% translate 'Document id' %} {{ hit.id }}">{% firstof hit.title hit.id %}</span>{% if hit.pinned %}<span class="sift-chip sift-chip-strong">{% translate "pinned" %}</span>{% endif %}</li>
+  {% for hit in preview.hits %}<li><span class="sift-doc-title" title="{% translate 'Item id' %} {{ hit.id }}">{% firstof hit.title hit.id %}</span>{% if hit.pinned %}<span class="sift-chip sift-chip-strong">{% translate "pinned" %}</span>{% endif %}</li>
   {% empty %}<li class="sift-sub">{% translate "Nothing found." %}</li>{% endfor %}
 </ol>
 {% endif %}

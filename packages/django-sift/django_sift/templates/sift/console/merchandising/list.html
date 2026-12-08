@@ -1,9 +1,9 @@
 {% extends "sift/console/index.html" %}
 {% load i18n %}
 
-{% block heading %}<h1>{% translate "Merchandising" %}</h1><p>{% translate "Results you pick by hand: pinned to the top or hidden for a search or a category's pages. Changes apply at once." %}</p>{% endblock %}
+{% block heading %}<h1>{% translate "Pinned results" %}</h1><p>{% translate "Results you pick by hand: pinned to the top, or hidden, for a search or a category's pages; or a search that sends visitors to a page. Changes apply at once." %}</p>{% endblock %}
 
-{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% include "sift/console/icon.html" with name="plus" %}{% translate "New curation" %}</a>{% endif %}{% endblock %}
+{% block actions %}{% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% include "sift/console/icon.html" with name="plus" %}{% translate "Pin or hide results" %}</a>{% endif %}{% endblock %}
 
 {% block page %}
 {% if rows %}
@@ -12,7 +12,7 @@
     <table class="sift-list">
       <thead><tr>
         <th scope="col">{% translate "Search" %}</th>
-        <th scope="col">{% translate "Does" %}</th>
+        <th scope="col">{% translate "What it does" %}</th>
         <th scope="col">{% translate "When" %}</th>
         <th scope="col">{% translate "Status" %}</th>
       </tr></thead>
@@ -31,8 +31,8 @@
 </section>
 {% else %}
 <div class="sift-empty-state">
-  <p>{% if with_insights %}{% translate "No curations yet. Pin results from the search preview or from Insights, or start one here." %}{% else %}{% translate "No curations yet. Pin results from the search preview, or start one here." %}{% endif %}</p>
-  {% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% translate "New curation" %}</a>{% endif %}
+  <p>{% if with_insights %}{% translate "Nothing pinned yet. Pin results while you try a search or from Insights, or start here." %}{% else %}{% translate "Nothing pinned yet. Pin results while you try a search, or start here." %}{% endif %}</p>
+  {% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% translate "Pin or hide results" %}</a>{% endif %}
 </div>
 {% endif %}
 {% endblock %}

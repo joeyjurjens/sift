@@ -21,7 +21,7 @@ from django.utils.translation import gettext_lazy
 
 from django_sift.configuration import rewrites
 from django_sift.console import access
-from django_sift.console.base import IndexPage, console_search
+from django_sift.console.base import IndexPage, console_search, index_title
 from django_sift.console.controls import SwitchField
 from django_sift.console.search_preview import title_field
 from django_sift.models import Curation
@@ -70,16 +70,18 @@ class CurationForm(forms.ModelForm):
     enabled = SwitchField(initial=True)
     pinned = IdLinesField(
         required=False,
-        label=gettext_lazy("Pinned ids"),
+        label=gettext_lazy("Pinned items"),
         help_text=gettext_lazy(
-            "Document ids shown first, in this order, one per line. They show only "
-            "when they also match the visitor's filters."
+            "The ids of the items shown first, in this order, one per line. They "
+            "show only when they also match the visitor's filters."
         ),
     )
     hidden = IdLinesField(
         required=False,
-        label=gettext_lazy("Hidden ids"),
-        help_text=gettext_lazy("Document ids left out of the results, one per line."),
+        label=gettext_lazy("Hidden items"),
+        help_text=gettext_lazy(
+            "The ids of the items left out of the results, one per line."
+        ),
     )
 
     class Meta:
@@ -151,7 +153,7 @@ class CurationForm(forms.ModelForm):
         if any(words(other.query) == typed for other in others):
             self.add_error(
                 "query",
-                _("There's already a curation for this; change that one instead."),
+                _("There are pinned results for this already; change those instead."),
             )
         return cleaned
 
@@ -226,7 +228,7 @@ class Merchandising(IndexPage):
             for row in Curation.objects.filter(index_name=name).order_by("query")
         ]
         context.update(
-            title=_("Merchandising · %(index)s") % {"index": name},
+            title=_("Pinned results · %(index)s") % {"index": index_title(self.index)},
             rows=rows,
             can_edit=access.has_perm(request, *access.CURATE),
             new_url=self.host.url("curation_new", name),
@@ -269,7 +271,8 @@ class CurationPage(IndexPage):
         if request.POST.get("action") == "delete" and found.pk:
             found.delete()
             messages.success(
-                request, _("Deleted the curation for %(q)s.") % {"q": found.described}
+                request,
+                _("Deleted the pinned results for %(q)s.") % {"q": found.described},
             )
             return HttpResponseRedirect(self.host.url("merchandising", name))
         form = CurationForm(
@@ -278,7 +281,8 @@ class CurationPage(IndexPage):
         if form.is_valid():
             saved = form.save()
             messages.success(
-                request, _("Saved the curation for %(q)s.") % {"q": saved.described}
+                request,
+                _("Saved the pinned results for %(q)s.") % {"q": saved.described},
             )
             return HttpResponseRedirect(self.host.url("curation", name, saved.pk))
         return self._page(request, form)
@@ -291,7 +295,7 @@ class CurationPage(IndexPage):
         hidden = _ids(form["hidden"].field.prepare_value(form["hidden"].value()) or "")
         known = titles(self.index, request, [*pinned, *hidden])
         context.update(
-            title=_("Curation · %(index)s") % {"index": name},
+            title=_("Pinned results · %(index)s") % {"index": index_title(self.index)},
             form=form,
             curation=instance,
             status=status_of(instance, timezone.now()) if instance.pk else "",
@@ -344,7 +348,8 @@ def preview(
         declared = index.public_fields().get(field)
         if declared is None or not declared.filterable:
             return {
-                "error": _("%(field)s isn't a filter of this index.") % {"field": field}
+                "error": _("Visitors can't narrow results by %(field)s.")
+                % {"field": field}
             }
         search = search.filter(declared == value)
     try:

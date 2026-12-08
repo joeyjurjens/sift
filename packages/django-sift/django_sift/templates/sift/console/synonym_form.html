@@ -6,7 +6,7 @@ are typed as chips instead, both ways or one way, and written to it.{% endcommen
   <div class="sift-synonym-plain" data-sift-synonym-plain>
     <label class="sift-field-label" for="{{ form.rule.id_for_label }}">{% translate "Words that mean the same" %}</label>
     {{ form.rule }}
-    <p class="sift-sub">{% translate "Separated by commas: “tv, television”. One way: “film => movie”." %}</p>
+    <p class="sift-sub">{% translate "Separated by commas: “tv, television”. Only one way, so “film” also finds “movie” but not the other way round: “film => movie”." %}</p>
   </div>
   <template data-sift-synonym-ui>
     <div data-sift-mode-part="both">
@@ -27,6 +27,7 @@ are typed as chips instead, both ways or one way, and written to it.{% endcommen
   {{ form.rule.errors }}
   <div class="sift-synonym-more">
     <label class="sift-inline-label">{% translate "Applies to" %} {{ form.scope }}</label>
+    {% if form.language %}<label class="sift-inline-label">{% translate "In" %} {{ form.language }}</label>{% endif %}
     <label class="sift-inline-label sift-synonym-note"><span class="sift-visually-hidden">{% translate "Note" %}</span>{{ form.note }}</label>
     {{ form.note.errors }}
   </div>

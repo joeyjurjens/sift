@@ -1,4 +1,4 @@
-// A field's "Add a variant": typing a search shows which of the field's
+// A field's "Add a way to match": typing a search shows which of the field's
 // values each recipe would find, and the settings that only some recipes
 // have (how a keyword recipe cleans values, whether text searches read
 // it) show for those recipes. Without JavaScript every setting shows and

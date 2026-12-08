@@ -63,7 +63,7 @@ class ProfileField(models.Model):
 
     class Match(models.TextChoices):
         WORDS = "words", _("Its words, in any order")
-        PREFIX = "prefix", _("As you type: the last word may be unfinished")
+        PREFIX = "prefix", _("While typing: the last word may be unfinished")
         FUZZY = "fuzzy", _("Despite typos")
         PHRASE = "phrase", _("The words together, in order")
 

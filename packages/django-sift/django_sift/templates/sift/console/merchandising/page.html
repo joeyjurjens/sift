@@ -2,13 +2,13 @@
 {% load i18n %}
 
 {% block heading %}
-<a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All curations" %}</a>
-<h1>{% if curation.pk %}{% blocktranslate with q=curation.described %}Curation for {{ q }}{% endblocktranslate %} {% include "sift/console/merchandising/status.html" %}{% else %}{% translate "New curation" %}{% endif %}</h1>
-<p>{% translate "Pin documents to the top, in order, or hide them. The preview shows what visitors get before you save." %}</p>
+<a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All pinned results" %}</a>
+<h1>{% if curation.pk %}{% blocktranslate with q=curation.described %}Pinned results for {{ q }}{% endblocktranslate %} {% include "sift/console/merchandising/status.html" %}{% else %}{% translate "Pin or hide results" %}{% endif %}</h1>
+<p>{% translate "Pin items to the top, in your order, or hide them. The preview shows what visitors get before you save." %}</p>
 {% endblock %}
 
 {% block actions %}{% if can_edit and curation.pk %}
-{% translate "Delete this curation? The search goes back to its own order." as confirm %}
+{% translate "Delete these pinned results? The search goes back to its own order." as confirm %}
 {% include "sift/console/delete_button.html" with form_id="sift-curation-form" confirm=confirm %}
 {% endif %}{% endblock %}
 
@@ -30,7 +30,7 @@
           <div><div class="sift-segmented">{% for choice in form.match_type %}<label>{{ choice.tag }}{{ choice.choice_label }}</label>{% endfor %}</div></div>
         </div>
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.when_field.id_for_label }}">{% translate "Where" %}<small>{% translate "Only on a category's pages, or with a filter ticked." %}</small></label>
+          <label class="sift-setting-label" for="{{ form.when_field.id_for_label }}">{% translate "Where" %}<small>{% translate "Only on a category's pages, or with a filter value ticked." %}</small></label>
           <div class="sift-inline-pair">{{ form.when_field }}<label class="sift-visually-hidden" for="{{ form.when_value.id_for_label }}">{{ form.when_value.label }}</label>{{ form.when_value }}{{ form.when_field.errors }}{{ form.when_value.errors }}</div>
         </div>
         <div class="sift-setting">
@@ -68,8 +68,8 @@
         </div>
         {% if can_edit %}
         <div class="sift-finder" data-sift-finder hidden>
-          <label for="sift-find">{% translate "Find documents to pin or hide" %}</label>
-          <input id="sift-find" type="search" autocomplete="off" placeholder="{% translate 'Search the index…' %}">
+          <label for="sift-find">{% translate "Find items to pin or hide" %}</label>
+          <input id="sift-find" type="search" autocomplete="off" placeholder="{% translate 'Search the items…' %}">
           <div data-sift-found aria-live="polite"></div>
         </div>
         <template data-sift-item>{% include "sift/console/merchandising/item.html" with kind="" %}</template>
@@ -103,13 +103,13 @@
     {% translate "Unsaved changes: the preview shows them" as dirty %}
     {% include "sift/console/savebar.html" %}
     {% else %}
-    <p class="sift-sub">{% translate "You can look at this curation; changing it needs permission to add, change and delete curations." %}</p>
+    <p class="sift-sub">{% translate "You can look at these pinned results. Changing them needs permission to change pinned results: ask whoever manages accounts." %}</p>
     {% endif %}
   </form>
 
   <aside class="sift-builder-preview" aria-labelledby="sift-curation-preview-title">
     <h2 id="sift-curation-preview-title">{% translate "What visitors see" %}</h2>
-    <p class="sift-sub">{% translate "The first results for this search with the curation as it stands, as if it were active now." %}</p>
+    <p class="sift-sub">{% translate "The first results for this search with your pins as they stand, as if they applied now." %}</p>
     <div data-sift-curation-preview aria-busy="false">{% include "sift/console/merchandising/preview.html" %}</div>
   </aside>
 </div>

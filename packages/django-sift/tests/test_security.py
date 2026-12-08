@@ -274,7 +274,7 @@ class TestSandboxPermission:
     def test_viewing_indexes_doesnt_show_documents(self):
         body = self.staff("view_indexjob").get(self.URL).content.decode()
         assert "Secret search plans" not in body
-        assert "Can try searches in the admin" in body, "says what's missing"
+        assert "Can use the search preview" in body, "says what's missing"
 
     def test_the_preview_needs_its_own_permission(self):
         body = (

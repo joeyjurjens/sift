@@ -15,15 +15,16 @@ def toggle_synonym(rule: SynonymRule) -> bool:
     return rule.enabled
 
 
-def save_stopwords(index_name: str, words: str) -> bool:
-    """Set the index's own stopwords; returns whether it has any now. Text
-    without words forgets the index's list, so only shared ones apply."""
-    own = StopwordList.objects.filter(index_name=index_name).first()
+def save_stopwords(index_name: str, words: str, language: str = "") -> bool:
+    """Set the index's own stopwords, for searches in ``language`` ("": in
+    every language); returns whether it has any now. Text without words
+    forgets the list, so only the others apply."""
+    own = StopwordList.objects.filter(index_name=index_name, language=language).first()
     if not stopwords.parse(words):
         if own is not None:
             own.delete()
         return False
-    own = own or StopwordList(index_name=index_name)
+    own = own or StopwordList(index_name=index_name, language=language)
     own.words = words
     own.enabled = True
     own.save()

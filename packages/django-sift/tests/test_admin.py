@@ -48,9 +48,9 @@ def test_admin_index_lists_search_section(admin_client):
 def test_overview_shows_indexes_and_document_counts(admin_client):
     indexing.update(ArticleIndex)
     content = admin_client.get("/admin/django_sift/searchindex/").content.decode()
-    assert "testapp.article" in content
-    assert "from testapp.Article" in content
-    assert "3 documents" in content
+    assert "Articles" in content and "testapp.article" in content
+    assert "Kept in memory" in content
+    assert "3 items" in content
     assert "Recorded searches" in content, "where the rest of search lives"
 
 
@@ -83,7 +83,7 @@ def test_the_home_page_reads_the_database_once_for_all_indexes(
         with CaptureQueriesContext(connection) as captured:
             page = admin_client.get("/admin/django_sift/searchindex/")
         assert page.status_code == 200
-        assert "1 change failed to sync" in page.content.decode()
+        assert "1 changed item couldn't be saved" in page.content.decode()
         return len(captured)
 
     assert queries(every[:1]) == queries(every)
@@ -109,14 +109,14 @@ def test_the_home_page_shows_each_index_its_latest_job(admin_client):
         index_name="testapp.article", backend="default", action="clear"
     )
     content = admin_client.get("/admin/django_sift/searchindex/").content.decode()
-    assert "Last job: Clear" in content
+    assert "Last: Remove all items" in content
 
 
 def test_overview_shows_backends_their_health_and_actions(admin_client):
     content = admin_client.get(DETAIL).content.decode()
-    assert "Up to date" in content and "Memory" in content, "each backend's engine"
-    assert "Rebuild" in content and "Clear all documents" in content
-    assert "What this engine can do" in content and "Try a search" in content
+    assert "Up to date" in content and "memory" in content, "where it's stored"
+    assert "Rebuild" in content and "Remove all items" in content
+    assert "what the memory backend can do" in content and "Try a search" in content
     assert admin_client.get("/admin/django_sift/searchindex/nope/").status_code == 404
 
 
@@ -141,7 +141,7 @@ def test_a_job_that_just_ran_says_just_now(admin_client):
         index_name="testapp.article", backend="default", action="update"
     )
     home = admin_client.get("/admin/django_sift/searchindex/").content.decode()
-    assert "Last job: Update, Pending, just now" in home
+    assert "Last: Refresh items, pending, just now" in home
     overview = admin_client.get(DETAIL).content.decode()
     assert "just now" in overview and "0 minutes" not in overview
 
@@ -150,7 +150,7 @@ def test_a_rebuild_asks_first_and_the_page_says_when_jobs_run_inline(
     admin_client, settings
 ):
     overview = admin_client.get(DETAIL).content.decode()
-    assert 'data-confirm="Rebuild testapp.article on default?' in overview
+    assert 'data-confirm="Rebuild Articles? Every item is read' in overview
     assert "while the page loads" in overview, "no task worker: jobs run inline"
     assert "the assistant tools" not in overview
     try:
@@ -266,10 +266,10 @@ def test_pinning_into_a_curation_that_is_off_is_refused(admin_client):
     response = admin_client.post(
         curate, {"q": "search", "target": "pin:2", "next": SEARCH}, follow=True
     )
-    assert "is turned off" in response.content.decode()
+    assert "are turned off" in response.content.decode()
     assert Curation.objects.get().pinned == []
     page = admin_client.get(SEARCH, {"q": "search"}).content.decode()
-    assert "do nothing until it" in page
+    assert "do nothing until they" in page
 
 
 def test_curating_with_bad_input_is_a_bad_request(admin_client):

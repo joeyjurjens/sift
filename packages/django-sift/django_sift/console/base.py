@@ -12,7 +12,7 @@ from django.utils.translation import gettext as _
 from django.views import View
 
 from django_sift.configuration import drift
-from django_sift.console import access, capabilities
+from django_sift.console import access, capabilities, glossary, languages
 from django_sift.console.capabilities import Capabilities
 from django_sift.console.hosts import Host
 from django_sift.console.status import backend_statuses
@@ -20,17 +20,27 @@ from python_sift.registry import registry
 from python_sift.schema.index import Index
 
 NAV = (
-    ("overview", "detail", "Overview"),
-    ("search", "search", "Search preview"),
-    ("fields", "fields", "Fields"),
-    ("forms", "forms", "Search pages"),
-    ("relevance", "relevance", "Relevance"),
-    ("merchandising", "merchandising", "Merchandising"),
-    ("insights", "insights", "Insights"),
+    ("overview", "detail", glossary.OVERVIEW),
+    ("search", "search", glossary.TRY_A_SEARCH),
+    ("fields", "fields", glossary.FIELDS),
+    ("forms", "forms", glossary.SEARCH_PAGES),
+    ("relevance", "relevance", glossary.RANKING),
+    ("merchandising", "merchandising", glossary.PINNED),
+    ("insights", "insights", glossary.INSIGHTS),
 )
 """The sections of an index: key, URL name and label, in sidebar order."""
 ANALYTICS = "django_sift.contrib.analytics"
 """The app whose recorded searches Insights shows."""
+
+
+def index_title(index: type[Index]) -> str:
+    """What people call an index: its model's plural ("Products"), else
+    its name. The name stays beside it, small, for whoever wrote the code."""
+    model = getattr(index._meta, "model", None)
+    if model is not None:
+        plural = str(model._meta.verbose_name_plural)
+        return plural[:1].upper() + plural[1:]
+    return index._meta.name
 
 
 def index_sections(can: Capabilities) -> list[tuple[str, str, str]]:
@@ -38,9 +48,9 @@ def index_sections(can: Capabilities) -> list[tuple[str, str, str]]:
     the sections the index's backends can do."""
     with_insights = apps.is_installed(ANALYTICS)
     return [
-        section
-        for section in NAV
-        if (with_insights or section[0] != "insights") and can.section(section[0])
+        (key, page, str(label))
+        for key, page, label in NAV
+        if (with_insights or key != "insights") and can.section(key)
     ]
 
 
@@ -65,7 +75,11 @@ def index_header(
     can = capabilities.of_index(index)
     statuses = backend_statuses(index, documents=documents)
     pending = [
-        {"backend": status.alias, "changes": status.pending}
+        {
+            "backend": status.alias,
+            "label": capabilities.stored_in(status.alias),
+            "changes": status.pending,
+        }
         for status in statuses
         if status.pending
     ]
@@ -74,6 +88,7 @@ def index_header(
         "pending_count": sum(len(item["changes"]) for item in pending),
         "index": index,
         "index_name": name,
+        "index_title": index_title(index),
         "description": index._meta.description,
         "tab": tab,
         "nav": [
@@ -126,21 +141,51 @@ def chosen_partition(index: type[Index], request: HttpRequest | None) -> str:
     return _pick(index, _partitions(index), request)
 
 
+def chosen_language(index: type[Index], request: HttpRequest | None) -> str:
+    """The language a console page searches in: the one picked
+    (``sift_language``), else the index's default; ``""`` for an index of
+    one language."""
+    found = languages.of_index(index)
+    if found is None:
+        return ""
+    wanted = ""
+    if request is not None:
+        wanted = request.GET.get("sift_language") or request.POST.get(
+            "sift_language", ""
+        )
+    if found.get(wanted) is not None:
+        return wanted
+    return next(
+        (language.code for language in found.languages if language.default),
+        found.languages[0].code if found.languages else "",
+    )
+
+
 def console_search(index: type[Index], request: HttpRequest | None) -> Any:
-    """A search the console can run on any index, of the partition the page
-    picked (``chosen_partition``)."""
+    """A search the console can run on any index, of the partition and in
+    the language the page picked (``chosen_partition``, ``chosen_language``)."""
     search = index.search()
     partition = chosen_partition(index, request)
-    return search.partition(partition) if partition else search
+    if partition:
+        search = search.partition(partition)
+    language = chosen_language(index, request)
+    return search.language(language) if language else search
 
 
 def partition_choices(index: type[Index], request: HttpRequest) -> dict[str, Any]:
-    """For pages that search: the partitions to pick from, and the one picked."""
+    """For pages that search: the partitions and languages to pick from,
+    and the ones picked."""
     values = _partitions(index)
-    return {"partitions": values, "partition": _pick(index, values, request)}
+    found = languages.of_index(index)
+    return {
+        "partitions": values,
+        "partition": _pick(index, values, request),
+        "languages": found.languages if found is not None else (),
+        "language": chosen_language(index, request),
+    }
 
 
-GLOBAL_NAV = (("analyzers", "analyzers", "Analyzers"),)
+GLOBAL_NAV = (("analyzers", "analyzers", glossary.WORD_HANDLING),)
 """Console sections that aren't about one index: key, URL name and label."""
 SECTION_PERMISSIONS = {"analyzers": access.VIEW_ANALYZERS}
 """What a console section needs beyond viewing the console."""
@@ -208,6 +253,7 @@ class ConsoleBase(View):
             "indexes": [
                 {
                     "name": index._meta.name,
+                    "title": index_title(index),
                     "url": self.host.url("detail", index._meta.name),
                 }
                 for index in sorted(registry, key=lambda found: found._meta.name)
@@ -252,18 +298,18 @@ class IndexPage(ConsoleBase):
     def context(self, request: HttpRequest) -> dict[str, Any]:
         """The frame's and the index header's context, for ``respond``."""
         name = self.index._meta.name
-        labels = {key: label for key, _, label in NAV}
+        labels = {key: str(label) for key, _, label in NAV}
         crumbs = [
-            {"label": "Search indexes", "url": self.host.url("changelist")},
+            {"label": str(glossary.SEARCH_INDEXES), "url": self.host.url("changelist")},
             {
-                "label": name,
+                "label": index_title(self.index),
                 "url": self.host.url("detail", name) if self.tab != "overview" else "",
             },
         ]
         if self.tab != "overview":
             crumbs.append({"label": labels.get(self.tab, self.tab), "url": ""})
         return {
-            **self.frame_context(request, name, crumbs),
+            **self.frame_context(request, index_title(self.index), crumbs),
             **index_header(
                 request,
                 self.index,
@@ -284,9 +330,9 @@ class ConsolePage(ConsoleBase):
         return self.section
 
     def context(self, request: HttpRequest, title: str) -> dict[str, Any]:
-        labels = {key: label for key, _, label in GLOBAL_NAV}
+        labels = {key: str(label) for key, _, label in GLOBAL_NAV}
         crumbs = [
-            {"label": "Search indexes", "url": self.host.url("changelist")},
+            {"label": str(glossary.SEARCH_INDEXES), "url": self.host.url("changelist")},
             {"label": labels.get(self.section, title), "url": ""},
         ]
         return {

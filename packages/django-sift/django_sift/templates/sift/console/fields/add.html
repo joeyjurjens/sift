@@ -4,7 +4,7 @@
 {% block heading %}
 <a class="sift-back" href="{{ fields_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All fields" %}</a>
 <h1>{% translate "Add a field" %}</h1>
-<p>{% translate "What the documents hold that no field uses yet, from the first 100 documents. Tick what visitors should filter by; a rebuild fills it in." %}</p>
+<p>{% translate "Information the items have that isn't a field yet, found in the first 100 items. Tick what visitors should be able to narrow results by; a rebuild fills it in." %}</p>
 {% endblock %}
 
 {% block page %}
@@ -18,7 +18,7 @@
       <thead>
         <tr>
           <th scope="col"><span class="sift-visually-hidden">{% translate "Add" %}</span></th>
-          <th scope="col">{% translate "Attribute" %}</th>
+          <th scope="col">{% translate "Information" %}</th>
           <th scope="col">{% translate "Found in" %}</th>
           <th scope="col">{% translate "For example" %}</th>
           <th scope="col">{% translate "Type" %}</th>
@@ -28,8 +28,8 @@
       <tbody class="sift-candidate">
         <tr>
           <td>{{ form.add }}</td>
-          <td><label for="{{ form.add.id_for_label }}" class="sift-candidate-name"><strong>{{ form.label.value|default:item.entry.key }}</strong></label><span class="sift-sub"><code>{{ item.source }}.{{ item.entry.key }}</code></span>{% if form.errors %}<div class="errornote">{{ form.errors }}</div>{% endif %}</td>
-          <td class="sift-nowrap">{% blocktranslate count count=item.entry.count %}{{ count }} document{% plural %}{{ count }} documents{% endblocktranslate %}</td>
+          <td><label for="{{ form.add.id_for_label }}" class="sift-candidate-name"><strong>{{ form.label.value|default:item.entry.key }}</strong></label><span class="sift-sub"><code class="sift-code-name">{{ item.source }}.{{ item.entry.key }}</code></span>{% if form.errors %}<div class="errornote">{{ form.errors }}</div>{% endif %}</td>
+          <td class="sift-nowrap">{% blocktranslate count count=item.entry.count %}{{ count }} item{% plural %}{{ count }} items{% endblocktranslate %}</td>
           <td><span class="sift-examples" title="{{ item.entry.examples|join:', ' }}">{{ item.entry.examples|join:", " }}</span></td>
           <td>{{ form.type }}</td>
         </tr>
@@ -38,8 +38,8 @@
           <td colspan="4">
             <div class="sift-candidate-fields">
               <label class="sift-inline-label">{% translate "Label" %} {{ form.label }}</label>
-              <label class="sift-inline-label">{% translate "Name in code" %} {{ form.name }}</label>
-              <label class="sift-inline-label">{{ form.many }} {% translate "Several values per document" %}</label>
+              <label class="sift-inline-label">{% translate "Name in the code" %} {{ form.name }}</label>
+              <label class="sift-inline-label">{{ form.many }} {% translate "Several values per item" %}</label>
             </div>
           </td>
         </tr>
@@ -48,10 +48,10 @@
     </table>
   </div>
 </section>
-{% translate "Add the ticked attributes" as save_label %}{% translate "Attributes ticked to add" as dirty %}
+{% translate "Add the ticked fields" as save_label %}{% translate "Fields ticked to add" as dirty %}
 {% include "sift/console/savebar.html" with save_label=save_label dirty=dirty %}
 </form>
 {% else %}
-<div class="sift-empty-state"><p>{% translate "Every attribute the documents have is already a field." %}</p><a class="sift-btn" href="{{ fields_url }}">{% translate "Back to the fields" %}</a></div>
+<div class="sift-empty-state"><p>{% translate "Everything the items hold is a field already." %}</p><a class="sift-btn" href="{{ fields_url }}">{% translate "Back to the fields" %}</a></div>
 {% endif %}
 {% endblock %}

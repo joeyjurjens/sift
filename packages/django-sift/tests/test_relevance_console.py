@@ -41,7 +41,7 @@ def test_the_page_shows_the_fields_text_search_reads_with_their_weights(
     admin_client,
 ):
     page = admin_client.get(PAGE).content.decode()
-    assert "Field weights" in page and ">Title</span>" in page
+    assert "Field importance" in page and ">Title</span>" in page
     assert 'name="weights-0-boost"' in page
     assert PROFILES + "main/" in page, "matching is fine-tuned on the profile's page"
 
@@ -99,7 +99,7 @@ def test_rules_are_added_edited_turned_off_and_deleted(admin_client):
     assert (couch.rule, couch.index_name) == ("couch => sofa", "")
     page = admin_client.get(PAGE, {"tab": "synonyms"}).content.decode()
     assert '<span class="sift-word">couch</span><span class="sift-word-arrow"' in page
-    assert "Every index" in page
+    assert "All search indexes" in page
     admin_client.post(
         PAGE, rule_form("tv, television, telly", prefix=f"rule-{tv.pk}", pk=tv.pk)
     )
@@ -125,7 +125,7 @@ def test_trying_a_search_says_what_it_becomes(admin_client):
     rewrites.loader.invalidate()
     page = admin_client.get(PAGE, {"try": "couch for the garden"}).content.decode()
     assert "“couch” also finds sofa" in page
-    assert "Left out as stopwords: for, the" in page
+    assert "Ignored words: for, the" in page
 
 
 def test_stopwords_are_saved_and_cleared(admin_client):

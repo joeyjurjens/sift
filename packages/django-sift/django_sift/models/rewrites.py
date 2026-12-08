@@ -135,8 +135,8 @@ class Curation(models.Model):
     search, a category's pages, or both; or a search sent to a page."""
 
     class MatchType(models.TextChoices):
-        EXACT = "exact", _("Query is exactly")
-        CONTAINS = "contains", _("Query contains")
+        EXACT = "exact", _("The search is exactly")
+        CONTAINS = "contains", _("The search contains")
 
     index_name = models.CharField(
         _("index"),
@@ -194,15 +194,14 @@ class Curation(models.Model):
         default=list,
         blank=True,
         help_text=_(
-            "Document ids to show first, in this order. They're shown only if they "
-            "also match the search's filters."
+            "The ids of the items to show first, in this order. They show only if they also match the visitor's filters."
         ),
     )
     hidden = models.JSONField(
         _("hidden"),
         default=list,
         blank=True,
-        help_text=_("Document ids to leave out of the results."),
+        help_text=_("The ids of the items to leave out of the results."),
     )
     enabled = models.BooleanField(
         _("enabled"),
@@ -272,7 +271,9 @@ class Curation(models.Model):
                     "A path on this site (“/returns/”) or a full URL."
                 )
         elif not self.pinned and not self.hidden:
-            errors["pinned"] = _("Pin or hide at least one document, or redirect.")
+            errors["pinned"] = _(
+                "Pin or hide at least one item, or send visitors to a page."
+            )
         overlap = set(self.pinned) & set(self.hidden)
         if overlap:
             errors["hidden"] = _("Pinned and hidden at once: %(ids)s") % {

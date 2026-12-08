@@ -83,7 +83,7 @@
       const text = labels.length ? labels.join(" · ") : this.canEdit ? "+ Add" : "—";
       this.toggle.textContent = text.length > 36 ? `${text.slice(0, 34)}…` : text;
       this.toggle.title = labels.length
-        ? `${labels.length} bucket${labels.length > 1 ? "s" : ""}: ${labels.join(", ")}`
+        ? `${labels.length} range${labels.length > 1 ? "s" : ""}: ${labels.join(", ")}`
         : "Show named ranges as checkboxes with counts";
       this.toggle.classList.toggle("sift-has-values", labels.length > 0);
     }
@@ -111,7 +111,7 @@
       const head = element(
         "div",
         { className: "sift-be-head" },
-        element("strong", { textContent: `Buckets for ${this.field}` }),
+        element("strong", { textContent: `Ranges for ${this.field}` }),
         element("span", {
           className: "help",
           textContent:
@@ -119,7 +119,7 @@
         }),
         this.stats,
       );
-      const columns = ["", "Label", "From", "To", "Documents", ""];
+      const columns = ["", "Label", "From", "To", "Items", ""];
       const grid = element(
         "table",
         { className: "sift-be-grid" },
@@ -133,10 +133,10 @@
       this.facetNote = element(
         "p",
         { className: "sift-be-facet-note" },
-        `Buckets count values, so ${this.field} has to be a facet. `,
+        `Ranges count values, so ${this.field} has to be shown as a filter list. `,
       );
       if (this.canEdit) {
-        const turnOn = element("button", { type: "button", className: "sift-btn", textContent: "Make it a facet" });
+        const turnOn = element("button", { type: "button", className: "sift-btn", textContent: "Show it as a filter list" });
         turnOn.addEventListener("click", () => {
           const select = this.entry().querySelector("select[name$='-facetable']");
           select.value = "yes";
@@ -150,7 +150,7 @@
       cell.append(head, this.facetNote, grid, this.status);
       this.showFacetNote();
       if (this.canEdit) {
-        const add = element("button", { type: "button", className: "sift-btn", textContent: "+ Add bucket" });
+        const add = element("button", { type: "button", className: "sift-btn", textContent: "+ Add a range" });
         add.addEventListener("click", () => {
           this.buckets.push({ label: "", from: null, to: null });
           this.render();
@@ -195,8 +195,8 @@
               colSpan: 6,
               className: "help",
               textContent: this.canEdit
-                ? "No buckets: search pages show minimum and maximum inputs. Add one, or let the data suggest some."
-                : "No buckets.",
+                ? "No ranges: search pages show boxes for a minimum and maximum. Add one, or let the values suggest some."
+                : "No ranges.",
             }),
           ),
         );
@@ -247,7 +247,7 @@
         actions.append(
           button("↑", "Move up", () => this.move(position, -1)),
           button("↓", "Move down", () => this.move(position, 1)),
-          button("×", "Remove this bucket", () => {
+          button("×", "Remove this range", () => {
             this.buckets.splice(position, 1);
             this.changed();
           }),
@@ -349,8 +349,8 @@
       const { documents, min, max, counts, uncovered } = data;
       this.stats.textContent =
         documents && min != null
-          ? `Values from ${show(this.type, min)} to ${show(this.type, max)} in ${numbers.format(documents)} documents.`
-          : "No document has a value yet.";
+          ? `Values from ${show(this.type, min)} to ${show(this.type, max)} in ${numbers.format(documents)} items.`
+          : "No item has a value yet.";
       // Rows that aren't saved (empty) get no count; the rest line up with counts.
       let next = 0;
       [...this.list.children].forEach((row, position) => {
@@ -361,7 +361,7 @@
         row.parts.count.textContent = count == null ? "—" : numbers.format(count);
         row.parts.bar.style.width = count && documents ? `${Math.max(2, (100 * count) / documents)}%` : "0";
         row.classList.toggle("sift-be-empty", count === 0);
-        row.title = count === 0 ? "No document falls in this bucket right now." : "";
+        row.title = count === 0 ? "No item falls in this range right now." : "";
       });
       this.status.className = "sift-be-status";
       if (!saved.length) {
@@ -369,18 +369,18 @@
       } else if (uncovered > 0 && thresholds(saved)) {
         // "4★ & up" style: buckets nest, and what's below the lowest is meant to be left out.
         this.status.classList.add("sift-be-info");
-        this.status.textContent = `${numbers.format(uncovered)} of ${numbers.format(documents)} documents are below every threshold, as “& up” buckets intend.`;
+        this.status.textContent = `${numbers.format(uncovered)} of ${numbers.format(documents)} items are below every threshold, as “& up” ranges intend.`;
       } else if (uncovered > 0) {
         this.status.classList.add("sift-be-warning");
-        this.status.textContent = `${numbers.format(uncovered)} of ${numbers.format(documents)} documents fall in no bucket, so ticking buckets never finds them.`;
+        this.status.textContent = `${numbers.format(uncovered)} of ${numbers.format(documents)} items fall in no range, so ticking ranges never finds them.`;
       } else {
         this.status.classList.add("sift-be-ok");
-        this.status.textContent = "✓ Every document with a value is in at least one bucket.";
+        this.status.textContent = "✓ Every item with a value is in at least one range.";
       }
     }
 
     async suggest() {
-      if (this.saved().length && !confirm("Replace the current buckets with suggestions?")) return;
+      if (this.saved().length && !confirm("Replace the current ranges with suggestions?")) return;
       this.status.className = "sift-be-status";
       this.status.textContent = "Looking at the data…";
       try {

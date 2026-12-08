@@ -185,7 +185,7 @@ class Analyzers(ConsolePage):
     permissions = access.VIEW_ANALYZERS
 
     def get(self, request: HttpRequest) -> HttpResponse:
-        context = self.context(request, _("Analyzers"))
+        context = self.context(request, _("Word handling"))
         used = uses(self.host)
         state = _try_state(request.GET, example=True)
         specs = [spec for name in state["chosen"] if (spec := spec_of(name))]
@@ -356,7 +356,7 @@ class AnalyzerEditor:
             spec.name,
             tokenizer=spec.tokenizer,
             filters=spec.filters,
-            label=label or _("This analyzer"),
+            label=label or _("This one"),
         )
 
     @transaction.atomic
@@ -397,9 +397,7 @@ class AnalyzerPage(ConsolePage):
             changes.delete_analyzer(analyzer)
             messages.success(
                 request,
-                _(
-                    "Deleted %(name)s. Fields that used it go back to their built-in analysis."
-                )
+                _("Deleted %(name)s. Fields that used it go back to their default.")
                 % {"name": analyzer.name},
             )
             return HttpResponseRedirect(self.host.url("analyzers"))
@@ -413,9 +411,7 @@ class AnalyzerPage(ConsolePage):
                 used = len(uses(self.host).get(saved.name, []))
                 message = _("Saved %(name)s.") % {"name": saved.name}
                 if used:
-                    message += " " + _(
-                        "Fields using it need a rebuild to store text this way."
-                    )
+                    message += " " + _("The fields using it apply it after a rebuild.")
                 messages.success(request, message)
                 return HttpResponseRedirect(self.host.url("analyzer", saved.name))
         else:
@@ -425,9 +421,9 @@ class AnalyzerPage(ConsolePage):
     def _page(self, request: HttpRequest, editor: AnalyzerEditor) -> HttpResponse:
         analyzer = editor.analyzer
         title = (
-            _("Analyzer %(name)s") % {"name": analyzer.name}
+            _("Word handling “%(name)s”") % {"name": analyzer.name}
             if analyzer.pk
-            else _("New analyzer")
+            else _("Your own word handling")
         )
         context = self.context(request, title)
         state = _try_state(request.GET, example=True)

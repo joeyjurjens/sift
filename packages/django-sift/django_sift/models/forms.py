@@ -17,8 +17,8 @@ class FormSetting(models.Model):
     """
 
     class Kind(models.TextChoices):
-        FACET = "facet", _("Facet: checkboxes of values")
-        RANGE = "range", _("Range: minimum and maximum")
+        FACET = "facet", _("Filter list: values to tick, with counts")
+        RANGE = "range", _("Range: boxes for a minimum and a maximum")
 
     class Values(models.TextChoices):
         RAW = "raw", _("Each value")

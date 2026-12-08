@@ -3,8 +3,8 @@
 
 {% block heading %}
 <a class="sift-back" href="{{ pages_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All search pages" %}</a>
-<div class="sift-title-row"><h1>{{ chosen.title }}</h1>{% if chosen.default %}<span class="sift-badge">{% translate "Made from the fields" %}</span>{% else %}<span class="sift-badge">{% translate "From code" %}</span>{% endif %}</div>
-<p class="sift-meta">{% if chosen.default %}<span>{% translate "A filter per facet, a range per number or date, sorting by what's sortable." %}</span>{% else %}<code>{{ code_path }}</code><span>{% translate "Defined in code; what you don't change here follows it." %}</span>{% endif %}</p>
+<div class="sift-title-row"><h1>{{ chosen.title }}</h1>{% if chosen.default %}<span class="sift-badge">{% translate "Made from the fields" %}</span>{% else %}<span class="sift-badge">{% translate "Set up by your developer" %}</span>{% endif %}</div>
+<p class="sift-meta">{% if chosen.default %}<span>{% translate "A filter list per field shown as one, a range per number or date, and sorting by what visitors can sort by." %}</span>{% else %}<span>{% translate "What you don't change here stays as your developer set it up." %}</span><code class="sift-code-name">{{ code_path }}</code>{% endif %}</p>
 {% endblock %}
 
 {% block actions %}<a class="sift-btn" href="{{ try_url }}">{% include "sift/console/icon.html" with name="search" %}{% translate "Try it" %}</a>{% endblock %}
@@ -27,42 +27,42 @@
           <details{% if form.errors %} open{% endif %}>
             <summary>
               {% if can_edit %}<span class="sift-entry-handle" aria-hidden="true"{% if row.locked %} data-locked{% else %} title="{% translate 'Drag to move' %}"{% endif %}>⠿</span>{% endif %}
-              <span class="sift-entry-name"><strong>{{ form.label.value|default:row.code_label }}</strong><span class="sift-sub">{{ row.name }}{% if row.source and row.source.name != row.name %} · {{ row.source.name }}{% endif %}</span></span>
+              <span class="sift-entry-name"><strong>{{ form.label.value|default:row.code_label }}</strong><span class="sift-sub"><code class="sift-code-name">{{ row.name }}{% if row.source and row.source.name != row.name %} · {{ row.source.name }}{% endif %}</code></span></span>
               <span class="sift-chips">
                 <span class="sift-chip">{{ row.kind_label }}</span>
                 {% if row.facet %}{% for card in row.widget_cards %}{% if card.name == row.chosen_widget %}<span class="sift-chip">{{ card.title }}</span>{% endif %}{% endfor %}{% endif %}
                 {% if not form.shown.value|yes %}<span class="sift-chip sift-chip-off">{% translate "Hidden" %}</span>{% endif %}
                 {% if row.origin == "added" %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% endif %}
-                {% if row.locked %}<span class="sift-chip" title="{% translate 'Locked by the form’s code' %}">🔒 {% translate "Set in code" %}</span>{% endif %}
+                {% if row.locked %}<span class="sift-chip" title="{% translate 'Your developer fixed it in the page’s code' %}">🔒 {% translate "Fixed by your developer" %}</span>{% endif %}
               </span>
             </summary>
             <div class="sift-entry-body">
             {% if row.locked %}
-              <p class="sift-sub">{% blocktranslate %}The form's code locks this entry, so it shows as the code says.{% endblocktranslate %}</p>
+              <p class="sift-sub">{% blocktranslate %}Your developer fixed this one in the page's code, so it can't be changed here.{% endblocktranslate %}</p>
               {{ form.position.as_hidden }}
             {% else %}
               {% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
               <div class="sift-setting">
-                <label class="sift-setting-label" for="{{ form.label.id_for_label }}">{% translate "Label" %}<small>{% translate "Its heading. Empty keeps the code's." %}</small></label>
+                <label class="sift-setting-label" for="{{ form.label.id_for_label }}">{% translate "Heading" %}<small>{% translate "What visitors see above it. Empty keeps the one shown here." %}</small></label>
                 <div>{{ form.label }}{{ form.label.errors }}</div>
               </div>
               <div class="sift-setting">
-                <span class="sift-setting-label" id="{{ form.shown.auto_id }}_label">{% translate "Shown" %}<small>{% translate "Whether visitors see it." %}</small></span>
+                <span class="sift-setting-label" id="{{ form.shown.auto_id }}_label">{% translate "Shown to visitors" %}<small>{% translate "No hides it from this page, keeping its settings." %}</small></span>
                 <div>{{ form.shown }}</div>
               </div>
               {% if row.kind == "search" %}
               <div class="sift-setting">
-                <label class="sift-setting-label" for="{{ form.profile.id_for_label }}">{% translate "Searches with" %}<small>{% translate "Which kind of search reads its text: the fields it looks in and their weights, set under Relevance." %}</small></label>
+                <label class="sift-setting-label" for="{{ form.profile.id_for_label }}">{% translate "Searches with" %}<small>{% translate "Which kind of search reads what's typed: the fields it looks in and their importance, set under Ranking and synonyms." %}</small></label>
                 <div>{{ form.profile }}{{ form.profile.errors }}</div>
               </div>
               <div class="sift-setting">
-                <label class="sift-setting-label" for="{{ form.last_word.id_for_label }}">{% translate "Last word" %}<small>{% translate "As the start of a word, “trai” finds “train” while visitors type; whole words still rank first." %}</small></label>
+                <label class="sift-setting-label" for="{{ form.last_word.id_for_label }}">{% translate "Last word typed" %}<small>{% translate "As the start of a word, so “trai” finds “train” while visitors are still typing; whole words still come first." %}</small></label>
                 <div>{{ form.last_word }}{{ form.last_word.errors }}</div>
               </div>
               {% endif %}
               {% if row.facet %}
               <div class="sift-setting">
-                <label class="sift-setting-label" for="{{ form.facet_size.id_for_label }}">{% translate "How many values" %}<small>{% translate "How many values it lists, most common first. Empty keeps the code's." %}</small></label>
+                <label class="sift-setting-label" for="{{ form.facet_size.id_for_label }}">{% translate "How many values" %}<small>{% translate "How many values it lists, most common first. Empty keeps the default." %}</small></label>
                 <div>{{ form.facet_size }}{{ form.facet_size.errors }}</div>
               </div>
               {% endif %}
@@ -74,14 +74,14 @@
               {% endif %}
               {% if row.bucketable %}
               <div class="sift-setting">
-                <div class="sift-setting-label">{% translate "Buckets" %}<small>{% translate "Named ranges as boxes with counts (“4 & up”), instead of minimum and maximum inputs." %}</small></div>
+                <div class="sift-setting-label">{% translate "Ranges" %}<small>{% translate "Named ranges to tick, with counts, such as “4 & up” or “Under €50”, instead of boxes for a minimum and maximum." %}</small></div>
                 <div>{{ form.buckets }}<button type="button" class="sift-buckets-toggle sift-values-toggle" data-field="{{ row.source.name }}" data-type="{{ row.source.type_name }}" aria-expanded="false" aria-controls="sift-buckets-{{ row.name }}"></button>{{ form.buckets.errors }}</div>
               </div>
               <div class="sift-bucket-editor" id="sift-buckets-{{ row.name }}" data-for="{{ row.name }}" hidden><div></div></div>
               {% endif %}
               {% if row.facet and row.widgets %}
               <div class="sift-setting" role="radiogroup" aria-labelledby="sift-widget-{{ row.name }}">
-                <div class="sift-setting-label" id="sift-widget-{{ row.name }}">{% translate "Shown as" %}<small>{% translate "How it lists its values. Values' labels, colours and images are set on the field's page." %}</small></div>
+                <div class="sift-setting-label" id="sift-widget-{{ row.name }}">{% translate "Shown as" %}<small>{% translate "How it lists its values. Each value's label, colour or image is set on the field's page." %}</small></div>
                 <div class="sift-widget-choices">
                   {% for card in row.widget_cards %}{% if card.default %}
                   <label class="sift-widget-choice"><input type="radio" name="{{ form.widget.html_name }}" value=""{% if not form.widget.value or card.chosen %} checked{% endif %}><span><strong>{{ card.title }}</strong> <span class="sift-badge">{% translate "default" %}</span><small>{{ card.description }}</small></span></label>
@@ -123,12 +123,12 @@
 
     {% if can_edit %}
     <details class="sift-card sift-add-card"{% if editor.add_form.errors or editor.add_form.field.value %} open{% endif %}>
-      <summary><span class="sift-btn">{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a filter" %}</span><span class="sift-sub">{% translate "On another field, added when you save." %}</span></summary>
+      <summary><span class="sift-btn">{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a filter" %}</span><span class="sift-sub">{% translate "For another field; added when you save." %}</span></summary>
       <div class="sift-card-body">
         {% with add=editor.add_form %}
         <div class="sift-setting"><label class="sift-setting-label" for="{{ add.field.id_for_label }}">{{ add.field.label }}</label><div>{{ add.field }}{{ add.field.errors }}</div></div>
         <div class="sift-setting"><label class="sift-setting-label" for="{{ add.kind.id_for_label }}">{% translate "As" %}<small>{% translate "Values to tick, or a minimum and maximum for numbers and dates." %}</small></label><div>{{ add.kind }}</div></div>
-        <div class="sift-setting"><label class="sift-setting-label" for="{{ add.label.id_for_label }}">{{ add.label.label }}<small>{% translate "Empty uses the field's label." %}</small></label><div>{{ add.label }}</div></div>
+        <div class="sift-setting"><label class="sift-setting-label" for="{{ add.label.id_for_label }}">{{ add.label.label }}<small>{% translate "Empty uses the field's name." %}</small></label><div>{{ add.label }}</div></div>
         {% endwith %}
       </div>
     </details>
@@ -136,8 +136,8 @@
     {% if picking %}
     <section class="sift-card" aria-labelledby="sift-picking-title">
       <header>
-        <h2 id="sift-picking-title">{% translate "Facets on one element" %}</h2>
-        <div class="sift-intro">{% translate "Whether ticking “red” and “M” finds one red M variant, or a red one beside an M one." %}{% include "sift/console/help.html" with label=_("facets on one element") text=_("Within one element, ticking “red” and “M” finds a red M variant, and each facet counts what the others leave: what shoppers usually mean. Each on its own, a red S variant next to a blue M one matches too: right when the elements don't stand for one thing to pick, like the rooms of a house. Try both in the preview.") %}</div>
+        <h2 id="sift-picking-title">{% translate "Filters on parts of an item" %}</h2>
+        <div class="sift-intro">{% translate "For items made of parts, such as a product's sizes and colours: whether ticking “red” and “M” finds a red M, or an item with something red and something M." %}{% include "sift/console/help.html" with label=_("filters on parts of an item") text=_("Within one part, ticking “red” and “M” finds an item that has a red M, and each filter list counts what the others leave: what shoppers usually mean. Each on its own, an item with a red S and a blue M matches too: right when the parts aren't one thing to pick, like the rooms of a house. Try both in the preview.") %}</div>
       </header>
       <div class="sift-card-body">
         {% for field in picking %}
@@ -153,7 +153,7 @@
     <section class="sift-card" aria-labelledby="sift-rules-title">
       <header>
         <h2 id="sift-rules-title">{% translate "Where the page changes" %}</h2>
-        <div class="sift-intro">{% translate "For some pages only, e.g. “when topic is travel, show region first”." %}{% include "sift/console/help.html" with label=_("rules") text=_("A rule applies when a value is picked, or when the page is about it, like a category page. It shows, hides, moves or relabels an entry; elsewhere the page stays as above. Several picked values apply each one's rules; where rules disagree, showing wins over hiding. Try them in the preview by ticking the value, or by saying what the page is about.") %}</div>
+        <div class="sift-intro">{% translate "Changes for some pages only, e.g. “when the topic is travel, show region first”." %}{% include "sift/console/help.html" with label=_("where the page changes") text=_("A rule applies when a visitor ticks a value, or when the page is about it, like a category page. It shows, hides, moves or renames a filter; everywhere else the page stays as above. With several values ticked, each one's rules apply; where they disagree, showing wins over hiding. Try them in the preview by ticking the value, or by saying what the page is about.") %}</div>
       </header>
       <div class="sift-card-body" data-sift-formset>
         {{ rules.management_form }}
@@ -167,20 +167,20 @@
           </tbody>
         </table></div>
         <template data-sift-entry-template>{% include "sift/console/forms/rule_row.html" with row=rules.empty_form number="" %}</template>
-        <p class="sift-empty-state" data-sift-none{% if rules.forms %} hidden{% endif %}>{% translate "No rules: the page is the same everywhere." %}</p>
+        <p class="sift-empty-state" data-sift-none{% if rules.forms %} hidden{% endif %}>{% translate "None: the page is the same everywhere." %}</p>
         <button type="button" class="sift-btn" data-sift-add-entry hidden>{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a rule" %}</button>
       </div>
     </section>
 
     {% translate "Unsaved changes: the preview shows them" as dirty %}{% include "sift/console/savebar.html" %}
     {% else %}
-    <p class="sift-sub">{% translate "You can look at this page; changing it needs permission to add, change and delete search form settings." %}</p>
+    <p class="sift-sub">{% translate "You can look at this page. Changing it needs permission to change search page settings: ask whoever manages accounts." %}</p>
     {% endif %}
   </form>
 
   <aside class="sift-builder-preview" aria-labelledby="sift-builder-preview-title">
     <h2 id="sift-builder-preview-title">{% translate "Preview" %}</h2>
-    <p class="sift-sub">{% translate "The page's filters as visitors see them, with changes you haven't saved. Tick values or search to try them." %}</p>
+    <p class="sift-sub">{% translate "The page's filters as visitors see them, unsaved changes included. Tick values or search to try them." %}</p>
     <div class="sift-preview-about" data-sift-preview-about>
       <span class="sift-sub" id="sift-about-title">{% translate "This page is about" %}</span>
       <label class="sift-visually-hidden" for="sift-about-name">{% translate "Filter, e.g. topic" %}</label>

@@ -2,9 +2,9 @@
 Analyzers side by side: whether the search finds the text, the words each
 one stores and searches, and every step tucked away.
 {% endcomment %}{% if error %}<p class="sift-error-text" role="status">{{ error }}</p>
-{% elif not state.text %}<p class="sift-sub">{% translate "Type some text to see what each analyzer makes of it." %}</p>
+{% elif not state.text %}<p class="sift-sub">{% translate "Type some text to see what each makes of it." %}</p>
 {% else %}
-<p class="sift-visually-hidden" role="status">{% blocktranslate count count=trials|length %}{{ count }} analyzer tried{% plural %}{{ count }} analyzers tried{% endblocktranslate %}</p>
+<p class="sift-visually-hidden" role="status">{% blocktranslate count count=trials|length %}{{ count }} tried{% plural %}{{ count }} tried{% endblocktranslate %}</p>
 <div class="sift-trials">
   {% for trial in trials %}
   <section class="sift-trial" aria-label="{{ trial.label }}">

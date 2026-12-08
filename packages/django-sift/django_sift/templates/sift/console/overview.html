@@ -1,38 +1,74 @@
 {% extends "sift/console/index.html" %}
 {% load i18n sift_console %}
 
-{% block heading %}<h1>{{ index_name }}</h1>{% if description %}<p>{{ description }}</p>{% endif %}{% endblock %}
+{% block heading %}<h1>{{ index_title }}</h1><p>{% if description %}{{ description }} · {% endif %}<code class="sift-code-name" title="{% translate 'Its name in the code' %}">{{ index_name }}</code></p>{% endblock %}
 
 {% block actions %}<a class="sift-btn sift-btn-primary" href="{{ links.search }}">{% include "sift/console/icon.html" with name="search" %}{% translate "Try a search" %}</a>{% endblock %}
 
 {% block page %}
 <div class="sift-tiles">
-  <a class="sift-tile" href="{{ links.search }}"><span class="sift-tile-value">{{ documents }}</span><span class="sift-tile-label">{% translate "documents" %}</span></a>
-  <a class="sift-tile" href="{{ links.fields }}"><span class="sift-tile-value">{{ field_count }}</span><span class="sift-tile-label">{% translate "fields" %}</span></a>
+  <a class="sift-tile" href="{{ links.search }}"><span class="sift-tile-value">{{ documents }}</span><span class="sift-tile-label">{% if languages.kind == "partitions" %}{% blocktranslate count count=languages.languages|length %}items in {{ count }} language{% plural %}items in each of {{ count }} languages{% endblocktranslate %}{% else %}{% translate "items visitors can find" %}{% endif %}</span></a>
+  <a class="sift-tile" href="{{ links.fields }}"><span class="sift-tile-value">{{ field_count }}</span><span class="sift-tile-label">{% translate "fields: what each item holds" %}</span></a>
   <a class="sift-tile" href="{{ links.forms }}"><span class="sift-tile-value">{{ form_count }}</span><span class="sift-tile-label">{% translate "search pages" %}</span></a>
-  <div class="sift-tile{% if pending_count %} sift-tile-attention{% endif %}"><span class="sift-tile-value">{{ pending_count }}</span><span class="sift-tile-label">{% translate "changes waiting for a rebuild" %}</span></div>
+  <div class="sift-tile{% if pending_count %} sift-tile-attention{% endif %}"><span class="sift-tile-value">{{ pending_count }}</span><span class="sift-tile-label">{% translate "settings waiting for a rebuild" %}</span></div>
 </div>
 
-<h2 class="sift-section-title">{% translate "Backends" %}</h2>
+{% if languages %}
+<section class="sift-card" aria-labelledby="sift-languages">
+  <header>
+    <h2 id="sift-languages">{% translate "Languages" %}</h2>
+    <p>{% if languages.kind == "partitions" %}{% blocktranslate with names=languages.names %}One search index per language: {{ names }}. Visitors search the one in their language, so words match the way that language writes them.{% endblocktranslate %}
+    {% elif languages.kind == "fields" %}{% blocktranslate with names=languages.names %}Each item holds its text in {{ names }}. Visitors search the text in their language; an item not translated yet is found by its text in the default language.{% endblocktranslate %}
+    {% else %}{% blocktranslate with names=languages.names %}Each item is in one language: {{ names }}. Visitors find the items in their language.{% endblocktranslate %}{% endif %}
+    {% translate "Synonyms and ignored words can be set per language, under Ranking and synonyms." %}</p>
+  </header>
+  {% if languages.kind != "partitions" %}
+  <div class="sift-card-body"><ul class="sift-chips">{% for language in languages.languages %}<li class="sift-chip">{{ language.name }}{% if language.default %} · {% translate "default" %}{% endif %}</li>{% endfor %}</ul></div>
+  {% endif %}
+</section>
+{% endif %}
+
+<h2 class="sift-section-title">{% translate "Where it's stored" %}{% translate "Where it's stored" as where %}{% translate "The search index is a copy of your site's items, kept where searches are fast. Your site keeps it up to date as items change. A rebuild builds the copy again from scratch, which some settings need before they apply." as where_help %}{% include "sift/console/help.html" with label=where text=where_help %}</h2>
 <div class="sift-backends">
-{% for card in cards %}{% with status=card.status %}
+{% for storage in storages %}{% with status=storage.status %}
   <section class="sift-card" aria-labelledby="backend-{{ status.alias }}">
     <header class="sift-card-head-row">
       <div>
-        <h2 id="backend-{{ status.alias }}">{{ status.alias }}</h2>
-        <p>{% if card.engine %}{{ card.engine }}{% endif %}</p>
+        <h2 id="backend-{{ status.alias }}">{{ storage.label }}</h2>
+        {% if several_storages %}<p class="sift-sub">{% blocktranslate with alias=status.alias %}Named “{{ alias }}” in the settings{% endblocktranslate %}</p>{% endif %}
       </div>
-      {% if status.error %}<span class="sift-status sift-status-bad">{% translate "Unavailable" %}</span>
-      {% elif status.pending %}<span class="sift-status sift-status-warn">{% blocktranslate count count=status.pending|length %}{{ count }} change waiting{% plural %}{{ count }} changes waiting{% endblocktranslate %}</span>
+      {% if status.error %}<span class="sift-status sift-status-bad">{% translate "Can't be reached" %}</span>
+      {% elif status.pending %}<span class="sift-status sift-status-warn">{% blocktranslate count count=status.pending|length %}{{ count }} setting waiting for a rebuild{% plural %}{{ count }} settings waiting for a rebuild{% endblocktranslate %}</span>
       {% else %}<span class="sift-status sift-status-ok">{% translate "Up to date" %}</span>{% endif %}
     </header>
     <div class="sift-card-body">
       {% if status.error %}
         <p class="sift-error-text">{{ status.error }}</p>
-      {% else %}
-        <p class="sift-big-number">{{ status.documents }} <span>{% translate "documents" %}</span></p>
-        {% if status.pending %}<p class="sift-sub">{% translate "Waiting:" %} {{ status.pending|join:", " }}</p>{% endif %}
+      {% elif not storage.parts %}
+        <p class="sift-big-number">{{ status.documents }} <span>{% blocktranslate count count=status.documents|default:0 %}item{% plural %}items{% endblocktranslate %}</span></p>
       {% endif %}
+      {% if status.pending %}<p class="sift-sub">{% translate "Waiting for a rebuild:" %} {{ status.pending|join:", " }}</p>{% endif %}
+
+      {% if storage.parts %}
+      <table class="sift-list sift-parts">
+        <thead><tr><th scope="col">{% if languages %}{% translate "Language" %}{% else %}{% translate "Part" %}{% endif %}</th><th scope="col">{% translate "Items" %}</th>{% if can_run %}<th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>{% endif %}</tr></thead>
+        <tbody>
+        {% for part in storage.parts %}
+          <tr>
+            <th scope="row">{{ part.label }}{% if part.default %} <span class="sift-badge">{% translate "default" %}</span>{% endif %}{% if part.label != part.value %} <span class="sift-sub sift-sub-inline"><code>{{ part.value }}</code></span>{% endif %}</th>
+            <td>{{ part.documents|default:0 }}</td>
+            {% if can_run %}<td class="sift-row-actions">
+              <form method="post" action="{{ run_url }}" class="sift-inline-form">{% csrf_token %}
+                <input type="hidden" name="backend" value="{{ status.alias }}"><input type="hidden" name="partition" value="{{ part.value }}"><input type="hidden" name="action" value="rebuild"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button type="submit" class="sift-btn sift-btn-small" data-confirm="{% blocktranslate with part=part.label %}Rebuild {{ part }}? Its items are read from your site again; the other parts stay as they are.{% endblocktranslate %}">{% blocktranslate with part=part.label %}Rebuild {{ part }}{% endblocktranslate %}</button>
+              </form>
+            </td>{% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+
       {% if can_run %}
       <div class="sift-actions-row sift-mt-1">
         {% for value, label, help in actions %}
@@ -40,33 +76,41 @@
           <input type="hidden" name="backend" value="{{ status.alias }}">
           <input type="hidden" name="action" value="{{ value }}">
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
-          <button type="submit" class="sift-btn{% if value == 'rebuild' and status.pending %} sift-btn-primary{% endif %}" title="{{ help }}"{% if value == 'rebuild' %} data-confirm="{% blocktranslate with alias=status.alias %}Rebuild {{ index_name }} on {{ alias }}? Every document is indexed again, which takes a while on a large index.{% endblocktranslate %}"{% endif %}>{{ label }}</button>
+          <button type="submit" class="sift-btn{% if value == 'rebuild' and status.pending %} sift-btn-primary{% endif %}" title="{{ help }}"{% if value == 'rebuild' %} data-confirm="{% blocktranslate %}Rebuild {{ index_title }}? Every item is read from your site again, which takes a while for many items. Searches keep working meanwhile.{% endblocktranslate %}"{% endif %}>{% if value == "rebuild" and storage.parts %}{% translate "Rebuild all" %}{% else %}{{ label }}{% endif %}</button>
         </form>
         {% endfor %}
         <details class="sift-more-menu" data-sift-menu>
           <summary class="sift-btn" aria-label="{% translate 'More actions' %}">…</summary>
           <div class="sift-menu">
+            {% for value, label, help in more_actions %}
+            <form method="post" action="{{ run_url }}">{% csrf_token %}
+              <input type="hidden" name="backend" value="{{ status.alias }}">
+              <input type="hidden" name="action" value="{{ value }}">
+              <input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <button type="submit" title="{{ help }}">{{ label }}</button>
+            </form>
+            {% endfor %}
             <form method="post" action="{{ run_url }}">{% csrf_token %}
               <input type="hidden" name="backend" value="{{ status.alias }}">
               <input type="hidden" name="action" value="clear">
               <input type="hidden" name="next" value="{{ request.get_full_path }}">
-              <button type="submit" class="sift-menu-danger" data-confirm="{% blocktranslate with alias=status.alias %}Remove every document of this index from {{ alias }}? Searches find nothing there until it's updated or rebuilt.{% endblocktranslate %}">{% translate "Clear all documents…" %}</button>
+              <button type="submit" class="sift-menu-danger" title="{{ clear.1 }}" data-confirm="{% blocktranslate %}Remove every item of {{ index_title }} from the search index? Searches find nothing until it's rebuilt.{% endblocktranslate %}">{{ clear.0 }}…</button>
             </form>
           </div>
         </details>
       </div>
-      {% if not in_background %}<p class="sift-sub sift-note">{% translate "Jobs run while the page loads, as no task worker is set up." %}</p>{% endif %}
+      <p class="sift-sub sift-note">{% translate "Rebuild reads every item from your site again and switches over when it's done; settings marked “applies after a rebuild” need one. Refresh items saves every item again in place." %}{% if not in_background %} {% translate "This site runs these while the page loads, so a large index takes a moment." %}{% endif %}</p>
       {% endif %}
-      {% if card.capabilities %}
+      {% if storage.capabilities %}
       <details class="sift-capabilities">
-        <summary>{% translate "What this engine can do" %}</summary>
+        <summary>{% blocktranslate with engine=storage.engine %}Technical details: what {{ engine }} can do{% endblocktranslate %}</summary>
         <dl>
-          {% for group in card.capabilities %}
+          {% for group in storage.capabilities %}
           <dt>{{ group.group }}</dt>
           <dd>{% for feature in group.features %}<span class="sift-chip"{% if feature.emulated %} title="{% translate 'Done by sift, as the engine has no such thing' %}"{% endif %}>{{ feature.name }}{% if feature.emulated %} *{% endif %}</span>{% endfor %}</dd>
           {% endfor %}
         </dl>
-        <p class="sift-sub">{% translate "* done by sift for this engine: it works, with an extra query or some work." %}</p>
+        <p class="sift-sub">{% translate "* done by sift for this engine: it works, with an extra request or some extra work." %}</p>
       </details>
       {% endif %}
     </div>
@@ -74,49 +118,25 @@
 {% endwith %}{% endfor %}
 </div>
 
-{% if partitions %}
-<section class="sift-card" aria-labelledby="sift-partitions">
-  <header><h2 id="sift-partitions">{% if partitions.language %}{% translate "An index per language" %}{% else %}{% translate "Partitions" %}{% endif %}</h2><p>{% if partitions.language %}{% translate "The documents are stored once per language, each in an index of its own; searches read the visitor's language." %}{% else %}{% translate "The documents are stored once per partition (a customer, a region), each in an index of its own; a search reads the one it picks." %}{% endif %} {% translate "Each can be updated or rebuilt alone, e.g. after fixing one language's texts." %}</p></header>
-  <div class="sift-card-body sift-flush">
-    <table class="sift-list">
-      <thead><tr><th scope="col">{% if partitions.language %}{% translate "Language" %}{% else %}{% translate "Partition" %}{% endif %}</th>{% for alias in partitions.backends %}<th scope="col">{{ alias }}</th>{% endfor %}{% if can_run %}<th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>{% endif %}</tr></thead>
-      <tbody>
-      {% for row in partitions.rows %}
-        <tr>
-          <th scope="row">{{ row.value }}{% if row.default %} <span class="sift-badge">{% translate "default" %}</span>{% endif %}<span class="sift-sub">{{ row.stored }}</span></th>
-          {% for count in row.counts %}<td>{% if count.error %}<span class="sift-error-text">{{ count.error|truncatechars:80 }}</span>{% else %}{% blocktranslate count count=count.documents|default:0 %}{{ count }} document{% plural %}{{ count }} documents{% endblocktranslate %}{% endif %}</td>{% endfor %}
-          {% if can_run %}<td class="sift-row-actions">{% for alias in partitions.backends %}
-            <form method="post" action="{{ run_url }}" class="sift-inline-form">{% csrf_token %}
-              <input type="hidden" name="backend" value="{{ alias }}"><input type="hidden" name="partition" value="{{ row.value }}"><input type="hidden" name="action" value="rebuild"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-              <button type="submit" class="sift-btn" data-confirm="{% blocktranslate with alias=alias partition=row.value %}Rebuild {{ partition }} on {{ alias }}? Its documents are indexed again.{% endblocktranslate %}">{% if partitions.backends|length > 1 %}{% blocktranslate with alias=alias %}Rebuild on {{ alias }}{% endblocktranslate %}{% else %}{% translate "Rebuild" %}{% endif %}</button>
-            </form>{% endfor %}</td>{% endif %}
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
-{% endif %}
-
 <section class="sift-card" aria-labelledby="sift-jobs">
-  <header><h2 id="sift-jobs">{% translate "Recent jobs" %}</h2><p>{% translate "Set-ups, updates and rebuilds, from here or the command line." %}</p></header>
+  <header><h2 id="sift-jobs">{% translate "Recent rebuilds" %}</h2><p>{% translate "Rebuilds, refreshes and the like, started here or by your developer." %}</p></header>
   {% if jobs %}
   <div class="sift-card-body sift-flush">
     <table class="sift-list">
-      <thead><tr><th scope="col">{% translate "Job" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Documents" %}</th><th scope="col">{% translate "By" %}</th><th scope="col">{% translate "When" %}</th></tr></thead>
+      <thead><tr><th scope="col">{% translate "What" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Items" %}</th><th scope="col">{% translate "By" %}</th><th scope="col">{% translate "When" %}</th></tr></thead>
       <tbody>
-      {% for job in jobs %}
+      {% for row in jobs %}{% with job=row.job %}
         <tr>
-          <td>{{ job.get_action_display }}{% if job.partition %} {{ job.partition }}{% endif %} <span class="sift-sub sift-sub-inline">· {{ job.backend }}</span></td>
+          <td>{{ job.get_action_display }}{% if row.part %} · {{ row.part }}{% endif %}{% if several_storages %} <span class="sift-sub sift-sub-inline">· {{ job.backend }}</span>{% endif %}</td>
           <td><span class="sift-status sift-status-{% if job.status == 'succeeded' %}ok{% elif job.status == 'failed' %}bad{% else %}warn{% endif %}">{{ job.get_status_display }}</span>{% if job.error %}<span class="sift-sub">{{ job.error|truncatechars:160 }}</span>{% endif %}</td>
           <td>{{ job.documents }}</td>
-          <td>{% if job.requested_by %}{{ job.requested_by.get_username }}{% else %}<span class="sift-sub sift-sub-inline">{% translate "system" %}</span>{% endif %}</td>
+          <td>{% if job.requested_by %}{{ job.requested_by.get_username }}{% else %}<span class="sift-sub sift-sub-inline">{% translate "your developer" %}</span>{% endif %}</td>
           <td>{{ job.created_at|ago }}{% if job.duration is not None %}<span class="sift-sub">{{ job.duration|floatformat:1 }} s</span>{% endif %}</td>
         </tr>
-      {% endfor %}
+      {% endwith %}{% endfor %}
       </tbody>
     </table>
   </div>
-  {% else %}<p class="sift-empty-state">{% translate "No jobs yet. Set up, update or rebuild above, or run sift's commands." %}</p>{% endif %}
+  {% else %}<p class="sift-empty-state">{% translate "Nothing yet. Rebuilds started here show up here." %}</p>{% endif %}
 </section>
 {% endblock %}

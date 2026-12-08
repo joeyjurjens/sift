@@ -1,5 +1,5 @@
-{% load i18n %}{% comment %}One field of the main search on the Relevance page: its name, its
-weight, and a remove button (the formset's DELETE box). A row added on
+{% load i18n %}{% comment %}One field of the search box's search on the Ranking page: its name, its
+importance, and a remove button (the formset's DELETE box). A row added on
 the page (`new`) picks its field. A keyword field also says how it
 matches: its exact value or the start of it; other fields keep theirs.{% endcomment %}<tr>
   <th scope="row">
@@ -8,6 +8,6 @@ matches: its exact value or the start of it; other fields keep theirs.{% endcomm
     <span class="sift-entry-match" data-sift-keyword-match{% if not keyword %} hidden{% endif %}><label class="sift-visually-hidden" for="{{ form.match.id_for_label }}">{% if label %}{% blocktranslate %}How {{ label }} matches{% endblocktranslate %}{% else %}{% translate "How it matches" %}{% endif %}</label>{{ form.match }}</span>
     {{ form.field.errors }}{{ form.match.errors }}
   </th>
-  <td><label class="sift-visually-hidden" for="{{ form.boost.id_for_label }}">{% if label %}{% blocktranslate %}Weight of {{ label }}{% endblocktranslate %}{% else %}{% translate "Weight" %}{% endif %}</label>{% include "sift/console/weight.html" with field=form.boost %}{{ form.boost.errors }}</td>
+  <td><label class="sift-visually-hidden" for="{{ form.boost.id_for_label }}">{% if label %}{% blocktranslate %}Importance of {{ label }}{% endblocktranslate %}{% else %}{% translate "Importance" %}{% endif %}</label>{% include "sift/console/weight.html" with field=form.boost %}{{ form.boost.errors }}</td>
   <td class="sift-row-actions"><label class="sift-icon-action sift-danger-action sift-remove" title="{% translate 'Remove' %}">{{ form.DELETE }}{% include "sift/console/icon.html" with name="trash" %}<span class="sift-visually-hidden">{% if label %}{% blocktranslate %}Remove {{ label }}{% endblocktranslate %}{% else %}{% translate "Remove this field" %}{% endif %}</span></label></td>
 </tr>

@@ -31,10 +31,10 @@ class IndexJob(models.Model):
     """One run of an indexing action, for history and progress in the admin."""
 
     class Action(models.TextChoices):
-        SETUP = "setup", _("Set up")
-        UPDATE = "update", _("Update")
+        SETUP = "setup", _("Prepare storage")
+        UPDATE = "update", _("Refresh items")
         REBUILD = "rebuild", _("Rebuild")
-        CLEAR = "clear", _("Clear")
+        CLEAR = "clear", _("Remove all items")
 
     class Status(models.TextChoices):
         PENDING = "pending", _("Pending")
@@ -52,16 +52,20 @@ class IndexJob(models.Model):
     backend = models.CharField(
         _("backend"),
         max_length=100,
-        help_text=_("Alias of the search backend in SEARCH_BACKENDS the job wrote to."),
+        help_text=_(
+            "Where the job wrote: the name of the storage in the SEARCH_BACKENDS "
+            "setting, e.g. “default”."
+        ),
     )
     action = models.CharField(
         _("action"),
         max_length=20,
         choices=Action.choices,
         help_text=_(
-            "Set up creates storage; update re-indexes every document in place; rebuild "
-            "replaces all documents (atomically where the backend supports it); clear "
-            "removes all documents."
+            "What the job did. Prepare storage creates the place the items are "
+            "stored in; refresh items reads every item from the site again and "
+            "saves it in place; rebuild builds the search index again and switches "
+            "over at once where the engine can; remove all items empties it."
         ),
     )
     partition = models.CharField(
@@ -69,8 +73,8 @@ class IndexJob(models.Model):
         max_length=100,
         blank=True,
         help_text=_(
-            "For an index stored as several (per language, per customer): the "
-            "one the job ran on, e.g. “nl”. Empty: all of them."
+            "For a search index kept in parts (one per language, or per customer): "
+            "the part the job ran on, e.g. “nl”. Empty: all of them."
         ),
     )
     status = models.CharField(
@@ -81,11 +85,9 @@ class IndexJob(models.Model):
         help_text=_("Pending until a worker (or the request) starts it."),
     )
     documents = models.PositiveIntegerField(
-        _("documents"),
+        _("items"),
         default=0,
-        help_text=_(
-            "Documents written so far; updated after every batch while running."
-        ),
+        help_text=_("Items written so far; updated after every batch while running."),
     )
     error = models.TextField(
         _("error"),

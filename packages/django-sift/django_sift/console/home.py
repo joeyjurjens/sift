@@ -9,8 +9,9 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from django_sift.configuration import drift
-from django_sift.console import access
-from django_sift.console.base import ConsoleBase
+from django_sift.console import access, glossary, languages
+from django_sift.console.base import ConsoleBase, index_title
+from django_sift.console.capabilities import stored_in
 from django_sift.console.status import backend_statuses
 from django_sift.forms.managed import forms_for
 from django_sift.models import IndexJob, PendingChange
@@ -19,7 +20,7 @@ from python_sift.registry import registry
 ELSEWHERE = (
     ("django_sift_analytics", "searchqueryday", gettext_lazy("Recorded searches")),
     ("django_sift", "suggestedsearch", gettext_lazy("Suggested searches")),
-    ("django_sift", "indexjob", gettext_lazy("Indexing jobs")),
+    ("django_sift", "indexjob", gettext_lazy("Rebuilds and refreshes")),
     ("django_sift", "pendingchange", gettext_lazy("Changes waiting to sync")),
 )
 """Search settings still kept as admin lists, until the console has a
@@ -70,9 +71,20 @@ class Home(ConsoleBase):
             indexes.append(
                 {
                     "name": name,
+                    "title": index_title(index),
                     "description": index._meta.description,
                     "source": _source(index),
-                    "backends": statuses,
+                    "languages": languages.of_index(index),
+                    "storages": [
+                        {
+                            "status": status,
+                            "label": stored_in(status.alias),
+                            "items": max(status.parts.values(), default=0)
+                            if status.parts
+                            else status.documents,
+                        }
+                        for status in statuses
+                    ],
                     "fields": len(index.get_fields()),
                     "pages": len(forms_for(index)),
                     "waiting": sum(len(status.pending) for status in statuses),
@@ -91,7 +103,9 @@ class Home(ConsoleBase):
             )
         context = {
             **self.frame_context(
-                request, _("Search"), [{"label": _("Search indexes"), "url": ""}]
+                request,
+                _("Search"),
+                [{"label": str(glossary.SEARCH_INDEXES), "url": ""}],
             ),
             "indexes": indexes,
             "elsewhere": self._elsewhere(request),

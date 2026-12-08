@@ -244,7 +244,7 @@ def test_the_forms_tab_needs_its_permissions(client: Client):
     viewer.user_permissions.add(Permission.objects.get(codename="view_indexjob"))
     client.force_login(viewer)
     page = client.get(MANAGED).content.decode()
-    assert "changing it needs permission" in page
+    assert "Changing it needs permission" in page
     assert client.post(MANAGED, form_page_data()).status_code == 403
 
 
@@ -273,9 +273,7 @@ def test_the_builder_previews_changes_without_saving_them(
 ):
     preview = MANAGED + "preview/"
     saved = admin_client.get(preview).content.decode()
-    assert (
-        "<legend>Category</legend>" in saved and "documents before filtering" in saved
-    )
+    assert "<legend>Category</legend>" in saved and "items before filtering" in saved
     tried = admin_client.post(
         preview,
         form_page_data(
@@ -331,7 +329,7 @@ def test_the_preview_tries_ticks_and_filters_being_added(
     data = form_page_data(**{"add-field": "topics"})
     data["sift_preview"] = "category=food"
     page = admin_client.post(preview, data).content.decode()
-    assert "1 document matches" in page
+    assert "1 item matches" in page
     assert re.search(r'value="food"[^>]*checked', page)
     assert "<legend>Topics</legend>" in page, "the filter being added shows"
     assert not FormSetting.objects.exists()

@@ -149,7 +149,7 @@ def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
     added_field(index_name="testapp.article", name="size", source="meta", key="size")
     reload()
     overview = admin_client.get(DETAIL).content.decode()
-    assert "1 change waiting" in overview and "size: added" in overview
+    assert "1 setting waiting for a rebuild" in overview and "size: added" in overview
     fields = admin_client.get(FIELDS).content.decode()
     assert "from meta.size" in fields, "added fields listed with the code's"
     assert f'href="{FIELDS}category/"' in fields, "each field has its page"
@@ -386,9 +386,9 @@ def test_engines_that_read_no_field_settings_get_no_controls_for_them(
     configuration.loader.invalidate()
     page = admin_client.get(FIELDS + "title/").content.decode()
     assert 'name="language"' not in page and 'name="analyzer"' not in page
-    assert 'name="options"' not in page and "Engine options" not in page
+    assert 'name="options"' not in page and "Search engine options" not in page
     assert "Its language is set to Dutch, but the memory backend" in page
-    assert "It has engine options, which the memory backend doesn" in page
+    assert "It has search engine options, which the memory backend doesn" in page
     admin_client.post(
         FIELDS + "title/", field_data("title", boost="2", language="", options="")
     )
@@ -473,7 +473,7 @@ def test_viewers_cant_change_fields():
     client = Client()
     client.force_login(viewer)
     page = client.get(FIELDS + "category/").content.decode()
-    assert "changing it needs permission" in page
+    assert "Changing it needs permission" in page
     assert client.post(FIELDS + "category/", field_data("category")).status_code == 403
     assert client.get(ADD_FIELD).status_code == 403
     assert "Add a field" not in client.get(FIELDS).content.decode()

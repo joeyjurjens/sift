@@ -1,6 +1,6 @@
 {% load i18n %}<tr>
   <td><label class="sift-visually-hidden" for="{{ form.field.id_for_label }}">{% translate "Field" %}</label>{{ form.field }}{% if errors %}{{ form.field.errors }}{% endif %}</td>
-  <td><label class="sift-visually-hidden" for="{{ form.boost.id_for_label }}">{% translate "Weight" %}</label>{% include "sift/console/weight.html" with field=form.boost %}{% if errors %}{{ form.boost.errors }}{% endif %}</td>
+  <td><label class="sift-visually-hidden" for="{{ form.boost.id_for_label }}">{% translate "Importance" %}</label>{% include "sift/console/weight.html" with field=form.boost %}{% if errors %}{{ form.boost.errors }}{% endif %}</td>
   <td><label class="sift-visually-hidden" for="{{ form.match.id_for_label }}">{% translate "Matches" %}</label>{{ form.match }}{% if errors %}{{ form.match.errors }}{% endif %}</td>
   <td class="sift-row-actions"><label class="sift-icon-action sift-danger-action sift-remove" title="{% translate 'Remove' %}">{{ form.DELETE }}{% include "sift/console/icon.html" with name="trash" %}<span class="sift-visually-hidden">{% translate "Remove this field" %}</span></label></td>
 </tr>

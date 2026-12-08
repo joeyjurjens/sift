@@ -9,8 +9,7 @@ from django_sift.models.choices import _language_choices, _preset_choices
 from django_sift.models.validators import validate_groups
 
 FLAG_HELP = _(
-    "Leave empty to keep what the code says (shown as the default). Changing it "
-    "may need a rebuild, which the index's page tells you."
+    "Leave empty to keep the default, as your developer set it up. Changing it may need a rebuild, which the index's page tells you."
 )
 
 
@@ -24,12 +23,12 @@ class FieldConfig(models.Model):
     """
 
     class Origin(models.TextChoices):
-        CODE = "code", _("Defined in code")
-        ATTRIBUTE = "attribute", _("Read from an attribute source")
-        VARIANT = "variant", _("A variant: another field's value stored another way")
+        CODE = "code", _("Set up by your developer")
+        ATTRIBUTE = "attribute", _("Added here, from the items' information")
+        VARIANT = "variant", _("An extra way to match another field")
 
     class Type(models.TextChoices):
-        KEYWORD = "keyword", _("Keyword: exact values (colors, brands, sizes)")
+        KEYWORD = "keyword", _("Exact value: compared whole (colours, brands, sizes)")
         TEXT = "text", _("Text: words to search in")
         INTEGER = "integer", _("Whole number")
         FLOAT = "float", _("Number with decimals")
@@ -114,7 +113,11 @@ class FieldConfig(models.Model):
         null=True,
         blank=True,
         help_text=format_lazy(
-            "{} {}", _("Whether search text is matched against this field."), FLAG_HELP
+            "{} {}",
+            _(
+                "Whether visitors find items by typing words from this field in the search box."
+            ),
+            FLAG_HELP,
         ),
     )
     filterable = models.BooleanField(
@@ -122,7 +125,11 @@ class FieldConfig(models.Model):
         null=True,
         blank=True,
         help_text=format_lazy(
-            "{} {}", _("Whether searches can be filtered by this field."), FLAG_HELP
+            "{} {}",
+            _(
+                "Whether visitors can narrow results to items with a chosen value of this field."
+            ),
+            FLAG_HELP,
         ),
     )
     facetable = models.BooleanField(
@@ -132,8 +139,7 @@ class FieldConfig(models.Model):
         help_text=format_lazy(
             "{} {}",
             _(
-                "Whether the field's values can be counted as a facet (and shown as one "
-                "in search forms)."
+                "Whether search pages can list the field's values with how many items have each, for visitors to tick."
             ),
             FLAG_HELP,
         ),
@@ -143,7 +149,11 @@ class FieldConfig(models.Model):
         null=True,
         blank=True,
         help_text=format_lazy(
-            "{} {}", _("Whether results can be sorted by this field."), FLAG_HELP
+            "{} {}",
+            _(
+                "Whether visitors can put results in this field's order, e.g. lowest price first."
+            ),
+            FLAG_HELP,
         ),
     )
     boost = models.FloatField(

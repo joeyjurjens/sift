@@ -22,8 +22,8 @@ from django.utils.translation import gettext_lazy as _
 from django_sift import configuration
 from django_sift.configuration import changes, variants
 from django_sift.configuration.looks import can_have_looks
-from django_sift.console import access, cleaning, display
-from django_sift.console.base import IndexPage, pending_fields
+from django_sift.console import access, cleaning, display, glossary, languages
+from django_sift.console.base import IndexPage, index_title, pending_fields
 from django_sift.console.capabilities import Capabilities
 from django_sift.console.cleaning import CleaningForm
 from django_sift.console.controls import (
@@ -47,12 +47,7 @@ from python_sift.text.analysis import PRESETS
 from python_sift.text.languages import LANGUAGES
 from python_sift.text.normalizers import INSENSITIVE, Normalizer
 
-FLAGS = {
-    "searchable": (_("Searched"), _("Text searches look in it.")),
-    "filterable": (_("Filter"), _("Search pages can narrow results to its values.")),
-    "facetable": (_("Facet"), _("Its values are listed with counts on search pages.")),
-    "sortable": (_("Sort"), _("Results can be put in its order.")),
-}
+FLAGS = glossary.FIELD_USES
 DEFAULT = ""
 CLEANING_PREVIEWED = 6
 """Values the cleaning preview shows."""
@@ -61,8 +56,11 @@ WHOLE = "whole"
 FORM_ID = "sift-field-form"
 """The field page's form, which the settings under "Advanced" belong to."""
 TYPES = {
-    value: label.split(":")[0].split(" (")[0]
-    for value, label in FieldConfig.Type.choices
+    **{
+        value: label.split(":")[0].split(" (")[0]
+        for value, label in FieldConfig.Type.choices
+    },
+    "geo_point": _("Place on a map"),
 }
 
 
@@ -97,7 +95,7 @@ def ignored_settings(declared: Field[Any], can: Capabilities) -> list[str]:
             str(
                 _(
                     "Its language is set to %(language)s, but %(engines)s doesn't "
-                    "read text by language: its words match as written."
+                    "read text by language: its words match as they're written."
                 )
             )
             % {"language": name, "engines": engines}
@@ -107,15 +105,15 @@ def ignored_settings(declared: Field[Any], can: Capabilities) -> list[str]:
         found.append(
             str(
                 _(
-                    "It names the analyzer “%(analyzer)s”, but %(engines)s doesn't "
-                    "use analyzers: its text is matched the engine's own way."
+                    "It's set to the word handling “%(analyzer)s”, but %(engines)s "
+                    "can't apply it: its words match the engine's own way."
                 )
             )
             % {"analyzer": analyzer.label or analyzer.name, "engines": engines}
         )
     if declared.options and not can.field_options:
         found.append(
-            str(_("It has engine options, which %(engines)s doesn't read."))
+            str(_("It has search engine options, which %(engines)s doesn't read."))
             % {"engines": engines}
         )
     return found
@@ -239,7 +237,7 @@ class FieldList(IndexPage):
                 row = dataclasses.replace(
                     summary,
                     name=base,
-                    stored_as=str(_("per language"))
+                    stored_as=str(_("one per language"))
                     if getattr(declared, "translated_from", None)
                     else str(_("per %(dimension)s") % {"dimension": origin[1]}),
                     members=[],
@@ -292,14 +290,14 @@ class FieldList(IndexPage):
                 "on": bool(getattr(current, flag)),
                 "changed": flag in changed,
             }
-            for flag, (label, _help) in FLAGS.items()
+            for flag, label in glossary.FIELD_USE_CHIPS.items()
         ]
         inner = current.element
         detail = []
         if isinstance(inner, TextField):
             if inner.analyzer is not None and self.can.analyzers:
                 detail.append(
-                    str(_("analyzer: %(name)s"))
+                    str(_("word handling: %(name)s"))
                     % {"name": inner.analyzer.label or inner.analyzer.name}
                 )
             if inner.language and self.can.languages:
@@ -309,7 +307,7 @@ class FieldList(IndexPage):
                     else inner.language
                 )
             if inner.boost not in (None, 1, 1.0):
-                detail.append(str(_("weight ×%(value)g")) % {"value": inner.boost})
+                detail.append(str(_("importance ×%(value)g")) % {"value": inner.boost})
         grouped = self.index.get_fields().get(f"{field_name}_grouped")
         if (
             grouped is not None
@@ -319,9 +317,11 @@ class FieldList(IndexPage):
             count = len(grouped.grouping.groups)
             detail.append(str(_("%(count)d value groups")) % {"count": count})
         if getattr(current, "summaries", None):
-            detail.append(str(_("sorts by min() and max()")))
+            detail.append(str(_("sorts by its lowest or highest value")))
         if row is not None and row.variant_of:
-            detail.append(str(_("variant of %(field)s")) % {"field": row.variant_of})
+            detail.append(
+                str(_("an extra way to match %(field)s")) % {"field": row.variant_of}
+            )
         elif row is not None:
             detail.append(
                 str(_("from %(source)s.%(key)s"))
@@ -377,10 +377,10 @@ class FieldForm(forms.Form):
             % {
                 "value": LANGUAGES[code["language"]].name
                 if code["language"] in LANGUAGES
-                else _("the backend's")
+                else _("as the search engine reads it")
             }
             if code is not None
-            else _("The backend's")
+            else _("As the search engine reads it")
         )
         self._choices("language").choices = [
             ("", language_default),
@@ -405,7 +405,7 @@ class FieldForm(forms.Form):
                 self.fields[name].widget.attrs["form"] = FORM_ID
         # Empty, the field shows by its own label: the code's, else its name made readable.
         self.fields["label"].widget.attrs["placeholder"] = declared.display_label
-        self.fields["boost"].widget.attrs["aria-label"] = _("Weight")
+        self.fields["boost"].widget.attrs["aria-label"] = _("Importance")
 
     def _choices(self, name: str) -> forms.ChoiceField:
         field = self.fields[name]
@@ -596,8 +596,8 @@ class FieldPage(IndexPage):
                 messages.success(
                     request,
                     _(
-                        "Text searches now look in %(name)s. Its weight is under "
-                        "Relevance."
+                        "The search box now looks in %(name)s. Its importance is "
+                        "under Ranking and synonyms."
                     )
                     % {"name": declared.display_label},
                 )
@@ -616,7 +616,8 @@ class FieldPage(IndexPage):
                     request,
                     _(
                         "The “As you type” search now reads %(name)s, matching "
-                        "the start of words. Its weights are under Relevance."
+                        "the start of words. Its importance is under Ranking and "
+                        "synonyms."
                     )
                     % {"name": variant},
                 )
@@ -624,7 +625,8 @@ class FieldPage(IndexPage):
         if action == "reset":
             changes.reset_field(self.index, field)
             messages.success(
-                request, _("%(field)s follows the code again.") % {"field": field}
+                request,
+                _("%(field)s is as your developer set it up again.") % {"field": field},
             )
             return HttpResponseRedirect(here)
         if action == "remove":
@@ -635,7 +637,7 @@ class FieldPage(IndexPage):
                 return HttpResponseRedirect(here)
             messages.success(
                 request,
-                _("Removed %(field)s. A rebuild drops it from the documents.")
+                _("Removed %(field)s. A rebuild takes it out of the items.")
                 % {"field": field},
             )
             return HttpResponseRedirect(self.host.url("fields", name))
@@ -739,9 +741,11 @@ class FieldPage(IndexPage):
         messages.success(
             request,
             (
-                _("Added %(name)s, and text searches look in it. A rebuild fills it.")
+                _(
+                    "Added %(name)s, and the search box looks in it. A rebuild fills it in."
+                )
                 if searched
-                else _("Added %(name)s. A rebuild fills it.")
+                else _("Added %(name)s. A rebuild fills it in.")
             )
             % {"name": made.name},
         )
@@ -848,6 +852,14 @@ class FieldPage(IndexPage):
             or request.GET.get("variant") == WHOLE
             or any(name in form.errors for name in ("language", "analyzer", "options"))
         )
+        found_languages = languages.of_index(self.index)
+        per_language = (
+            found_languages.names
+            if found_languages is not None
+            and found_languages.kind == languages.Kind.PARTITIONS
+            and isinstance(inner, TextField)
+            else ""
+        )
         hint = [
             str(part)
             for shown, part in (
@@ -857,16 +869,19 @@ class FieldPage(IndexPage):
                 ),
                 (
                     isinstance(inner, TextField) and form.offers("analyzer"),
-                    _("analyzer"),
+                    _("word handling"),
                 ),
-                (variants_context["variants"] is not None, _("variants")),
-                (form.offers("options"), _("engine options")),
+                (
+                    variants_context["variants"] is not None,
+                    _("extra ways to match"),
+                ),
+                (form.offers("options"), _("search engine options")),
             )
             if shown
         ]
         data.update(
             {
-                "title": f"{current.display_label} · {self.index._meta.name}",
+                "title": f"{current.display_label} · {index_title(self.index)}",
                 "field_name": self.field_name,
                 "field_label": current.display_label,
                 "flags": flags,
@@ -881,6 +896,7 @@ class FieldPage(IndexPage):
                 "advanced_open": advanced_set,
                 "advanced_hint": ", ".join(hint).capitalize(),
                 "siblings": self._siblings(declared),
+                "per_language": per_language,
                 "declared": declared,
                 "type_label": type_label(declared),
                 "added": added,
@@ -1078,7 +1094,7 @@ class FieldPage(IndexPage):
                                 if analyzer is not None
                                 else []
                             ),
-                            *(str(FLAGS[flag][0]) for flag in used),
+                            *(str(glossary.FIELD_USE_CHIPS[flag]) for flag in used),
                         ]
                     ),
                 }
@@ -1152,18 +1168,18 @@ class VariantSearchForm(forms.Form):
     search reads it, how, and at which weight."""
 
     search = SwitchField(
-        label=_("In the text search"),
+        label=_("In the search box"),
         initial=True,
-        help_text=_("Text searches look in it, as well as in their other fields."),
+        help_text=_("What visitors type in the search box is looked for here too."),
     )
     match = forms.ChoiceField(
-        label=_("Matches"),
+        label=_("Matches when visitors type"),
         choices=KEYWORD_MATCH_CHOICES,
         initial="prefix",
         widget=forms.RadioSelect,
     )
     boost = WeightField(
-        label=_("Weight"),
+        label=_("Importance"),
         min_value=0.01,
         initial=10.0,
         widget=WeightInput(attrs={"data-min": "0.5"}),
@@ -1277,7 +1293,7 @@ class AddFieldPage(IndexPage):
             )
             return HttpResponseRedirect(target)
         if not chosen:
-            messages.info(request, _("Tick the attributes to add."))
+            messages.info(request, _("Tick the fields to add."))
         return self._page(request, found, errors)
 
     def _page(
@@ -1287,7 +1303,7 @@ class AddFieldPage(IndexPage):
         context["crumbs"][-1]["url"] = self.host.url("fields", self.index._meta.name)
         context["crumbs"].append({"label": "Add a field", "url": ""})
         context.update(
-            title=f"Add a field · {self.index._meta.name}",
+            title=f"{_('Add a field')} · {index_title(self.index)}",
             candidates=found,
             sample_errors=errors,
             fields_url=self.host.url("fields", self.index._meta.name),

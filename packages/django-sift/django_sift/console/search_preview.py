@@ -24,7 +24,14 @@ from django.utils.translation import gettext as _
 
 from django_sift.configuration import rewrites
 from django_sift.console import access
-from django_sift.console.base import IndexPage, console_search, partition_choices
+from django_sift.console.base import (
+    IndexPage,
+    chosen_language,
+    console_search,
+    index_title,
+    partition_choices,
+)
+from django_sift.console.capabilities import stored_in
 from django_sift.forms import FacetField, SortField
 from django_sift.forms.managed import forms_for
 from django_sift.searching import facet_values_json
@@ -39,6 +46,7 @@ OWN = (
     "sift_form",
     "sift_backend",
     "sift_partition",
+    "sift_language",
     "sift_facet",
     "sift_facet_q",
     "sift_page",
@@ -135,7 +143,11 @@ class Preview(IndexPage):
         context = self.context(request)
         if not access.has_perm(request, access.PREVIEW):
             # Results show every stored field: that's a permission of its own.
-            context.update(title=f"Search preview · {name}", not_allowed=True)
+            context.update(
+                title=_("Try a search · %(index)s")
+                % {"index": index_title(self.index)},
+                not_allowed=True,
+            )
             return self.respond(request, context)
         forms = forms_for(self.index)
         chosen = next(
@@ -183,7 +195,7 @@ class Preview(IndexPage):
         except (SiftError, ValueError, TypeError) as exc:
             error = f"{type(exc).__name__}: {exc}"
         rules = (
-            rewrites.explain(name, text)
+            rewrites.explain(name, text, chosen_language(self.index, request) or None)
             if text
             else {"curations": [], "synonyms": [], "stopwords": []}
         )
@@ -205,10 +217,10 @@ class Preview(IndexPage):
         curation = rewrites.find_exact_curation(name, text)
         context.update(
             sort_field=form[sort_name] if sort_name else None,
-            title=f"Search preview · {name}",
+            title=_("Try a search · %(index)s") % {"index": index_title(self.index)},
             forms=forms,
             chosen=chosen,
-            backends=aliases,
+            backends=[(alias, stored_in(alias)) for alias in aliases],
             backend=backend,
             **partition_choices(self.index, request),
             form=form,
@@ -274,7 +286,9 @@ class Preview(IndexPage):
             ][:8]
             why = []
             if hit.id in pinned:
-                why.append(_("Pinned for this search by a curation."))
+                why.append(
+                    _("Pinned to the top for this search, under Pinned results.")
+                )
             matched = [
                 fields[name].label or name for name in hit.highlights if name in fields
             ]

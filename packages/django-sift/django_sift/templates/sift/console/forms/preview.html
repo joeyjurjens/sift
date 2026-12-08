@@ -3,7 +3,7 @@ The builder's preview: the page's filters as visitors see them before
 searching, with values and counts from the engine. Ticking values tries
 them; the builder sends the preview's own fields as ``sift_preview``.
 {% endcomment %}{% if preview.error %}<p class="sift-error-text" role="status">{{ preview.error }}</p>{% else %}
-<p class="sift-sub" role="status">{% if preview.filtered %}{% blocktranslate count count=preview.total %}{{ count }} document matches{% plural %}{{ count }} documents match{% endblocktranslate %}{% else %}{% blocktranslate count count=preview.total %}{{ count }} document before filtering{% plural %}{{ count }} documents before filtering{% endblocktranslate %}{% endif %}</p>
+<p class="sift-sub" role="status">{% if preview.filtered %}{% blocktranslate count count=preview.total %}{{ count }} item matches{% plural %}{{ count }} items match{% endblocktranslate %}{% else %}{% blocktranslate count count=preview.total %}{{ count }} item before filtering{% plural %}{{ count }} items before filtering{% endblocktranslate %}{% endif %}</p>
 <div class="sift-page-preview">
   {% for entry in preview.entries %}
     {% if entry.kind == "facet" %}{{ entry.field.as_field_group }}
