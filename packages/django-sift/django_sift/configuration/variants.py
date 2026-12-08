@@ -17,6 +17,7 @@ from django.utils.translation import gettext_lazy as _
 
 from python_sift.backends.base.features import Feature
 from python_sift.schema.fields import Field, TextField
+from python_sift.text.normalizers import INSENSITIVE, Normalizer
 
 
 def _texts(declared: Field[Any]) -> bool:
@@ -45,8 +46,9 @@ class VariantRecipe:
     field (``Feature.TEXT_ANALYZERS``); the console offers it only then."""
     language: bool = False
     """Whether the admin picks a language for it."""
-    normalizer: tuple[str, ...] = ()
-    """For keyword variants: normalizer steps (``python_sift.text.normalizers``)."""
+    normalizer: Normalizer | None = None
+    """For keyword variants: how values are stored and compared
+    (``python_sift.text.normalizers``); the admin may pick other steps."""
 
 
 RECIPES: dict[str, VariantRecipe] = {}
@@ -73,7 +75,22 @@ register(
         "keyword",
         flags={"filterable": True, "sortable": True},
         # "Exactly" as people mean it: case, accents and spacing don't matter.
-        normalizer=("lowercase", "asciifolding", "trim", "collapse_spaces"),
+        normalizer=INSENSITIVE,
+    )
+)
+register(
+    VariantRecipe(
+        "whole",
+        _("Whole value, in searches"),
+        _(
+            "Text searches match the whole value, or its start, ignoring what you "
+            "choose below: e.g. dashes and spaces in reference numbers."
+        ),
+        "_match",
+        "keyword",
+        flags={"searchable": True, "filterable": True},
+        normalizer=INSENSITIVE,
+        requires=Feature.TEXT_KEYWORD_VALUES,
     )
 )
 register(
@@ -88,7 +105,7 @@ register(
         "text",
         analyzer="search_as_you_type",
         flags={"searchable": True},
-        example=("Wireless headphones", "wire head"),
+        example=("Lighthouse keepers", "light kee"),
         requires=Feature.TEXT_ANALYZERS,
     )
 )
@@ -102,19 +119,6 @@ register(
         analyzer="names",
         flags={"searchable": True},
         example=("Zoë Saldaña", "zoe saldana"),
-        requires=Feature.TEXT_ANALYZERS,
-    )
-)
-register(
-    VariantRecipe(
-        "codes",
-        _("Product codes"),
-        _("SKUs and model numbers, however they're typed."),
-        "_codes",
-        "text",
-        analyzer="product_codes",
-        flags={"searchable": True},
-        example=("WD-40 Spray", "wd40"),
         requires=Feature.TEXT_ANALYZERS,
     )
 )

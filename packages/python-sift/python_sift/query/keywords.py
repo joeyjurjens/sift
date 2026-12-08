@@ -1,0 +1,94 @@
+"""Keyword fields in text searches: matched by their whole value.
+
+A text search reads words, but a keyword field holds one value: a code, a
+reference, a postcode. When a profile (or the searchable fields) includes
+a keyword field, the typed text is compared with the field's whole value
+instead, after the field's normalizer, as stored: with
+``Normalizer("lowercase", Remove(" -/"))``, "ab-12/3", "AB 123" and
+"ab123" all find "AB-12/3". Matched as a prefix (``Matching.PREFIX``, or
+the last word of a search box's text), "ab-1" finds every value that
+starts with "ab1", an equal value first.
+
+The text node keeps its other fields; each keyword field becomes a
+``ValueMatch`` beside it, their scores adding up. Engines that take one
+query string for all fields (Meilisearch, Typesense) don't have
+``Feature.TEXT_KEYWORD_VALUES`` and read keyword fields as words.
+"""
+
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from python_sift.backends.base.features import Feature
+from python_sift.query.nodes import (
+    Autocomplete,
+    FieldBoost,
+    Match,
+    Node,
+    Or,
+    TextNode,
+    UserQuery,
+    ValueMatch,
+    transform,
+)
+from python_sift.schema.fields import KeywordField
+
+if TYPE_CHECKING:
+    from python_sift.backends.base.base import BaseBackend
+    from python_sift.query.search import SearchSpec
+    from python_sift.schema.index import Index
+
+
+def whole_values(
+    index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
+) -> "SearchSpec":
+    """``spec`` with keyword fields in text nodes matched by whole value."""
+    if spec.query is None or not backend.features.has(Feature.TEXT_KEYWORD_VALUES):
+        return spec
+    fields = index.get_fields()
+    keywords = {
+        name
+        for name, declared in fields.items()
+        if isinstance(declared.element, KeywordField)
+    }
+    if not keywords:
+        return spec
+
+    def split(node: Node) -> Node:
+        # Typed syntax is parsed into words first (or read by the engine).
+        if not isinstance(node, TextNode) or isinstance(node, UserQuery):
+            return node
+        read = node.fields or _default_fields(index, node)
+        values = [boost for boost in read if boost.field in keywords]
+        if not values:
+            return node
+        prefix = isinstance(node, Autocomplete) or (
+            isinstance(node, Match) and node.prefix_last
+        )
+        matches = [
+            _value_match(fields[boost.field], boost, node.text, prefix=prefix)
+            for boost in values
+        ]
+        rest = tuple(boost for boost in read if boost.field not in keywords)
+        parts: list[Node] = [replace(node, fields=rest)] if rest else []
+        return Or((*parts, *matches)) if len(parts) + len(matches) > 1 else matches[0]
+
+    return replace(spec, query=transform(spec.query, split))
+
+
+def _default_fields(index: type["Index"], node: TextNode) -> tuple[FieldBoost, ...]:
+    if isinstance(node, Autocomplete):
+        return index.autocomplete_fields()
+    return index.searchable_fields()
+
+
+def _value_match(
+    declared: Any, boost: FieldBoost, text: str, *, prefix: bool
+) -> ValueMatch:
+    normalizer = getattr(declared.element, "normalizer", None)
+    value = text.strip()
+    if normalizer is not None:
+        value = normalizer(value)
+    # An empty prefix would match every value.
+    return ValueMatch(
+        boost.field, value, text=text, boost=boost.boost, prefix=prefix and bool(value)
+    )

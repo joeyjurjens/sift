@@ -227,6 +227,24 @@ class Autocomplete(TextNode):
 
 
 @dataclass(frozen=True)
+class ValueMatch(FieldNode):
+    """A keyword field read by a text search: its whole value equals
+    ``value``, or with ``prefix`` starts with it (an equal value scoring
+    more), scored with the text's other matches times ``boost``.
+
+    Searches make these of the keyword fields their text nodes read
+    (``python_sift.query.keywords``), with ``value`` normalized as the
+    field stores it and ``text`` as typed.
+    """
+
+    requires = Feature.TEXT_KEYWORD_VALUES
+    value: str
+    text: str = ""
+    boost: float = 1.0
+    prefix: bool = False
+
+
+@dataclass(frozen=True)
 class UserQuery(TextNode):
     """Text with the syntax people type into search boxes; see ``python_sift.query.syntax``.
 
@@ -359,10 +377,16 @@ def typed_text(node: Node | None) -> str | None:
     """What the visitor typed, when ``node`` is just that text: a text node,
     or the any-of a profile makes of one text matched several ways (words
     and prefixes); ``None`` for anything else."""
-    if isinstance(node, TextNode):
+    if isinstance(node, TextNode | ValueMatch):
         return node.text
-    if isinstance(node, Or) and all(isinstance(c, TextNode) for c in node.children):
-        texts = {child.text for child in node.children if isinstance(child, TextNode)}
+    if isinstance(node, Or) and all(
+        isinstance(c, TextNode | ValueMatch) for c in node.children
+    ):
+        texts = {
+            child.text
+            for child in node.children
+            if isinstance(child, TextNode | ValueMatch)
+        }
         if len(texts) == 1:
             return texts.pop()
     return None

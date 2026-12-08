@@ -38,6 +38,7 @@ from python_sift.schema.fields import Field, Ordered, TextField, VectorField
 from python_sift.schema.grouping import Grouping
 from python_sift.schema.objects import ElementsField
 from python_sift.text.analysis import PRESETS
+from python_sift.text.normalizers import Normalizer
 
 if TYPE_CHECKING:
     from typing_extensions import TypeIs
@@ -126,7 +127,7 @@ def added_field(row: Any) -> AddedField:
         analyzer=row.analyzer_name,
         options=row.options or {},
         variant_of=row.variant_of,
-        normalizer=tuple(row.normalizer or ()),
+        normalizer=Normalizer.from_data(row.normalizer or ()),
     )
 
 

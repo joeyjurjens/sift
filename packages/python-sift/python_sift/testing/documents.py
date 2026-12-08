@@ -22,6 +22,7 @@ from python_sift.schema.partitions import Partitions
 from python_sift.schema.periods import Period
 from python_sift.schema.translations import Translate
 from python_sift.text.analysis import PRESETS
+from python_sift.text.normalizers import Normalizer, Remove
 
 PLACES: list[dict[str, object]] = [
     {
@@ -239,6 +240,34 @@ TITLED = [
     {"id": "kettle", "title": "Copper kettle", "tags": ["stainless steel"]},
     {"id": "pan", "title": "Copper pan", "tags": ["cast iron"]},
     {"id": "stand", "title": "Kettle stand", "tags": []},
+]
+
+
+class ConformanceCodedIndex(Index):
+    """Codes typed with or without their separators: a keyword variant that
+    drops them, read by text searches as a whole value."""
+
+    title = TextField()
+    reference = KeywordField(filterable=True)
+    reference_match = KeywordField(
+        variant_of="reference",
+        searchable=True,
+        normalizer=Normalizer("lowercase", Remove(" -/.")),
+    )
+
+    main = Profile(title, Searched(reference_match, 5))
+    typing = Profile(title, Searched(reference_match, 5, match=Matching.PREFIX))
+
+    class Meta:
+        name = "sift_conformance_coded"
+
+
+CODED = [
+    {"id": "clamp", "title": "Hose clamp", "reference": "221-2411"},
+    {"id": "long", "title": "Hose clamp, long", "reference": "221-2499"},
+    # The code's parts as words of a title: a loose match, never first.
+    {"id": "kit", "title": "Kit of 221 parts in 2411 boxes", "reference": "2273-204"},
+    {"id": "bell", "title": "Bicycle bell", "reference": "AB 12/3"},
 ]
 
 

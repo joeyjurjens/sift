@@ -36,6 +36,7 @@ from python_sift.query.facets import (
 from python_sift.query.nodes import (
     And,
     AnyOf,
+    Autocomplete,
     Compare,
     Comparison,
     DocumentIds,
@@ -48,10 +49,12 @@ from python_sift.query.nodes import (
     Node,
     Not,
     Or,
+    Phrase,
     Pinned,
     Range,
     StartsWith,
     TextNode,
+    ValueMatch,
     Within,
 )
 from python_sift.query.ranking import Boost
@@ -416,6 +419,30 @@ class SqlTextCompiler[B: "SqlBackend"](Compiler[TextPart]):
         return TextPart(
             sa.or_(organic.condition, doc_id.in_(node.ids)), rank, organic.highlight
         )
+
+    @handles(ValueMatch)
+    def value_match(self, node: ValueMatch) -> TextPart:
+        """The field's own words rank the match, as for text, kept to the
+        documents whose whole value is equal (or starts with it)."""
+        read = (FieldBoost(node.field, node.boost),)
+        filters = FilterCompiler(self.backend, self.index)
+        exact = self._kept(
+            self.compile(Phrase(node.value, fields=read)),
+            filters.compile(Compare(node.field, Comparison.EQ, node.value)),
+        )
+        if not node.prefix:
+            return exact
+        start = self._kept(
+            self.compile(Autocomplete(node.value, fields=read)),
+            filters.compile(StartsWith(node.field, node.value)),
+        )
+        # An equal value matches both, so it ranks first.
+        return self.combine([exact, start], sa.or_)
+
+    @staticmethod
+    def _kept(part: TextPart, condition: Condition) -> TextPart:
+        kept = sa.and_(part.condition, condition)
+        return TextPart(kept, sa.case((kept, part.rank), else_=0.0), part.highlight)
 
     @handles(And)
     def and_(self, node: And) -> TextPart:

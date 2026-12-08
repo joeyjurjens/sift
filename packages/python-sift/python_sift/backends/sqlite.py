@@ -293,6 +293,7 @@ class SQLiteBackend(SqlBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.TEXT_KEYWORD_VALUES,
                 Feature.RANKING_PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,

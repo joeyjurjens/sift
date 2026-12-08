@@ -1,0 +1,67 @@
+"""Keyword fields in text searches: whole values, after their normalizer."""
+
+import asyncio
+
+import pytest
+
+from python_sift.backends.base.base import BaseBackend
+from python_sift.backends.base.features import Feature
+from python_sift.query.search import Search
+from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
+from python_sift.testing.documents import CODED, ConformanceCodedIndex
+
+
+class KeywordConformance(ConformanceBase):
+    @pytest.fixture
+    def coded(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> Search[ConformanceCodedIndex]:
+        requires(backend, Feature.TEXT_KEYWORD_VALUES)
+        return loaded.ensure(backend, ConformanceCodedIndex, CODED)
+
+    @pytest.mark.parametrize("typed", ["221-2411", "2212411", "221 2411", "221/2411"])
+    def test_a_code_is_found_however_its_separators_are_typed(
+        self, coded: Search[ConformanceCodedIndex], typed: str
+    ) -> None:
+        found = ids(coded.query(typed))
+        assert found[0] == "clamp", "the equal value ranks above words of a title"
+        assert "long" not in found, "a keyword field matches its whole value"
+
+    def test_a_keyword_field_does_not_match_part_of_its_value(
+        self, coded: Search[ConformanceCodedIndex]
+    ) -> None:
+        assert ids(coded.query("221")) == ["kit"], "only the title's word"
+        assert ids(coded.query("AB 12/3")) == ["bell"]
+        assert ids(coded.query("ab123")) == ["bell"]
+
+    def test_prefix_matching_finds_values_that_start_with_the_text(
+        self, coded: Search[ConformanceCodedIndex]
+    ) -> None:
+        typing = ConformanceCodedIndex.typing
+        found = ids(coded.query("221-24", profile=typing))
+        assert {"clamp", "long"} <= set(found)
+        assert "bell" not in found
+        assert "long" in ids(coded.query("221 249", profile=typing))
+        assert "clamp" not in ids(coded.query("221 249", profile=typing))
+        found = ids(coded.query("221-2411", profile=typing))
+        assert found[0] == "clamp", "an equal value ranks first"
+        assert "long" not in found
+
+    def test_the_last_word_of_a_search_box_matches_the_start_of_a_value(
+        self, coded: Search[ConformanceCodedIndex]
+    ) -> None:
+        found = ids(coded.query("221-24", prefix_last=True))
+        assert {"clamp", "long"} <= set(found)
+        whole = ids(coded.query("221-24"))
+        assert "clamp" not in whole, "whole values only without it"
+
+    def test_text_without_characters_to_match_finds_nothing(
+        self, coded: Search[ConformanceCodedIndex]
+    ) -> None:
+        assert ids(coded.query("--/")) == []
+        assert ids(coded.query("--/", profile=ConformanceCodedIndex.typing)) == []
+
+    def test_keyword_values_match_in_async_searches(
+        self, coded: Search[ConformanceCodedIndex]
+    ) -> None:
+        assert asyncio.run(aids(coded.query("221 2411")))[0] == "clamp"

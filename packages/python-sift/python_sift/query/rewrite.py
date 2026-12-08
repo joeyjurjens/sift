@@ -130,7 +130,7 @@ class RuleSource[R]:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
-    from python_sift.query import localize
+    from python_sift.query import keywords, localize
 
     # Always: translated fields are read in the search's language, and
     # normalized fields compared with normalized values.
@@ -138,11 +138,11 @@ def rewrite(
         index, localize.localize(index, _user_syntax(spec, backend))
     )
     spec = resolve(index, spec, backend)
-    if not spec.rewrite:
-        return spec
-    for rewriter in rewriters:
-        spec = rewriter(index, spec, backend)
-    return spec
+    if spec.rewrite:
+        for rewriter in rewriters:
+            spec = rewriter(index, spec, backend)
+    # Last, so rules (synonyms, curations) still see the text as typed.
+    return keywords.whole_values(index, spec, backend)
 
 
 def resolve(

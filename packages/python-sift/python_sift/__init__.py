@@ -106,7 +106,7 @@ from python_sift.schema.objects import NestedField, Object, ObjectField
 from python_sift.schema.partitions import Partitions
 from python_sift.schema.periods import Period
 from python_sift.schema.translations import Translate, Translations
-from python_sift.text.normalizers import Normalizer
+from python_sift.text.normalizers import Normalizer, Remove
 
 # isort: split
 # The params module, as sift.params; after the rest, whose order matters to
@@ -188,6 +188,7 @@ __all__ = [
     "RangeFacet",
     "RebuildRunning",
     "RegistryError",
+    "Remove",
     "ResultCache",
     "Results",
     "Search",

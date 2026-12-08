@@ -28,6 +28,7 @@ from python_sift.schema.grouping import Grouping
 from python_sift.schema.index import Index
 from python_sift.text.analysis import PRESETS
 from python_sift.text.languages import LANGUAGES
+from python_sift.text.normalizers import Normalizer
 
 FLAGS = ("searchable", "filterable", "facetable", "sortable")
 
@@ -55,6 +56,9 @@ class FieldValues:
     value display, where colours live."""
     options: dict[str, Any] = field(default_factory=dict)
     """Per-engine options, for experts: ``{"elasticsearch": {...}}``."""
+    normalizer: list[Any] = field(default_factory=list)
+    """For added keyword fields: ``Normalizer.as_data()``'s steps. The
+    code's fields keep their code's normalizer."""
 
     @classmethod
     def of(cls, row: FieldConfig) -> "FieldValues":
@@ -196,6 +200,7 @@ def save_field(index: type[Index], name: str, values: FieldValues) -> None:
     if not _is_text(declared):
         values.boost, values.language = None, ""
         values.analyzer, values.analyzer_preset = None, ""
+    values.normalizer = []
     raw_groups = values.groups
     values.groups = checked_groups(index, declared, values.groups)
     _group_colours(index, name, raw_groups)
@@ -242,7 +247,20 @@ def _save_added(row: FieldConfig, values: FieldValues, index: type[Index]) -> No
     row.analyzer = values.analyzer if text else None
     row.analyzer_preset = values.analyzer_preset if text else ""
     row.options = values.options
+    row.normalizer = (
+        checked_normalizer(values.normalizer)
+        if row.type == FieldConfig.Type.KEYWORD
+        else []
+    )
     row.save()
+
+
+def checked_normalizer(data: list[Any]) -> list[Any]:
+    """Normalizer steps as stored, checked; raises ``ChangeError``."""
+    try:
+        return _normalizer_data(Normalizer.from_data(data))
+    except ConfigurationError as exc:
+        raise ChangeError(str(exc)) from exc
 
 
 def _all_defaults(values: FieldValues) -> bool:
@@ -348,11 +366,13 @@ def add_variant(
     name: str = "",
     language: str = "",
     label: str = "",
+    normalizer: Normalizer | None = None,
 ) -> FieldConfig:
     """Add a variant of the field ``of`` made by ``recipe`` (see
     ``django_sift.configuration.variants``): the same value stored another way. ``name``
     defaults to the field's name with the recipe's suffix; a language
-    recipe needs ``language``. Needs a rebuild to fill it."""
+    recipe needs ``language``. A keyword recipe's ``normalizer``, if given,
+    replaces the recipe's. Needs a rebuild to fill it."""
     index_name = index._meta.name
     found = variants.RECIPES.get(recipe)
     if found is None:
@@ -392,7 +412,13 @@ def add_variant(
         label=label,
         analyzer_preset=found.analyzer,
         language=language if found.language else "",
-        normalizer=list(found.normalizer),
+        normalizer=_normalizer_data(
+            normalizer or found.normalizer if found.type == "keyword" else None
+        ),
         boost=1.0,
         **flags,
     )
+
+
+def _normalizer_data(normalizer: Normalizer | None) -> list[Any]:
+    return normalizer.as_data() if normalizer is not None else []

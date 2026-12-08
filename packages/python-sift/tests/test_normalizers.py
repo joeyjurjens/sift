@@ -62,3 +62,44 @@ def test_searches_compare_normalized_values(people):
 def test_unknown_steps_are_refused():
     with pytest.raises(ConfigurationError, match="Normalizer steps"):
         sift.Normalizer("stem")
+
+
+def test_remove_drops_the_characters_given():
+    normalize = sift.Normalizer("lowercase", sift.Remove(" -/."))
+    assert normalize("AB-12/3 x.y") == "ab123xy"
+    with pytest.raises(ConfigurationError, match="characters to remove"):
+        sift.Remove("")
+
+
+def test_normalizers_round_trip_through_their_data():
+    normalize = sift.Normalizer("lowercase", sift.Remove(" -"))
+    assert normalize.as_data() == ["lowercase", {"remove": " -"}]
+    assert sift.Normalizer.from_data(normalize.as_data()) == normalize
+    assert sift.Normalizer.from_data([]) is None
+    with pytest.raises(ConfigurationError, match="Unknown normalizer step"):
+        sift.Normalizer.from_data([{"strip": "x"}])
+
+
+class Parts(sift.Index):
+    name = sift.TextField(searchable=True)
+    code = sift.KeywordField(
+        searchable=True, normalizer=sift.Normalizer("lowercase", sift.Remove(" -"))
+    )
+
+    class Meta:
+        name = "normalizers_parts"
+
+
+def test_text_searches_compare_searchable_keyword_fields_normalized():
+    backend = backends["default"]
+    backend.setup(Parts)
+    rows = [
+        {"id": "1", "name": "Bracket", "code": "XK-200"},
+        {"id": "2", "name": "Shelf for XK 200", "code": "SH-1"},
+    ]
+    backend.upsert(Parts, Parts.prepare_many(rows)).wait()
+    assert {hit.id for hit in Parts.search("xk 200").execute()} == {"1", "2"}
+    assert [hit.id for hit in Parts.search("XK200").execute()] == ["1"]
+    typed = Parts.search().query(sift.Autocomplete("XK2"))
+    assert [hit.id for hit in typed.execute()] == ["1"]
+    backend.clear(Parts).wait()

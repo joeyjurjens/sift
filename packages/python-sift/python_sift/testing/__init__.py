@@ -18,6 +18,7 @@ run only some. Requires pytest.
 
 from python_sift.testing.configured import ConfiguredConformance
 from python_sift.testing.documents import (
+    CODED,
     DUTCH,
     EVENTS,
     PLACES,
@@ -29,6 +30,7 @@ from python_sift.testing.documents import (
     TRICKY,
     TYPED,
     ConformanceAuthor,
+    ConformanceCodedIndex,
     ConformanceDutchIndex,
     ConformanceEventIndex,
     ConformancePartitionedIndex,
@@ -47,6 +49,7 @@ from python_sift.testing.facets import FacetConformance
 from python_sift.testing.filters import FilterConformance
 from python_sift.testing.geo import GeoConformance
 from python_sift.testing.indexing import IndexingConformance
+from python_sift.testing.keywords import KeywordConformance
 from python_sift.testing.languages import LanguageConformance
 from python_sift.testing.nested import NestedConformance
 from python_sift.testing.ranking import RankingConformance
@@ -57,6 +60,7 @@ from python_sift.testing.tricky import TrickyConformance
 from python_sift.testing.vectors import VectorConformance
 
 __all__ = [
+    "CODED",
     "DUTCH",
     "EVENTS",
     "PLACES",
@@ -70,6 +74,7 @@ __all__ = [
     "BackendConformance",
     "ConfiguredConformance",
     "ConformanceAuthor",
+    "ConformanceCodedIndex",
     "ConformanceDutchIndex",
     "ConformanceEventIndex",
     "ConformancePartitionedIndex",
@@ -87,6 +92,7 @@ __all__ = [
     "FilterConformance",
     "GeoConformance",
     "IndexingConformance",
+    "KeywordConformance",
     "LanguageConformance",
     "NestedConformance",
     "RankingConformance",
@@ -101,6 +107,7 @@ __all__ = [
 class BackendConformance(
     SearchingConformance,
     TextConformance,
+    KeywordConformance,
     FilterConformance,
     GeoConformance,
     FacetConformance,

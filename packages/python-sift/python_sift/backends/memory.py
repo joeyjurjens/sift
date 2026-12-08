@@ -53,6 +53,7 @@ from python_sift.query.nodes import (
     Pinned,
     Similarity,
     TextNode,
+    ValueMatch,
 )
 from python_sift.query.sorting import SCORE, by_score
 from python_sift.results import (
@@ -220,6 +221,20 @@ class TextCompiler(Compiler[Scorer]):
 
         return score
 
+    @handles(ValueMatch)
+    def value_match(self, node: ValueMatch) -> Scorer:
+        def score(data: Data) -> float:
+            value = data.get(node.field)
+            values = value if isinstance(value, list | tuple) else [value]
+            texts = [item for item in values if isinstance(item, str)]
+            if node.value in texts:
+                return node.boost
+            if node.prefix and any(item.startswith(node.value) for item in texts):
+                return node.boost * _PREFIX_SHARE
+            return 0.0
+
+        return score
+
     @handles(Everything)
     def everything(self, node: Everything) -> Scorer:
         return lambda data: 1.0
@@ -284,6 +299,7 @@ class MemoryBackend(BaseBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.TEXT_KEYWORD_VALUES,
                 Feature.RANKING_PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,

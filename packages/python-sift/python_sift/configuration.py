@@ -50,6 +50,7 @@ from python_sift.schema.grouping import Grouping
 from python_sift.schema.names import FIELD_NAME
 from python_sift.schema.variants import check_variant
 from python_sift.text.analysis import Analyzer
+from python_sift.text.normalizers import Normalizer
 
 if TYPE_CHECKING:
     from python_sift.query.profiles import Searched
@@ -127,8 +128,9 @@ class AddedField:
     analyzer: str | None = None
     options: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     variant_of: str = ""
-    normalizer: tuple[str, ...] = ()
-    """For keyword fields: normalizer steps (``python_sift.text.normalizers``)."""
+    normalizer: Normalizer | None = None
+    """For keyword fields: how values are stored and compared
+    (``python_sift.text.normalizers``)."""
 
 
 @dataclass(frozen=True)
@@ -301,10 +303,8 @@ def build(
     if kind is None:
         raise ConfigurationError(f"Unknown field type {added.type!r}.")
     inner: Field[Any] = kind(null=True)
-    if added.normalizer and isinstance(inner, KeywordField):
-        from python_sift.text.normalizers import Normalizer
-
-        inner.normalizer = Normalizer(*added.normalizer)
+    if added.normalizer is not None and isinstance(inner, KeywordField):
+        inner.normalizer = added.normalizer
     if isinstance(inner, TextField):
         inner.boost = added.boost
     inner.language = added.language
@@ -361,6 +361,9 @@ def schema_signature(index: type["Index"]) -> dict[str, Any]:
             "sortable": declared.sortable,
             "language": getattr(inner, "language", None),
             "analyzer": inner.analyzer.fingerprint if inner.analyzer else None,
+            "normalizer": normalizer.as_data()
+            if (normalizer := getattr(inner, "normalizer", None)) is not None
+            else None,
             "options": json.loads(json.dumps(declared.options, default=str)),
             "attribute": list(declared.attribute) if declared.attribute else None,
             "grouping": declared.grouping.fingerprint if declared.grouping else None,

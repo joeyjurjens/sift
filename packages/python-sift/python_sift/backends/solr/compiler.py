@@ -45,6 +45,7 @@ from python_sift.query.nodes import (
     StartsWith,
     TextNode,
     UserQuery,
+    ValueMatch,
     Within,
 )
 from python_sift.text.words import WORD
@@ -297,6 +298,21 @@ class TextCompiler(Compiler[Any]):
         terms[-1] += "*"
         fields = node.fields or self.index.autocomplete_fields()
         return self._edismax(" ".join(terms), fields, "AND")
+
+    @handles(ValueMatch)
+    def value_match(self, node: ValueMatch) -> Json:
+        field = solr_name(node.field)
+
+        def boosted(query: Json, boost: float) -> Json:
+            return {"boost": {"query": query, "b": repr(float(boost))}}
+
+        exact = boosted({"term": {"f": field, "query": node.value}}, node.boost)
+        if not node.prefix:
+            return exact
+        # A prefix query scores a constant: an equal value, which matches
+        # both, ranks first.
+        start = boosted({"prefix": {"f": field, "query": node.value}}, node.boost / 2)
+        return {"bool": {"should": [exact, start]}}
 
     @handles(UserQuery)
     def user_query(self, node: UserQuery) -> Json:

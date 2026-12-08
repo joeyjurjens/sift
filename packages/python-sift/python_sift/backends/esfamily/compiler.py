@@ -44,6 +44,7 @@ from python_sift.query.nodes import (
     SimilarTo,
     StartsWith,
     TextNode,
+    ValueMatch,
     Within,
 )
 from python_sift.query.ranking import Boost
@@ -343,6 +344,16 @@ class TextCompiler(Compiler[Json]):
             must=[*_each_word(" ".join(words[:-1]), plain)["bool"]["must"], last],
             should=[whole],
         )
+
+    @handles(ValueMatch)
+    def value_match(self, node: ValueMatch) -> Json:
+        exact = {"term": {node.field: {"value": node.value, "boost": node.boost}}}
+        if not node.prefix:
+            return exact
+        # A prefix query scores a constant: an equal value, which matches
+        # both, ranks first.
+        start = {"prefix": {node.field: {"value": node.value, "boost": node.boost}}}
+        return {"bool": {"should": [exact, start], "minimum_should_match": 1}}
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> Json:

@@ -19,7 +19,6 @@ from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
 from python_sift.schema.index import Index
 from python_sift.text.analysis import PRESETS
-from python_sift.text.normalizers import Normalizer
 
 SAMPLES = 3
 """Values shown per recipe."""
@@ -81,8 +80,8 @@ def preview(
     found = []
     for recipe in recipes:
         shown = RecipePreview(recipe)
-        if recipe.normalizer:
-            normalize = Normalizer(*recipe.normalizer)
+        if recipe.normalizer is not None:
+            normalize = recipe.normalizer
             wanted = normalize(query) if query else None
             for value in values:
                 stored = normalize(value)

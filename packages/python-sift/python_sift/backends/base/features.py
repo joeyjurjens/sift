@@ -36,6 +36,10 @@ class Feature(StrEnum):
     """The engine reads ``UserQuery`` syntax itself; otherwise sift parses it."""
     TEXT_MORE_LIKE_THIS = "text.more_like_this"
     """A native "more like this" query; others emulate ``similar_to()``."""
+    TEXT_KEYWORD_VALUES = "text.keyword_values"
+    """Keyword fields a text search reads match its whole text, or with
+    ``Matching.PREFIX`` the start of their value (``ValueMatch``), after
+    the field's normalizer. Without it the engine reads them as words."""
     TEXT_SUGGEST = "text.suggest"
     """Spelling suggestions: ``Search.suggest()``."""
     FILTER_STARTSWITH = "filter.startswith"

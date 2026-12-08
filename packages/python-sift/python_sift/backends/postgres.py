@@ -333,6 +333,7 @@ class PostgresBackend(SqlBackend):
                 Feature.TEXT_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
+                Feature.TEXT_KEYWORD_VALUES,
                 Feature.TEXT_LANGUAGE,
                 Feature.TEXT_STEMMING,
                 Feature.RANKING_PINNED,
