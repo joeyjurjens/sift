@@ -1,16 +1,23 @@
 import datetime as dt
+import io
 import random
 from decimal import Decimal
 
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from django_sift import configuration
 from django_sift.configuration import changes
+from django_sift.forms.managed import managed_form
 from django_sift.models import FieldConfig, SearchProfile, SynonymRule
+from django_sift.suggestions import Line, Show
+from django_sift.suggestions.definition import SuggestionsEntry
 from python_sift.query.profiles import MAIN
 from python_sift.text.normalizers import Normalizer, Remove
+from shop import forms as shop_forms
 from shop.models import Brand, Category, Product, Tag
 from shop.sift import ProductIndex
 
@@ -151,6 +158,36 @@ CITIES = [
 ]
 
 
+PICTURE_COLOURS = {
+    "Kitchen": ("#fde68a", "#92400e"),
+    "Outdoor": ("#a7f3d0", "#065f46"),
+    "Home": ("#c7d2fe", "#3730a3"),
+    "Audio": ("#fecaca", "#991b1b"),
+    "Garden": ("#d9f99d", "#3f6212"),
+    "Electrical": ("#e5e7eb", "#1f2937"),
+}
+
+
+def picture(category, item):
+    """A made-up product picture: the item's initials on its category's
+    colour, saved once in the media storage. Returns its name there."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    name = f"products/{item.replace(' ', '-').replace(chr(39), '')}.png"
+    if default_storage.exists(name):
+        return name
+    background, ink = PICTURE_COLOURS[category]
+    image = Image.new("RGB", (192, 192), background)
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((24, 24, 168, 168), radius=28, outline=ink, width=6)
+    initials = "".join(word[0] for word in item.split()[:2]).upper()
+    font = ImageFont.load_default(size=72)
+    draw.text((96, 96), initials, fill=ink, font=font, anchor="mm")
+    data = io.BytesIO()
+    image.save(data, "PNG")
+    return default_storage.save(name, ContentFile(data.getvalue()))
+
+
 def ean13(rng):
     """A made-up EAN-13 barcode with a valid check digit."""
     digits = [8, 7] + [rng.randrange(10) for _ in range(10)]
@@ -202,6 +239,7 @@ class Command(BaseCommand):
                     part_number=part_number,
                     ean=ean13(rng),
                     category=Category.objects.get_or_create(name=category_name)[0],
+                    image=picture(category_name, item),
                     price=Decimal(rng.randrange(500, 50000)) / 100,
                     rating=round(rng.uniform(2.5, 5), 1)
                     if rng.random() > 0.1
@@ -269,6 +307,23 @@ class Command(BaseCommand):
         # Relevance → Synonyms: a brand people misspell. Engines that forgive
         # typos can match "Despite typos" instead.
         SynonymRule.objects.create(index_name=name, rule="wagoo => wago")
+        configuration.loader.invalidate()
+        # Search pages → Shop search → Search suggestions: products with
+        # their picture, name, brand and price under the search box.
+        page = managed_form(ProductIndex, shop_forms.ProductSearchForm.Meta.key)
+        assert page is not None
+        changes.save_suggestions(
+            page,
+            SuggestionsEntry(
+                items=6,
+                lines=(
+                    Line("image", Show.IMAGE, size=48),
+                    Line("name", Show.TITLE),
+                    Line("brand", Show.TEXT),
+                    Line("price", Show.PRICE, currency="€"),
+                ),
+            ),
+        )
         configuration.loader.invalidate()
 
     def index(self):

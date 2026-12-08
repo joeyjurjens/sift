@@ -18,6 +18,8 @@ class ProductIndex(sift.ModelIndex):
     # as they're typed) is set in the search console: see seed_demo.
     part_number = sift.KeywordField(filterable=True, label="Part number")
     ean = sift.KeywordField(filterable=True, label="Barcode")
+    # The file's name in storage: the suggestions show it as a picture.
+    image = sift.KeywordField(null=True, label="Picture")
     price = sift.DecimalField(filterable=True, facetable=True, sortable=True)
     rating = sift.FloatField(null=True, filterable=True, sortable=True)
     in_stock = sift.BooleanField(filterable=True, facetable=True)
@@ -42,6 +44,9 @@ class ProductIndex(sift.ModelIndex):
 
     def prepare_tags(self, product: Product) -> list[str]:
         return sorted(tag.name for tag in product.tags.all())
+
+    def prepare_image(self, product: Product) -> str | None:
+        return product.image.name or None
 
     def prepare_in_stock(self, product: Product) -> bool:
         return product.stock > 0

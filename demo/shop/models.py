@@ -39,6 +39,11 @@ class Product(models.Model):
     ean = models.CharField(
         "EAN", max_length=13, blank=True, help_text="The 13-digit barcode."
     )
+    image = models.ImageField(
+        upload_to="products/",
+        blank=True,
+        help_text="A picture of the product, shown in the search box's suggestions.",
+    )
     price = models.DecimalField(max_digits=8, decimal_places=2)
     rating = models.FloatField(null=True, blank=True)
     stock = models.PositiveIntegerField(default=0)

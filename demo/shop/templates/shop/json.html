@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JSON mode – django-sift demo shop</title>
+  <link rel="stylesheet" href="{% static 'django_sift/suggestions.css' %}">
   <link rel="stylesheet" href="{% static 'shop/shop.css' %}">
 </head>
 <body>
@@ -40,7 +41,7 @@
 </main>
 </form>
 <script type="module">
-  import { searchForm, autocomplete } from "{% static 'django_sift/sift.js' %}";
+  import { searchForm, autocomplete, renderSuggestions } from "{% static 'django_sift/sift.js' %}";
 
   const form = document.getElementById("search-form");
   const $ = (id) => document.getElementById(id);
@@ -168,19 +169,12 @@
   // start(): from the address, since the facets only exist after the first answer.
   searchForm(form, { mode: "json", url: "{% url 'search-json' %}", render }).start();
 
-  // The same suggestions as the HTML page.
-  const colors = { Kitchen: "#f59e0b", Outdoor: "#10b981", Home: "#6366f1", Audio: "#ef4444", Garden: "#84cc16" };
+  // The same suggestions as the HTML page, drawn here from their JSON:
+  // renderSuggestions() gives the template's markup, and a page can draw
+  // its own from data.items and data.searches instead.
   autocomplete(form.querySelector("[data-autocomplete-url]"), {
-    render(item) {
-      const swatch = el("span", { className: "swatch" });
-      swatch.style.background = colors[item.document.category] || "#9ca3af";
-      const text = marked("span", item.highlighted);
-      text.className = "suggestion";
-      text.append(el("small", { textContent: `${item.document.brand} · € ${item.document.price}` }));
-      const row = document.createDocumentFragment();
-      row.append(swatch, text);
-      return row;
-    },
+    mode: "json",
+    render: (data) => renderSuggestions(data),
   });
 </script>
 </body>

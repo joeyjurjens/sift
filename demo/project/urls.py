@@ -1,3 +1,5 @@
+from django.conf import settings
+from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 from django.views.generic import TemplateView
@@ -39,3 +41,5 @@ urlpatterns = [
     path("journal/", include(wagtail_urls)),
     path("", include(router.urls)),
 ]
+# The products' pictures, served by runserver while developing.
+urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
