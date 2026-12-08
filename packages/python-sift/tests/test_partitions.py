@@ -66,6 +66,20 @@ def test_writes_reach_every_partition_and_searches_read_one():
     indexing.clear(Shop)
 
 
+def test_writing_to_one_partition_leaves_the_others_as_they_are():
+    dutch = Shop.in_partition("nl")
+    assert dutch.partitions() == [dutch]
+    indexing.clear(Shop)
+    indexing.rebuild(dutch)
+    assert dutch.search().execute().total == 2
+    assert Shop.in_partition("en").search().execute().total == 0
+    indexing.clear(dutch)
+    indexing.update(Shop.in_partition("en"))
+    assert dutch.search().execute().total == 0
+    assert Shop.in_partition("en").search().execute().total == 2
+    indexing.clear(Shop)
+
+
 def test_customer_partitions_must_be_picked():
     customers = ["acme", "globex"]
 

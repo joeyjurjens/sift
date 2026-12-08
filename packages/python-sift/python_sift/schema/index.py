@@ -264,14 +264,16 @@ class Index(Record):
     @classmethod
     def partitions(cls) -> list[type[Self]]:
         """Where the index's documents are stored: an index per partition,
-        or the index itself."""
-        base = cls._partition_of or cls
-        partitions = base._meta.partitions
+        or the index itself. A partition's is itself alone, so writing to
+        ``Index.in_partition("nl")`` leaves the other partitions as they are."""
+        if cls._partition_of is not None:
+            return [cls]
+        partitions = cls._meta.partitions
         if partitions is None:
             return [cls]
         # The values once: a function giving them would run per partition.
         return [
-            cast(type[Self], base._made_partition(value)) for value in partitions.all()
+            cast(type[Self], cls._made_partition(value)) for value in partitions.all()
         ]
 
     @classmethod
