@@ -6,7 +6,11 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from python_sift import indexing
+from django_sift import configuration
+from django_sift.configuration import changes
+from django_sift.models import FieldConfig, SearchProfile, SynonymRule
+from python_sift.query.profiles import MAIN
+from python_sift.text.normalizers import Normalizer, Remove
 from shop.models import Brand, Category, Product, Tag
 from shop.sift import ProductIndex
 
@@ -44,7 +48,41 @@ CATEGORIES = {
         "garden hose",
         "seed tray",
     ],
+    "Electrical": [
+        "lever connector",
+        "splicing connector",
+        "push-in connector",
+        "junction box",
+        "terminal block",
+    ],
 }
+# Electrical parts are WAGO's, with part numbers written as makers and
+# shops do: with a dash, a slash, the brand in front.
+ELECTRICAL_BRAND = "WAGO"
+WAGO_PARTS = [
+    "221-2411",
+    "221-2401",
+    "221-2431",
+    "221-412",
+    "221-413",
+    "221-415",
+    "WAGO 221/413",
+    "221-612",
+    "221-615",
+    "2273-202",
+    "2273-203",
+    "2273-204",
+    "2273-205",
+    "2273-208",
+    "773-602",
+    "773-604",
+    "773-606",
+    "2006-1201",
+    "2002-1401",
+    "280-901",
+]
+SERIES = ["222", "2273", "773", "2002", "2006", "280", "750"]
+"""More of the maker's series, for the electrical parts after those above."""
 ADJECTIVES = [
     "Classic",
     "Compact",
@@ -98,6 +136,10 @@ SPECS = {
         "length_m": rng.choice([10, 15, 25]),
         "frost_proof": rng.choice([True, False]),
     },
+    "Electrical": lambda rng: {
+        "poles": rng.choice([2, 3, 4, 5, 8]),
+        "max_current_a": rng.choice([24, 32, 41]),
+    },
 }
 CITIES = [
     (52.37, 4.90),
@@ -109,6 +151,13 @@ CITIES = [
 ]
 
 
+def ean13(rng):
+    """A made-up EAN-13 barcode with a valid check digit."""
+    digits = [8, 7] + [rng.randrange(10) for _ in range(10)]
+    total = sum(d * (3 if i % 2 else 1) for i, d in enumerate(digits))
+    return "".join(map(str, digits)) + str((10 - total % 10) % 10)
+
+
 class Command(BaseCommand):
     help = "Create the demo shop and journal and index them (deterministic; safe to rerun)."
 
@@ -116,6 +165,7 @@ class Command(BaseCommand):
         parser.add_argument("--count", type=int, default=400)
 
     def handle(self, *args, count, **options):
+        self.configure_search()
         self.seed(count)
         # The Wagtail journal next to the shop, so one command seeds the demo.
         call_command("seed_journal")
@@ -125,6 +175,8 @@ class Command(BaseCommand):
         rng = random.Random(42)
         Product.objects.all().delete()
         brands = [Brand.objects.get_or_create(name=name)[0] for name in BRANDS]
+        wago = Brand.objects.get_or_create(name=ELECTRICAL_BRAND)[0]
+        parts = iter(WAGO_PARTS)
         tags = [Tag.objects.get_or_create(name=name)[0] for name in TAGS]
         products = []
         for number in range(count):
@@ -132,6 +184,13 @@ class Command(BaseCommand):
             item = rng.choice(CATEGORIES[category_name])
             adjective, material = rng.choice(ADJECTIVES), rng.choice(MATERIALS)
             city = rng.choice(CITIES)
+            electrical = category_name == "Electrical"
+            brand = wago if electrical else rng.choice(brands)
+            part_number = (
+                (next(parts, "") or f"{rng.choice(SERIES)}-{rng.randrange(100, 999)}")
+                if electrical
+                else f"{brand.name[:2].upper()}-{number:05d}"
+            )
             products.append(
                 Product(
                     name=f"{adjective} {material} {item}",
@@ -139,7 +198,9 @@ class Command(BaseCommand):
                         f"A {adjective.lower()} {item} made of {material}. "
                         f"Number {number} in our {category_name.lower()} range."
                     ),
-                    brand=rng.choice(brands),
+                    brand=brand,
+                    part_number=part_number,
+                    ean=ean13(rng),
                     category=Category.objects.get_or_create(name=category_name)[0],
                     price=Decimal(rng.randrange(500, 50000)) / 100,
                     rating=round(rng.uniform(2.5, 5), 1)
@@ -164,6 +225,54 @@ class Command(BaseCommand):
         transaction.on_commit(self.index)
         self.stdout.write(f"Created {count} products.")
 
+    def configure_search(self):
+        """How searches match part numbers, barcodes and brands, set up as an
+        admin does it in the search console (the same configuration
+        changes), not in the index's code."""
+        name = ProductIndex._meta.name
+        FieldConfig.objects.filter(
+            index_name=name, name__in=["part_number_match", "ean_match", "brand_words"]
+        ).delete()
+        SearchProfile.objects.filter(index_name=name, key=MAIN).delete()
+        SynonymRule.objects.filter(index_name=name, rule="wagoo => wago").delete()
+        configuration.loader.invalidate()
+        # Fields → Part number → Match however it's typed: capitals, dashes,
+        # slashes, dots and spaces don't matter, so "221-2411", "221 2411"
+        # and "2212411" are one value; the start of it finds codes as typed.
+        changes.add_variant(
+            ProductIndex,
+            "part_number",
+            "whole",
+            normalizer=Normalizer(
+                "lowercase", "asciifolding", Remove(" -/."), "trim", "collapse_spaces"
+            ),
+        )
+        # Barcodes are typed with spaces at times.
+        changes.add_variant(
+            ProductIndex, "ean", "whole", normalizer=Normalizer(Remove(" -"))
+        )
+        # The brand's words, searched like text.
+        changes.add_variant(ProductIndex, "brand", "words")
+        configuration.loader.invalidate()
+        # Relevance → Field weights.
+        changes.save_profile(
+            ProductIndex,
+            MAIN,
+            [
+                changes.ProfileEntry("name", 3.0, "words"),
+                changes.ProfileEntry("description", 1.0, "words"),
+                changes.ProfileEntry("brand_words", 2.0, "words"),
+                changes.ProfileEntry("part_number_match", 10.0, "prefix"),
+                changes.ProfileEntry("ean_match", 10.0, "words"),
+            ],
+        )
+        # Relevance → Synonyms: a brand people misspell. Engines that forgive
+        # typos can match "Despite typos" instead.
+        SynonymRule.objects.create(index_name=name, rule="wagoo => wago")
+        configuration.loader.invalidate()
+
     def index(self):
-        indexing.rebuild(ProductIndex)
+        # As `manage.py sift rebuild`: the console then knows the documents
+        # match the configuration above.
+        call_command("sift", "rebuild", "--index", ProductIndex._meta.name, verbosity=0)
         self.stdout.write(f"Indexed {ProductIndex.search().execute().total} products.")

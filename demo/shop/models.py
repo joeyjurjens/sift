@@ -31,6 +31,14 @@ class Product(models.Model):
     brand = models.ForeignKey(Brand, on_delete=models.PROTECT)
     category = models.ForeignKey(Category, on_delete=models.PROTECT)
     tags = models.ManyToManyField(Tag, blank=True)
+    part_number = models.CharField(
+        max_length=40,
+        blank=True,
+        help_text="The manufacturer's part number as printed, e.g. “221-2411”.",
+    )
+    ean = models.CharField(
+        "EAN", max_length=13, blank=True, help_text="The 13-digit barcode."
+    )
     price = models.DecimalField(max_digits=8, decimal_places=2)
     rating = models.FloatField(null=True, blank=True)
     stock = models.PositiveIntegerField(default=0)

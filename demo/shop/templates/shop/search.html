@@ -54,7 +54,7 @@
         <li>
           <h2>{% if hit.highlights.name %}{{ hit.highlights.name.0|safe }}{% else %}{{ hit.doc.name }}{% endif %}</h2>
           <div class="meta">
-            {{ hit.doc.brand }} · {{ hit.doc.category }} · € {{ hit.doc.price }}
+            {{ hit.doc.brand }} · {{ hit.doc.category }}{% if hit.doc.part_number %} · {{ hit.doc.part_number }}{% endif %} · € {{ hit.doc.price }}
             {% if hit.doc.rating is not None %}· ★ {{ hit.doc.rating }}{% endif %}
             · {% if hit.doc.in_stock %}in stock ({{ product.stock }}){% else %}sold out{% endif %}
             {% if hit.doc.tags %}· {{ hit.doc.tags|join:", " }}{% endif %}

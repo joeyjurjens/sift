@@ -14,6 +14,10 @@ class ProductIndex(sift.ModelIndex):
         source="category.name", filterable=True, facetable=True
     )
     tags = sift.ListField(sift.KeywordField(), filterable=True, facetable=True)
+    # Shown as printed. How searches match them (with or without dashes,
+    # as they're typed) is set in the search console: see seed_demo.
+    part_number = sift.KeywordField(filterable=True, label="Part number")
+    ean = sift.KeywordField(filterable=True, label="Barcode")
     price = sift.DecimalField(filterable=True, facetable=True, sortable=True)
     rating = sift.FloatField(null=True, filterable=True, sortable=True)
     in_stock = sift.BooleanField(filterable=True, facetable=True)
