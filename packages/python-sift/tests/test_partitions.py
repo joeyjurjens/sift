@@ -80,6 +80,17 @@ def test_writing_to_one_partition_leaves_the_others_as_they_are():
     indexing.clear(Shop)
 
 
+def test_a_partitions_results_pickle_as_caches_store_them():
+    import pickle
+
+    indexing.update(Shop)
+    found = Shop.search().partition("nl").query("koperen").execute()
+    again = pickle.loads(pickle.dumps(found))
+    assert again.index is Shop.in_partition("nl")
+    assert again.hits[0].doc.title == "Koperen ketel"
+    indexing.clear(Shop)
+
+
 def test_customer_partitions_must_be_picked():
     customers = ["acme", "globex"]
 

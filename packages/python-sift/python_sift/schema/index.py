@@ -42,6 +42,27 @@ def _as_text(value: Any) -> str:
     return str(value)
 
 
+class _PartitionLookup:
+    """An index's partitions as attributes, ``Index._partitioned.nl``: how
+    pickle finds a partition's class again (its qualified name leads here),
+    in another process too, so results and documents of a partition can be
+    cached and sent."""
+
+    def __get__(self, instance: object, owner: type["Index"]) -> "_Partitions":
+        return _Partitions(owner)
+
+
+class _Partitions:
+    def __init__(self, base: type["Index"]) -> None:
+        self.base = base
+
+    def __getattr__(self, value: str) -> type["Index"]:
+        try:
+            return self.base.in_partition(value)
+        except ConfigurationError as exc:
+            raise AttributeError(value) from exc
+
+
 class IndexOptions:
     """Index-level settings from the inner ``Meta`` class.
 
@@ -146,6 +167,7 @@ class Index(Record):
     partition: ClassVar[str | None] = None
     """For one partition of a partitioned index (``python_sift.schema.partitions``): its value."""
     _partition_of: ClassVar["type[Index] | None"] = None
+    _partitioned: ClassVar[_PartitionLookup] = _PartitionLookup()
     _partition_indexes: ClassVar[dict[str, "type[Index]"]]
 
     def __init_subclass__(cls, *, abstract: bool = False, **kwargs: Any) -> None:
@@ -529,7 +551,7 @@ def _partition_index[I: Index](base: type[I], value: str) -> type[I]:
         {
             "Meta": meta,
             "__module__": base.__module__,
-            "__qualname__": f"{base.__qualname__}[{value}]",
+            "__qualname__": f"{base.__qualname__}._partitioned.{value}",
         },
     )
     made = cast(type[I], made)
