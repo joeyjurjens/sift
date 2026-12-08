@@ -1,0 +1,81 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block heading %}
+<a class="sift-back" href="{{ pages_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All search pages" %}</a>
+<div class="sift-title-row"><h1>{{ chosen.title }}</h1>{% if editor.changed %}<span class="sift-badge sift-badge-accent">{% translate "Changed here" %}</span>{% endif %}</div>
+<p class="sift-meta"><span>{% translate "What the list under the search box offers while visitors type." %}</span></p>
+{% endblock %}
+
+{% block actions %}<a class="sift-btn" href="{{ try_url }}">{% include "sift/console/icon.html" with name="search" %}{% translate "Try it" %}</a>{% endblock %}
+
+{% block page %}
+{% include "sift/console/forms/tabs.html" with current="suggestions" %}
+<div class="sift-builder sift-suggest" data-sift-suggest data-preview-url="{{ preview_url }}">
+  <form method="post" id="sift-suggest-form" class="sift-builder-main" data-sift-dirty data-numbers="{{ numbers|join:' ' }}">{% csrf_token %}
+    {% if editor.counts.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ editor.counts.non_field_errors }}</div>{% endif %}
+    <section class="sift-card" aria-labelledby="sift-suggest-what">
+      <header>
+        <h2 id="sift-suggest-what">{% translate "What the list offers" %}</h2>
+        <div class="sift-intro">{% translate "While visitors type, a list drops down under the search box. Picking from it saves them typing the rest." %}{% include "sift/console/help.html" with label=_("the list under the search box") text=_("The list shows up once two letters are typed. It can start with searches: picking one searches for it. Below them it can show items, such as products or articles: picking one fills in its name and searches, or opens its page when your site links items to pages.") %}</div>
+      </header>
+      <div class="sift-card-body sift-rows">
+        {% for row in editor.rows %}
+        {% include "sift/console/yes_no_row.html" with field=row.field label=row.label help=row.help default=row.code changed=row.changed %}
+        <div class="sift-row sift-row-sub" data-sift-shown-with="{{ row.field.auto_id }}"{% if not row.on %} hidden{% endif %}>
+          <div class="sift-row-text">
+            <label class="sift-row-label" for="{{ row.count.id_for_label }}">{{ row.count.label }}</label>
+            <span class="sift-row-help">{% blocktranslate with most=20 %}At most this many, 1 to {{ most }}.{% endblocktranslate %}</span>
+          </div>
+          <div class="sift-row-control" data-sift-origin data-code="{{ row.code_count }}">
+            <input type="number" name="{{ row.count.html_name }}" id="{{ row.count.id_for_label }}" value="{{ row.count.value|default_if_none:'' }}" min="1" max="20" step="1" class="sift-count-input">
+            {% include "sift/console/origin.html" with changed=row.count_changed shown_default=row.code_count %}
+            {{ row.count.errors }}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="sift-card" aria-labelledby="sift-suggest-lines">
+      <header>
+        <h2 id="sift-suggest-lines">{% translate "How each item looks" %} <span class="sift-origin{% if editor.lines_changed %} sift-origin-changed{% endif %}">{% if editor.lines_changed %}{% translate "Changed here" %}{% else %}{% translate "Default" %}{% endif %}</span></h2>
+        <div class="sift-intro">{% translate "Each item in the list shows these fields. Pictures go first and prices last; the other lines show in this order." %}{% include "sift/console/help.html" with label=_("how each item looks") text=_("Pick a field for each line and how it shows. A title is larger and marks what the visitor typed, e.g. the product's name. Text is a smaller line, e.g. the brand. A picture shows the field's image, made small. A price shows a number as money, with what you put before it, e.g. €. Drag the lines, or use the arrows, to change their order.") %}</div>
+      </header>
+      <div class="sift-card-body">
+        {{ editor.lines.management_form }}
+        <ol class="sift-entries sift-lines" data-sift-entries>
+          {% for line in editor.lines %}{% include "sift/console/forms/suggestion_line.html" with line=line number=forloop.counter %}{% endfor %}
+        </ol>
+        <template data-sift-line-template>{% include "sift/console/forms/suggestion_line.html" with line=editor.lines.empty_form number="" %}</template>
+        <p class="sift-empty-state" data-sift-none{% if editor.lines.forms %} hidden{% endif %}>{% translate "No lines: items show their title." %}</p>
+        {% if can_edit %}<button type="button" class="sift-btn" data-sift-add-line hidden>{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a line" %}</button>{% endif %}
+      </div>
+    </section>
+
+    {% if can_edit %}
+    {% if editor.changed %}
+    <div class="sift-card sift-reset-card">
+      <div class="sift-card-body">
+        <p class="sift-sub">{% translate "You changed what this list shows. Going back to the default shows it as your developer set it up." %}</p>
+        <button type="submit" name="reset" value="1" class="sift-btn" data-confirm="{% translate 'Show the suggestions as your developer set them up? Your changes here are removed.' %}">{% translate "Back to the default" %}</button>
+      </div>
+    </div>
+    {% endif %}
+    {% translate "Unsaved changes: the preview shows them" as dirty %}{% include "sift/console/savebar.html" %}
+    {% else %}
+    <p class="sift-sub">{% translate "You can look at this page; changing it needs permission to change search suggestions." %}</p>
+    {% endif %}
+  </form>
+
+  <aside class="sift-builder-preview sift-suggest-preview" aria-labelledby="sift-suggest-preview-title">
+    <h2 id="sift-suggest-preview-title">{% translate "Preview" %}</h2>
+    <p class="sift-sub">{% translate "The list as visitors get it, with changes you haven't saved." %}</p>
+    <label class="sift-suggest-typed-label" for="sift-suggest-typed">{% translate "Type like a visitor" %}</label>
+    <div class="sift-suggest-box">
+      <input type="search" id="sift-suggest-typed" value="{{ typed }}" autocomplete="off" placeholder="{% translate 'Start typing…' %}">
+      <div data-sift-suggest-preview aria-live="polite" aria-busy="false">{% include "sift/console/forms/suggestions_preview.html" %}</div>
+    </div>
+  </aside>
+</div>
+{% endblock %}

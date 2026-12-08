@@ -314,8 +314,8 @@ def test_the_autocomplete_suggests_searches_enough_visitors_made(settings):
         "search engines",
         "deep search",
     ]
-    assert data["searches"][0]["highlighted"] == "<mark>sea</mark>rch tips"
-    assert data["searches"][2]["highlighted"] == "deep <mark>sea</mark>rch"
+    assert data["searches"][0]["html"] == "<mark>sea</mark>rch tips"
+    assert data["searches"][2]["html"] == "deep <mark>sea</mark>rch"
     SuggestedSearch.objects.create(
         index_name="testapp.article", query="search engines", hidden=True
     )

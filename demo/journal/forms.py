@@ -4,6 +4,7 @@ from project.sorting import best_match
 from wagtail.models import Page
 
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, SortField
+from django_sift.suggestions import Line, Show, Suggestions
 from django_sift_modelsearch.indexes import index_of
 
 PageIndex = index_of(Page)
@@ -48,3 +49,14 @@ class ArticleSearchForm(SearchForm):
         key = "journal.articles"
         title = "Journal search"
         locked = ["q", "sort"]
+        # The dropdown under the search box: set up in code here, and
+        # adjustable in the search console like the rest.
+        suggestions = Suggestions(
+            searches=3,
+            items=5,
+            lines=(
+                Line(PageIndex.title, Show.TITLE),
+                Line(PageIndex.category_name, Show.TEXT),
+                Line(PageIndex.date, Show.TEXT),
+            ),
+        )

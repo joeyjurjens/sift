@@ -1,0 +1,7 @@
+{% load i18n %}{% comment %}The parts of a search page: its filters and sorting, and its search
+suggestions; `current` is "page" or "suggestions".{% endcomment %}<nav aria-label="{% translate 'Parts of this search page' %}">
+  <ul class="sift-tabs">
+    <li><a class="sift-tab" href="{{ page_url }}"{% if current == "page" %} aria-current="page"{% endif %}>{% translate "Filters and sorting" %}</a></li>
+    <li><a class="sift-tab" href="{{ suggestions_url }}"{% if current == "suggestions" %} aria-current="page"{% endif %}>{% translate "Search suggestions" %}</a></li>
+  </ul>
+</nav>

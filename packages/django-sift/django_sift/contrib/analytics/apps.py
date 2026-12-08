@@ -9,9 +9,9 @@ class AnalyticsConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:
-        from django_sift import suggestions
         from django_sift.contrib.analytics import receivers, recording
+        from django_sift.suggestions import searches
 
         receivers.connect()
-        if recording.popular_searches not in suggestions.sources:
-            suggestions.sources.append(recording.popular_searches)
+        if recording.popular_searches not in searches.sources:
+            searches.sources.append(recording.popular_searches)

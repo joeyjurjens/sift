@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% if form.q.value %}{{ form.q.value }} – {% endif %}django-sift demo shop</title>
+  <link rel="stylesheet" href="{% static 'django_sift/suggestions.css' %}">
   <link rel="stylesheet" href="{% static 'shop/shop.css' %}">
 </head>
 <body>
@@ -87,24 +88,8 @@
   // Results and facet counts update in place; the URL stays shareable.
   searchForm(form, { mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"] });
 
-  // A custom suggestion: a category "image", the highlighted name, brand and price.
-  const colors = { Kitchen: "#f59e0b", Outdoor: "#10b981", Home: "#6366f1", Audio: "#ef4444", Garden: "#84cc16" };
-  autocomplete(form.querySelector("[data-autocomplete-url]"), {
-    render(item) {
-      const swatch = document.createElement("span");
-      swatch.className = "swatch";
-      swatch.style.background = colors[item.document.category] || "#9ca3af";
-      const text = document.createElement("span");
-      text.className = "suggestion";
-      text.innerHTML = item.highlighted; // escaped by the server, <mark> added
-      const details = document.createElement("small");
-      details.textContent = `${item.document.brand} · € ${item.document.price}`;
-      text.append(details);
-      const row = document.createDocumentFragment();
-      row.append(swatch, text);
-      return row;
-    },
-  });
+  // The dropdown as the search console sets it up: the server draws it.
+  autocomplete(form.querySelector("[data-autocomplete-url]"), { mode: "html" });
 </script>
 </body>
 </html>

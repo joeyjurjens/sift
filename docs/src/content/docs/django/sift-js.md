@@ -24,7 +24,7 @@ Load it as an ES module from Django's static files:
 
   const form = document.getElementById("search");
   searchForm(form, { mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"] });
-  autocomplete(form.querySelector("[data-autocomplete-url]"));
+  autocomplete(form.querySelector("[data-autocomplete-url]"), { mode: "html" });
 </script>
 ```
 
@@ -155,41 +155,36 @@ To answer these requests at a URL of their own, use `FacetValuesView` with the p
 
 ## Autocomplete
 
-`autocomplete(input, options)` turns a text input into an accessible combobox. It gets suggestions from an [`AutocompleteView`](search-pages.md#autocomplete). It sets the ARIA roles and handles the arrow keys, Enter, Escape and Tab.
+`autocomplete(input, options)` shows the list an [`AutocompleteView`](search-suggestions.md#the-view) serves under a text input, as an accessible combobox. It sets the ARIA roles and handles the arrow keys, Enter, Escape and Tab.
+
+```js
+autocomplete(input, { mode: "html" });
+```
+
+In `"html"` mode the view's template draws the list, so it looks as the [search console](search-suggestions.md#setting-it-up-in-the-search-console) set it up. In `"json"` mode the page draws it from the JSON with `render(data, query)`. The default, `renderSuggestions(data)`, which sift.js also exports, draws the same markup as the template. A `render` returns an element with `role="listbox"` holding `role="option"` elements, or that as an HTML string. Escape anything you add to a string yourself.
 
 ```js
 autocomplete(input, {
-  render(item) {
-    const row = document.createElement("span");
-    row.innerHTML = item.highlighted; // escaped by the server
-    row.prepend(Object.assign(document.createElement("img"), { src: item.document.image_url, alt: "" }));
-    return row;
-  },
-  onSelect(item, { input }) {
-    if (item.kind === "search") {
-      input.value = item.label;
-      input.form.requestSubmit();
-    } else {
-      location.href = `/products/${item.id}/`;
-    }
+  mode: "json",
+  render(data) {
+    const list = renderSuggestions(data);
+    list?.querySelectorAll(".sift-suggestion__price").forEach((price) => price.classList.add("price"));
+    return list;
   },
 });
 ```
 
-`item.document` holds the fields listed in the view's `document_fields`.
-
 | Option | Default | Meaning |
 |---|---|---|
-| `url` | The input's `data-autocomplete-url` | The autocomplete endpoint. `QueryField(autocomplete_url=...)` sets the attribute. |
-| `render(item, query)` | The highlighted label | Returns a DOM node or an HTML string. Escape anything you add to a string yourself. |
-| `onSelect(item, { input })` | Fills in the label and submits the form | What choosing a suggestion does |
-| `minLength` | `2` | Characters typed before suggestions appear |
+| `mode` | | `"html"` or `"json"`. Required. |
+| `url` | The input's `data-autocomplete-url` | The view. `QueryField(autocomplete_url=...)` sets the attribute. |
+| `render(data, query)` | `renderSuggestions(data)` | In `"json"` mode, draws the list |
+| `onSelect({ value, url, option }, { input })` | Opens `url` if the option has one, else fills in `value` and submits the form | What choosing an option does |
+| `minLength` | `2` | Characters typed before the list appears |
 | `debounce` | `150` | Milliseconds to wait after the last keystroke |
 | `param` | `"q"` | The query parameter |
 
-Suggested searches, the admin's and those other visitors made with [analytics](analytics.md) installed, are listed first. They have the class `sift-autocomplete__option--search`, and choosing one searches for it.
-
-The suggestions are a `ul.sift-autocomplete` placed after the input, with an `li.sift-autocomplete__option` for each. The active one has `aria-selected="true"`. sift.js adds no styles, so style the list as you like.
+An option's `value` is its `data-sift-value` and its `url` its `data-sift-url`. The list goes in a `div.sift-suggestions-box` placed after the input. The active option has `aria-selected="true"`. `django_sift/suggestions.css` styles the list; see [Styles](search-suggestions.md#styles).
 
 `autocomplete()` returns an object with `close()` and `destroy()`.
 
@@ -215,6 +210,7 @@ See [Analytics](analytics.md#clicks) for what is recorded.
 ## See also
 
 - [Search pages](search-pages.md)
+- [Search suggestions](search-suggestions.md)
 - [Autocomplete](../guides/autocomplete.md)
 - [Analytics](analytics.md)
 - [sift.js API reference](../reference/django/sift-js.md)

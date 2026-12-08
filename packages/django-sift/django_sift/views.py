@@ -16,7 +16,6 @@ They build on Django's own mixins, so the usual hooks work: ``FormMixin``'s
 
 import asyncio
 import hashlib
-import html
 from collections.abc import Collection, Sequence
 from typing import Any, Literal, cast
 
@@ -32,6 +31,8 @@ from django.http import (
     JsonResponse,
 )
 from django.middleware.csrf import CsrfViewMiddleware
+from django.template.response import TemplateResponse
+from django.utils.cache import patch_vary_headers
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import View
@@ -40,9 +41,8 @@ from django.views.generic.edit import FormMixin
 
 from asgiref.sync import sync_to_async
 
-from django_sift import suggestions
 from django_sift.forms import CLEAR, FacetField, SearchForm
-from django_sift.forms.managed import default_form
+from django_sift.forms.managed import default_form, meta_of
 from django_sift.searching import (
     SearchRequest,
     asuggestion_for,
@@ -50,13 +50,15 @@ from django_sift.searching import (
     suggestion_for,
 )
 from django_sift.signals import conversion_recorded, result_clicked, search_performed
+from django_sift.suggestions import dropdown
+from django_sift.suggestions import searches as searches_module
+from django_sift.suggestions.definition import Suggestions, suggestions_for
+from django_sift.suggestions.dropdown import Dropdown
 from django_sift.throttling import ThrottleMixin
 from python_sift.exceptions import InvalidCursor
-from python_sift.query.nodes import Autocomplete
 from python_sift.query.search import Search
 from python_sift.query.spelling import Suggestion
-from python_sift.results import Bucket, Results
-from python_sift.schema.fields import Field
+from python_sift.results import Bucket, Hit, Results
 from python_sift.schema.index import Index
 
 ALL_FIELDS = "__all__"
@@ -688,61 +690,68 @@ class AsyncFacetValuesView(FacetValuesView):
 
 
 class AutocompleteView(ThrottleMixin, View):
-    """Suggestions as you type: ``GET ?q=sea vi`` -> ``{"results": [{"id", "label"}]}``.
+    """The dropdown under a search page's search box, as visitors type:
+    ``GET ?q=sea vi``.
 
-        class ArticleAutocomplete(AutocompleteView):
-            index = ArticleIndex
-            label_field = ArticleIndex.title
+        class ProductSuggestions(AutocompleteView):
+            form_class = ProductSearchForm
 
-    Each suggestion has ``label`` (plain text) and ``highlighted`` (safe HTML
-    with the typed words in ``<mark>``). Every word must match and the last
-    one as a prefix (``sift.Autocomplete``),
-    on the index's ``autocomplete=True`` fields. ``document_fields`` adds
-    those fields of each document; nothing else is published. Queries shorter
-    than ``min_length`` return no results; longer than ``max_length`` are a 400.
+    It shows what the form's suggestions say (``Meta.suggestions``, changed
+    in the search console; see ``django_sift.suggestions``): searches others
+    made, then items whose words start like the typed ones
+    (``sift.Autocomplete``), each in its lines. Without a ``form_class``,
+    ``index``'s default form's.
+
+    A request preferring HTML (sift.js's ``autocomplete()`` in ``"html"``
+    mode) gets ``template_name`` rendered with ``dropdown``; others get the
+    dropdown as JSON (``Dropdown.to_json()``). ``get_dropdown()`` is the
+    place to change what's suggested, ``get_item_url()`` where choosing an
+    item goes. Queries shorter than ``min_length`` get an empty dropdown;
+    longer than ``max_length`` are a 400.
     """
 
-    index: type[Index]
-    label_field: Field[Any] | str
-    document_fields: Collection[str] = ()
+    form_class: type[SearchForm] | None = None
+    index: type[Index] | None = None
+    template_name: str = dropdown.TEMPLATE
     search_throttle_scope: str | None = "autocomplete"
     throttle_json = True
     query_param: str = "q"
     min_length: int = 2
     max_length: int = 100
-    limit: int = 10
-    searches: int = 5
-    """How many searches to suggest as well (``searches`` in the JSON; see
-    ``django_sift.suggestions``); 0 for none."""
     searches_timeout: int = 60
     """Seconds the searches suggested for a start are kept in the cache."""
     using: str | None = None
 
+    def get_form_class(self) -> type[SearchForm]:
+        if self.form_class is not None:
+            return self.form_class
+        if self.index is not None:
+            return default_form(self.index)
+        raise ImproperlyConfigured(
+            f"{type(self).__name__} needs a form_class, or an index for its "
+            "default form."
+        )
+
     def get_index(self) -> type[Index]:
-        return self.index
+        return meta_of(self.get_form_class()).index
+
+    def get_suggestions(self) -> Suggestions:
+        """What the dropdown shows: the form's, with the admin's changes."""
+        return suggestions_for(self.get_form_class())
 
     def get_base_search(self) -> Search[Any]:
-        """The search suggestions come from: override to scope it for the
-        request, as the search page does (the same signature, so one mixin
-        serves both)."""
+        """The search items come from: override to scope it for the request,
+        as the search page does (the same signature, so one mixin serves
+        both)."""
         return self.get_index().search()
 
-    def label_name(self) -> str:
-        return (
-            self.label_field
-            if isinstance(self.label_field, str)
-            else self.label_field.name
-        )
-
-    def get_search(self, text: str) -> Search[Any]:
-        search = (
-            self.get_base_search()
-            .query(Autocomplete(text))
-            .highlight(self.index.get_field(self.label_name()))
-            .only(self.label_name(), *self.document_fields)
-            .page(1, size=self.limit)
-        )
+    def get_search(self, text: str, suggestions: Suggestions) -> Search[Any]:
+        search = dropdown.items_search(self.get_base_search(), suggestions, text)
         return search.using(self.using) if self.using else search
+
+    def get_item_url(self, hit: Hit[Any]) -> str:
+        """Where choosing ``hit`` goes; empty searches for its title instead."""
+        return ""
 
     def get_text(self, request: HttpRequest) -> str | HttpResponse:
         text = request.GET.get(self.query_param, "").strip()
@@ -755,90 +764,82 @@ class AutocompleteView(ThrottleMixin, View):
             )
         return text
 
-    def get_json(
-        self, results: Results[Any] | None, searches: list[dict[str, str]]
-    ) -> dict[str, Any]:
-        label = self.label_name()
-        suggestions = []
-        for hit in results or ():
-            document = hit.to_json([label, *self.document_fields])["document"]
-            text = document.pop(label)
-            fragments = hit.highlights.get(label)
-            suggestion = {
-                "id": hit.id,
-                "label": text,
-                # Safe HTML: the label escaped, with the matched part in <mark>.
-                "highlighted": fragments[0] if fragments else html.escape(str(text)),
-            }
-            if self.document_fields:
-                suggestion["document"] = document
-            suggestions.append(suggestion)
-        return {"results": suggestions, "searches": searches}
+    def get_dropdown(
+        self,
+        text: str,
+        suggestions: Suggestions,
+        searches: list[str],
+        results: Results[Any] | None,
+    ) -> Dropdown:
+        """The dropdown for ``text``: override to add, drop or change what's
+        suggested (``dataclasses.replace`` on what this returns)."""
+        return dropdown.build(
+            self.get_index(),
+            suggestions,
+            text,
+            searches=searches,
+            results=results,
+            url_of=self.get_item_url,
+            typed=searches_module.normalise(text),
+        )
 
-    def _searches_key(self, typed: str) -> str:
+    def render_dropdown(self, request: HttpRequest, found: Dropdown) -> HttpResponse:
+        if request.get_preferred_type(["application/json", "text/html"]) == "text/html":
+            response: HttpResponse = TemplateResponse(
+                request, self.template_name, {"dropdown": found}
+            )
+        else:
+            response = JsonResponse(found.to_json())
+        patch_vary_headers(response, ["Accept"])
+        return response
+
+    def _searches_key(self, typed: str, limit: int) -> str:
         digest = hashlib.blake2b(typed.encode(), digest_size=16).hexdigest()
-        return f"sift:suggested:{self.index._meta.name}:{self.searches}:{digest}"
+        return f"sift:suggested:{self.get_index()._meta.name}:{limit}:{digest}"
 
-    def suggested_searches(self, typed: str) -> list[str]:
-        """``suggestions.suggested_searches`` for ``typed``, kept in Django's cache
-        for ``searches_timeout`` seconds: each keystroke asks again, and
-        everyone typing the same start gets the same answer."""
-        key = self._searches_key(typed)
+    def suggested_searches(self, text: str, limit: int) -> list[str]:
+        """``searches.suggested_searches`` for ``text``, kept in Django's
+        cache for ``searches_timeout`` seconds: each keystroke asks again,
+        and everyone typing the same start gets the same answer."""
+        typed = searches_module.normalise(text)
+        if not typed or limit <= 0:
+            return []
+        key = self._searches_key(typed, limit)
         found = cache.get(key)
         if found is None:
-            found = suggestions.suggested_searches(
-                self.index._meta.name, typed, self.searches
+            found = searches_module.suggested_searches(
+                self.get_index()._meta.name, typed, limit
             )
             cache.set(key, found, self.searches_timeout)
         return found
 
-    async def asuggested_searches(self, typed: str) -> list[str]:
-        key = self._searches_key(typed)
+    async def asuggested_searches(self, text: str, limit: int) -> list[str]:
+        typed = searches_module.normalise(text)
+        if not typed or limit <= 0:
+            return []
+        key = self._searches_key(typed, limit)
         found = await cache.aget(key)
         if found is None:
-            found = await sync_to_async(suggestions.suggested_searches)(
-                self.index._meta.name, typed, self.searches
+            found = await sync_to_async(searches_module.suggested_searches)(
+                self.get_index()._meta.name, typed, limit
             )
             await cache.aset(key, found, self.searches_timeout)
-        return found
-
-    def searches_for(self, text: str) -> list[dict[str, str]]:
-        """Searches people made that start like ``text``, each with
-        ``highlighted``: safe HTML, the typed start in ``<mark>``."""
-        typed = suggestions.normalise(text)
-        if not typed or not self.searches:
-            return []
-        return self.searches_json(typed, self.suggested_searches(typed))
-
-    async def asearches_for(self, text: str) -> list[dict[str, str]]:
-        typed = suggestions.normalise(text)
-        if not typed or not self.searches:
-            return []
-        return self.searches_json(typed, await self.asuggested_searches(typed))
-
-    def searches_json(self, typed: str, queries: list[str]) -> list[dict[str, str]]:
-        found = []
-        for query in queries:
-            start = 0 if query.startswith(typed) else query.find(f" {typed}") + 1
-            end = start + len(typed)
-            found.append(
-                {
-                    "query": query,
-                    "highlighted": html.escape(query[:start])
-                    + f"<mark>{html.escape(query[start:end])}</mark>"
-                    + html.escape(query[end:]),
-                }
-            )
         return found
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         text = self.get_text(request)
         if isinstance(text, HttpResponse):
             return text
+        suggestions = self.get_suggestions()
         if len(text) < self.min_length:
-            return JsonResponse(self.get_json(None, []))
-        searches = self.searches_for(text)
-        return JsonResponse(self.get_json(self.get_search(text).execute(), searches))
+            return self.render_dropdown(request, Dropdown(text))
+        searches = self.suggested_searches(text, suggestions.searches)
+        results = (
+            self.get_search(text, suggestions).execute() if suggestions.items else None
+        )
+        return self.render_dropdown(
+            request, self.get_dropdown(text, suggestions, searches, results)
+        )
 
 
 class AsyncAutocompleteView(AutocompleteView):
@@ -848,9 +849,19 @@ class AsyncAutocompleteView(AutocompleteView):
         text = self.get_text(request)
         if isinstance(text, HttpResponse):
             return text
+        suggestions = self.get_suggestions()
         if len(text) < self.min_length:
-            return JsonResponse(self.get_json(None, []))
+            return self.render_dropdown(request, Dropdown(text))
+
+        async def items() -> Results[Any] | None:
+            if not suggestions.items:
+                return None
+            return await self.get_search(text, suggestions).aexecute()
+
         searches, results = await asyncio.gather(
-            self.asearches_for(text), self.get_search(text).aexecute()
+            self.asuggested_searches(text, suggestions.searches), items()
         )
-        return JsonResponse(self.get_json(results, searches))
+        found = await sync_to_async(self.get_dropdown)(
+            text, suggestions, searches, results
+        )
+        return self.render_dropdown(request, found)

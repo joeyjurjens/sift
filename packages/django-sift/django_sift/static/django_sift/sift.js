@@ -7,7 +7,7 @@
  *       mode: "html",
  *       targets: ["[data-sift-results]", "[data-sift-facets]"],
  *     });
- *     autocomplete(document.querySelector("[data-autocomplete-url]"));
+ *     autocomplete(document.querySelector("[data-autocomplete-url]"), { mode: "html" });
  *   </script>
  *
  * searchForm() updates results without a page reload:
@@ -20,8 +20,10 @@
  * (`?sift_facet=…&sift_facet_q=…`), shows the listed ones that match and
  * adds the ones the list left out; ticking one searches as usual. Each
  * answer is also a `sift:facet-values` event, for pages rendering their own.
- * autocomplete() turns an input into an accessible combobox fed by an
- * AutocompleteView.
+ * autocomplete() turns an input into an accessible combobox showing the
+ * dropdown an AutocompleteView answers: in mode "html" its template's
+ * markup, in mode "json" what `render(data)` draws (by default the same
+ * markup, renderSuggestions()). django_sift/suggestions.css styles it.
  */
 
 
@@ -410,96 +412,198 @@ export function searchForm(form, options = {}) {
 
 let ids = 0;
 
+function element(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter((child) => child != null));
+  return node;
+}
+
+function fromHTML(html) {
+  const template = document.createElement("template");
+  template.innerHTML = html; // escaped by the server, with <mark> added
+  return template.content;
+}
+
 /**
+ * The dropdown as sift/suggestions/dropdown.html draws it, from the JSON an
+ * AutocompleteView answers; json mode's default `render`.
+ * @param {object} data
+ * @param {{searches?: string, suggestions?: string}} [words] Headings.
+ * @returns {Node|null}
+ */
+export function renderSuggestions(data, words = {}) {
+  const searches = data.searches || [];
+  const items = data.items || [];
+  if (!searches.length && !items.length) return null;
+  const root = element("div", "sift-suggestions");
+  root.setAttribute("role", "listbox");
+  root.setAttribute("aria-label", words.suggestions || "Suggestions");
+  const group = (kind, label) => {
+    const list = element("ul", `sift-suggestions__group sift-suggestions__group--${kind}`);
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", label);
+    const heading = element("li", "sift-suggestions__heading", label);
+    heading.setAttribute("role", "presentation");
+    heading.setAttribute("aria-hidden", "true");
+    list.append(heading);
+    root.append(list);
+    return list;
+  };
+  const option = (kind, value, url) => {
+    const node = element("li", `sift-suggestion sift-suggestion--${kind}`);
+    node.setAttribute("role", "option");
+    node.setAttribute("aria-selected", "false");
+    node.dataset.siftValue = value;
+    if (url) node.dataset.siftUrl = url;
+    return node;
+  };
+  if (searches.length) {
+    const list = group("searches", words.searches || "Searches");
+    for (const search of searches) {
+      const node = option("search", search.query);
+      node.append(element("span", "sift-suggestion__title", fromHTML(search.html)));
+      list.append(node);
+    }
+  }
+  if (items.length) {
+    const list = group("items", data.items_label || "Matches");
+    const size = Math.max(0, ...items.flatMap((item) => item.lines.map((line) => line.picture?.width || 0)));
+    if (size) root.style.setProperty("--sift-picture-size", `${size}px`);
+    for (const item of items) {
+      const node = option("item", item.label, item.url);
+      node.dataset.siftId = item.id;
+      const named = (line, ...content) => [
+        line.name ? element("span", "sift-suggestion__name", `${line.name}:`) : null,
+        line.name ? " " : null,
+        ...content,
+      ];
+      const pictures = item.lines.filter((line) => line.show === "image");
+      for (const line of pictures) {
+        const image = element("img", "sift-suggestion__picture");
+        Object.assign(image, { src: line.picture.url, width: line.picture.width, height: line.picture.height, alt: "", loading: "lazy", decoding: "async" });
+        node.append(image);
+      }
+      if (!pictures.length && size) node.append(element("span", "sift-suggestion__picture sift-suggestion__picture--none"));
+      const body = element("span", "sift-suggestion__body");
+      for (const line of item.lines.filter((each) => each.show === "title" || each.show === "text")) {
+        const text = element("span", `sift-suggestion__${line.show}`, ...named(line, fromHTML(line.html)));
+        text.dataset.siftField = line.field;
+        body.append(text);
+      }
+      node.append(body);
+      for (const line of item.lines.filter((each) => each.show === "price")) {
+        const price = element("data", "sift-suggestion__price", ...named(line, line.text));
+        price.value = line.value;
+        price.dataset.siftField = line.field;
+        node.append(price);
+      }
+      list.append(node);
+    }
+  }
+  return root;
+}
+
+/**
+ * Turns a search box into an accessible combobox showing the dropdown an
+ * AutocompleteView answers: suggested searches, then items.
+ *
  * @param {HTMLInputElement} input
- * @param {object} [options]
+ * @param {object} options
+ * @param {"html"|"json"} options.mode
+ *   "html": the view answers the dropdown's HTML (its template,
+ *   sift/suggestions/dropdown.html), shown as it comes. "json": it answers
+ *   JSON, and `render` draws it.
  * @param {string} [options.url] Defaults to the input's data-autocomplete-url.
- * @param {(item: object, query: string) => Node|string} [options.render]
- *   Render one suggestion. Strings are inserted as HTML, so escape what you
- *   build. Defaults to the server's `highlighted` label (escaped server-side).
- * @param {(item: object, context: {input: HTMLInputElement}) => void} [options.onSelect]
- *   Defaults to filling in the label and submitting the input's form.
+ * @param {(data: object, query: string) => Node|string|null} [options.render]
+ *   json mode: draw the dropdown, an element with role="listbox" holding
+ *   role="option" elements, each with data-sift-value (what choosing it
+ *   searches for) and optionally data-sift-url (where it goes). Strings are
+ *   inserted as HTML, so escape what you build. Defaults to
+ *   renderSuggestions(), the same markup as the template.
+ * @param {(choice: {value: string, url: string, option: Element}, context: {input: HTMLInputElement}) => void} [options.onSelect]
+ *   Defaults to going to the url, or else filling in the value and
+ *   submitting the input's form.
  * @param {number} [options.minLength=2]
  * @param {number} [options.debounce=150]
  * @param {string} [options.param="q"]
  */
 export function autocomplete(input, options = {}) {
   const {
+    mode,
     url = input.dataset.autocompleteUrl,
-    render = (item) => item.highlighted,
-    onSelect = (item, { input: field }) => {
-      field.value = item.label;
+    render = (data) => renderSuggestions(data),
+    onSelect = ({ value, url: target }, { input: field }) => {
+      if (target) {
+        location.href = target;
+        return;
+      }
+      field.value = value;
       field.form?.requestSubmit();
     },
     minLength = 2,
     debounce = 150,
     param = "q",
   } = options;
+  if (mode !== "html" && mode !== "json") throw new Error('autocomplete(): pass mode: "html" or "json".');
   if (!url) throw new Error("autocomplete(): pass options.url or set data-autocomplete-url.");
 
-  const listbox = document.createElement("ul");
-  listbox.id = `sift-autocomplete-${++ids}`;
-  listbox.className = "sift-autocomplete";
-  listbox.setAttribute("role", "listbox");
-  listbox.hidden = true;
-  input.after(listbox);
+  const id = `sift-suggestions-${++ids}`;
+  const box = element("div", "sift-suggestions-box");
+  input.after(box);
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-autocomplete", "list");
-  input.setAttribute("aria-controls", listbox.id);
   input.setAttribute("aria-expanded", "false");
   input.setAttribute("autocomplete", "off");
 
-  let items = [];
+  let choices = [];
   let active = -1;
   let controller = null;
 
   function close() {
-    listbox.hidden = true;
-    listbox.replaceChildren();
-    items = [];
+    box.replaceChildren();
+    choices = [];
     active = -1;
     input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-controls");
     input.removeAttribute("aria-activedescendant");
   }
 
   function highlight(index) {
     active = index;
-    for (const [position, option] of [...listbox.children].entries()) {
+    for (const [position, option] of choices.entries()) {
       option.setAttribute("aria-selected", String(position === index));
     }
-    if (index >= 0) input.setAttribute("aria-activedescendant", listbox.children[index].id);
-    else input.removeAttribute("aria-activedescendant");
+    if (index >= 0) {
+      input.setAttribute("aria-activedescendant", choices[index].id);
+      choices[index].scrollIntoView({ block: "nearest" });
+    } else input.removeAttribute("aria-activedescendant");
   }
 
   function choose(index) {
-    const item = items[index];
+    const option = choices[index];
     close();
-    if (item) onSelect(item, { input });
+    if (option) onSelect({ value: option.dataset.siftValue ?? option.textContent.trim(), url: option.dataset.siftUrl || "", option }, { input });
   }
 
-  function show(results, query) {
-    items = results;
-    listbox.replaceChildren(
-      ...results.map((item, position) => {
-        const option = document.createElement("li");
-        option.id = `${listbox.id}-${position}`;
-        option.className = "sift-autocomplete__option";
-        if (item.kind === "search") option.classList.add("sift-autocomplete__option--search");
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", "false");
-        const content = render(item, query);
-        if (content instanceof Node) option.append(content);
-        else option.innerHTML = content;
-        option.addEventListener("mousedown", (event) => {
-          event.preventDefault(); // keep focus in the input
-          choose(position);
-        });
-        return option;
-      })
-    );
-    listbox.hidden = results.length === 0;
-    input.setAttribute("aria-expanded", String(results.length > 0));
+  function show(content) {
+    box.replaceChildren();
+    if (typeof content === "string") box.append(fromHTML(content));
+    else if (content) box.append(content);
+    const listbox = box.querySelector("[role=listbox]");
+    choices = listbox ? [...listbox.querySelectorAll("[role=option]")] : [];
     active = -1;
+    if (!choices.length) return close();
+    listbox.id = id;
+    choices.forEach((option, position) => {
+      option.id = `${id}-${position}`;
+      option.addEventListener("mousedown", (event) => {
+        event.preventDefault(); // keep focus in the input
+        choose(position);
+      });
+    });
+    input.setAttribute("aria-controls", id);
+    input.setAttribute("aria-expanded", "true");
   }
 
   const fetchSuggestions = debounced(async () => {
@@ -510,30 +614,26 @@ export function autocomplete(input, options = {}) {
     const target = new URL(url, location.href);
     target.searchParams.set(param, query);
     try {
-      const response = await fetch(target, { signal: controller.signal, headers: { Accept: "application/json" } });
-      if (response.ok) {
-        const data = await response.json();
-        // Searches people made come first, as searches; then documents.
-        const searches = (data.searches || []).map((item) => ({
-          kind: "search",
-          label: item.query,
-          highlighted: item.highlighted,
-        }));
-        show([...searches, ...data.results], query);
-      }
+      const response = await fetch(target, {
+        signal: controller.signal,
+        headers: { Accept: mode === "html" ? "text/html" : "application/json" },
+      });
+      if (!response.ok) return;
+      if (mode === "html") show(await response.text());
+      else show(render(await response.json(), query));
     } catch (error) {
       if (error.name !== "AbortError") close();
     }
   }, debounce);
 
   const onKeyDown = (event) => {
-    if (listbox.hidden) return;
+    if (!choices.length) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      highlight((active + 1) % items.length);
+      highlight((active + 1) % choices.length);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      highlight(active <= 0 ? items.length - 1 : active - 1);
+      highlight(active <= 0 ? choices.length - 1 : active - 1);
     } else if (event.key === "Enter" && active >= 0) {
       event.preventDefault();
       choose(active);
@@ -557,7 +657,7 @@ export function autocomplete(input, options = {}) {
     destroy() {
       controller?.abort();
       close();
-      listbox.remove();
+      box.remove();
       input.removeEventListener("input", fetchSuggestions);
       input.removeEventListener("keydown", onKeyDown);
       input.removeEventListener("blur", onBlur);

@@ -8,11 +8,11 @@ This page lists the API of `django_sift/sift.js`. For explanations and examples,
 ```jinja
 {% load static %}
 <script type="module">
-  import { searchForm, autocomplete, facetSearch } from "{% static 'django_sift/sift.js' %}";
+  import { searchForm, autocomplete, facetSearch, renderSuggestions } from "{% static 'django_sift/sift.js' %}";
 </script>
 ```
 
-The module exports three functions: `searchForm()`, `facetSearch()` and `autocomplete()`.
+The module exports four functions: `searchForm()`, `facetSearch()`, `autocomplete()` and `renderSuggestions()`.
 
 ## `searchForm(form, options)`
 
@@ -93,31 +93,38 @@ Each answer is dispatched on `root` as `sift:facet-values`. A failed request is 
 
 ## `autocomplete(input, options)`
 
-Turns a text input into a combobox fed by an `AutocompleteView`. It throws an `Error` without a URL.
+Shows the list an `AutocompleteView` serves under a text input, as a combobox. It throws an `Error` without a valid `mode` or a URL.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `url` | `string` | The input's `data-autocomplete-url` | The autocomplete endpoint |
-| `render` | `(item, query) => Node \| string` | `item.highlighted` | One suggestion's content. A string is inserted as HTML. |
-| `onSelect` | `(item, { input }) => void` | Sets the input's value to `item.label` and submits its form | What choosing a suggestion does |
-| `minLength` | `number` | `2` | Characters typed before suggestions are fetched |
+| `mode` | `"html" \| "json"` | | `"html"` shows the view's HTML as it comes. `"json"` asks for JSON and draws it with `render`. Required. |
+| `url` | `string` | The input's `data-autocomplete-url` | The view |
+| `render` | `(data, query) => Node \| string \| null` | `renderSuggestions(data)` | In `"json"` mode, draws the list: an element with `role="listbox"` holding `role="option"` elements. A string is inserted as HTML. |
+| `onSelect` | `({ value, url, option }, { input }) => void` | Opens `url` if there is one, else sets the input's value to `value` and submits its form | What choosing an option does |
+| `minLength` | `number` | `2` | Characters typed before the list is fetched |
 | `debounce` | `number` | `150` | Milliseconds to wait after the last keystroke |
 | `param` | `string` | `"q"` | The query parameter |
 
-The items are the response's `searches` first, then its `results`. A suggested search becomes `{ kind: "search", label, highlighted }`, with `label` set to the search text. A result keeps the view's keys: `id`, `label`, `highlighted` and, when the view has `document_fields`, `document`.
+`value` is the option's `data-sift-value`, or its text. `url` is its `data-sift-url`, or `""`. The JSON is described in [Search suggestions](../../django/search-suggestions.md#in-the-browser).
 
-The arrow keys move through the suggestions. Enter chooses the active one. Escape and Tab close the list. A failed request closes it too.
+The arrow keys move through the options. Enter chooses the active one. Escape and Tab close the list. A failed request closes it too.
 
 | Method | Meaning |
 |---|---|
 | `close()` | Closes the list |
 | `destroy()` | Aborts the running request, removes the list and removes the event listeners |
 
+## `renderSuggestions(data, words)`
+
+Draws the list from an `AutocompleteView`'s JSON with the same markup as its template, `sift/suggestions/dropdown.html`. Returns `null` when there's nothing to suggest. `words` can replace the English headings: `{ suggestions: "…", searches: "…" }`.
+
 ## Data attributes
 
 | Attribute | On | Read by | Meaning |
 |---|---|---|---|
 | `data-autocomplete-url` | The input | `autocomplete()` | The default `url`. `QueryField(autocomplete_url=...)` renders it. |
+| `data-sift-value` | An option | `autocomplete()` | What choosing it searches for |
+| `data-sift-url` | An option | `autocomplete()` | Where choosing it goes |
 | `data-sift-hit` | A result | `searchForm()` | The result's document id, for click tracking |
 | `data-sift-position` | A result | `searchForm()` | The result's position, from 1. Clicks without a valid position aren't sent. |
 | `data-sift-convert` | An element inside a result | `searchForm()` | A conversion kind, such as `add_to_cart`, sent instead of a click |
@@ -131,16 +138,18 @@ The checkboxes widget's templates render the `data-sift-facet*` and `data-sift-o
 
 ## Classes and ARIA attributes
 
-sift.js adds no styles. It sets these classes and attributes:
+sift.js adds no styles; `django_sift/suggestions.css` styles the suggestions list. It sets these classes and attributes:
 
 | Class or attribute | Element | When |
 |---|---|---|
 | `sift-loading` | The form | While a search loads |
-| `sift-autocomplete` | The `<ul>` placed after the input | Always. It has `role="listbox"` and is `hidden` when empty. |
-| `sift-autocomplete__option` | Each `<li>` | Always. It has `role="option"`. |
-| `sift-autocomplete__option--search` | An `<li>` | The suggestion is a suggested search |
-| `aria-selected="true"` | An `<li>` | The suggestion is active |
-| `role="combobox"`, `aria-autocomplete="list"`, `aria-controls`, `aria-expanded`, `aria-activedescendant`, `autocomplete="off"` | The input | Set by `autocomplete()` |
+| `sift-suggestions-box` | The `<div>` placed after the input | Always. It holds the list, and is empty while the list is closed. |
+| `id` | The list and each option | Set by `autocomplete()`, for `aria-controls` and `aria-activedescendant` |
+| `aria-selected="true"` | An option | The option is active |
+| `role="combobox"`, `aria-autocomplete="list"`, `aria-expanded`, `autocomplete="off"` | The input | Set by `autocomplete()` |
+| `aria-controls`, `aria-activedescendant` | The input | Set while the list is open |
+
+The list's own classes are listed in [Search suggestions](../../django/search-suggestions.md#the-html).
 
 ## See also
 

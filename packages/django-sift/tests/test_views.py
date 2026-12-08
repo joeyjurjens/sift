@@ -240,25 +240,46 @@ class TestSafeguards:
 
 
 class TestAutocomplete:
-    def test_suggestions_with_chosen_fields(self):
+    def test_suggestions_show_the_forms_lines(self):
         data = Client().get("/autocomplete/", {"q": "search eng"}).json()
+        engines = str(Article.objects.get(title="Search engines").pk)
         assert data == {
-            "results": [
+            "query": "search eng",
+            "searches": [],  # nothing recorded: analytics are off
+            "items_label": "Articles",
+            "items": [
                 {
-                    "id": str(Article.objects.get(title="Search engines").pk),
+                    "id": engines,
                     "label": "Search engines",
-                    "highlighted": "<mark>Search</mark> <mark>eng</mark>ines",
-                    "document": {"category": "dev"},
+                    "url": "",
+                    "lines": [
+                        {
+                            "field": "title",
+                            "show": "title",
+                            "name": "",
+                            "text": "Search engines",
+                            "html": "<mark>Search</mark> <mark>eng</mark>ines",
+                            "value": "Search engines",
+                            "picture": None,
+                        },
+                        {
+                            "field": "category",
+                            "show": "text",
+                            "name": "",
+                            "text": "dev",
+                            "html": "dev",
+                            "value": "dev",
+                            "picture": None,
+                        },
+                    ],
+                    "document": {"title": "Search engines", "category": "dev"},
                 }
             ],
-            "searches": [],  # nothing recorded: analytics are off
         }
 
     def test_short_queries_return_nothing_and_long_ones_are_rejected(self):
-        assert Client().get("/autocomplete/", {"q": "s"}).json() == {
-            "results": [],
-            "searches": [],
-        }
+        data = Client().get("/autocomplete/", {"q": "s"}).json()
+        assert data["items"] == [] and data["searches"] == []
         assert Client().get("/autocomplete/", {"q": "x" * 101}).status_code == 400
 
     @pytest.mark.django_db(transaction=True)
@@ -268,7 +289,7 @@ class TestAutocomplete:
         async def get():
             return await AsyncClient().get("/async/autocomplete/", {"q": "gard"})
 
-        assert asyncio.run(get()).json()["results"][0]["label"] == "Gardening"
+        assert asyncio.run(get()).json()["items"][0]["label"] == "Gardening"
 
     def test_query_field_points_front_end_code_at_the_endpoint(self):
         from django_sift.forms import QueryField

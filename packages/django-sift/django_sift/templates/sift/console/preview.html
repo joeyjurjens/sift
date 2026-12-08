@@ -13,9 +13,9 @@
 <form method="get" class="sift-preview" data-sift-preview>
   <div class="sift-preview-bar">
     <label class="sift-visually-hidden" for="sift-preview-q">{% translate "Search" %}</label>
-    <input id="sift-preview-q" class="sift-preview-q" type="search" name="q" value="{{ text }}" placeholder="{% translate 'Search like a visitor…' %}" autocomplete="off" autofocus>
+    <div class="sift-preview-search"><input id="sift-preview-q" class="sift-preview-q" type="search" name="q" value="{{ text }}" placeholder="{% translate 'Search like a visitor…' %}" autocomplete="off" autofocus data-sift-suggestions-url="{{ suggestions_url }}"></div>
     <label class="sift-preview-choice">{% translate "Search page" %}
-      <select name="sift_form">{% for item in forms %}<option value="{{ item.key }}"{% if item.key == chosen.key %} selected{% endif %}>{{ item.title }}</option>{% endfor %}</select>
+      <select name="sift_form">{% for item in forms %}<option value="{{ item.key }}"{% if item.key == chosen.key %} selected{% endif %} data-sift-suggestions-url="{{ item.suggestions_url }}">{{ item.title }}</option>{% endfor %}</select>
     </label>
     {% if languages %}
     <label class="sift-preview-choice">{% translate "Language" %}

@@ -58,9 +58,10 @@ class ProductSearchJsonView(Highlighted, SearchJsonView):
 
 
 class ProductAutocomplete(AutocompleteView):
-    index = ProductIndex
-    label_field = ProductIndex.name
-    document_fields = ["brand", "category", "price"]
+    """The search box's suggestions: what they show is set up in the search
+    console (Search pages → Shop search → Search suggestions)."""
+
+    form_class = ProductSearchForm
 
 
 class ConfiguredSearchView(Highlighted, SearchView):

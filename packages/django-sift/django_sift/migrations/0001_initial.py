@@ -70,6 +70,23 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.CreateModel(
+            name='SearchSuggestions',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('form', models.CharField(help_text="The search page's key, e.g. “shop.products”; an index's name for the index's default page.", max_length=200, unique=True, verbose_name='search page')),
+                ('searches_shown', models.BooleanField(blank=True, help_text="Whether the dropdown starts with searches: ones you added, and with search analytics, popular ones that found something. Typing “win” offers “winter coat”. Empty keeps what the page's code says.", null=True, verbose_name='suggest searches')),
+                ('searches', models.PositiveSmallIntegerField(blank=True, help_text="At most this many searches, most popular first. Empty keeps what the page's code says, usually 5.", null=True, verbose_name='how many searches')),
+                ('items_shown', models.BooleanField(blank=True, help_text="Whether the dropdown shows items that match what's typed so far, e.g. products or articles, so visitors can go straight to one. Empty keeps what the page's code says.", null=True, verbose_name='suggest items')),
+                ('items', models.PositiveSmallIntegerField(blank=True, help_text="At most this many items, best match first. Empty keeps what the page's code says, usually 5.", null=True, verbose_name='how many items')),
+                ('updated_at', models.DateTimeField(auto_now=True, verbose_name='updated')),
+            ],
+            options={
+                'verbose_name': 'search suggestions',
+                'verbose_name_plural': 'search suggestions',
+                'ordering': ['form'],
+            },
+        ),
+        migrations.CreateModel(
             name='StopwordList',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
@@ -272,6 +289,24 @@ class Migration(migrations.Migration):
                 'verbose_name_plural': 'suggested searches',
                 'ordering': ['index_name', 'query'],
                 'constraints': [models.UniqueConstraint(fields=('index_name', 'query'), name='django_sift_suggested_search_unique')],
+            },
+        ),
+        migrations.CreateModel(
+            name='SuggestionLine',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('field', models.CharField(help_text='The index field whose value the line shows, e.g. “name”.', max_length=200, verbose_name='field')),
+                ('show', models.CharField(choices=[('title', 'Title'), ('text', 'Text'), ('image', 'Picture'), ('price', 'Price')], default='text', help_text='Title: larger, with what the visitor typed marked. Text: a smaller line under the title. Picture: a small image at the start of the item. Price: an amount of money at the end of the item.', max_length=10, verbose_name='shown as')),
+                ('position', models.PositiveSmallIntegerField(default=0, help_text='Order of the lines, lowest first. Pictures go at the start and prices at the end of an item whatever their place; text lines show in this order.', verbose_name='position')),
+                ('labelled', models.BooleanField(default=False, help_text="Put the field's name before the value, e.g. “Brand: Acme” rather than “Acme”.", verbose_name='with its name')),
+                ('size', models.PositiveSmallIntegerField(choices=[(32, 'Small (32 px)'), (48, 'Medium (48 px)'), (64, 'Large (64 px)')], default=48, help_text="For pictures: the width and height of the square it fills, in pixels. Images are made smaller to fit where the site can resize them, e.g. Wagtail's images.", verbose_name='picture size')),
+                ('currency', models.CharField(blank=True, help_text='For prices: what goes before the amount, e.g. “€” or “USD”. Empty shows the number alone.', max_length=10, verbose_name='currency')),
+                ('suggestions', models.ForeignKey(help_text='The search page whose suggested items show this line.', on_delete=django.db.models.deletion.CASCADE, related_name='lines', to='django_sift.searchsuggestions', verbose_name='search suggestions')),
+            ],
+            options={
+                'verbose_name': 'suggestion line',
+                'verbose_name_plural': 'suggestion lines',
+                'ordering': ['suggestions', 'position', 'pk'],
             },
         ),
         migrations.CreateModel(

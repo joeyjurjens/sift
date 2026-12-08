@@ -218,7 +218,17 @@ class Preview(IndexPage):
         context.update(
             sort_field=form[sort_name] if sort_name else None,
             title=_("Try a search · %(index)s") % {"index": index_title(self.index)},
-            forms=forms,
+            forms=[
+                {
+                    "key": item.key,
+                    "title": item.title,
+                    "suggestions_url": self.host.url(
+                        "form_suggestions_preview", name, item.key
+                    ),
+                }
+                for item in forms
+            ],
+            suggestions_url=self.host.url("form_suggestions_preview", name, chosen.key),
             chosen=chosen,
             backends=[(alias, stored_in(alias)) for alias in aliases],
             backend=backend,

@@ -9,6 +9,7 @@ from django_sift.forms import (
     SearchInput,
     SortField,
 )
+from django_sift.suggestions import Line, Show, Suggestions
 from tests.testapp.sift import ArticleIndex
 
 
@@ -32,6 +33,14 @@ class ArticleSearchForm(SearchForm):
 
     class Meta:
         index = ArticleIndex
+        suggestions = Suggestions(
+            searches=5,
+            items=10,
+            lines=(
+                Line(ArticleIndex.title, Show.TITLE),
+                Line(ArticleIndex.category, Show.TEXT),
+            ),
+        )
 
 
 class RankedArticleForm(SearchForm):

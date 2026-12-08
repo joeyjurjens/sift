@@ -29,7 +29,7 @@ from django_sift.contrib.analytics.recording import config
 from django_sift.indexes import ModelIndex
 from django_sift.indexing import tracking
 from django_sift.signals import conversion_recorded
-from django_sift.suggestions import MAX_LENGTH
+from django_sift.suggestions.searches import MAX_LENGTH
 from python_sift.registry import registry
 from python_sift.schema.index import Index
 

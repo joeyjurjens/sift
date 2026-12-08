@@ -213,10 +213,13 @@ def test_admin_preview_searches_as_you_type_and_pins(page: Page, site: str) -> N
     page.fill("[name=password]", "secret")
     page.press("[name=password]", "Enter")
     not_reloaded(page)
-    box = page.get_by_role("searchbox", name="Search")
+    # A combobox: it drops down the page's suggestions as visitors get them.
+    # Exact, so the "Search page" picker beside it doesn't match too.
+    box = page.get_by_role("combobox", name="Search", exact=True)
     box.press_sequentially("search", delay=40)
     expect(page.locator(".sift-results-head")).to_contain_text("3 results")
     expect(box).to_be_focused()
+    box.press("Escape")
     page.get_by_label("dev (2)").check()
     expect(page.locator(".sift-results-head")).to_contain_text("2 results")
     assert "category=dev" in page.url and still_same_page(page)

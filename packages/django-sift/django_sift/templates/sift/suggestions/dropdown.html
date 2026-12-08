@@ -1,0 +1,13 @@
+{% load i18n %}{% comment %}The dropdown under a search box: `dropdown` (django_sift.suggestions.dropdown.Dropdown)
+holds the searches and the items. sift.js's autocomplete() shows it, gives
+the options their ids and moves through them with the keyboard. Nothing
+when there's nothing to suggest.{% endcomment %}{% if dropdown %}<div class="sift-suggestions" role="listbox" aria-label="{% translate 'Suggestions' %}"{% if dropdown.pictures %} style="--sift-picture-size: {{ dropdown.pictures }}px"{% endif %}>
+{% if dropdown.searches %}<ul class="sift-suggestions__group sift-suggestions__group--searches" role="group" aria-label="{% translate 'Searches' %}">
+<li class="sift-suggestions__heading" role="presentation" aria-hidden="true">{% translate "Searches" %}</li>
+{% for search in dropdown.searches %}{% include "sift/suggestions/search.html" %}{% endfor %}
+</ul>{% endif %}
+{% if dropdown.items %}<ul class="sift-suggestions__group sift-suggestions__group--items" role="group" aria-label="{{ dropdown.items_label }}">
+<li class="sift-suggestions__heading" role="presentation" aria-hidden="true">{{ dropdown.items_label }}</li>
+{% for item in dropdown.items %}{% include "sift/suggestions/item.html" %}{% endfor %}
+</ul>{% endif %}
+</div>{% endif %}

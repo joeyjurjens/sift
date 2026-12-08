@@ -199,6 +199,10 @@ Filters that the page's code fixes show a lock and "Fixed by your developer", an
 
 Changes apply when you save, without a rebuild. Settings you leave empty stay as your developer set them up.
 
+### Search suggestions
+
+Each search page has a **Search suggestions** tab next to **Filters and sorting**. It sets up the list that drops down under the search box while visitors type: whether it suggests searches and items, how many of each, and how each item looks, built from lines such as a picture, the name, the brand and the price. A preview beside it shows the list as visitors get it, before you save. The **Search preview** shows the same list under its own search box. See [Search suggestions](search-suggestions.md).
+
 ## Ranking and synonyms
 
 The **Ranking and synonyms** section has a **Try a search** box at the top. It shows what a search becomes before the engine receives it: synonyms added, ignored words left out, and pinned results that apply. Where the index has languages, pick the language to try it in.
@@ -257,7 +261,7 @@ The console uses Django's permissions:
 | `django_sift.use_search_preview` | **Try a search**, which shows everything stored for every item |
 | `django_sift_analytics.view_searchqueryday` | **Insights**. What people type can be personal, so this permission is separate. |
 | `django_sift.view_analyzer` | The **Word handling** section, together with `view_indexjob` |
-| The add, change and delete permissions of each model | Editing fields, search pages, word handling, kinds of search, synonyms, ignored words and pinned results |
+| The add, change and delete permissions of each model | Editing fields, search pages, search suggestions, word handling, kinds of search, synonyms, ignored words and pinned results |
 
 Superusers have every permission. Other users see the pages they can view but not change as read-only, with a line saying which permission they'd need.
 
@@ -268,3 +272,4 @@ Superusers have every permission. Other users see the pages they can view but no
 - [Relevance](../guides/relevance.md)
 - [Analytics](analytics.md)
 - [Search pages](search-pages.md)
+- [Search suggestions](search-suggestions.md)

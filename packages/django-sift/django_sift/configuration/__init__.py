@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from django_sift.configuration.loading import VersionedLoader
+from django_sift.suggestions.definition import Line, Show, SuggestionsEntry
 from python_sift import configuration, params
 from python_sift.configuration import *  # noqa: F403
 from python_sift.configuration import (
@@ -107,6 +108,8 @@ class Loaded:
     """How values look, per (index, field): kind → value → data."""
     sources: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     """Look sources a field uses, per (index, field)."""
+    suggestions: dict[str, SuggestionsEntry] = field(default_factory=dict)
+    """The admin's changes to what each managed form's dropdown suggests."""
 
 
 def added_field(row: Any) -> AddedField:
@@ -139,6 +142,7 @@ def load() -> Loaded:
         FormRule,
         FormSetting,
         SearchProfile,
+        SearchSuggestions,
         ValueLook,
         ValueLookSource,
     )
@@ -208,6 +212,24 @@ def load() -> Loaded:
             )
         )
     loaded.rules = {key: tuple(found) for key, found in rules.items()}
+    for suggestions in SearchSuggestions.objects.prefetch_related("lines"):
+        loaded.suggestions[suggestions.form] = SuggestionsEntry(
+            searches_shown=suggestions.searches_shown,
+            searches=suggestions.searches,
+            items_shown=suggestions.items_shown,
+            items=suggestions.items,
+            lines=tuple(
+                Line(
+                    line.field,
+                    Show(line.show),
+                    labelled=line.labelled,
+                    size=line.size,
+                    currency=line.currency,
+                )
+                for line in suggestions.lines.all()
+                if line.show in Show
+            ),
+        )
     for picking in FormPicking.objects.all():
         loaded.picking.setdefault(picking.form, {})[picking.field] = picking.together
     profiles: dict[str, dict[str, ProfileSettings]] = {}
@@ -326,6 +348,12 @@ def form_rules(key: str) -> tuple[FormRuleEntry, ...]:
     return loader.get().rules.get(key, ())
 
 
+def form_suggestions(key: str) -> SuggestionsEntry | None:
+    """The admin's changes to what the managed form ``key``'s dropdown
+    suggests, if any."""
+    return loader.get().suggestions.get(key)
+
+
 def _add_grouping(
     found: dict[str, dict[str, Grouping]], index_name: str, field: str, raw: Any
 ) -> None:
@@ -423,6 +451,8 @@ def connect() -> None:
         FormSetting,
         ProfileField,
         SearchProfile,
+        SearchSuggestions,
+        SuggestionLine,
         ValueLook,
         ValueLookSource,
     )
@@ -436,6 +466,8 @@ def connect() -> None:
         FormSetting,
         FormRule,
         FormPicking,
+        SearchSuggestions,
+        SuggestionLine,
         ValueLook,
         ValueLookSource,
     ):

@@ -49,6 +49,7 @@ class ArticleSearchView(LiveArticles, SearchView):
 
 
 class ArticleAutocomplete(LiveArticles, AutocompleteView):
-    index = PageIndex
-    label_field = "title"
-    document_fields = ["category_name", "date"]
+    """The search box's suggestions, as the form's code says
+    (``ArticleSearchForm.Meta.suggestions``)."""
+
+    form_class = ArticleSearchForm

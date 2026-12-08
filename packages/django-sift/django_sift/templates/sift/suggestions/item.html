@@ -1,0 +1,8 @@
+{% comment %}One suggested item: its pictures first, then its title and text lines in order, then
+its prices. Choosing it goes to data-sift-url when it has one, else searches
+for data-sift-value. The picture's alt is empty: the title beside it names
+the item already.{% endcomment %}<li class="sift-suggestion sift-suggestion--item" role="option" aria-selected="false" data-sift-value="{{ item.label }}" data-sift-id="{{ item.id }}"{% if item.url %} data-sift-url="{{ item.url }}"{% endif %}>
+{% for part in item.pictures %}<img class="sift-suggestion__picture" src="{{ part.picture.url }}" width="{{ part.picture.width }}" height="{{ part.picture.height }}" alt="" loading="lazy" decoding="async">{% empty %}{% if dropdown.pictures %}<span class="sift-suggestion__picture sift-suggestion__picture--none"></span>{% endif %}{% endfor %}
+<span class="sift-suggestion__body">{% for part in item.texts %}<span class="sift-suggestion__{{ part.show }}" data-sift-field="{{ part.field }}">{% if part.name %}<span class="sift-suggestion__name">{{ part.name }}:</span> {% endif %}{{ part.html }}</span>{% endfor %}</span>
+{% for part in item.prices %}<data class="sift-suggestion__price" value="{{ part.value }}" data-sift-field="{{ part.field }}">{% if part.name %}<span class="sift-suggestion__name">{{ part.name }}:</span> {% endif %}{{ part.text }}</data>{% endfor %}
+</li>
