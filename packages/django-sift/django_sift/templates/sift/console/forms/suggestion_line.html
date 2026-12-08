@@ -26,9 +26,9 @@ readers.{% endcomment %}<li class="sift-line" data-sift-line draggable="true">
       <span class="sift-line-label">{% translate "Before the amount" %}</span>
       {{ line.currency }}
     </label>
-    <label class="sift-line-check" data-sift-line-option="title text price">
+    <label class="sift-line-check sift-sub" data-sift-line-option="title text price">
       {{ line.labelled }}
-      <span>{% translate "With its name" %}<span class="sift-sub"> · {% translate "“Brand: Acme”" %}</span></span>
+      <span title="{% translate 'e.g. “Brand: Acme” rather than “Acme”' %}">{% translate "Show its name too" %}</span>
     </label>
     <label class="sift-line-field" data-sift-position>
       <span class="sift-line-label">{% translate "Position" %}</span>

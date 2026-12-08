@@ -51,7 +51,7 @@ class LineForm(forms.Form):
     show = forms.ChoiceField(
         label=_("Shown as"), choices=[(show.value, show.label) for show in Show]
     )
-    labelled = forms.BooleanField(label=_("With its name"), required=False)
+    labelled = forms.BooleanField(label=_("Show its name too"), required=False)
     size = forms.TypedChoiceField(
         label=_("Size"),
         coerce=int,
@@ -170,6 +170,11 @@ class SuggestionsEditor:
     def changed(self) -> bool:
         """Whether the admin changed anything from the code."""
         return self.saved is not None
+
+    @property
+    def lines_changed(self) -> bool:
+        """Whether the lines are the admin's rather than the code's."""
+        return bool(self.saved and self.saved.lines)
 
     def rows(self) -> list[dict[str, Any]]:
         """The switches, as the console's yes/no rows show them."""

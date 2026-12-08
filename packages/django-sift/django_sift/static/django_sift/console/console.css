@@ -2809,5 +2809,8 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
 }
 .sift-preview-search {
   position: relative;
-  flex: 1;
+  flex: 1 1 22rem;
+}
+.sift-console .sift-preview-search .sift-preview-q {
+  width: 100%;
 }

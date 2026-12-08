@@ -39,7 +39,7 @@
 
     <section class="sift-card" aria-labelledby="sift-suggest-lines">
       <header>
-        <h2 id="sift-suggest-lines">{% translate "How each item looks" %}</h2>
+        <h2 id="sift-suggest-lines">{% translate "How each item looks" %} <span class="sift-origin{% if editor.lines_changed %} sift-origin-changed{% endif %}">{% if editor.lines_changed %}{% translate "Changed here" %}{% else %}{% translate "Default" %}{% endif %}</span></h2>
         <div class="sift-intro">{% translate "Each item in the list shows these fields. Pictures go first and prices last; the other lines show in this order." %}{% include "sift/console/help.html" with label=_("how each item looks") text=_("Pick a field for each line and how it shows. A title is larger and marks what the visitor typed, e.g. the product's name. Text is a smaller line, e.g. the brand. A picture shows the field's image, made small. A price shows a number as money, with what you put before it, e.g. €. Drag the lines, or use the arrows, to change their order.") %}</div>
       </header>
       <div class="sift-card-body">
