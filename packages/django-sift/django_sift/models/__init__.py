@@ -14,7 +14,11 @@ from django_sift.models.indexing import (
 from django_sift.models.looks import ValueLook, ValueLookSource
 from django_sift.models.profiles import ProfileField, SearchProfile
 from django_sift.models.rewrites import Curation, StopwordList, SynonymRule
-from django_sift.models.suggestions import SuggestedSearch
+from django_sift.models.suggestions import (
+    SearchSuggestions,
+    SuggestedSearch,
+    SuggestionLine,
+)
 
 __all__ = [
     "Analyzer",
@@ -30,8 +34,10 @@ __all__ = [
     "ProfileField",
     "SearchIndex",
     "SearchProfile",
+    "SearchSuggestions",
     "StopwordList",
     "SuggestedSearch",
+    "SuggestionLine",
     "SynonymRule",
     "ValueLook",
     "ValueLookSource",

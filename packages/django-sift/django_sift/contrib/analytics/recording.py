@@ -27,7 +27,7 @@ from django_sift.contrib.analytics.models import (
     SearchReformulation,
 )
 from django_sift.coordination import coordination_cache
-from django_sift.suggestions import matching, normalise
+from django_sift.suggestions.searches import matching, normalise
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +226,7 @@ def popular(index_name: str, *, typed: str = "", hidden: Collection[str] = ()) -
 def popular_searches(
     index_name: str, typed: str, limit: int, hidden: Collection[str]
 ) -> list[str]:
-    """``django_sift.suggestions``'s source: the popular searches matching
+    """``django_sift.suggestions.searches``'s source: the popular searches matching
     ``typed``."""
     return [
         row["query"] for row in popular(index_name, typed=typed, hidden=hidden)[:limit]

@@ -29,7 +29,7 @@ from django_sift.contrib.analytics.models import (
     SearchReformulation,
 )
 from django_sift.models import Curation, SuggestedSearch
-from django_sift.suggestions import normalise
+from django_sift.suggestions.searches import normalise
 from python_sift.exceptions import SiftError
 from python_sift.text.words import words
 

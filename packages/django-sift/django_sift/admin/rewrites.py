@@ -19,7 +19,7 @@ from django_sift.models import (
     SuggestedSearch,
     SynonymRule,
 )
-from django_sift.suggestions import normalise
+from django_sift.suggestions.searches import normalise
 from python_sift.exceptions import InvalidRule
 from python_sift.query import stopwords
 from python_sift.query.synonyms import parse

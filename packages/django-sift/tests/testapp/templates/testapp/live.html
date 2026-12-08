@@ -24,7 +24,7 @@
   import { searchForm, autocomplete } from "{% static 'django_sift/sift.js' %}";
   const form = document.getElementById("search");
   searchForm(form, { mode: "html", targets: ["[data-sift-results]", "[data-sift-facets]"] });
-  autocomplete(form.querySelector("[name=q]"), { url: "/autocomplete/" });
+  autocomplete(form.querySelector("[name=q]"), { mode: "html", url: "/autocomplete/" });
 </script>
 </body>
 </html>

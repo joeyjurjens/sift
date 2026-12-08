@@ -47,14 +47,11 @@ class AsyncArticleSearchJsonView(AsyncSearchJsonView):
 
 
 class ArticleAutocomplete(AutocompleteView):
-    index = ArticleIndex
-    label_field = ArticleIndex.title
-    document_fields = ["category"]
+    form_class = ArticleSearchForm
 
 
 class AsyncArticleAutocomplete(AsyncAutocompleteView):
     index = ArticleIndex
-    label_field = "title"
 
 
 class FilteredJsonView(SearchJsonView):

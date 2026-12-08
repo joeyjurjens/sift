@@ -144,9 +144,7 @@ def test_searches_settle_suggest_and_count_what_came_before(
     # Popular searches come first in the suggestions, as searches.
     page.locator("[name=q]").press_sequentially("sea", delay=20)
     first = page.get_by_role("listbox").get_by_role("option").first
-    expect(first).to_have_class(
-        "sift-autocomplete__option sift-autocomplete__option--search"
-    )
+    expect(first).to_have_class("sift-suggestion sift-suggestion--search")
     expect(first).to_contain_text("search tips")
     page.locator("[name=q]").fill("")
     # Typing live: counted once it stays put, not per keystroke.

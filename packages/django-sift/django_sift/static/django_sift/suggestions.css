@@ -1,0 +1,99 @@
+/*
+ * The dropdown under a search box (sift/suggestions/dropdown.html), plain
+ * enough to sit on any site. Replace it, or change the variables:
+ *
+ *   .sift-suggestions { --sift-suggestions-accent: #eef2ff; }
+ *
+ * The search box's parent should be position: relative; the dropdown
+ * hangs below it, as wide as it.
+ */
+.sift-suggestions {
+  --sift-suggestions-background: Canvas;
+  --sift-suggestions-text: CanvasText;
+  --sift-suggestions-muted: color-mix(in srgb, CanvasText 60%, Canvas);
+  --sift-suggestions-border: color-mix(in srgb, CanvasText 15%, Canvas);
+  --sift-suggestions-accent: color-mix(in srgb, Highlight 18%, Canvas);
+  position: absolute;
+  z-index: 10;
+  inset-inline: 0;
+  top: 100%;
+  margin-top: 4px;
+  padding: 4px 0;
+  max-height: min(70vh, 32rem);
+  overflow-y: auto;
+  background: var(--sift-suggestions-background);
+  color: var(--sift-suggestions-text);
+  border: 1px solid var(--sift-suggestions-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  text-align: start;
+}
+.sift-suggestions[hidden] {
+  display: none;
+}
+.sift-suggestions__group {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sift-suggestions__group + .sift-suggestions__group {
+  border-top: 1px solid var(--sift-suggestions-border);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.sift-suggestions__heading {
+  padding: 4px 12px;
+  font-size: 0.75em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sift-suggestions-muted);
+}
+.sift-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.sift-suggestion:hover,
+.sift-suggestion[aria-selected="true"] {
+  background: var(--sift-suggestions-accent);
+}
+.sift-suggestion mark {
+  background: none;
+  color: inherit;
+  font-weight: 700;
+}
+.sift-suggestion__picture {
+  flex: none;
+  width: var(--sift-picture-size, auto);
+  height: var(--sift-picture-size, auto);
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--sift-suggestions-border);
+}
+.sift-suggestion__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.sift-suggestion__body > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sift-suggestion__body .sift-suggestion__text {
+  font-size: 0.85em;
+  color: var(--sift-suggestions-muted);
+}
+.sift-suggestion__name {
+  color: var(--sift-suggestions-muted);
+}
+.sift-suggestion__price {
+  flex: none;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}

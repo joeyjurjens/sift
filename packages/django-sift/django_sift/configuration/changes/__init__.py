@@ -57,8 +57,11 @@ from django_sift.configuration.changes.rewrites import (
     toggle_synonym,
 )
 from django_sift.configuration.changes.suggestions import (
+    check_suggestions,
     decide_suggestion,
     reset_suggestion,
+    reset_suggestions,
+    save_suggestions,
 )
 
 __all__ = [
@@ -78,6 +81,7 @@ __all__ = [
     "can_have_groups",
     "check_name",
     "check_rule",
+    "check_suggestions",
     "check_widget",
     "checked_buckets",
     "checked_groups",
@@ -95,6 +99,7 @@ __all__ = [
     "reset_field",
     "reset_profile",
     "reset_suggestion",
+    "reset_suggestions",
     "resolve_analyzer",
     "save_analyzer",
     "save_entry",
@@ -105,6 +110,7 @@ __all__ = [
     "save_profile",
     "save_rules",
     "save_stopwords",
+    "save_suggestions",
     "toggle_synonym",
     "Recipe",
 ]
