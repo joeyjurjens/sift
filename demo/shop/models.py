@@ -28,6 +28,9 @@ class Tag(models.Model):
 class Product(models.Model):
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
+    # The Dutch shop's texts; empty shows the English ones.
+    name_nl = models.CharField("name (Dutch)", max_length=200, blank=True)
+    description_nl = models.TextField("description (Dutch)", blank=True)
     brand = models.ForeignKey(Brand, on_delete=models.PROTECT)
     category = models.ForeignKey(Category, on_delete=models.PROTECT)
     tags = models.ManyToManyField(Tag, blank=True)

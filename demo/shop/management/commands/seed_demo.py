@@ -8,7 +8,7 @@ from django.db import transaction
 
 from django_sift import configuration
 from django_sift.configuration import changes
-from django_sift.models import FieldConfig, SearchProfile, SynonymRule
+from django_sift.models import FieldConfig, SearchProfile, StopwordList, SynonymRule
 from python_sift.query.profiles import MAIN
 from python_sift.text.normalizers import Normalizer, Remove
 from shop.models import Brand, Category, Product, Tag
@@ -114,6 +114,69 @@ TAGS = [
     "premium",
     "travel",
 ]
+# The Dutch shop's words: each item with whether it's a "het" word (an
+# adjective before it takes no -e), adjectives as (before "de", before
+# "het"), materials as (an adjective, a noun).
+DUTCH_ITEMS = {
+    "kettle": ("waterkoker", False),
+    "chef's knife": ("koksmes", True),
+    "cast iron pan": ("gietijzeren pan", False),
+    "coffee grinder": ("koffiemolen", False),
+    "cutting board": ("snijplank", False),
+    "tent": ("tent", False),
+    "hiking boots": ("wandelschoenen", False),
+    "rain jacket": ("regenjas", False),
+    "camping stove": ("kampeerbrander", False),
+    "sleeping bag": ("slaapzak", False),
+    "desk lamp": ("bureaulamp", False),
+    "wool blanket": ("wollen deken", False),
+    "ceramic vase": ("keramische vaas", False),
+    "linen curtains": ("linnen gordijnen", False),
+    "reading chair": ("leesstoel", False),
+    "headphones": ("koptelefoon", False),
+    "bookshelf speaker": ("boekenplankspeaker", False),
+    "turntable": ("platenspeler", False),
+    "soundbar": ("soundbar", False),
+    "earbuds": ("oordopjes", False),
+    "watering can": ("gieter", False),
+    "pruning shears": ("snoeischaar", False),
+    "raised bed": ("moestuinbak", False),
+    "garden hose": ("tuinslang", False),
+    "seed tray": ("zaaibak", False),
+    "lever connector": ("hendelklem", False),
+    "splicing connector": ("verbindingsklem", False),
+    "push-in connector": ("steekklem", False),
+    "junction box": ("lasdoos", False),
+    "terminal block": ("klemmenblok", True),
+}
+DUTCH_ADJECTIVES = {
+    "Classic": ("Klassieke", "Klassiek"),
+    "Compact": ("Compacte", "Compact"),
+    "Heavy-duty": ("Robuuste", "Robuust"),
+    "Minimal": ("Minimalistische", "Minimalistisch"),
+    "Vintage": ("Vintage", "Vintage"),
+    "Pro": ("Pro", "Pro"),
+    "Lightweight": ("Lichte", "Licht"),
+    "Smart": ("Slimme", "Slim"),
+}
+DUTCH_MATERIALS = {
+    "oak": ("eiken", "eikenhout"),
+    "steel": ("stalen", "staal"),
+    "linen": ("linnen", "linnen"),
+    "copper": ("koperen", "koper"),
+    "bamboo": ("bamboe", "bamboe"),
+    "leather": ("leren", "leer"),
+    "recycled": ("gerecyclede", "gerecycled materiaal"),
+    "stoneware": ("stenen", "steengoed"),
+}
+DUTCH_CATEGORIES = {
+    "Kitchen": "keuken",
+    "Outdoor": "buitensport",
+    "Home": "wonen",
+    "Audio": "audio",
+    "Garden": "tuin",
+    "Electrical": "elektra",
+}
 COLORS = ["black", "white", "green", "red", "blue", "natural"]
 SPECS = {
     "Kitchen": lambda rng: {
@@ -149,6 +212,20 @@ CITIES = [
     (53.22, 6.57),
     None,
 ]
+
+
+def in_dutch(adjective, material, item, category, number):
+    """A product's Dutch name and description, from its English words."""
+    noun, neuter = DUTCH_ITEMS[item]
+    before_de, before_het = DUTCH_ADJECTIVES[adjective]
+    material_adjective, material_noun = DUTCH_MATERIALS[material]
+    name = f"{before_het if neuter else before_de} {material_adjective} {noun}"
+    description = (
+        f"Een {(before_het if neuter else before_de).lower()} {noun} van "
+        f"{material_noun}. Nummer {number} in ons {DUTCH_CATEGORIES[category]}"
+        "assortiment."
+    )
+    return name, description
 
 
 def ean13(rng):
@@ -191,6 +268,9 @@ class Command(BaseCommand):
                 if electrical
                 else f"{brand.name[:2].upper()}-{number:05d}"
             )
+            name_nl, description_nl = in_dutch(
+                adjective, material, item, category_name, number
+            )
             products.append(
                 Product(
                     name=f"{adjective} {material} {item}",
@@ -198,6 +278,8 @@ class Command(BaseCommand):
                         f"A {adjective.lower()} {item} made of {material}. "
                         f"Number {number} in our {category_name.lower()} range."
                     ),
+                    name_nl=name_nl,
+                    description_nl=description_nl,
                     brand=brand,
                     part_number=part_number,
                     ean=ean13(rng),
@@ -234,7 +316,8 @@ class Command(BaseCommand):
             index_name=name, name__in=["part_number_match", "ean_match", "brand_words"]
         ).delete()
         SearchProfile.objects.filter(index_name=name, key=MAIN).delete()
-        SynonymRule.objects.filter(index_name=name, rule="wagoo => wago").delete()
+        SynonymRule.objects.filter(index_name=name).delete()
+        StopwordList.objects.filter(index_name=name).delete()
         configuration.loader.invalidate()
         # Fields → Part number → Match however it's typed: capitals, dashes,
         # slashes, dots and spaces don't matter, so "221-2411", "221 2411"
@@ -269,6 +352,21 @@ class Command(BaseCommand):
         # Relevance → Synonyms: a brand people misspell. Engines that forgive
         # typos can match "Despite typos" instead.
         SynonymRule.objects.create(index_name=name, rule="wagoo => wago")
+        # Words that mean the same in one language only: the Dutch shop's
+        # visitors say "fluitketel" and "waterkoker" for the same thing.
+        SynonymRule.objects.create(
+            index_name=name, language="nl", rule="waterkoker, fluitketel"
+        )
+        SynonymRule.objects.create(
+            index_name=name, language="en", rule="headphones, headset"
+        )
+        # Relevance → Ignored words, per language.
+        StopwordList.objects.create(
+            index_name=name, language="nl", words="de, het, een, voor, met"
+        )
+        StopwordList.objects.create(
+            index_name=name, language="en", words="the, a, for, with"
+        )
         configuration.loader.invalidate()
 
     def index(self):

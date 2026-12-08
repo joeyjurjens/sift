@@ -5,10 +5,27 @@ import django_sift as sift
 from .models import Brand, Category, Product, Tag
 
 
+def in_language(attribute: str):
+    """A product's text in a language: its Dutch column, else the English."""
+
+    def read(product: Product, language: str) -> str:
+        if language == "nl":
+            return getattr(product, f"{attribute}_nl") or getattr(product, attribute)
+        return getattr(product, attribute)
+
+    return read
+
+
 @sift.register
 class ProductIndex(sift.ModelIndex):
-    name = sift.TextField(boost=3, autocomplete=True)
-    description = sift.TextField()
+    # In English and Dutch, the site's LANGUAGES: an index per language
+    # (Meta.translations), each searched in its own language's words.
+    name = sift.TextField(
+        boost=3, autocomplete=True, translate=sift.Translate(source=in_language("name"))
+    )
+    description = sift.TextField(
+        translate=sift.Translate(source=in_language("description"))
+    )
     brand = sift.KeywordField(source="brand.name", filterable=True, facetable=True)
     category = sift.KeywordField(
         source="category.name", filterable=True, facetable=True
@@ -30,6 +47,7 @@ class ProductIndex(sift.ModelIndex):
         model = Product
         description = "Shop products"
         backends = tuple(settings.SEARCH_BACKENDS)
+        translations = sift.Translations("partitions")
         related = {Brand: "brand", Category: "category", Tag: "tags"}
 
     @classmethod

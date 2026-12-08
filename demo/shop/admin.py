@@ -15,7 +15,7 @@ class ProductAdmin(admin.ModelAdmin):
         "published",
     ]
     list_filter = ["published", "category", "brand"]
-    search_fields = ["name"]
+    search_fields = ["name", "name_nl"]
     filter_horizontal = ["tags"]
 
 

@@ -53,6 +53,11 @@ INSTALLED_APPS = [
 
 LOGIN_URL = "/admin/login/"
 
+# The shop sells in English and Dutch: its products are searched in an index
+# per language (shop/sift.py). Visitors pick one with ?language=nl.
+LANGUAGE_CODE = "en"
+LANGUAGES = [("en", "English"), ("nl", "Dutch")]
+
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -60,6 +65,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "project.language.ShopLanguageMiddleware",
 ]
 
 ROOT_URLCONF = "project.urls"
