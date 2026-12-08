@@ -3,7 +3,7 @@ suggests, what the admin changes in the console, and how it's served (HTML,
 JSON) with values shown as people read them (labels, prices, pictures)."""
 
 import json
-import re
+from html.parser import HTMLParser
 from typing import Any
 
 from django.contrib.auth.models import Permission, User
@@ -279,26 +279,46 @@ def admin_client() -> Client:
     return client
 
 
+class FormFields(HTMLParser):
+    """A page's form fields as a browser posts them, without the template's
+    (``__prefix__``) rows."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.data: dict[str, str] = {}
+        self.select: str | None = None
+        self.template = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        found = {key: value or "" for key, value in attrs}
+        name = found.get("name", "")
+        if tag == "template":
+            self.template += 1
+        if self.template or not name.startswith(("counts-", "lines-")):
+            if tag == "option" and self.select and self.select not in self.data:
+                if "selected" in found:
+                    self.data[self.select] = found.get("value", "")
+            return
+        if tag == "select":
+            self.select = name
+        elif tag == "input" and found.get("type") in ("radio", "checkbox"):
+            if "checked" in found:
+                self.data[name] = found.get("value") or "on"
+        elif tag == "input":
+            self.data[name] = found.get("value", "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "template":
+            self.template -= 1
+        if tag == "select":
+            self.select = None
+
+
 def page_data(client: Client, **changed: Any) -> dict[str, Any]:
     """The suggestions page's form as it posts it, with ``changed`` applied."""
-    page = client.get(SUGGESTIONS).content.decode()
-    data: dict[str, Any] = {}
-    for name, value in re.findall(
-        r'<input[^>]*name="((?:counts|lines)-[^"]+)"[^>]*value="([^"]*)"', page
-    ):
-        data[name] = value
-    for name in re.findall(
-        r'<input[^>]*name="((?:counts|lines)-[^"]+)"[^>]*checked', page
-    ):
-        data[name] = "yes" if name.startswith("counts") else "on"
-    for name, value in re.findall(
-        r'<select name="((?:counts|lines)-[^"]+)"[^>]*>.*?<option value="([^"]*)"[^>]*selected',
-        page,
-        flags=re.S,
-    ):
-        data[name] = value
-    data.update(changed)
-    return data
+    fields = FormFields()
+    fields.feed(client.get(SUGGESTIONS).content.decode())
+    return {**fields.data, **changed}
 
 
 class TestTheConsole:
@@ -366,7 +386,7 @@ class TestTheConsole:
     def test_going_back_to_the_code(self):
         save(items=2)
         client = admin_client()
-        assert "Go back to the original" in client.get(SUGGESTIONS).content.decode()
+        assert "Back to the default" in client.get(SUGGESTIONS).content.decode()
         client.post(SUGGESTIONS, {"reset": "1"})
         assert not SearchSuggestions.objects.exists()
 
