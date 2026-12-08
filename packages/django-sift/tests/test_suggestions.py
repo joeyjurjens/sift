@@ -48,7 +48,7 @@ class ManagedSuggestions(AutocompleteView):
 
 def get(view: type[AutocompleteView], text: str, **headers: str) -> Any:
     request = RequestFactory().get("/", {"q": text}, headers=headers)
-    response = view.as_view()(request)
+    response: Any = view.as_view()(request)
     if hasattr(response, "render"):
         response.render()
     return response
@@ -92,7 +92,7 @@ class TestWhatIsSuggested:
         assert SuggestionsEntry(items=8).applied_to(Suggestions(items=0)).items == 0
 
     def test_lines_from_code_and_the_admin_compare_by_field_name(self):
-        assert Line(ArticleIndex.title, Show.TITLE) == Line("title", "title")
+        assert Line(ArticleIndex.title, Show.TITLE) == Line("title", Show("title"))
 
     def test_saved_changes_reach_the_pages_suggestions(self):
         save(items=2, lines=(Line("title", Show.TITLE), Line("views", Show.PRICE)))
@@ -193,8 +193,8 @@ class TestTheDropdown:
         import dataclasses
 
         class Fewer(ManagedSuggestions):
-            def get_dropdown(self, *args):
-                found = super().get_dropdown(*args)
+            def get_dropdown(self, text, suggestions, searches, results):
+                found = super().get_dropdown(text, suggestions, searches, results)
                 return dataclasses.replace(found, items=found.items[:1])
 
         assert len(answer(Fewer, "search")["items"]) == 1

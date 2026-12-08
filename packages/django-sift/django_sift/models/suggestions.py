@@ -1,11 +1,16 @@
 """What the dropdown under a search box suggests as visitors type
 (``django_sift.suggestions``)."""
 
+from typing import TYPE_CHECKING
+
 from django.db import models
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
 from django_sift.suggestions.definition import SIZES, Show
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class SuggestedSearch(models.Model):
@@ -109,6 +114,9 @@ class SearchSuggestions(models.Model):
         ),
     )
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
+
+    if TYPE_CHECKING:
+        lines: "RelatedManager[SuggestionLine]"
 
     class Meta:
         ordering = ["form"]

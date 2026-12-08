@@ -3,6 +3,7 @@ dropdown suggests searches and items and how many, and the lines each item
 shows, in order (``models.SearchSuggestions``). What equals the page's code
 is saved as "follow the code", so the code can keep changing under it."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from django import forms
@@ -67,7 +68,7 @@ class LineForm(forms.Form):
     delete = forms.BooleanField(label=_("Remove"), required=False)
 
     def __init__(
-        self, *args: Any, fields: list[tuple[str, str]] = (), **kwargs: Any
+        self, *args: Any, fields: Sequence[tuple[str, str]] = (), **kwargs: Any
     ) -> None:
         super().__init__(*args, **kwargs)
         field = self.fields["field"]
