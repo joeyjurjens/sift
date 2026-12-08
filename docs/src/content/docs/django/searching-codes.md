@@ -19,16 +19,16 @@ The cleaned value is stored in a variant of the code field. The code field itsel
 
 These steps set up matching for a part number field. They need permission to change fields and search profiles.
 
-1. In **Fields**, open the code field, such as **Part number**. Under **Search**, the row **Match however it's typed** has a **Set up** button. Click it.
-2. The form for a new variant opens with **Whole value, in searches** chosen. Under **Ignore when comparing**, keep **Capitals**, **Accents** and **Extra spaces** switched on, and switch on **These characters**. The characters to leave out start as a space, a dash, a slash and a dot. Change them if your codes use others.
-3. Check the preview next to the switches. It shows the field's own values as they would be stored, such as "221-2411 → 2212411". Type a code in **Try what a visitor types**, such as "221 24", to see what it is compared as and which values it finds.
-4. Leave **In the text search** on. Under **Matches**, pick **Start of the value** to find codes while they are being typed, or **Exact value** to find only complete codes. Barcodes are usually typed in full, so **Exact value** suits them.
-5. Set the **Weight**. At ×10, a product with the typed code ranks above products that only have the same numbers in their name or description.
-6. Click **Add the variant**. The variant's page opens. The index needs a rebuild before the variant has values, and the index's overview offers it.
+1. In **Fields**, open the code field, such as **Part number**. Under **Search box**, the row **Match however it's typed** has a **Set up** button. Click it.
+2. The form for an extra way to match opens with **Match however it's typed** chosen. Under **Ignore when comparing**, keep **Yes** for **Capitals**, **Accents** and **Extra spaces**, and choose **Yes** for **These characters**. The characters to leave out start as a space, a dash, a slash and a dot. Change them if your codes use others.
+3. Check the preview next to them. It shows the field's own values as they would be stored, such as "221-2411 → 2212411". Type a code in **Try what a visitor types**, such as "221 24", to see what it is compared as and which values it finds.
+4. Leave **In the search box** on **Yes**. Under **Matches when visitors type**, pick **Start of the value** to find codes while they are being typed, or **Exact value** to find only complete codes. Barcodes are usually typed in full, so **Exact value** suits them.
+5. Set the **Importance**. At ×10, a product with the typed code comes before products that only have the same numbers in their name or description.
+6. Click **Add this way to match**. Its page opens. The index needs a rebuild before it has values, and the index's overview offers it.
 
-The variant now shows under **Relevance**, in **Field weights**, with its weight and its matching. You can change both there at any time, without a rebuild. On the code field's page, **Match however it's typed** now links to the variant. Changing what is ignored later is done on the variant's page, under **How values compare**, and needs a rebuild.
+It now shows under **Ranking and synonyms**, in **Field importance**, with its importance and its matching. You can change both there at any time, without a rebuild. On the code field's page, **Match however it's typed** now links to it. Changing what is ignored later is done on its page, under **What doesn't matter**, and needs a rebuild.
 
-For a barcode, repeat the steps on the barcode field with only **These characters** switched on, set to a space and a dash, and **Exact value**.
+For a barcode, repeat the steps on the barcode field with only **These characters** on **Yes**, set to a space and a dash, and **Exact value**.
 
 ## In code
 
@@ -86,13 +86,13 @@ Code and the console work together. Fields and variants added in the console com
 
 A visitor who types "Wagoo" means the brand "WAGO". There are two ways to find it.
 
-A synonym works on every engine. Under **Relevance**, **Synonyms**, click **Only one way?** and enter "wagoo" as the search and "wago" as what it also finds. In code, it is the rule `wagoo => wago`. See [Synonyms](../guides/relevance.md#synonyms).
+A synonym works on every engine. Under **Ranking and synonyms**, **Synonyms**, click **Only one way?** and enter "wagoo" as the search and "wago" as what it also finds. In code, it is the rule `wagoo => wago`. See [Synonyms](../guides/relevance.md#synonyms).
 
-Matching despite typos finds misspellings nobody listed. Search the brand's words, a text variant such as `brand_words` above (the **Its words** recipe in the console), and set its matching to **Despite typos** (`sift.Matching.FUZZY`). This needs an engine that forgives typos: Elasticsearch, OpenSearch, Solr, Meilisearch, Typesense, or PostgreSQL with its `fuzzy` option. A keyword field always matches its whole value, so typos in codes are not forgiven.
+Matching despite typos finds misspellings nobody listed. Search the brand's words, a text variant such as `brand_words` above (**Match its words** in the console), and set its matching to **Despite typos** (`sift.Matching.FUZZY`). This needs an engine that forgives typos: Elasticsearch, OpenSearch, Solr, Meilisearch, Typesense, or PostgreSQL with its `fuzzy` option. A keyword field always matches its whole value, so typos in codes are not forgiven.
 
 ## Codes with a prefix
 
-Some codes carry a word in front, such as "WAGO 221/413". Its whole value starts with "wago", so a search for "221/413" doesn't find it by its value. Store the code without the prefix, or also search the code's words with an **Its words** variant, which matches "221" and "413" as words.
+Some codes carry a word in front, such as "WAGO 221/413". Its whole value starts with "wago", so a search for "221/413" doesn't find it by its value. Store the code without the prefix, or also search the code's words with **Match its words**, which matches "221" and "413" as words.
 
 ## Engines
 

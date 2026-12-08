@@ -442,7 +442,7 @@ def test_an_added_field_others_read_is_kept_with_the_reason(admin_client: Client
     assert FieldConfig.objects.filter(name="size").exists()
     FieldConfig.objects.filter(name="size_words").delete()
     FormSetting.objects.create(form="testapp.article", name="length", field="size")
-    with pytest.raises(changes.ChangeError, match="length on Default form"):
+    with pytest.raises(changes.ChangeError, match="length on Standard search page"):
         changes.remove_added_field(ArticleIndex, "size")
     FormSetting.objects.all().delete()
     changes.remove_added_field(ArticleIndex, "size")

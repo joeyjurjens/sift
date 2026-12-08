@@ -96,7 +96,9 @@ def register(form_class: type["SearchForm"]) -> None:
 def forms_for(index: type[Index]) -> list[ManagedForm]:
     """The forms the admin can adjust for ``index``: its default form,
     then the manageable forms written for it."""
-    found = [ManagedForm(index._meta.name, "Default form", default_form(index), True)]
+    found = [
+        ManagedForm(index._meta.name, "Standard search page", default_form(index), True)
+    ]
     for key, form_class in sorted(_registry.items()):
         if getattr(meta_of(form_class), "index", None) is index:
             title = getattr(meta_of(form_class), "title", "") or form_class.__name__

@@ -21,7 +21,7 @@ ELSEWHERE = (
     ("django_sift_analytics", "searchqueryday", gettext_lazy("Recorded searches")),
     ("django_sift", "suggestedsearch", gettext_lazy("Suggested searches")),
     ("django_sift", "indexjob", gettext_lazy("Rebuilds and refreshes")),
-    ("django_sift", "pendingchange", gettext_lazy("Changes waiting to sync")),
+    ("django_sift", "pendingchange", gettext_lazy("Changed items on their way")),
 )
 """Search settings still kept as admin lists, until the console has a
 section for them: app label, model name and label. Linked where the host

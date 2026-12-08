@@ -212,7 +212,7 @@ def test_value_groups_are_offered_by_choice(articles):
 
 def test_the_forms_tab_saves_what_it_shows(admin_client: Client):
     page = admin_client.get(FORMS).content.decode()
-    assert "Default form" in page and "Article search" in page
+    assert "Standard search page" in page and "Article search" in page
     admin_client.post(
         MANAGED,
         form_page_data(

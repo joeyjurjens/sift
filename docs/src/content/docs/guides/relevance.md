@@ -14,7 +14,7 @@ This page covers the ways to influence which results rank first. They range from
 | Stopwords | Leave common words out of queries | "the cabin" searches for "cabin" |
 | Curations | Put chosen documents first for a query, or hide them | "summer sale" shows the campaign page first |
 
-In Django, admins can edit profiles, synonyms, stopwords and curations in the search console without a deploy. See [Search console](../django/search-console.md#relevance).
+In Django, admins can edit profiles, synonyms, stopwords and curations in the search console without a deploy. See [Search console](../django/search-console.md#ranking-and-synonyms).
 
 ## Field boosts
 
@@ -263,6 +263,6 @@ Rewriters apply to every search, so they can't see who is searching. For rules t
 
 ## See also
 
-- [Search console](../django/search-console.md#relevance), to edit these settings in the Django admin
+- [Search console](../django/search-console.md#ranking-and-synonyms), to edit these settings in the Django admin
 - [Languages](languages.md)
 - [Analytics](../django/analytics.md), to find searches that need a synonym or a curation

@@ -14,7 +14,8 @@ sift can store translations in two ways:
 | Storage | One document per product, with fields `title_en`, `title_nl` and so on | One document per product in a separate index for each language |
 | A change to price or stock | One write | One write per language |
 | Content that isn't translated yet | Found and shown in the default language | Missing unless you fill it in |
-| Ranking, synonyms, analytics | Shared, per index | Separate for each language |
+| Synonyms and stopwords | For every language, or for one | For every language, or for one |
+| How often words occur, for ranking | Counted over all languages | Counted per language |
 | Engines | Those with a language per field: Elasticsearch, OpenSearch, Solr, Meilisearch, Typesense, PostgreSQL | Any |
 
 Use translated fields for a few languages over one shared catalogue. Most shops and sites fit this case. Prices and facets are the same in every language, and a product that isn't translated yet should still be found.
@@ -137,6 +138,20 @@ Every change is written once per language, and each language is an extra index t
 `sift.Translations` also takes `languages` to limit the languages, and `fallback` for the default language's weight. `Meta.translations = None` turns translations off for an index.
 
 Indexes per language are a kind of [partition](multiple-indexes.md#partitions-one-index-per-value).
+
+## Synonyms and stopwords per language
+
+Words often mean the same in one language only. A rule source receives the language a search reads its text in, so it can return each language's rules. With an index per language, that's the partition's language. With translated fields, it's the search's language, else the active one.
+
+```python
+from python_sift.query import synonyms
+
+dutch = synonyms.parse(["fiets, rijwiel"])
+english = synonyms.parse(["bike, bicycle"])
+synonyms.rules.use(lambda index, language: dutch if language == "nl" else english)
+```
+
+In Django, a synonym rule or a stopword list made in the search console can be for one language. See [Relevance](relevance.md#synonyms) and the [search console](../django/search-console.md#languages).
 
 ## Where languages come from: translation sources
 

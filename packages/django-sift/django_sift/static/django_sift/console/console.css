@@ -1722,7 +1722,10 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 /* A name from the code, beside the plain one: small and quiet. */
 .sift-console code.sift-code-name {
   padding: 0;
+  border: 0;
   background: none;
+  font-family: var(--sift-mono);
+  text-decoration: none;
   color: var(--sift-quiet);
   font-size: 0.8em;
 }
@@ -2703,11 +2706,27 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
   margin-top: var(--sift-gap);
 }
 
-/* A switch or a weight stays beside its label, however narrow the page. */
+/* Yes | No or a weight stays beside its label, until the page is phone
+   narrow: then it goes under its label, which keeps room for its help. */
 .sift-row:not(:has(.sift-row-control-wide)) {
   flex-wrap: nowrap;
 }
 .sift-row:not(:has(.sift-row-control-wide)) > .sift-row-control {
   flex: none;
   max-width: 60%;
+}
+@container sift-main (max-width: 30rem) {
+  .sift-row:not(:has(.sift-row-control-wide)) {
+    flex-wrap: wrap;
+  }
+  .sift-row:not(:has(.sift-row-control-wide)) > .sift-row-control {
+    max-width: none;
+  }
+  .sift-row > .sift-row-control[data-sift-origin] {
+    justify-content: flex-start;
+  }
+  .sift-row > .sift-row-control[data-sift-origin] .sift-origin {
+    flex-basis: auto;
+    text-align: start;
+  }
 }

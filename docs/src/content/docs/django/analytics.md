@@ -33,7 +33,7 @@ With the app installed, each index has an **Insights** page in the search consol
 
 At the top it shows the number of searches, the number of distinct searches, the share that found nothing, and the click-through rate. Below that is a chart of searches per day.
 
-The list of searches that found nothing has the most frequent first. Each one is run again when you open the page, so you can see whether it finds results now and which rules already apply to it. **Try it** opens the search in the search preview. **Add synonyms** starts a synonym rule for it.
+The list of searches that found nothing has the most frequent first. Each one is run again when you open the page, so you can see whether it finds results now and which rules already apply to it. **Try it** opens the search in the console's **Try a search**. **Pin results** starts pinned results for it. **Add synonyms** starts a synonym rule for it.
 
 The list of the most frequent searches shows each search's trend, click-through rate, and the positions of the results people clicked. A low click-through rate, or clicks far down the list, suggests the best results aren't at the top.
 

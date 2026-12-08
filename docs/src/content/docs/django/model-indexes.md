@@ -140,7 +140,7 @@ A model index can be [partitioned](../guides/multiple-indexes.md#partitions-one-
 
 A new partition value means a new index. Run `manage.py sift setup` to create it, and fill it with `manage.py sift rebuild` or `indexing.update()`.
 
-The search console counts the documents of every partition, and its search preview lets you pick a partition. Settings made in the admin, such as fields, profiles and synonyms, apply to all partitions alike.
+The search console counts the documents of every partition and rebuilds them one at a time; rebuilding one partition leaves the others as they are. Its search preview lets you pick a partition, or a language for language partitions. Settings made in the admin, such as fields and profiles, apply to all partitions alike. Synonyms and stopwords can also be for one language. See [the search console](search-console.md#languages).
 
 ## See also
 

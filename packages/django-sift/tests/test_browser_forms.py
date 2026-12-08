@@ -287,20 +287,22 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
     page.get_by_role("link", name="Add a field").click()
     page.get_by_role("checkbox", name="Size", exact=True).check()
     page.fill("[name=n-meta-size-label]", "Length")
-    page.get_by_role("button", name="Add the ticked attributes").click()
+    page.get_by_role("button", name="Add the ticked fields").click()
     expect(page.get_by_text("Added size. A rebuild fills them in.")).to_be_visible()
     expect(page.locator("h1", has_text="Length")).to_be_visible()
     # Turn another field's facet off, on its own page.
     page.get_by_role("link", name="All fields").click()
     page.get_by_role("link", name="Category", exact=True).click()
-    yes_no(page, "Facet").get_by_role("radio", name="No").check()
+    yes_no(page, "Show as a filter list with counts").get_by_role(
+        "radio", name="No"
+    ).check()
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.get_by_text("Saved category.")).to_be_visible()
     configuration.loader.invalidate()  # this process's cache; others poll
     page.reload()
     page.locator(".sift-btn-attention").click()  # "N changes waiting"
     page.once("dialog", lambda dialog: dialog.accept())  # "Rebuild …?"
-    page.get_by_role("button", name="Rebuild default").click()
+    page.get_by_role("button", name="Rebuild now").click()
     expect(page.locator(".sift-btn-attention")).to_have_count(0)  # rebuilt
     page.goto(f"{site}/configured/")
     legends = page.locator("legend")
@@ -333,21 +335,19 @@ def test_admin_buckets_with_live_counts_reach_the_configured_page(
     page.locator("[data-sift-entry=views] summary").click()
     page.locator(".sift-buckets-toggle[data-field=views]").click()
     editor = page.locator("#sift-buckets-views")
-    editor.get_by_role("button", name="+ Add bucket").click()
+    editor.get_by_role("button", name="+ Add a range").click()
     editor.locator("input.sift-be-bound").nth(0).fill("100")
     expect(editor.locator("input.sift-be-label")).to_have_attribute(
         "placeholder", "100 & up"
     )
     # Live counts from the engine, and the documents below the threshold.
     expect(editor.locator(".sift-be-count")).to_have_text("2")
-    expect(
-        editor.get_by_text("2 of 4 documents are below every threshold")
-    ).to_be_visible()
-    editor.get_by_role("button", name="+ Add bucket").click()
+    expect(editor.get_by_text("2 of 4 items are below every threshold")).to_be_visible()
+    editor.get_by_role("button", name="+ Add a range").click()
     editor.locator("input.sift-be-bound").nth(3).fill("100")
-    expect(editor.get_by_text("Every document with a value is in")).to_be_visible()
+    expect(editor.get_by_text("Every item with a value is in")).to_be_visible()
     page.get_by_role("button", name="Save").click()
-    expect(page.get_by_text("Saved Default form.")).to_be_visible()
+    expect(page.get_by_text("Saved Standard search page.")).to_be_visible()
     configuration.loader.invalidate()  # this process's cache; others poll
     page.goto(f"{site}/configured/")
     page.get_by_label("100 & up (2)").check()
@@ -386,7 +386,7 @@ def test_admin_groups_values_into_one_facet_value(page: Page, site: str) -> None
     expect(page.get_by_text("Saved category.")).to_be_visible()
     page.locator(".sift-btn-attention").click()  # "N changes waiting"
     page.once("dialog", lambda dialog: dialog.accept())  # "Rebuild …?"
-    page.get_by_role("button", name="Rebuild default").click()
+    page.get_by_role("button", name="Rebuild now").click()
     expect(page.locator(".sift-btn-attention")).to_have_count(0)  # rebuilt
     configuration.loader.invalidate()
     page.goto(f"{site}/configured/")
@@ -403,11 +403,13 @@ def test_admin_adjusts_a_form_defined_in_code(page: Page, site: str) -> None:
     page.fill("[name=password]", "secret")
     page.press("[name=password]", "Enter")
     page.get_by_role("link", name="Article search").click()
-    expect(page.get_by_text("Defined in code")).to_be_visible()
+    expect(page.get_by_text("Set up by your developer")).to_be_visible()
     preview = page.locator("[data-sift-builder-preview]")
     expect(preview.locator("legend", has_text="Category")).to_be_visible()
     # The search box is locked by the code; the rest can be adjusted.
-    expect(page.locator("[data-sift-entry=q]")).to_contain_text("Set in code")
+    expect(page.locator("[data-sift-entry=q]")).to_contain_text(
+        "Fixed by your developer"
+    )
     page.locator("[data-sift-entry=category] summary").click()
     page.fill("[name=e-category-label]", "Section")
     # The preview follows before saving.
@@ -429,9 +431,9 @@ def test_admin_adjusts_a_form_defined_in_code(page: Page, site: str) -> None:
     page.select_option("[name=add-field]", "topics")
     expect(preview.locator("legend", has_text="Topics")).to_be_visible()
     # The preview can be tried: ticking a value narrows the counts.
-    expect(preview.get_by_text("4 documents before filtering")).to_be_visible()
+    expect(preview.get_by_text("4 items before filtering")).to_be_visible()
     preview.locator("fieldset", has_text="Popular").get_by_label("Yes").check()
-    expect(preview.get_by_text("2 documents match")).to_be_visible()
+    expect(preview.get_by_text("2 items match")).to_be_visible()
     # The entry's heading follows its label.
     expect(page.locator("[data-sift-entry=category] summary strong")).to_have_text(
         "Section"
@@ -547,23 +549,23 @@ def test_admin_curates_a_search_by_finding_documents(page: Page, site: str) -> N
     page.fill("[name=password]", "secret")
     page.press("[name=password]", "Enter")
     # The finder shows once the page's script runs; type after that.
-    expect(page.get_by_label("Find documents to pin or hide")).to_be_visible()
+    expect(page.get_by_label("Find items to pin or hide")).to_be_visible()
     page.fill("[name=query]", "search")
     preview = page.locator("[data-sift-curation-preview]")
     expect(preview).to_contain_text("3 results for “search”")
-    page.get_by_label("Find documents to pin or hide").fill("gardening")
+    page.get_by_label("Find items to pin or hide").fill("gardening")
     found = page.locator("[data-sift-found] li", has_text="Gardening")
     found.get_by_role("button", name="Pin").click()
     expect(page.locator("[data-sift-list=pinned]")).to_contain_text("Gardening")
     # Pinned on top in the preview, before saving.
     expect(preview.locator("li").first).to_contain_text("Gardening")
-    page.get_by_label("Find documents to pin or hide").fill("engines")
+    page.get_by_label("Find items to pin or hide").fill("engines")
     page.locator("[data-sift-found] li", has_text="Search engines").get_by_role(
         "button", name="Hide"
     ).click()
     expect(preview).to_contain_text("1 hidden")
     page.get_by_role("button", name="Save").click()
-    expect(page.get_by_text("Saved the curation for “search”.")).to_be_visible()
+    expect(page.get_by_text("Saved the pinned results for “search”.")).to_be_visible()
     saved = Curation.objects.get()
     assert len(saved.pinned) == 1 and len(saved.hidden) == 1
 
@@ -592,7 +594,7 @@ def test_admin_tunes_what_text_search_reads(page: Page, site: str) -> None:
     rows.last.locator("select").first.select_option("body")
     expect(preview.locator(".sift-compare > div").last).to_contain_text("0 results")
     page.get_by_role("button", name="Save").click()
-    expect(page.get_by_text("Saved “Text search”.")).to_be_visible()
+    expect(page.get_by_text("Saved “The search box”.")).to_be_visible()
     assert [f.field for f in SearchProfile.objects.get().fields.all()] == ["body"]
 
 
@@ -645,7 +647,7 @@ def test_yes_no_is_a_pair_of_radios_the_keyboard_moves_between(
     log_in_to(
         page, site, "/admin/django_sift/searchindex/testapp.article/fields/title/"
     )
-    facet = yes_no(page, "Facet")
+    facet = yes_no(page, "Show as a filter list with counts")
     no = facet.get_by_role("radio", name="No")
     expect(no).to_be_checked()
     no.focus()
@@ -662,7 +664,7 @@ def test_the_save_bar_shows_only_while_there_are_unsaved_changes(
     )
     bar = page.locator("[data-sift-savebar]")
     expect(bar).to_be_hidden()
-    facet = yes_no(page, "Facet")
+    facet = yes_no(page, "Show as a filter list with counts")
     facet_row = page.locator(".sift-row", has=facet)
     expect(facet_row.get_by_text("Default", exact=True)).to_be_visible()
     facet.get_by_role("radio", name="Yes").check()
@@ -722,10 +724,10 @@ def test_stopwords_typed_as_chips_are_saved(page: Page, site: str) -> None:
 
     relevance = "/admin/django_sift/searchindex/testapp.article/relevance/"
     log_in_to(page, site, f"{relevance}?tab=stopwords")
-    words = page.get_by_role("textbox", name="This index's stopwords")
+    words = page.get_by_role("textbox", name="Ignored in every search")
     words.press_sequentially("the a of")
-    page.get_by_role("button", name="Save stopwords").click()
-    expect(page.get_by_text("Saved the stopwords.")).to_be_visible()
+    page.get_by_role("button", name="Save ignored words").click()
+    expect(page.get_by_text("Saved the ignored words.")).to_be_visible()
     assert StopwordList.objects.get().words == "the, a, of"
 
 
@@ -744,16 +746,16 @@ def test_a_code_variant_previews_its_cleaning_and_joins_the_text_search(
     page.press("[name=password]", "Enter")
     page.get_by_role("link", name="Set up").click()
     form = page.locator("form.sift-variant-add")
-    expect(form.get_by_text("In the text search")).to_be_visible()
+    expect(form.get_by_text("In the search box", exact=True)).to_be_visible()
     form.get_by_placeholder("Try what a visitor types").fill("ab 12")
     expect(form.get_by_text("“ab 12” is compared as")).to_be_visible()
     expect(form.locator(".sift-token-met", has_text="ab123")).to_be_visible()
     form.locator("input[name=recipe][value=exact]").check()
-    expect(form.get_by_text("In the text search")).to_be_hidden()
+    expect(form.get_by_text("In the search box", exact=True)).to_be_hidden()
     expect(form.get_by_text("Ignore when comparing")).to_be_visible()
     form.locator("input[name=recipe][value=whole]").check()
-    form.get_by_role("button", name="Add the variant").click()
-    expect(page.get_by_text("Added category_match, and text searches")).to_be_visible()
+    form.get_by_role("button", name="Add this way to match").click()
+    expect(page.get_by_text("Added category_match, and the search box")).to_be_visible()
     assert FieldConfig.objects.get(name="category_match").normalizer[-2:] == [
         "trim",
         "collapse_spaces",

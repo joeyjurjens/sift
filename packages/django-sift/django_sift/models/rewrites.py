@@ -170,7 +170,7 @@ class Curation(models.Model):
         help_text=_("The field's value, as stored, e.g. “travel”."),
     )
     redirect = models.CharField(
-        _("redirect to"),
+        _("send visitors to"),
         max_length=500,
         blank=True,
         help_text=_(

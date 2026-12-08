@@ -5,7 +5,11 @@ Two sites in one project, both searching with django-sift:
 - **A shop** (`shop/`) that uses most of django-sift: a `ModelIndex` with every
   field type and related models, a search page with facets, a price range,
   sorting, highlights, pagination and autocomplete, the sync and async views,
-  the JSON view, the DRF search API and viewset filter, and the admin.
+  the JSON view, the DRF search API and viewset filter, and the admin. It
+  sells in English and Dutch, with a search index per language: add
+  `?language=nl` to a shop page to search in Dutch ("fluitketel" finds the
+  kettles). The search console shows both languages on the products'
+  overview, with Dutch synonyms and ignored words of their own.
 - **A Wagtail journal** (`journal/`): 60 articles whose search is declared with
   Wagtail's `search_fields` only. django-sift-modelsearch makes the sift index
   from them, so Wagtail's admin search, its listings and the site's search page
