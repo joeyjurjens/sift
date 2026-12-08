@@ -703,3 +703,65 @@ def test_stopwords_typed_as_chips_are_saved(page: Page, site: str) -> None:
     page.get_by_role("button", name="Save stopwords").click()
     expect(page.get_by_text("Saved the stopwords.")).to_be_visible()
     assert StopwordList.objects.get().words == "the, a, of"
+
+
+def test_a_code_variant_previews_its_cleaning_and_joins_the_text_search(
+    page: Page, site: str
+) -> None:
+    from django_sift.models import FieldConfig, SearchProfile
+
+    Article.objects.create(title="Desk lamp", category="AB-12/3")
+    indexing.update(ArticleIndex)
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    field = "/admin/django_sift/searchindex/testapp.article/fields/category/"
+    page.goto(f"{site}/admin/login/?next={field}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.get_by_role("link", name="Set up").click()
+    form = page.locator("form.sift-variant-add")
+    expect(form.get_by_text("In the text search")).to_be_visible()
+    form.get_by_placeholder("Try what a visitor types").fill("ab 12")
+    expect(form.get_by_text("“ab 12” is compared as")).to_be_visible()
+    expect(form.locator(".sift-token-met", has_text="ab123")).to_be_visible()
+    form.locator("input[name=recipe][value=exact]").check()
+    expect(form.get_by_text("In the text search")).to_be_hidden()
+    expect(form.get_by_text("Ignore when comparing")).to_be_visible()
+    form.locator("input[name=recipe][value=whole]").check()
+    form.get_by_role("button", name="Add the variant").click()
+    expect(page.get_by_text("Added category_match, and text searches")).to_be_visible()
+    assert FieldConfig.objects.get(name="category_match").normalizer[-2:] == [
+        "trim",
+        "collapse_spaces",
+    ]
+    assert (
+        SearchProfile.objects.get(key="main")
+        .fields.filter(field="category_match", match="prefix")
+        .exists()
+    )
+
+
+def test_a_keyword_field_added_to_the_weights_offers_its_own_matching(
+    page: Page, site: str
+) -> None:
+    from django_sift import configuration
+    from django_sift.configuration import changes
+
+    changes.add_variant(ArticleIndex, "category", "whole")
+    configuration.loader.invalidate()
+    User.objects.create_superuser("admin", "admin@example.com", "secret")
+    relevance = "/admin/django_sift/searchindex/testapp.article/relevance/"
+    page.goto(f"{site}/admin/login/?next={relevance}")
+    page.fill("[name=username]", "admin")
+    page.fill("[name=password]", "secret")
+    page.press("[name=password]", "Enter")
+    page.get_by_role("button", name="Add a field").click()
+    row = page.locator("[data-sift-entries] tr").last
+    match = row.get_by_label("How it matches")
+    expect(match).to_be_hidden()
+    row.get_by_label("Field", exact=True).select_option("category_match")
+    expect(match).to_be_visible()
+    expect(match.locator("option")).to_have_text(["Exact value", "Start of the value"])
+    row.get_by_label("Field", exact=True).select_option("body")
+    expect(match).to_be_hidden()
+    configuration.loader.invalidate()

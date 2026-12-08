@@ -70,6 +70,12 @@ class Capabilities:
         return self.can(Feature.TEXT_FUZZY)
 
     @property
+    def keyword_values(self) -> bool:
+        """Keyword fields in text searches match their whole value, or its
+        start, as cleaned; elsewhere the engine reads them as words."""
+        return self.can(Feature.TEXT_KEYWORD_VALUES)
+
+    @property
     def vectors(self) -> bool:
         return self.can(Feature.VECTOR_NEAREST)
 

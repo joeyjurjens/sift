@@ -1,0 +1,25 @@
+{% load i18n %}{% comment %}What doesn't matter when values are compared, as switches, beside what
+that makes of the field's own values and of what a visitor types.
+`cleaning` is the form, `preview` its preview, `url` where previews come
+from.{% endcomment %}<div class="sift-cleaning" data-sift-cleaning data-url="{{ url }}" data-prefix="{{ cleaning.prefix }}">
+  <fieldset class="sift-rows sift-cleaning-switches">
+    <legend class="sift-row-label">{% translate "Ignore when comparing" %}</legend>
+    {% include "sift/console/fields/cleaning_switch.html" with field=cleaning.lowercase %}
+    {% include "sift/console/fields/cleaning_switch.html" with field=cleaning.accents %}
+    {% include "sift/console/fields/cleaning_switch.html" with field=cleaning.spaces %}
+    {% include "sift/console/fields/cleaning_switch.html" with field=cleaning.remove %}
+    <div class="sift-row sift-cleaning-characters" data-sift-shown-with="{{ cleaning.remove.auto_id }}"{% if not cleaning.removing %} hidden{% endif %}>
+      <div class="sift-row-text">
+        <label class="sift-row-label" for="{{ cleaning.characters.id_for_label }}">{{ cleaning.characters.label }}</label>
+        <span class="sift-row-help">{{ cleaning.characters.help_text }}</span>
+      </div>
+      <div class="sift-row-control">{{ cleaning.characters }}{{ cleaning.characters.errors }}</div>
+    </div>
+  </fieldset>
+  <div class="sift-cleaning-preview">
+    <h3>{% translate "With this field's values" %}</h3>
+    <label class="sift-visually-hidden" for="{{ cleaning.prefix }}-try">{% translate "Try what a visitor types" %}</label>
+    <input type="search" id="{{ cleaning.prefix }}-try" placeholder="{% translate 'Try what a visitor types' %}" autocomplete="off" spellcheck="false" hidden data-sift-cleaning-try>
+    <div data-sift-cleaning-rows aria-live="polite" aria-busy="false">{% include "sift/console/fields/cleaning_preview.html" %}</div>
+  </div>
+</div>

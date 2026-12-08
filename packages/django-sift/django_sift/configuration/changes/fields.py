@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass, field, fields
 from decimal import Decimal
-from typing import Any
+from enum import Enum
+from typing import Any, Literal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -31,6 +32,11 @@ from python_sift.text.languages import LANGUAGES
 from python_sift.text.normalizers import Normalizer
 
 FLAGS = ("searchable", "filterable", "facetable", "sortable")
+
+
+class Recipe(Enum):
+    NORMALIZER = "recipe"
+    """``add_variant``'s default: the recipe's own normalizer."""
 
 
 @dataclass
@@ -366,13 +372,14 @@ def add_variant(
     name: str = "",
     language: str = "",
     label: str = "",
-    normalizer: Normalizer | None = None,
+    normalizer: Normalizer | None | Literal[Recipe.NORMALIZER] = Recipe.NORMALIZER,
 ) -> FieldConfig:
     """Add a variant of the field ``of`` made by ``recipe`` (see
     ``django_sift.configuration.variants``): the same value stored another way. ``name``
     defaults to the field's name with the recipe's suffix; a language
-    recipe needs ``language``. A keyword recipe's ``normalizer``, if given,
-    replaces the recipe's. Needs a rebuild to fill it."""
+    recipe needs ``language``. A keyword recipe's values are cleaned by
+    its own normalizer unless ``normalizer`` gives another (``None``: as
+    they are). Needs a rebuild to fill it."""
     index_name = index._meta.name
     found = variants.RECIPES.get(recipe)
     if found is None:
@@ -409,11 +416,15 @@ def add_variant(
         origin=FieldConfig.Origin.VARIANT,
         variant_of=of,
         type=found.type,
-        label=label,
+        label=label or _variant_label(source, found),
         analyzer_preset=found.analyzer,
         language=language if found.language else "",
         normalizer=_normalizer_data(
-            normalizer or found.normalizer if found.type == "keyword" else None
+            None
+            if found.type != "keyword"
+            else found.normalizer
+            if normalizer is Recipe.NORMALIZER
+            else normalizer
         ),
         boost=1.0,
         **flags,
@@ -422,3 +433,7 @@ def add_variant(
 
 def _normalizer_data(normalizer: Normalizer | None) -> list[Any]:
     return normalizer.as_data() if normalizer is not None else []
+
+
+def _variant_label(source: Field[Any], recipe: variants.VariantRecipe) -> str:
+    return f"{source.display_label}, {recipe.named}" if recipe.named else ""

@@ -44,7 +44,7 @@
       {{ entries.management_form }}
       {% if entries.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ entries.non_form_errors }}</div>{% endif %}
       <div class="sift-card-body sift-flush">
-        <div class="sift-scroll"><table class="sift-list sift-profile-entries">
+        <div class="sift-scroll"><table class="sift-list sift-profile-entries" data-sift-matching="{{ matching }}">
           <thead><tr>
             <th scope="col">{% translate "Field" %}</th>
             <th scope="col">{% translate "Weight" %}</th>

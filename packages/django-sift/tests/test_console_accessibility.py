@@ -25,6 +25,7 @@ PAGES = [
     "fields/",
     "fields/title/",
     "fields/category/",
+    "fields/category/?variant=whole",
     "fields/size/",
     "fields/size_words/",
     "add-field/",

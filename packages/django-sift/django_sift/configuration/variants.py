@@ -46,6 +46,9 @@ class VariantRecipe:
     field (``Feature.TEXT_ANALYZERS``); the console offers it only then."""
     language: bool = False
     """Whether the admin picks a language for it."""
+    named: Any = ""
+    """How the variant is told apart from its field in labels: the field's
+    label and this, e.g. "Title, sorted"."""
     normalizer: Normalizer | None = None
     """For keyword variants: how values are stored and compared
     (``python_sift.text.normalizers``); the admin may pick other steps."""
@@ -76,6 +79,7 @@ register(
         flags={"filterable": True, "sortable": True},
         # "Exactly" as people mean it: case, accents and spacing don't matter.
         normalizer=INSENSITIVE,
+        named=_("sorted"),
     )
 )
 register(
@@ -91,6 +95,7 @@ register(
         flags={"searchable": True, "filterable": True},
         normalizer=INSENSITIVE,
         requires=Feature.TEXT_KEYWORD_VALUES,
+        named=_("as typed"),
     )
 )
 register(
@@ -107,6 +112,7 @@ register(
         flags={"searchable": True},
         example=("Lighthouse keepers", "light kee"),
         requires=Feature.TEXT_ANALYZERS,
+        named=_("as you type"),
     )
 )
 register(
@@ -120,6 +126,7 @@ register(
         flags={"searchable": True},
         example=("Zoë Saldaña", "zoe saldana"),
         requires=Feature.TEXT_ANALYZERS,
+        named=_("without accents"),
     )
 )
 register(
@@ -133,6 +140,7 @@ register(
         flags={"searchable": True},
         example=("Rome, Italy", "italy"),
         fits=lambda declared: declared.element.type_name == "keyword",
+        named=_("words"),
     )
 )
 register(

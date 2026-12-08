@@ -80,3 +80,15 @@ class WeightField(forms.FloatField):
         # A text input: no min, max or step attributes, which would make
         # the browser check it as a number in its own locale.
         return {}
+
+
+class SwitchField(forms.BooleanField):
+    """A setting that's on or off, shown as a switch."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("widget", Switch(attrs={"class": "sift-switch"}))
+        super().__init__(**kwargs)
+
+    def to_python(self, value: Any) -> bool:
+        return on(value)

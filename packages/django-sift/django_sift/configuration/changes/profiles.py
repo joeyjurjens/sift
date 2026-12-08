@@ -71,14 +71,17 @@ def add_to_profile(
     *,
     match: str = "prefix",
     boost: float = 1.0,
+    replace: bool = False,
 ) -> SearchProfile:
     """Add ``field`` to what the profile ``key`` reads, keeping the rest of
     it as it is now (the admin's, the code's, or made from the fields), e.g.
-    an "as you type" variant to the ``autocomplete`` search."""
+    an "as you type" variant to the ``autocomplete`` search. ``replace``
+    drops the ways the profile read the field before."""
     current = index.get_profiles().get(key)
     entries = [
         ProfileEntry(entry.name, entry.boost, entry.match.value)
         for entry in (current.entries if current is not None else ())
+        if not (replace and entry.name == field)
     ]
     if any(entry.field == field and entry.match == match for entry in entries):
         raise ChangeError(f"The profile {key!r} already reads {field} that way.")

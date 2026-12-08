@@ -62,6 +62,27 @@ def test_weights_saved_on_the_page_become_the_main_search(admin_client):
     ], "a decimal comma is read too"
 
 
+def test_keyword_fields_match_their_exact_value_or_its_start(admin_client):
+    from django_sift import configuration
+    from django_sift.configuration import changes
+    from tests.testapp.sift import ArticleIndex
+
+    changes.add_variant(ArticleIndex, "category", "whole")
+    configuration.loader.invalidate()
+    data = weights(("title", 3, "words"), ("category_match", 10, "prefix"))
+    admin_client.post(PAGE, {**data, "action": "weights"})
+    page = admin_client.get(PAGE).content.decode()
+    assert "Start of the value" in page and "Exact value" in page
+    assert '"keywords": ["category_match"]' in page.replace("&quot;", '"')
+    editor = admin_client.get(PROFILES + "main/").content.decode()
+    chosen = editor.index('value="prefix" selected>Start of the value')
+    select = editor[
+        editor.rindex("<select", 0, chosen) : editor.index("</select>", chosen)
+    ]
+    assert "Exact value" in select and "Its words" not in select
+    configuration.loader.invalidate()
+
+
 def test_a_removed_weight_leaves_the_main_search(admin_client):
     data = weights(("title", 2, "words"), ("body", 1, "words"))
     data["weights-1-DELETE"] = "on"

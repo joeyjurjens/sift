@@ -21,6 +21,7 @@ from django_sift.console.api import BucketsApi, GroupsApi
 from django_sift.console.base import ANALYTICS, IndexPage
 from django_sift.console.fields import (
     AddFieldPage,
+    FieldCleaningPreview,
     FieldList,
     FieldLooksPreview,
     FieldPage,
@@ -151,6 +152,11 @@ def _core_urls(host: Host, name: Callable[[str], str]) -> list[URLPattern]:
             "<str:name>/fields/<str:field>/variants/",
             host.wrap(FieldVariantsPreview.as_view(host=host)),
             name=name("field_variants"),
+        ),
+        path(
+            "<str:name>/fields/<str:field>/cleaning/",
+            host.wrap(FieldCleaningPreview.as_view(host=host)),
+            name=name("field_cleaning"),
         ),
         path(
             "<str:name>/fields/<str:field>/looks/",

@@ -374,6 +374,32 @@
     });
   });
 
+  // A search's rows offer the ways of matching that fit their field: a
+  // keyword field matches its exact value or its start, text its words.
+  // With data-sift-matching-keywords-only, only keyword rows show it.
+  sift.start("[data-sift-matching] select[name$='-field']", (select) => {
+    const table = select.closest("[data-sift-matching]");
+    const row = select.closest("tr");
+    const match = row?.querySelector("select[name$='-match']");
+    if (!table || !match) return;
+    const data = JSON.parse(table.dataset.siftMatching || "{}");
+    const keywords = new Set(data.keywords || []);
+    const onlyKeywords = table.hasAttribute("data-sift-matching-keywords-only");
+    const update = () => {
+      const keyword = keywords.has(select.value);
+      const choices = keyword ? data.keyword : data.text;
+      if (!choices) return;
+      const kept = choices.some(([value]) => value === match.value) ? match.value : choices[0][0];
+      match.replaceChildren(...choices.map(([value, label]) => new Option(label, value, false, value === kept)));
+      const box = row.querySelector("[data-sift-keyword-match]");
+      if (onlyKeywords && box) {
+        box.hidden = !keyword;
+        if (!keyword) match.value = "words";
+      }
+    };
+    select.addEventListener("change", update);
+  });
+
   // Parts shown only while a switch is on: data-sift-shown-with names it.
   sift.start("[data-sift-shown-with]", (part) => {
     const control = document.getElementById(part.dataset.siftShownWith);

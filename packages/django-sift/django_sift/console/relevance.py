@@ -11,6 +11,7 @@ Boosts and languages are set on each field's page, which the profile list
 links to.
 """
 
+import json
 from typing import Any
 
 from django import forms
@@ -35,6 +36,7 @@ from python_sift.configuration import ProfileSettings
 from python_sift.exceptions import SiftError
 from python_sift.query import stopwords
 from python_sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
+from python_sift.schema.fields import KeywordField
 from python_sift.schema.index import Index
 from python_sift.text.words import words
 
@@ -46,6 +48,37 @@ MATCH_CHOICES = [
     (ProfileField.Match.PHRASE.value, gettext_lazy("As a phrase")),
 ]
 """How a field of a search can match, in a few words each."""
+KEYWORD_MATCH_CHOICES = [
+    (ProfileField.Match.WORDS.value, gettext_lazy("Exact value")),
+    (ProfileField.Match.PREFIX.value, gettext_lazy("Start of the value")),
+]
+"""How a keyword field matches: its whole value, or the start of it, as
+cleaned (``python_sift.query.keywords``)."""
+
+
+def keyword_fields(index: type[Index], can: Capabilities) -> frozenset[str]:
+    """The searchable keyword fields, matched by their whole value on the
+    index's engines; none where the engines read them as words."""
+    if not can.keyword_values:
+        return frozenset()
+    fields = {**index.public_fields(), **index.get_fields()}
+    return frozenset(
+        name
+        for name, declared in fields.items()
+        if declared.searchable and isinstance(declared.element, KeywordField)
+    )
+
+
+def matching_data(matches: list[tuple[str, Any]], keywords: frozenset[str]) -> str:
+    """What the page's script needs to offer each row's matching for its
+    field: the keyword fields, and the choices for text and for keywords."""
+    return json.dumps(
+        {
+            "keywords": sorted(keywords),
+            "text": [[value, str(label)] for value, label in matches],
+            "keyword": [[value, str(label)] for value, label in KEYWORD_MATCH_CHOICES],
+        }
+    )
 
 
 class SynonymForm(forms.ModelForm):
@@ -194,6 +227,7 @@ class Relevance(IndexPage):
             form_kwargs={
                 "choices": searchable_choices(self.index),
                 "matches": MATCH_CHOICES,
+                "keywords": keyword_fields(self.index, self.capabilities()),
             },
         )
 
@@ -288,6 +322,9 @@ class Relevance(IndexPage):
             chosen_tab=chosen,
             weights=weights,
             weight_rows=self._weight_rows(weights),
+            weights_matching=matching_data(
+                MATCH_CHOICES, keyword_fields(self.index, self.capabilities())
+            ),
             weights_error=weights_error,
             main_url=self.host.url("profile", name, MAIN),
             profiles=[profile for profile in profiles if profile["key"] != MAIN],
@@ -314,12 +351,16 @@ class Relevance(IndexPage):
         for form in weights.forms:
             field = form["field"].value() or ""
             match = form["match"].value() or "words"
+            keyword = form.keyword
             rows.append(
                 {
                     "form": form,
                     "label": labels.get(field, field),
                     "name": field,
-                    "match": "" if match == "words" else matches.get(match, match),
+                    "keyword": keyword,
+                    "match": ""
+                    if match == "words" or keyword
+                    else matches.get(match, match),
                 }
             )
         return rows
@@ -335,11 +376,15 @@ class Relevance(IndexPage):
                 "key", flat=True
             )
         )
+        keywords = keyword_fields(self.index, self.capabilities())
         found = []
         for key, profile in self.index.get_profiles().items():
             entries = []
             for entry in sorted(profile.entries, key=lambda item: -item.boost):
                 declared = fields.get(entry.name)
+                shown = (
+                    dict(KEYWORD_MATCH_CHOICES) if entry.name in keywords else matches
+                )
                 entries.append(
                     {
                         "name": entry.name,
@@ -348,8 +393,8 @@ class Relevance(IndexPage):
                         else entry.name,
                         "boost": entry.boost,
                         "match": ""
-                        if entry.match.value == "words"
-                        else matches.get(entry.match.value, entry.match.value),
+                        if entry.match.value == "words" and entry.name not in keywords
+                        else shown.get(entry.match.value, entry.match.value),
                     }
                 )
             found.append(
@@ -384,6 +429,7 @@ class ProfileEntryForm(forms.Form):
         *args: Any,
         choices: list[tuple[str, str]],
         matches: list[tuple[str, str]],
+        keywords: frozenset[str] = frozenset(),
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -393,6 +439,11 @@ class ProfileEntryForm(forms.Form):
         match = self.fields["match"]
         assert isinstance(match, forms.ChoiceField)
         match.choices = matches
+        self.keyword = self["field"].value() in keywords
+        """Whether the row's field is a keyword field, matched by its value."""
+        if self.keyword:
+            # Offered in words that fit a whole value; any choice is taken.
+            match.widget.choices = KEYWORD_MATCH_CHOICES
 
 
 def match_choices(can: Capabilities, used: set[str]) -> list[tuple[str, Any]]:
@@ -442,7 +493,8 @@ def searchable_choices(index: Any) -> list[tuple[str, str]]:
             continue
         label = declared.display_label
         of = fields.get(declared.variant_of) if declared.variant_of else None
-        if of is not None:
+        # A variant's label may name its field already ("Title, sorted").
+        if of is not None and not str(label).startswith(str(of.display_label)):
             label = _("%(label)s (a variant of %(of)s)") % {
                 "label": label,
                 "of": of.display_label,
@@ -469,6 +521,8 @@ class ProfilePage(IndexPage):
     def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
         super().setup(request, *args, **kwargs)
         self.key = kwargs.get("key")
+        self.matching = ""
+        """The rows' ways of matching per kind of field, for the script."""
 
     def _forms(self, data: Any = None) -> tuple[ProfileMetaForm, Any]:
         choices = searchable_choices(self.index)
@@ -508,7 +562,14 @@ class ProfilePage(IndexPage):
             data,
             prefix="entries",
             initial=initial,
-            form_kwargs={"choices": choices, "matches": matches},
+            form_kwargs={
+                "choices": choices,
+                "matches": matches,
+                "keywords": keyword_fields(self.index, self.capabilities()),
+            },
+        )
+        self.matching = matching_data(
+            matches, keyword_fields(self.index, self.capabilities())
         )
         return meta, entries
 
@@ -594,6 +655,7 @@ class ProfilePage(IndexPage):
             can_edit=access.has_perm(request, *access.EDIT_PROFILES),
             back_url=self.host.url("relevance", name),
             preview_url=self.host.url("profile_preview", name),
+            matching=self.matching,
         )
         return self.respond(request, context)
 

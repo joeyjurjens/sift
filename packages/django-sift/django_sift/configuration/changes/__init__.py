@@ -16,6 +16,7 @@ from django_sift.configuration.changes.base import NAME, ChangeError, check_name
 from django_sift.configuration.changes.fields import (
     FLAGS,
     FieldValues,
+    Recipe,
     add_field,
     add_variant,
     can_have_groups,
@@ -105,4 +106,5 @@ __all__ = [
     "save_rules",
     "save_stopwords",
     "toggle_synonym",
+    "Recipe",
 ]

@@ -33,6 +33,35 @@
     <header><h2 id="sift-search">{% translate "Search" %}</h2></header>
     <div class="sift-card-body sift-rows">
       {% include "sift/console/fields/flag.html" with row=flags.searchable %}
+      {% if typed_by %}
+      <div class="sift-row">
+        <div class="sift-row-text">
+          <span class="sift-row-label">{% translate "Match however it's typed" %}</span>
+          <span class="sift-row-help">{% blocktranslate with label=typed_by.label %}Text searches find it through “{{ label }}”.{% endblocktranslate %}</span>
+        </div>
+        <div class="sift-row-control"><a class="sift-btn sift-btn-small" href="{{ typed_by.url }}">{% translate "Open" %}</a></div>
+      </div>
+      {% elif matches_typed and can_edit %}
+      <div class="sift-row">
+        <div class="sift-row-text">
+          <span class="sift-row-label">{% translate "Match however it's typed" %}</span>
+          <span class="sift-row-help">{% translate "Find it with or without capitals, dashes or spaces: “AB-12/3” as “ab123”." %}</span>
+        </div>
+        <div class="sift-row-control"><a class="sift-btn sift-btn-small" href="?variant=whole#variants">{% translate "Set up" %}</a></div>
+      </div>
+      {% endif %}
+      {% if value_match %}
+      <div class="sift-row" data-sift-shown-with="{{ form.searchable.auto_id }}"{% if not searched %} hidden{% endif %}>
+        <div class="sift-row-text">
+          <span class="sift-row-label">{% translate "In the text search" %}</span>
+          <span class="sift-row-help">{% translate "Matched as a whole value, as cleaned below." %}</span>
+        </div>
+        <div class="sift-row-control">
+          {% if value_match.weight %}<span class="sift-weight-value">×{{ value_match.weight|floatformat:"-2" }} · {{ value_match.match }}</span>{% else %}<span class="sift-weight-value">{% translate "Not in the main search" %}</span>{% endif %}
+          <span class="sift-origin">{% blocktranslate %}Set under <a href="{{ weights_url }}">Relevance</a>{% endblocktranslate %}</span>
+        </div>
+      </div>
+      {% endif %}
       {% if is_text %}
       <div class="sift-row" data-sift-shown-with="{{ form.searchable.auto_id }}"{% if not searched %} hidden{% endif %}>
         <div class="sift-row-text">
@@ -56,6 +85,16 @@
       {% endif %}
     </div>
   </section>
+
+  {% if cleaning %}
+  <section class="sift-card" aria-labelledby="sift-cleaning-title">
+    <header>
+      <h2 id="sift-cleaning-title">{% translate "How values compare" %}</h2>
+      <p>{% translate "What doesn't matter when searches and filters compare values. Values are stored cleaned, so they show cleaned too. Applies after a rebuild." %}</p>
+    </header>
+    <div class="sift-card-body">{% include "sift/console/fields/cleaning.html" with cleaning=cleaning preview=cleaning_preview url=cleaning_url %}</div>
+  </section>
+  {% endif %}
 
   <section class="sift-card" aria-labelledby="sift-filters">
     <header><h2 id="sift-filters">{% translate "Filters and facets" %}</h2></header>
@@ -199,24 +238,45 @@
       <div class="sift-card-body">
         {% if variants %}
         <ul class="sift-doc-list">
-          {% for variant in variants %}<li><span class="sift-doc-title"><a href="{{ variant.url }}">{{ variant.name }}</a><span class="sift-sub">{{ variant.description }}</span></span>{% if variant.added %}<span class="sift-badge sift-badge-accent">{% translate "Added here" %}</span>{% else %}<span class="sift-badge">{% translate "From code" %}</span>{% endif %}
-            {% if variant.in_typing %}<span class="sift-chip">{% translate "in “As you type”" %}</span>
+          {% for variant in variants %}<li><span class="sift-doc-title"><a href="{{ variant.url }}">{{ variant.label }}</a><span class="sift-sub"><code>{{ variant.name }}</code> · {{ variant.description }}</span></span>{% if variant.added %}<span class="sift-badge sift-badge-accent">{% translate "Added here" %}</span>{% else %}<span class="sift-badge">{% translate "From code" %}</span>{% endif %}
+            {% if variant.keyword and variant.searchable %}{% if variant.in_main %}<span class="sift-chip">{% translate "in the text search" %}</span>
+            {% elif can_edit %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="action" value="use_main"><input type="hidden" name="variant" value="{{ variant.name }}"><button type="submit" class="sift-btn sift-btn-small">{% translate "Use in the text search" %}</button></form>{% endif %}
+            {% elif variant.in_typing %}<span class="sift-chip">{% translate "in “As you type”" %}</span>
             {% elif variant.searchable and can_edit %}<form method="post" class="sift-inline-form">{% csrf_token %}<input type="hidden" name="action" value="use_typing"><input type="hidden" name="variant" value="{{ variant.name }}"><button type="submit" class="sift-btn sift-btn-small" title="{% translate 'Add it to the search that runs while visitors type' %}">{% translate "Use in “As you type”" %}</button></form>{% endif %}
           </li>{% endfor %}
         </ul>
         {% else %}<p class="sift-sub">{% translate "No variants yet." %}</p>{% endif %}
 
         {% if can_edit and recipes %}
-        <details class="sift-add"{% if variant_error %} open{% endif %}>
+        <details class="sift-add"{% if variant_error or chosen_recipe == "whole" and request.GET.variant %} open{% endif %}>
           <summary class="sift-btn">{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a variant" %}</summary>
           <form method="post" class="sift-variant-add">{% csrf_token %}
             <input type="hidden" name="action" value="add_variant">
             {% if variant_error %}<div class="sift-banner sift-banner-warn" role="alert"><p>{{ variant_error }}</p></div>{% endif %}
             <div class="sift-widget-choices" role="radiogroup" aria-label="{% translate 'Recipe' %}">
               {% for recipe in recipes %}
-              <label class="sift-widget-choice"><input type="radio" name="recipe" value="{{ recipe.name }}"{% if forloop.first %} checked{% endif %}><span><strong>{{ recipe.title }}</strong><small>{{ recipe.help }}</small>{% if recipe.example.0 %}<small>{% blocktranslate with typed=recipe.example.1 value=recipe.example.0 %}“{{ typed }}” finds “{{ value }}”{% endblocktranslate %}</small>{% endif %}</span></label>
+              <label class="sift-widget-choice"><input type="radio" name="recipe" value="{{ recipe.name }}" data-type="{{ recipe.type }}" data-suffix="{{ field_name }}{{ recipe.suffix }}"{% if recipe.name == chosen_recipe %} checked{% endif %}><span><strong>{{ recipe.title }}</strong><small>{{ recipe.help }}</small>{% if recipe.example.0 %}<small>{% blocktranslate with typed=recipe.example.1 value=recipe.example.0 %}“{{ typed }}” finds “{{ value }}”{% endblocktranslate %}</small>{% endif %}</span></label>
               {% endfor %}
             </div>
+            {% if variant_cleaning %}
+            <div class="sift-variant-part" data-sift-recipe-part="keyword">{% include "sift/console/fields/cleaning.html" with cleaning=variant_cleaning preview=variant_cleaning_preview url=cleaning_url %}</div>
+            {% endif %}
+            {% if variant_search %}
+            <div class="sift-rows sift-variant-part" data-sift-recipe-part="whole">
+              <div class="sift-row">
+                <div class="sift-row-text"><label class="sift-row-label" for="{{ variant_search.search.id_for_label }}">{{ variant_search.search.label }}</label><span class="sift-row-help">{{ variant_search.search.help_text }}</span></div>
+                <div class="sift-row-control">{{ variant_search.search }}</div>
+              </div>
+              <div class="sift-row" data-sift-shown-with="{{ variant_search.search.auto_id }}">
+                <div class="sift-row-text"><span class="sift-row-label" id="sift-variant-match-label">{{ variant_search.match.label }}</span><span class="sift-row-help">{% translate "The start of the value finds codes while they're still being typed." %}</span></div>
+                <div class="sift-row-control"><fieldset class="sift-segmented" aria-labelledby="sift-variant-match-label">{% for choice in variant_search.match %}<label class="sift-seg">{{ choice.tag }}{{ choice.choice_label }}</label>{% endfor %}</fieldset>{{ variant_search.match.errors }}</div>
+              </div>
+              <div class="sift-row" data-sift-shown-with="{{ variant_search.search.auto_id }}">
+                <div class="sift-row-text"><label class="sift-row-label" for="{{ variant_search.boost.id_for_label }}">{{ variant_search.boost.label }}</label><span class="sift-row-help">{% translate "Against the other fields: ×10 puts an equal value above words in a title." %}</span></div>
+                <div class="sift-row-control">{% include "sift/console/weight.html" with field=variant_search.boost %}{{ variant_search.boost.errors }}</div>
+              </div>
+            </div>
+            {% endif %}
             <details class="sift-variant-previews" data-sift-variant-previews data-url="{{ variants_preview_url }}">
               <summary>{% translate "What each would store for this field's values" %}</summary>
               <label class="sift-visually-hidden" for="sift-variant-try">{% translate "Try a search" %}</label>
@@ -231,7 +291,7 @@
               </div>
               {% endif %}
               <div class="sift-row">
-                <div class="sift-row-text"><label class="sift-row-label" for="sift-variant-name">{% translate "Name" %}</label><span class="sift-row-help">{% blocktranslate with suffix=recipes.0.suffix %}Empty makes one, e.g. {{ field_name }}{{ suffix }}.{% endblocktranslate %}</span></div>
+                <div class="sift-row-text"><label class="sift-row-label" for="sift-variant-name">{% translate "Name" %}</label><span class="sift-row-help">{% translate "Its name in code. Empty makes one, e.g." %} <code data-sift-variant-suffix>{{ chosen_suffix }}</code></span></div>
                 <div class="sift-row-control sift-row-control-wide"><input id="sift-variant-name" type="text" name="name" maxlength="63" pattern="[a-z][a-z0-9_]*"></div>
               </div>
             </div>

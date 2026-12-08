@@ -174,3 +174,84 @@ def test_a_variant_is_put_in_the_as_you_type_search(articles, admin_client):
     assert "in “As you type”" in admin_client.get(FIELDS + "title/").content.decode()
     with pytest.raises(changes.ChangeError, match="already reads"):
         changes.add_to_profile(ArticleIndex, "autocomplete", "title_typing")
+
+
+def test_a_code_is_set_up_to_match_however_its_typed(admin_client, settings):
+    settings.SEARCH_INDEXING = {"mode": "off"}
+    Article.objects.create(title="Desk lamp", category="AB-12/3")
+    Article.objects.create(title="Floor lamp", category="AB-13/1")
+    Article.objects.create(title="Rug", category="CD-1")
+    page = admin_client.get(FIELDS + "category/").content.decode()
+    assert "Match however it's typed" in page and "?variant=whole" in page
+    offered = admin_client.get(FIELDS + "category/?variant=whole").content.decode()
+    assert 'value="whole" data-type="keyword"' in offered
+    assert "Ignore when comparing" in offered and "In the text search" in offered
+    response = admin_client.post(
+        FIELDS + "category/",
+        {
+            "action": "add_variant",
+            "recipe": "whole",
+            "variant-clean-lowercase": "yes",
+            "variant-clean-remove": "yes",
+            "variant-clean-characters": " -/",
+            "variant-search-search": "yes",
+            "variant-search-match": "prefix",
+            "variant-search-boost": "10",
+        },
+    )
+    assert response["Location"].endswith("/fields/category_match/")
+    row = FieldConfig.objects.get(name="category_match")
+    assert row.normalizer == ["lowercase", {"remove": " -/"}]
+    assert row.label == "Category, as typed" and row.searchable
+    configuration.loader.invalidate()
+    entries = ArticleIndex.get_profiles()["main"].entries
+    assert ("category_match", "prefix", 10.0) in {
+        (e.name, e.match.value, e.boost) for e in entries
+    }
+    assert "title" in {e.name for e in entries}, "the other fields stay"
+    indexing.update(ArticleIndex)
+    found = ArticleIndex.search("ab 12-3").execute()
+    assert [hit.doc.title for hit in found] == ["Desk lamp"]
+    typed = ArticleIndex.search().query("ab1", prefix_last=True).execute()
+    assert {hit.doc.title for hit in typed} == {"Desk lamp", "Floor lamp"}
+    page = admin_client.get(FIELDS + "category/").content.decode()
+    assert "Text searches find it through “Category, as typed”" in page
+
+
+def test_an_added_keyword_fields_cleaning_is_saved_and_previewed(admin_client):
+    Article.objects.create(title="Desk lamp", category="AB-12/3")
+    changes.add_variant(ArticleIndex, "category", "whole")
+    configuration.loader.invalidate()
+    indexing.update(ArticleIndex)
+    page = admin_client.get(FIELDS + "category_match/").content.decode()
+    assert "How values compare" in page
+    assert "Value groups" not in page, "not for a variant visitors don't see"
+    shown = admin_client.post(
+        FIELDS + "category_match/cleaning/",
+        {
+            "prefix": "clean",
+            "clean-lowercase": "yes",
+            "clean-remove": "yes",
+            "clean-characters": "-/",
+            "try": "AB-12",
+        },
+    ).content.decode()
+    assert "ab123" in shown and "starts with it" in shown
+    assert "is compared as" in shown
+    refused = admin_client.post(
+        FIELDS + "category_match/cleaning/",
+        {"prefix": "clean", "clean-remove": "yes", "clean-characters": ""},
+    ).content.decode()
+    assert "Type the characters to leave out" in refused
+    admin_client.post(
+        FIELDS + "category_match/",
+        {
+            "searchable": "yes",
+            "filterable": "yes",
+            "clean-remove": "yes",
+            "clean-characters": "-",
+        },
+    )
+    assert FieldConfig.objects.get(name="category_match").normalizer == [
+        {"remove": "-"}
+    ]

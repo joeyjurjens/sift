@@ -43,11 +43,16 @@ class RecipePreview:
     """Why there are no rows, when there aren't."""
 
 
-def samples(index: type[Index], name: str, request: Any = None) -> list[str]:
+def samples(
+    index: type[Index], name: str, request: Any = None, *, limit: int = SAMPLES
+) -> list[str]:
     """A few different values of the field, from its documents."""
     try:
         hits = (
-            console_search(index, request).page(1, size=SCANNED).cache(False).execute()
+            console_search(index, request)
+            .page(1, size=max(SCANNED, limit * 10))
+            .cache(False)
+            .execute()
         )
     except Exception:  # noqa: BLE001 - no values to show, not a broken page
         return []
@@ -58,7 +63,7 @@ def samples(index: type[Index], name: str, request: Any = None) -> list[str]:
             text = str(item).strip() if item not in (None, "") else ""
             if text and text not in found:
                 found.append(text)
-            if len(found) == SAMPLES:
+            if len(found) == limit:
                 return found
     return found
 

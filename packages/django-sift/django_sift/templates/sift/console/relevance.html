@@ -41,10 +41,10 @@
     {% if weights_error %}<div class="sift-banner sift-banner-warn" role="alert"><p>{{ weights_error }}</p></div>{% endif %}
     {% if weights.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ weights.non_form_errors }}</div>{% endif %}
     <div class="sift-card-body sift-flush">
-      <table class="sift-list sift-weights">
+      <table class="sift-list sift-weights" data-sift-matching="{{ weights_matching }}" data-sift-matching-keywords-only>
         <thead><tr><th scope="col">{% translate "Field" %}</th><th scope="col">{% translate "Weight" %}</th><th scope="col"><span class="sift-visually-hidden">{% translate "Remove" %}</span></th></tr></thead>
         <tbody data-sift-entries>
-          {% for row in weight_rows %}{% include "sift/console/weight_row.html" with form=row.form label=row.label name=row.name match=row.match %}{% endfor %}
+          {% for row in weight_rows %}{% include "sift/console/weight_row.html" with form=row.form label=row.label name=row.name match=row.match keyword=row.keyword %}{% endfor %}
         </tbody>
       </table>
       <p class="sift-empty-state" data-sift-none{% if weight_rows %} hidden{% endif %}>{% translate "Text searches look in no field. Add one." %}</p>

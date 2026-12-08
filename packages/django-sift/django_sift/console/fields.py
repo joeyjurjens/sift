@@ -22,19 +22,30 @@ from django.utils.translation import gettext_lazy as _
 from django_sift import configuration
 from django_sift.configuration import changes, variants
 from django_sift.configuration.looks import can_have_looks
-from django_sift.console import access, display
+from django_sift.console import access, cleaning, display
 from django_sift.console.base import IndexPage, pending_fields
 from django_sift.console.capabilities import Capabilities
-from django_sift.console.controls import NO, YES, Switch, WeightField, on
+from django_sift.console.cleaning import CleaningForm
+from django_sift.console.controls import (
+    NO,
+    YES,
+    Switch,
+    SwitchField,
+    WeightField,
+    WeightInput,
+    on,
+)
 from django_sift.console.previews import variants as variant_previews
+from django_sift.console.relevance import KEYWORD_MATCH_CHOICES
 from django_sift.models import Analyzer, FieldConfig
 from python_sift import configuration as sift_configuration
 from python_sift.query import profiles
 from python_sift.query.profiles import AUTOCOMPLETE, MAIN
 from python_sift.schema.attributes import sample
-from python_sift.schema.fields import Field, ListField, TextField
+from python_sift.schema.fields import Field, KeywordField, ListField, TextField
 from python_sift.text.analysis import PRESETS
 from python_sift.text.languages import LANGUAGES
+from python_sift.text.normalizers import INSENSITIVE, Normalizer
 
 FLAGS = {
     "searchable": (_("Searched"), _("Text searches look in it.")),
@@ -43,6 +54,10 @@ FLAGS = {
     "sortable": (_("Sort"), _("Results can be put in its order.")),
 }
 DEFAULT = ""
+CLEANING_PREVIEWED = 6
+"""Values the cleaning preview shows."""
+WHOLE = "whole"
+"""The variant recipe that text searches match by whole value."""
 FORM_ID = "sift-field-form"
 """The field page's form, which the settings under "Advanced" belong to."""
 TYPES = {
@@ -436,6 +451,12 @@ def code_boost(code: dict[str, Any] | None) -> float:
     return 1.0 if boost is None else float(boost)
 
 
+def _lists_values(declared: Field[Any]) -> bool:
+    """Whether visitors may see the field's values (groups and looks
+    matter): not for a variant that's only matched or sorted on."""
+    return not declared.variant_of or declared.facetable
+
+
 def _switch(value: bool | None, default: bool) -> str:
     return YES if (default if value is None else value) else NO
 
@@ -491,7 +512,7 @@ class FieldPage(IndexPage):
     def _display(self, data: Any = None) -> Any:
         """The rows of how values look, for a keyword field; else ``None``."""
         declared, _code, _added = self.loaded
-        if not can_have_looks(declared):
+        if not can_have_looks(declared) or not _lists_values(declared):
             return None
         values = self._values()
         return display.DisplayFormSet(
@@ -504,7 +525,7 @@ class FieldPage(IndexPage):
 
     def _sources(self, data: Any = None) -> Any:
         declared, _code, _added = self.loaded
-        if not can_have_looks(declared):
+        if not can_have_looks(declared) or not _lists_values(declared):
             return None
         return display.SourcesForm(
             data,
@@ -559,23 +580,28 @@ class FieldPage(IndexPage):
                     self._display(),
                     variant_error=str(_("Pick one of the recipes shown.")),
                 )
+            return self._add_variant(request, field)
+        if action == "use_main":
+            variant = request.POST.get("variant", "")
+            declared = self.index.get_fields().get(variant)
+            if declared is None or declared.variant_of != field:
+                raise Http404(f"{field} has no variant {variant!r}.")
             try:
-                made = changes.add_variant(
-                    self.index,
-                    field,
-                    request.POST.get("recipe", ""),
-                    name=request.POST.get("name", "").strip(),
-                    language=request.POST.get("language", ""),
+                changes.add_to_profile(
+                    self.index, MAIN, variant, match="words", replace=True
                 )
             except changes.ChangeError as exc:
-                return self._page(
-                    request, self._form(), self._display(), variant_error=str(exc)
+                messages.error(request, str(exc))
+            else:
+                messages.success(
+                    request,
+                    _(
+                        "Text searches now look in %(name)s. Its weight is under "
+                        "Relevance."
+                    )
+                    % {"name": declared.display_label},
                 )
-            messages.success(
-                request,
-                _("Added %(name)s. A rebuild fills it.") % {"name": made.name},
-            )
-            return HttpResponseRedirect(self.host.url("field", name, made.name))
+            return HttpResponseRedirect(here)
         if action == "use_typing":
             variant = request.POST.get("variant", "")
             declared = self.index.get_fields().get(variant)
@@ -614,6 +640,14 @@ class FieldPage(IndexPage):
             )
             return HttpResponseRedirect(self.host.url("fields", name))
         form = self._form(request.POST)
+        # Posts without the switches (not from the page) keep the cleaning.
+        cleans = (
+            self._cleaning(request.POST)
+            if any(key.startswith("clean-") for key in request.POST)
+            else None
+        )
+        if cleans is not None and not cleans.is_valid():
+            return self._page(request, form, self._display(), cleans=cleans)
         # Pages without the card (a field that's not keyword) send no rows.
         shown = (
             self._display(request.POST)
@@ -637,15 +671,85 @@ class FieldPage(IndexPage):
                             changes.save_looks(
                                 self.index, self.field_name, kind, values
                             )
-                    self._save(form)
+                    self._save(form, cleans)
             except changes.ChangeError as exc:
                 form.add_error(None, str(exc))
             else:
                 messages.success(request, _("Saved %(field)s.") % {"field": field})
                 return HttpResponseRedirect(here)
-        return self._page(request, form, shown or self._display(), sources)
+        return self._page(
+            request, form, shown or self._display(), sources, cleans=cleans
+        )
 
-    def _save(self, form: FieldForm) -> None:
+    def _add_variant(self, request: HttpRequest, field: str) -> HttpResponse:
+        chosen = variants.RECIPES[request.POST.get("recipe", "")]
+        keyword = chosen.type == "keyword"
+        # A post without the switches (not from the page) keeps the recipe's.
+        cleans = (
+            CleaningForm(request.POST, prefix="variant-clean")
+            if keyword and any(key.startswith("variant-clean-") for key in request.POST)
+            else None
+        )
+        searching = (
+            VariantSearchForm(request.POST)
+            if keyword and chosen.flags.get("searchable")
+            else None
+        )
+        if (cleans is not None and not cleans.is_valid()) or (
+            searching is not None and not searching.is_valid()
+        ):
+            return self._page(
+                request,
+                self._form(),
+                self._display(),
+                variant_error=str(_("Check the marked settings.")),
+                variant_forms=(cleans, searching),
+            )
+        try:
+            with transaction.atomic():
+                made = changes.add_variant(
+                    self.index,
+                    field,
+                    chosen.name,
+                    name=request.POST.get("name", "").strip(),
+                    language=request.POST.get("language", ""),
+                    normalizer=cleans.normalizer()
+                    if cleans is not None
+                    else changes.Recipe.NORMALIZER,
+                )
+                configuration.loader.invalidate()
+                if searching is not None and searching.cleaned_data["search"]:
+                    changes.add_to_profile(
+                        self.index,
+                        MAIN,
+                        made.name,
+                        match=searching.cleaned_data["match"],
+                        boost=searching.cleaned_data["boost"],
+                        replace=True,
+                    )
+        except changes.ChangeError as exc:
+            return self._page(
+                request,
+                self._form(),
+                self._display(),
+                variant_error=str(exc),
+                variant_forms=(cleans, searching),
+            )
+        searched = searching is not None and searching.cleaned_data["search"]
+        messages.success(
+            request,
+            (
+                _("Added %(name)s, and text searches look in it. A rebuild fills it.")
+                if searched
+                else _("Added %(name)s. A rebuild fills it.")
+            )
+            % {"name": made.name},
+        )
+        return HttpResponseRedirect(
+            self.host.url("field", self.index._meta.name, made.name)
+        )
+
+    def _save(self, form: FieldForm, cleans: CleaningForm | None = None) -> None:
         declared, code, added = self.loaded
         data = form.cleaned_data
         values = self._values()
@@ -670,7 +774,32 @@ class FieldPage(IndexPage):
         values.groups = data["groups"]
         if form.offers("options"):
             values.options = data["options"]
+        if cleans is not None:
+            normalizer = cleans.normalizer()
+            values.normalizer = normalizer.as_data() if normalizer is not None else []
         changes.save_field(self.index, self.field_name, values)
+
+    def _cleaning(self, data: Any = None) -> CleaningForm | None:
+        """How an added keyword field's values are cleaned; the code's
+        fields keep their code's."""
+        row = self.row
+        if row is None or not row.added or row.type != FieldConfig.Type.KEYWORD:
+            return None
+        current = Normalizer.from_data(row.normalizer or ())
+        return CleaningForm(data, initial=CleaningForm.initial_of(current))
+
+    def _cleaned_values(self) -> list[str]:
+        """Values to show cleaning on: a variant's field's, as people typed
+        them, else the field's own."""
+        row = self.row
+        name = (
+            row.variant_of
+            if row is not None and row.added and row.variant_of
+            else self.field_name
+        )
+        return variant_previews.samples(
+            self.index, name, self.request, limit=CLEANING_PREVIEWED
+        )
 
     def _page(
         self,
@@ -679,6 +808,8 @@ class FieldPage(IndexPage):
         shown: Any = None,
         sources: Any = None,
         variant_error: str = "",
+        cleans: CleaningForm | None = None,
+        variant_forms: tuple[Any, Any] = (None, None),
     ) -> HttpResponse:
         declared, code, added = self.loaded
         inner = declared.element
@@ -706,13 +837,15 @@ class FieldPage(IndexPage):
             for flag, (label, help_text) in FLAGS.items()
         }
         searched = on(form["searchable"].value())
-        variants_context = self._variants(declared)
+        variants_context = self._variants(declared, variant_forms, request)
+        cleans = cleans if cleans is not None else self._cleaning()
         advanced_set = bool(
             values.language
             or values.analyzer
             or values.analyzer_preset
             or values.options
             or variant_error
+            or request.GET.get("variant") == WHOLE
             or any(name in form.errors for name in ("language", "analyzer", "options"))
         )
         hint = [
@@ -773,7 +906,8 @@ class FieldPage(IndexPage):
                 "ignored": ignored_settings(
                     self.index.get_fields().get(self.field_name, declared), data["can"]
                 ),
-                "groupable": changes.can_have_groups(declared),
+                "groupable": changes.can_have_groups(declared)
+                and _lists_values(declared),
                 "field_pending": self.field_name in pending
                 or f"{self.field_name}_grouped" in pending,
                 "field_notices": [
@@ -784,6 +918,20 @@ class FieldPage(IndexPage):
                 "fields_url": self.host.url("fields", self.index._meta.name),
                 "analyzers_url": self.host.url("analyzers"),
                 "variant_error": variant_error,
+                "cleaning": cleans,
+                "cleaning_preview": cleaning.preview(
+                    cleans.shown(), self._cleaned_values()
+                )
+                if cleans is not None
+                else None,
+                "cleaning_url": self.host.url(
+                    "field_cleaning", self.index._meta.name, self.field_name
+                ),
+                "typed_by": self._typed_by(variants_context),
+                "value_match": self._value_match(declared),
+                "matches_typed": isinstance(inner, KeywordField)
+                and added is None
+                and any(r.name == WHOLE for r in variants_context.get("recipes", ())),
                 "variant_of_label": self._label_of(
                     added.variant_of if added is not None else ""
                 ),
@@ -796,6 +944,40 @@ class FieldPage(IndexPage):
             }
         )
         return self.respond(request, data)
+
+    def _typed_by(self, variants_context: dict[str, Any]) -> dict[str, Any] | None:
+        """The variant text searches find a keyword field through, as typed."""
+        return next(
+            (
+                variant
+                for variant in variants_context.get("variants") or ()
+                if variant["keyword"] and variant["searchable"]
+            ),
+            None,
+        )
+
+    def _value_match(self, declared: Field[Any]) -> dict[str, Any] | None:
+        """For a searched keyword field matched by value: its weight and way
+        of matching in the main search."""
+        if (
+            not isinstance(declared.element, KeywordField)
+            or not self.capabilities().keyword_values
+        ):
+            return None
+        main = self.index.get_profiles().get(MAIN)
+        entries = [
+            entry
+            for entry in (main.entries if main is not None else ())
+            if entry.name == self.field_name
+        ]
+        if not entries:
+            return {"weight": 0.0, "match": ""}
+        choices = dict(KEYWORD_MATCH_CHOICES)
+        best = max(entries, key=lambda entry: entry.boost)
+        return {
+            "weight": best.boost,
+            "match": str(choices.get(best.match.value, choices["words"])).lower(),
+        }
 
     def _label_of(self, name: str) -> str:
         """Another field's label, for naming it on this one's page."""
@@ -841,11 +1023,17 @@ class FieldPage(IndexPage):
             ],
         }
 
-    def _variants(self, declared: Field[Any]) -> dict[str, Any]:
+    def _variants(
+        self,
+        declared: Field[Any],
+        forms: tuple[Any, Any] = (None, None),
+        request: HttpRequest | None = None,
+    ) -> dict[str, Any]:
         """This field's variants, and the recipes for a new one; none for a
         field that's itself a variant."""
         if declared.variant_of or declared.grouped_from:
             return {"variants": None}
+        cleans, searching = forms
         index_name = self.index._meta.name
         added = set(
             FieldConfig.objects.filter(
@@ -859,6 +1047,12 @@ class FieldPage(IndexPage):
             if typing_profile is not None
             else set()
         )
+        main_profile = self.index.get_profiles().get(MAIN)
+        in_main = (
+            {entry.name for entry in main_profile.entries}
+            if main_profile is not None
+            else set()
+        )
         found = []
         for name, other in self.index.get_fields().items():
             if other.variant_of != self.field_name or other.grouping is not None:
@@ -869,10 +1063,13 @@ class FieldPage(IndexPage):
             found.append(
                 {
                     "name": name,
+                    "label": other.display_label,
                     "url": self.host.url("field", index_name, name),
                     "added": name in added,
                     "searchable": other.searchable,
                     "in_typing": name in typing,
+                    "keyword": isinstance(other.element, KeywordField),
+                    "in_main": name in in_main,
                     "description": ", ".join(
                         [
                             type_label(other),
@@ -887,9 +1084,53 @@ class FieldPage(IndexPage):
                 }
             )
         recipes = offered_recipes(declared, self.capabilities())
+        chosen = (request.GET.get("variant", "") if request is not None else "") or (
+            request.POST.get("recipe", "") if request is not None else ""
+        )
+        if chosen not in {recipe.name for recipe in recipes}:
+            chosen = recipes[0].name if recipes else ""
+        keyword_recipes = any(recipe.type == "keyword" for recipe in recipes)
+        variant_cleaning = (
+            cleans
+            if cleans is not None
+            else CleaningForm(
+                prefix="variant-clean",
+                # Set up to match codes however they're typed: their
+                # separators left out too.
+                initial={
+                    **CleaningForm.initial_of(INSENSITIVE),
+                    "remove": chosen == WHOLE,
+                },
+            )
+            if keyword_recipes
+            else None
+        )
         return {
             "variants": found,
             "recipes": recipes,
+            "chosen_recipe": chosen,
+            "chosen_suffix": next(
+                (
+                    f"{self.field_name}{recipe.suffix}"
+                    for recipe in recipes
+                    if recipe.name == chosen
+                ),
+                "",
+            ),
+            "variant_cleaning": variant_cleaning,
+            "variant_cleaning_preview": cleaning.preview(
+                variant_cleaning.shown(),
+                variant_previews.samples(
+                    self.index, self.field_name, self.request, limit=CLEANING_PREVIEWED
+                ),
+            )
+            if variant_cleaning is not None
+            else None,
+            "variant_search": searching
+            if searching is not None
+            else VariantSearchForm()
+            if any(recipe.name == WHOLE for recipe in recipes)
+            else None,
             "recipe_previews": variant_previews.preview(
                 self.index,
                 recipes,
@@ -904,6 +1145,33 @@ class FieldPage(IndexPage):
                 key=lambda item: item[1],
             ),
         }
+
+
+class VariantSearchForm(forms.Form):
+    """For a variant text searches read by its value: whether the main
+    search reads it, how, and at which weight."""
+
+    search = SwitchField(
+        label=_("In the text search"),
+        initial=True,
+        help_text=_("Text searches look in it, as well as in their other fields."),
+    )
+    match = forms.ChoiceField(
+        label=_("Matches"),
+        choices=KEYWORD_MATCH_CHOICES,
+        initial="prefix",
+        widget=forms.RadioSelect,
+    )
+    boost = WeightField(
+        label=_("Weight"),
+        min_value=0.01,
+        initial=10.0,
+        widget=WeightInput(attrs={"data-min": "0.5"}),
+    )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("prefix", "variant-search")
+        super().__init__(*args, **kwargs)
 
 
 class NewFieldForm(forms.Form):
@@ -1070,4 +1338,40 @@ class FieldVariantsPreview(FieldPage):
         )
         return TemplateResponse(
             request, self.template_name, {"recipe_previews": previews}
+        )
+
+
+class FieldCleaningPreview(FieldPage):
+    """What the cleaning switches make of the field's values, and of what a
+    visitor types: an HTML fragment."""
+
+    template_name = "sift/console/fields/cleaning_preview.html"
+    edit_permissions = ()
+
+    def post(self, request: HttpRequest, name: str, field: str) -> HttpResponse:
+        prefix = request.POST.get("prefix", "clean")
+        if prefix not in ("clean", "variant-clean"):
+            raise Http404("No such cleaning.")
+        cleans = CleaningForm(request.POST, prefix=prefix)
+        if not cleans.is_valid():
+            return TemplateResponse(
+                request,
+                self.template_name,
+                {"preview": None, "error": _("Type the characters to leave out.")},
+            )
+        values = (
+            variant_previews.samples(
+                self.index, self.field_name, request, limit=CLEANING_PREVIEWED
+            )
+            if prefix == "variant-clean"
+            else self._cleaned_values()
+        )
+        return TemplateResponse(
+            request,
+            self.template_name,
+            {
+                "preview": cleaning.preview(
+                    cleans.normalizer(), values, request.POST.get("try", "")
+                )
+            },
         )
