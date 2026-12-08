@@ -1,3 +1,3 @@
 {% load i18n %}{% if preview.error %}<p class="sift-error-text" role="status">{{ preview.error }}</p>
-{% elif preview.missing %}<p class="sift-sub">{% translate "The field isn't a facet, so search pages don't list its values. Make it one above to see them here." %}</p>
+{% elif preview.missing %}<p class="sift-sub">{% translate "Search pages don't list this field's values yet. Choose Yes for “Show as a filter list with counts” above to see them here." %}</p>
 {% else %}<div class="sift-page-preview">{{ preview.html }}</div>{% endif %}

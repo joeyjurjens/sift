@@ -253,7 +253,7 @@
           <form method="post" class="sift-variant-add">{% csrf_token %}
             <input type="hidden" name="action" value="add_variant">
             {% if variant_error %}<div class="sift-banner sift-banner-warn" role="alert"><p>{{ variant_error }}</p></div>{% endif %}
-            <p class="sift-setting-label" id="sift-recipe-label">{% translate "Which kind of search should find it?" %}<small>{% translate "Pick one; you can add more later." %}</small></p>
+            <p class="sift-setting-label" id="sift-recipe-label">{% translate "Which kind of search should find it?" %}</p><p class="sift-sub">{% translate "Pick one; you can add more later." %}</p>
             <div class="sift-widget-choices" role="radiogroup" aria-labelledby="sift-recipe-label">
               {% for recipe in recipes %}
               <label class="sift-widget-choice"><input type="radio" name="recipe" value="{{ recipe.name }}" data-type="{{ recipe.type }}" data-suffix="{{ field_name }}{{ recipe.suffix }}"{% if recipe.name == chosen_recipe %} checked{% endif %}><span><strong>{{ recipe.title }}</strong><small>{{ recipe.help }}</small>{% if recipe.example.0 %}<small>{% blocktranslate with typed=recipe.example.1 value=recipe.example.0 %}“{{ typed }}” finds “{{ value }}”{% endblocktranslate %}</small>{% endif %}</span></label>
