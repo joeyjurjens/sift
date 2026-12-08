@@ -80,9 +80,7 @@
   flex: 1;
 }
 .sift-suggestion__body > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .sift-suggestion__body .sift-suggestion__text {
   font-size: 0.85em;

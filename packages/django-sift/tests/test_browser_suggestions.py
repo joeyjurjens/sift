@@ -2,6 +2,8 @@
 items' lines with a live preview, and the search preview drops down what
 visitors get while typing."""
 
+from collections.abc import Iterator
+
 from django.contrib.auth.models import User
 
 import pytest
@@ -22,7 +24,7 @@ SUGGESTIONS = INDEX + "forms/testapp.articles/suggestions/"
 
 
 @pytest.fixture
-def site(live_server, transactional_db, settings) -> str:
+def site(live_server, transactional_db, settings) -> Iterator[str]:
     settings.SEARCH_INDEXING = {"mode": "off"}
     Article.objects.create(title="Search engines", category="dev", views=50)
     Article.objects.create(title="Search for food", category="food", views=150)
