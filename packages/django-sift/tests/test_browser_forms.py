@@ -5,7 +5,7 @@ import re
 from django.contrib.auth.models import User
 
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Locator, Page, Route, expect
 
 from python_sift import indexing
 from tests.testapp.models import Article, Topic
@@ -293,7 +293,7 @@ def test_admin_adds_a_facet_that_appears_on_the_configured_page(
     # Turn another field's facet off, on its own page.
     page.get_by_role("link", name="All fields").click()
     page.get_by_role("link", name="Category", exact=True).click()
-    page.get_by_role("switch", name="Facet", exact=True).uncheck()
+    yes_no(page, "Facet").get_by_role("radio", name="No").check()
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.get_by_text("Saved category.")).to_be_visible()
     configuration.loader.invalidate()  # this process's cache; others poll
@@ -417,7 +417,7 @@ def test_admin_adjusts_a_form_defined_in_code(page: Page, site: str) -> None:
     ).click()
     expect(preview.locator("select[name=category]")).to_be_visible()
     page.locator("[data-sift-entry=tags] summary").click()
-    page.locator("[name=e-tags-shown]").uncheck()
+    page.locator("[name=e-tags-shown][value=no]").check()
     expect(preview.locator("legend", has_text="Tags")).to_have_count(0)
     views = page.locator("[data-sift-entry=views]")
     views.get_by_role("button", name="Move views up").click()
@@ -634,6 +634,26 @@ def log_in_to(page: Page, site: str, path: str) -> None:
     page.press("[name=password]", "Enter")
 
 
+def yes_no(page: Page, label: str) -> Locator:
+    """The Yes | No pair of the setting labelled ``label``."""
+    return page.get_by_role("radiogroup", name=label, exact=True)
+
+
+def test_yes_no_is_a_pair_of_radios_the_keyboard_moves_between(
+    page: Page, site: str
+) -> None:
+    log_in_to(
+        page, site, "/admin/django_sift/searchindex/testapp.article/fields/title/"
+    )
+    facet = yes_no(page, "Facet")
+    no = facet.get_by_role("radio", name="No")
+    expect(no).to_be_checked()
+    no.focus()
+    page.keyboard.press("ArrowLeft")
+    expect(facet.get_by_role("radio", name="Yes")).to_be_checked()
+    expect(page.locator("[data-sift-savebar]")).to_be_visible()
+
+
 def test_the_save_bar_shows_only_while_there_are_unsaved_changes(
     page: Page, site: str
 ) -> None:
@@ -642,19 +662,23 @@ def test_the_save_bar_shows_only_while_there_are_unsaved_changes(
     )
     bar = page.locator("[data-sift-savebar]")
     expect(bar).to_be_hidden()
-    facet = page.get_by_role("switch", name="Facet", exact=True)
-    facet.check()
+    facet = yes_no(page, "Facet")
+    facet_row = page.locator(".sift-row", has=facet)
+    expect(facet_row.get_by_text("Default", exact=True)).to_be_visible()
+    facet.get_by_role("radio", name="Yes").check()
     expect(bar).to_be_visible()
     expect(bar).to_contain_text("Unsaved changes")
-    facet_row = page.locator(".sift-row", has=facet)
-    expect(facet_row.get_by_role("button", name="Reset to code")).to_be_visible()
+    expect(facet_row.get_by_text("Changed here (default: No)")).to_be_visible()
+    expect(facet_row.get_by_role("button", name="Undo")).to_be_visible()
     # Discarding brings the page back as saved, with no bar.
     bar.get_by_role("button", name="Discard").click()
     expect(bar).to_be_hidden()
-    expect(page.get_by_role("switch", name="Facet", exact=True)).not_to_be_checked()
-    # Switched back by hand, the setting follows the code again.
-    page.get_by_role("switch", name="Facet", exact=True).check()
-    page.get_by_role("switch", name="Facet", exact=True).uncheck()
+    expect(facet.get_by_role("radio", name="No")).to_be_checked()
+    # Undone by hand, the setting keeps the default again.
+    facet.get_by_role("radio", name="Yes").check()
+    facet_row.get_by_role("button", name="Undo").click()
+    expect(facet.get_by_role("radio", name="No")).to_be_checked()
+    expect(facet.get_by_role("radio", name="No")).to_be_focused()
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.get_by_text("Saved title.")).to_be_visible()
     from django_sift.models import FieldConfig

@@ -32,7 +32,7 @@
   <section class="sift-card" aria-labelledby="sift-search">
     <header><h2 id="sift-search">{% translate "Search" %}</h2></header>
     <div class="sift-card-body sift-rows">
-      {% include "sift/console/fields/flag.html" with row=flags.searchable %}
+      {% include "sift/console/yes_no_row.html" with field=flags.searchable.field label=flags.searchable.label help=flags.searchable.help default=flags.searchable.code changed=flags.searchable.changed %}
       {% if typed_by %}
       <div class="sift-row">
         <div class="sift-row-text">
@@ -72,7 +72,7 @@
           {% if main_weight is None %}
           <div data-sift-origin data-code="{{ code_boost }}">
             {% include "sift/console/weight.html" with field=form.boost %}
-            {% include "sift/console/origin.html" with changed=boost_changed %}
+            {% include "sift/console/origin.html" with changed=boost_changed shown_default="×"|add:code_boost %}
           </div>
           {{ form.boost.errors }}
           {% else %}
@@ -99,15 +99,15 @@
   <section class="sift-card" aria-labelledby="sift-filters">
     <header><h2 id="sift-filters">{% translate "Filters and facets" %}</h2></header>
     <div class="sift-card-body sift-rows">
-      {% include "sift/console/fields/flag.html" with row=flags.filterable %}
-      {% include "sift/console/fields/flag.html" with row=flags.facetable %}
+      {% include "sift/console/yes_no_row.html" with field=flags.filterable.field label=flags.filterable.label help=flags.filterable.help default=flags.filterable.code changed=flags.filterable.changed %}
+      {% include "sift/console/yes_no_row.html" with field=flags.facetable.field label=flags.facetable.label help=flags.facetable.help default=flags.facetable.code changed=flags.facetable.changed %}
     </div>
   </section>
 
   <section class="sift-card" aria-labelledby="sift-sorting">
     <header><h2 id="sift-sorting">{% translate "Sorting" %}</h2></header>
     <div class="sift-card-body sift-rows">
-      {% include "sift/console/fields/flag.html" with row=flags.sortable %}
+      {% include "sift/console/yes_no_row.html" with field=flags.sortable.field label=flags.sortable.label help=flags.sortable.help default=flags.sortable.code changed=flags.sortable.changed %}
     </div>
   </section>
 
@@ -263,10 +263,7 @@
             {% endif %}
             {% if variant_search %}
             <div class="sift-rows sift-variant-part" data-sift-recipe-part="whole">
-              <div class="sift-row">
-                <div class="sift-row-text"><label class="sift-row-label" for="{{ variant_search.search.id_for_label }}">{{ variant_search.search.label }}</label><span class="sift-row-help">{{ variant_search.search.help_text }}</span></div>
-                <div class="sift-row-control">{{ variant_search.search }}</div>
-              </div>
+              {% include "sift/console/yes_no_row.html" with field=variant_search.search %}
               <div class="sift-row" data-sift-shown-with="{{ variant_search.search.auto_id }}">
                 <div class="sift-row-text"><span class="sift-row-label" id="sift-variant-match-label">{{ variant_search.match.label }}</span><span class="sift-row-help">{% translate "The start of the value finds codes while they're still being typed." %}</span></div>
                 <div class="sift-row-control"><fieldset class="sift-segmented" aria-labelledby="sift-variant-match-label">{% for choice in variant_search.match %}<label class="sift-seg">{{ choice.tag }}{{ choice.choice_label }}</label>{% endfor %}</fieldset>{{ variant_search.match.errors }}</div>

@@ -1,4 +1,5 @@
-{% load i18n %}{% comment %}Where a setting's value comes from, beside its control in a
-[data-sift-origin] box with the code's value as data-code: the code, or
-changed here with a way back. The console's script keeps it in step as the
-control changes.{% endcomment %}<span class="sift-origin" data-sift-from-code{% if changed %} hidden{% endif %}>{% translate "From code" %}</span><span class="sift-origin sift-origin-changed" data-sift-changed{% if not changed %} hidden{% endif %}>{% translate "Changed" %}<span data-sift-reset hidden> · <button type="button" class="sift-link-btn">{% translate "Reset to code" %}</button></span></span>
+{% load i18n %}{% comment %}Whether a setting has its default value (the one the developer set up)
+or was changed here, with a way back: beside its control, in a
+[data-sift-origin] box whose data-code is the default. `shown_default` is the
+default as people read it ("Yes", "×3"). The console's script keeps it in
+step as the control changes.{% endcomment %}<span class="sift-origin" data-sift-from-code title="{% translate 'As your developer set it up' %}"{% if changed %} hidden{% endif %}>{% translate "Default" %}</span><span class="sift-origin sift-origin-changed" data-sift-changed{% if not changed %} hidden{% endif %}>{% if shown_default %}{% blocktranslate %}Changed here (default: {{ shown_default }}){% endblocktranslate %}{% else %}{% translate "Changed here" %}{% endif %}<span data-sift-reset hidden> · <button type="button" class="sift-link-btn">{% translate "Undo" %}</button></span></span>

@@ -186,14 +186,17 @@
   });
   const dirtyForm = () => document.querySelector("form[data-dirty-now='true']");
 
-  // A setting's origin, beside its control: "From code", or "Changed" with a
-  // way back, as the control's value matches the code's (data-code) or not.
+  // A Yes | No pair's value: "yes", "no", or "" while neither is chosen.
+  const yesNo = (group) => group.querySelector("input:checked")?.value ?? "";
+
+  // A setting's origin, beside its control: "Default", or "Changed here"
+  // with a way back, as its value matches the default (data-code) or not.
   const valueOf = (control) =>
-    control.type === "checkbox" ? (control.checked ? "yes" : "no") : control.value.trim().replace(",", ".");
+    control.classList.contains("sift-yesno") ? yesNo(control) : control.value.trim().replace(",", ".");
   const same = (value, code) =>
     value === code || (value !== "" && code !== "" && Number(value) === Number(code));
   sift.start("[data-sift-origin]", (box) => {
-    const control = box.querySelector("input:not([type=hidden]), select");
+    const control = box.querySelector(".sift-yesno, input:not([type=hidden]), select");
     if (!control) return;
     const fromCode = box.querySelector("[data-sift-from-code]");
     const changed = box.querySelector("[data-sift-changed]");
@@ -207,11 +210,15 @@
     if (reset) {
       reset.hidden = false;
       reset.querySelector("button")?.addEventListener("click", () => {
-        if (control.type === "checkbox") control.checked = code === "yes";
-        else control.value = code;
-        control.dispatchEvent(new Event("input", { bubbles: true }));
-        control.dispatchEvent(new Event("change", { bubbles: true }));
-        control.focus();
+        const target = control.classList.contains("sift-yesno")
+          ? control.querySelector(`input[value="${code}"]`)
+          : control;
+        if (!target) return;
+        if (target.type === "radio") target.checked = true;
+        else target.value = code;
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+        target.dispatchEvent(new Event("change", { bubbles: true }));
+        target.focus();
       });
     }
     control.addEventListener("input", update);
@@ -400,12 +407,13 @@
     select.addEventListener("change", update);
   });
 
-  // Parts shown only while a switch is on: data-sift-shown-with names it.
+  // Parts shown only while a Yes | No setting is Yes: data-sift-shown-with
+  // names the pair.
   sift.start("[data-sift-shown-with]", (part) => {
     const control = document.getElementById(part.dataset.siftShownWith);
     if (!control) return;
     const update = () => {
-      part.hidden = !control.checked;
+      part.hidden = yesNo(control) !== "yes";
     };
     control.addEventListener("change", update);
   });

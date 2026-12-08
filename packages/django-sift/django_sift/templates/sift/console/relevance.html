@@ -68,7 +68,7 @@
       </div>
       {% if can_edit_synonyms %}
       <form method="post" class="sift-icon-actions">{% csrf_token %}<input type="hidden" name="pk" value="{{ rule.pk }}">
-        <button type="submit" name="action" value="toggle" class="sift-switch sift-switch-button" role="switch" aria-checked="{{ rule.enabled|yesno:'true,false' }}" aria-label="{% blocktranslate with rule=rule.rule %}“{{ rule }}” is used{% endblocktranslate %}" title="{% if rule.enabled %}{% translate 'On: turn off' %}{% else %}{% translate 'Off: turn on' %}{% endif %}"></button>
+        {% blocktranslate asvar in_use with rule=rule.rule %}Use “{{ rule }}”{% endblocktranslate %}{% include "sift/console/yes_no_buttons.html" with name="action" value="toggle" current=rule.enabled label=in_use %}
         <button type="button" class="sift-icon-action" aria-label="{% blocktranslate with rule=rule.rule %}Edit “{{ rule }}”{% endblocktranslate %}" title="{% translate 'Edit' %}" aria-controls="sift-rule-edit-{{ rule.pk }}" aria-expanded="{{ row.open|yesno:'true,false' }}" data-sift-toggle>{% include "sift/console/icon.html" with name="edit" %}</button>
         <button type="submit" name="action" value="delete" class="sift-icon-action sift-danger-action" aria-label="{% blocktranslate with rule=rule.rule %}Delete “{{ rule }}”{% endblocktranslate %}" title="{% translate 'Delete' %}" data-confirm="{% blocktranslate with rule=rule.rule %}Delete the rule “{{ rule }}”?{% endblocktranslate %}">{% include "sift/console/icon.html" with name="trash" %}</button>
       </form>

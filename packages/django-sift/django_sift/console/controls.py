@@ -1,4 +1,4 @@
-"""Form controls the console's pages share: a switch for a yes/no setting,
+"""Form controls the console's pages share: Yes | No for a yes/no setting,
 and a weight, shown and typed the same way on every page."""
 
 from typing import Any
@@ -13,23 +13,44 @@ def on(value: Any) -> bool:
     return value in (True, YES)
 
 
-class Switch(forms.CheckboxInput):
-    """A yes/no setting as a switch, posting ``yes`` or ``no``.
+class Switch(forms.Widget):
+    """A yes/no setting as two joined buttons, Yes | No, posting ``yes`` or
+    ``no``. They're radios underneath, so the keyboard, screen readers and
+    forms treat them as any choice. The row's label names the pair: give
+    it the id ``<id>_label``.
 
-    Unlike a checkbox, a missing value reads as "no" while a posted empty
-    value is kept as it came, so a choice field can still tell "follow the
-    code" (``""``) from "no"."""
+    A missing value reads as "no" while a posted empty value is kept as it
+    came, so a choice field can still tell "keep the default" (``""``)
+    from "no"."""
 
-    def __init__(self, attrs: dict[str, Any] | None = None) -> None:
-        super().__init__(
-            {"role": "switch", "value": YES, **(attrs or {})}, check_test=on
-        )
+    template_name = "sift/console/yes_no.html"
 
     def format_value(self, value: Any) -> str | None:
-        return None
+        if value in (None, ""):
+            return None
+        return YES if on(value) else NO
+
+    def get_context(
+        self, name: str, value: Any, attrs: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        context = super().get_context(name, value, attrs)
+        widget = context["widget"]
+        base = widget["attrs"].get("id") or name
+        widget["options"] = [
+            {"value": YES, "label": _("Yes"), "id": f"{base}_yes"},
+            {"value": NO, "label": _("No"), "id": f"{base}_no"},
+        ]
+        return context
 
     def value_from_datadict(self, data: Any, files: Any, name: str) -> Any:
         return data.get(name, NO)
+
+    def value_omitted_from_data(self, data: Any, files: Any, name: str) -> bool:
+        return False
+
+    def id_for_label(self, id_: str) -> str:
+        # The pair is named by aria-labelledby, not by a <label for>.
+        return ""
 
 
 class WeightInput(forms.TextInput):
@@ -83,11 +104,11 @@ class WeightField(forms.FloatField):
 
 
 class SwitchField(forms.BooleanField):
-    """A setting that's on or off, shown as a switch."""
+    """A setting that's on or off, shown as Yes | No."""
 
     def __init__(self, **kwargs: Any) -> None:
         kwargs.setdefault("required", False)
-        kwargs.setdefault("widget", Switch(attrs={"class": "sift-switch"}))
+        kwargs.setdefault("widget", Switch)
         super().__init__(**kwargs)
 
     def to_python(self, value: Any) -> bool:

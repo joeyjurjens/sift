@@ -1,11 +1,14 @@
 """Template filters for the search console's pages."""
 
 from datetime import datetime, timedelta
+from typing import Any
 
 from django import template
 from django.utils import timezone
 from django.utils.timesince import timesince
 from django.utils.translation import gettext as _
+
+from django_sift.console.controls import on
 
 register = template.Library()
 
@@ -19,3 +22,10 @@ def ago(moment: datetime | None) -> str:
     if timezone.now() - moment < timedelta(minutes=1):
         return _("just now")
     return _("%(since)s ago") % {"since": timesince(moment)}
+
+
+@register.filter
+def yes(value: Any) -> bool:
+    """Whether a Yes | No setting's value (``True``, ``"yes"``) is yes: a
+    posted ``"no"`` is a string, so true to the template language."""
+    return on(value)
