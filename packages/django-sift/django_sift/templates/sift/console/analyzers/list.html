@@ -2,7 +2,7 @@
 {% load i18n %}
 
 {% block heading %}<h1>{% translate "Analyzers" %}</h1>
-<p>{% translate "Whether “running” finds “run”, “Zoë” finds “zoe”, or “wd40” finds “WD-40”. A text field's page picks its analyzer." %}</p>
+<p>{% translate "Whether “running” finds “run”, “Zoë” finds “zoe”, or “e-mail” finds “email”. A text field's page picks its analyzer." %}</p>
 {% if ignoring %}<p class="sift-sub">{% blocktranslate with engines=ignoring|capfirst %}{{ engines }} doesn't use analyzers: fields stored there are matched its own way.{% endblocktranslate %}</p>{% endif %}
 {% endblock %}
 

@@ -15,7 +15,7 @@ Engines without custom analysis (Meilisearch, Typesense, PostgreSQL) use
 their own, configured per language.
 
     sift.text.analysis.Analyzer(
-        "product_names",
+        "titles_as_typed",
         tokenizer=sift.text.analysis.Step("standard"),
         filters=(Step("lowercase"), Step("asciifolding"), Step("prefixes", {"min": 2})),
     )
@@ -132,7 +132,7 @@ FILTERS: dict[str, Kind] = {
             "word_parts",
             "Split and join word parts",
             "Splits words at case changes, digits and hyphens, and also keeps them "
-            "joined, so “40W”, “40 W” and “40-w” meet. Useful for product codes.",
+            "joined, so “40W”, “40 W” and “40-w” meet.",
             "40W → 40W · 40 · W",
         ),
         Kind(
@@ -238,7 +238,7 @@ PRESETS: dict[str, Analyzer] = {
             filters=(Step("lowercase"), Step("asciifolding"), Step("prefixes")),
             label="Search as you type",
             good_for="Search boxes that find results while typing",
-            example=("Wireless headphones", "wire head"),
+            example=("Lighthouse keepers", "light kee"),
         ),
         Analyzer(
             "exact_insensitive",
@@ -247,14 +247,6 @@ PRESETS: dict[str, Analyzer] = {
             label="Exact value",
             good_for="Tags, colours, e-mail addresses: whole, any case",
             example=("Dark Grey", "dark grey"),
-        ),
-        Analyzer(
-            "product_codes",
-            tokenizer=Step("whitespace"),
-            filters=(Step("word_parts"), Step("lowercase"), Step("unique")),
-            label="Product codes",
-            good_for="SKUs and model numbers, however they're typed",
-            example=("WD-40 Spray", "wd40"),
         ),
     ]
 }

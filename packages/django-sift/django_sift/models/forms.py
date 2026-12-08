@@ -124,7 +124,7 @@ class FormSetting(models.Model):
         blank=True,
         help_text=_(
             "For the search box: which kind of search its text is read with (the "
-            "index's search profiles, under Relevance), e.g. “codes”. Empty keeps "
+            "index's search profiles, under Relevance), e.g. “lookup”. Empty keeps "
             "the form's, usually text search (“main”)."
         ),
     )

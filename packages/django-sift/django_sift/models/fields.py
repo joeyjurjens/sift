@@ -228,8 +228,8 @@ class FieldConfig(models.Model):
         blank=True,
         help_text=_(
             "For added keyword fields: steps that store and compare values without "
-            'case, accents or stray spaces, e.g. ["lowercase", "asciifolding"]. '
-            "Needs a rebuild."
+            "case, accents, stray spaces or characters that don't matter, e.g. "
+            '["lowercase", {"remove": " -/"}]. Needs a rebuild.'
         ),
     )
     enabled = models.BooleanField(

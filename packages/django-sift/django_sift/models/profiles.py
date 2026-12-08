@@ -31,7 +31,7 @@ class SearchProfile(models.Model):
         _("label"),
         max_length=100,
         blank=True,
-        help_text=_("What people call it, e.g. “Product codes”."),
+        help_text=_("What people call it, e.g. “Reference numbers”."),
     )
     description = models.CharField(
         _("description"),

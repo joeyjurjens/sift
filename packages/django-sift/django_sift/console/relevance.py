@@ -414,14 +414,14 @@ class ProfileMetaForm(forms.Form):
         label=gettext_lazy("Key"),
         max_length=60,
         help_text=gettext_lazy(
-            "Its name in code and in search pages' settings, e.g. “codes”."
+            "Its name in code and in search pages' settings, e.g. “lookup”."
         ),
     )
     label = forms.CharField(
         label=gettext_lazy("Label"),
         max_length=100,
         required=False,
-        help_text=gettext_lazy("What people call it, e.g. “Product codes”."),
+        help_text=gettext_lazy("What people call it, e.g. “Reference numbers”."),
     )
     description = forms.CharField(
         label=gettext_lazy("Description"),

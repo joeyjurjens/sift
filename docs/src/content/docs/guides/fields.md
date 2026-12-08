@@ -114,10 +114,10 @@ An analyzer turns text into the words that are searched. It splits the text, and
 import python_sift as sift
 from python_sift.text.analysis import PRESETS
 
-sku_words = sift.TextField(analyzer=PRESETS["product_codes"])
+title_typed = sift.TextField(analyzer=PRESETS["search_as_you_type"])
 ```
 
-The presets are `standard`, `names`, `language`, `search_as_you_type`, `exact_insensitive` and `product_codes`. You can also build your own `python_sift.text.analysis.Analyzer`. To see the words an analyzer produces at each step, call `backend.explain(analyzer, text)`.
+The presets are `standard`, `names`, `language`, `search_as_you_type` and `exact_insensitive`. You can also build your own `python_sift.text.analysis.Analyzer`. To see the words an analyzer produces at each step, call `backend.explain(analyzer, text)`.
 
 ## Keyword fields
 
