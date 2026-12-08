@@ -1,5 +1,5 @@
 {% extends "sift/console/index.html" %}
-{% load i18n %}
+{% load i18n sift_console %}
 
 {% block heading %}
 <a class="sift-back" href="{{ pages_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All search pages" %}</a>
@@ -31,7 +31,7 @@
               <span class="sift-chips">
                 <span class="sift-chip">{{ row.kind_label }}</span>
                 {% if row.facet %}{% for card in row.widget_cards %}{% if card.name == row.chosen_widget %}<span class="sift-chip">{{ card.title }}</span>{% endif %}{% endfor %}{% endif %}
-                {% if not form.shown.value %}<span class="sift-chip sift-chip-off">{% translate "Hidden" %}</span>{% endif %}
+                {% if not form.shown.value|yes %}<span class="sift-chip sift-chip-off">{% translate "Hidden" %}</span>{% endif %}
                 {% if row.origin == "added" %}<span class="sift-badge sift-badge-accent">{% translate "added" %}</span>{% endif %}
                 {% if row.locked %}<span class="sift-chip" title="{% translate 'Locked by the form’s code' %}">🔒 {% translate "Set in code" %}</span>{% endif %}
               </span>
@@ -47,7 +47,7 @@
                 <div>{{ form.label }}{{ form.label.errors }}</div>
               </div>
               <div class="sift-setting">
-                <label class="sift-setting-label" for="{{ form.shown.id_for_label }}">{% translate "Shown" %}<small>{% translate "Whether visitors see it." %}</small></label>
+                <span class="sift-setting-label" id="{{ form.shown.auto_id }}_label">{% translate "Shown" %}<small>{% translate "Whether visitors see it." %}</small></span>
                 <div>{{ form.shown }}</div>
               </div>
               {% if row.kind == "search" %}

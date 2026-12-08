@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from django_sift import configuration
 from django_sift import widgets as sift_widgets
 from django_sift.configuration import changes
+from django_sift.console.controls import SwitchField
 from django_sift.forms import FacetField, QueryField, RangeField, SearchInput, SortField
 from django_sift.forms.managed import ManagedForm, index_field_of
 from django_sift.models import FormSetting
@@ -55,10 +56,7 @@ def kind_of(field: Any) -> str:
 
 class EntryRowForm(forms.Form):
     label = forms.CharField(required=False, max_length=100)
-    shown = forms.BooleanField(
-        required=False,
-        widget=forms.CheckboxInput(attrs={"role": "switch", "class": "sift-switch"}),
-    )
+    shown = SwitchField()
     position = forms.IntegerField(widget=forms.HiddenInput)
     facet_size = forms.IntegerField(required=False, min_value=1, max_value=1000)
     buckets = forms.CharField(required=False, widget=forms.HiddenInput)

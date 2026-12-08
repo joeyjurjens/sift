@@ -4,10 +4,10 @@ that makes of the field's own values and of what a visitor types.
 from.{% endcomment %}<div class="sift-cleaning" data-sift-cleaning data-url="{{ url }}" data-prefix="{{ cleaning.prefix }}">
   <fieldset class="sift-rows sift-cleaning-switches">
     <legend class="sift-row-label">{% translate "Ignore when comparing" %}</legend>
-    {% include "sift/console/fields/cleaning_switch.html" with field=cleaning.lowercase %}
-    {% include "sift/console/fields/cleaning_switch.html" with field=cleaning.accents %}
-    {% include "sift/console/fields/cleaning_switch.html" with field=cleaning.spaces %}
-    {% include "sift/console/fields/cleaning_switch.html" with field=cleaning.remove %}
+    {% include "sift/console/yes_no_row.html" with field=cleaning.lowercase %}
+    {% include "sift/console/yes_no_row.html" with field=cleaning.accents %}
+    {% include "sift/console/yes_no_row.html" with field=cleaning.spaces %}
+    {% include "sift/console/yes_no_row.html" with field=cleaning.remove %}
     <div class="sift-row sift-cleaning-characters" data-sift-shown-with="{{ cleaning.remove.auto_id }}"{% if not cleaning.removing %} hidden{% endif %}>
       <div class="sift-row-text">
         <label class="sift-row-label" for="{{ cleaning.characters.id_for_label }}">{{ cleaning.characters.label }}</label>

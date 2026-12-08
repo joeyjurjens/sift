@@ -13,6 +13,7 @@ import pytest
 
 from django_sift import configuration
 from django_sift.configuration import changes
+from django_sift.console.controls import SwitchField, on
 from django_sift.console.editors.form_entries import FormEditor
 from django_sift.console.editors.form_rules import RuleEditor
 from django_sift.forms import FacetField, QueryField, RangeField, SearchForm, managed
@@ -70,7 +71,9 @@ def form_page_data(key: str = "testapp.articles", **changed: Any) -> dict[str, A
     for form in [row.form for row in editor.rows] + [editor.add_form]:
         for bound in form:
             value = bound.value()
-            if isinstance(bound.field, django_forms.BooleanField):
+            if isinstance(bound.field, SwitchField):
+                data[bound.html_name] = "yes" if on(value) else "no"
+            elif isinstance(bound.field, django_forms.BooleanField):
                 if value:
                     data[bound.html_name] = "on"
             elif value is not None:

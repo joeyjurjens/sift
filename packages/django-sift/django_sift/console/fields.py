@@ -365,7 +365,7 @@ class FieldForm(forms.Form):
             self.fields[flag] = forms.ChoiceField(
                 required=False,
                 choices=[(DEFAULT, ""), (YES, _("Yes")), (NO, _("No"))],
-                widget=Switch(attrs={"class": "sift-switch"}),
+                widget=Switch,
             )
         if isinstance(declared, ListField):
             self.fields["sortable"].disabled = True

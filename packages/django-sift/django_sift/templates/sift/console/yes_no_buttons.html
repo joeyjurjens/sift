@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}Yes | No for a setting that applies as soon as it's clicked, inside a
+form that posts it: the pressed button is the current value, the other
+submits `name`=`value`. `current` is the value now (a bool), `label` names
+the pair for screen readers.{% endcomment %}<div class="sift-yesno" role="group" aria-label="{{ label }}"><button type="{% if current %}button{% else %}submit{% endif %}" class="sift-yesno-option"{% if not current %} name="{{ name }}" value="{{ value }}"{% endif %} aria-pressed="{{ current|yesno:'true,false' }}">{% translate "Yes" %}</button><button type="{% if current %}submit{% else %}button{% endif %}" class="sift-yesno-option"{% if current %} name="{{ name }}" value="{{ value }}"{% endif %} aria-pressed="{{ current|yesno:'false,true' }}">{% translate "No" %}</button></div>

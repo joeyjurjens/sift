@@ -81,7 +81,7 @@
       <header><h2 id="sift-curation-when">{% translate "When" %}</h2><p>{% translate "Empty dates mean now and until turned off." %}</p></header>
       <div class="sift-card-body">
         <div class="sift-setting">
-          <label class="sift-setting-label" for="{{ form.enabled.id_for_label }}">{% translate "On" %}<small>{% translate "Off keeps it without using it." %}</small></label>
+          <span class="sift-setting-label" id="{{ form.enabled.auto_id }}_label">{% translate "On" %}<small>{% translate "Off keeps it without using it." %}</small></span>
           <div>{{ form.enabled }}</div>
         </div>
         <div class="sift-setting">

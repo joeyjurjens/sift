@@ -1,0 +1,16 @@
+{% load i18n %}{% comment %}One yes/no setting as a row: its label and a line of help, and the
+Yes | No pair (a SwitchField's widget). `field` is the bound field;
+`label` and `help` override the field's own. With `default` (the value it
+has unless changed here, as a bool), it also says whether it's the default
+or changed here, with a way back; `changed` says which it is now.{% endcomment %}
+<div class="sift-row">
+  <div class="sift-row-text">
+    <span class="sift-row-label" id="{{ field.auto_id }}_label">{% if label %}{{ label }}{% else %}{{ field.label }}{% endif %}</span>
+    <span class="sift-row-help">{% if help %}{{ help }}{% if field.help_text %} {{ field.help_text }}{% endif %}{% else %}{{ field.help_text }}{% endif %}</span>
+  </div>
+  <div class="sift-row-control"{% if default is not None and default != "" %} data-sift-origin data-code="{{ default|yesno:'yes,no' }}"{% endif %}>
+    {{ field }}
+    {% if default is not None and default != "" %}{% include "sift/console/origin.html" with changed=changed shown_default=default|yesno:_("Yes,No") %}{% endif %}
+    {{ field.errors }}
+  </div>
+</div>

@@ -22,6 +22,7 @@ from django.utils.translation import gettext_lazy
 from django_sift.configuration import rewrites
 from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search
+from django_sift.console.controls import SwitchField
 from django_sift.console.search_preview import title_field
 from django_sift.models import Curation
 from python_sift.exceptions import SiftError
@@ -66,6 +67,7 @@ class IdLinesField(forms.Field):
 
 
 class CurationForm(forms.ModelForm):
+    enabled = SwitchField(initial=True)
     pinned = IdLinesField(
         required=False,
         label=gettext_lazy("Pinned ids"),
@@ -103,9 +105,6 @@ class CurationForm(forms.ModelForm):
                 attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"
             ),
             "match_type": forms.RadioSelect,
-            "enabled": forms.CheckboxInput(
-                attrs={"role": "switch", "class": "sift-switch"}
-            ),
         }
 
     def __init__(
