@@ -5,9 +5,12 @@ reference, a postcode. When a profile (or the searchable fields) includes
 a keyword field, the typed text is compared with the field's whole value
 instead, after the field's normalizer, as stored: with
 ``Normalizer("lowercase", Remove(" -/"))``, "ab-12/3", "AB 123" and
-"ab123" all find "AB-12/3". Matched as a prefix (``Matching.PREFIX``, or
-the last word of a search box's text), "ab-1" finds every value that
-starts with "ab1", an equal value first.
+"ab123" all find "AB-12/3". Matched as a prefix (``Matching.PREFIX``,
+``Autocomplete``), "ab-1" finds every value that starts with "ab1", an
+equal value first. Matched as words, a keyword field matches its exact
+value only, also where the last word is still being typed
+(``prefix_last``): "exact" means what it says, and a profile that wants
+the start of a code says so.
 
 The text node keeps its other fields; each keyword field becomes a
 ``ValueMatch`` beside it, their scores adding up. Engines that take one
@@ -22,7 +25,6 @@ from python_sift.backends.base.features import Feature
 from python_sift.query.nodes import (
     Autocomplete,
     FieldBoost,
-    Match,
     Node,
     Or,
     TextNode,
@@ -61,9 +63,7 @@ def whole_values(
         values = [boost for boost in read if boost.field in keywords]
         if not values:
             return node
-        prefix = isinstance(node, Autocomplete) or (
-            isinstance(node, Match) and node.prefix_last
-        )
+        prefix = isinstance(node, Autocomplete)
         matches = [
             _value_match(fields[boost.field], boost, node.text, prefix=prefix)
             for boost in values

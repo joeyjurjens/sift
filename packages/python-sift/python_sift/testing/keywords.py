@@ -47,13 +47,14 @@ class KeywordConformance(ConformanceBase):
         assert found[0] == "clamp", "an equal value ranks first"
         assert "long" not in found
 
-    def test_the_last_word_of_a_search_box_matches_the_start_of_a_value(
+    def test_an_exact_value_stays_exact_while_the_last_word_is_typed(
         self, coded: Search[ConformanceCodedIndex]
     ) -> None:
-        found = ids(coded.query("221-24", prefix_last=True))
+        assert "clamp" not in ids(coded.query("221-24", prefix_last=True))
+        assert ids(coded.query("221-2411", prefix_last=True))[0] == "clamp"
+        typing = ConformanceCodedIndex.typing
+        found = ids(coded.query("221-24", profile=typing, prefix_last=True))
         assert {"clamp", "long"} <= set(found)
-        whole = ids(coded.query("221-24"))
-        assert "clamp" not in whole, "whole values only without it"
 
     def test_text_without_characters_to_match_finds_nothing(
         self, coded: Search[ConformanceCodedIndex]
