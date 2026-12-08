@@ -230,7 +230,7 @@ django-sift has a sync and an async version of each view:
 |---|---|
 | `SearchView`, `AsyncSearchView` | A rendered template |
 | `SearchJsonView`, `AsyncSearchJsonView` | JSON. See [A JSON endpoint](#a-json-endpoint). |
-| `AutocompleteView`, `AsyncAutocompleteView` | Suggestions as you type. See [Autocomplete](#autocomplete). |
+| `AutocompleteView`, `AsyncAutocompleteView` | The list under the search box as visitors type. See [Autocomplete](#autocomplete). |
 | `FacetValuesView`, `AsyncFacetValuesView` | The values of one facet that match some typed text. See [Facet search boxes](sift-js.md#facet-search-boxes). |
 
 `SearchView` passes these variables to the template:
@@ -349,56 +349,29 @@ A search that a curation redirects answers `{"redirect": url}`. [sift.js](sift-j
 
 ## Autocomplete
 
-`AutocompleteView` returns suggestions as JSON for a search box. It searches with [`sift.Autocomplete`](../guides/autocomplete.md#searching-as-you-type), and adds suggested searches.
+`AutocompleteView` serves the list that drops down under a search box while visitors type: suggested searches, then matching items, each shown in the lines the form's suggestions say. It answers HTML from a template, or JSON.
 
 ```python title="recipes/views.py"
 from django_sift.views import AutocompleteView
 
 
-class RecipeAutocomplete(AutocompleteView):
-    index = RecipeIndex
-    label_field = RecipeIndex.title
-    document_fields = ["cuisine"]  # optional extra fields per suggestion
+class RecipeSuggestions(AutocompleteView):
+    form_class = RecipeSearchForm
 ```
 
 ```python title="recipes/urls.py"
 urlpatterns = [
-    path("autocomplete/", RecipeAutocomplete.as_view(), name="recipe-autocomplete"),
+    path("suggestions/", RecipeSuggestions.as_view(), name="recipe-suggestions"),
 ]
 ```
 
-A request to `/autocomplete/?q=lemon ta` returns:
-
-```json
-{
-  "results": [
-    {"id": "7", "label": "Lemon tart", "highlighted": "<mark>Lemon</mark> <mark>ta</mark>rt", "document": {"cuisine": "french"}}
-  ],
-  "searches": [
-    {"query": "lemon tart recipe", "highlighted": "<mark>lemon ta</mark>rt recipe"}
-  ]
-}
-```
-
-| Attribute | Default | Meaning |
-|---|---|---|
-| `index` | | The index to search |
-| `label_field` | | The field shown as each suggestion's label |
-| `document_fields` | `()` | Extra document fields to include with each suggestion |
-| `min_length` | `2` | Shorter queries return no suggestions |
-| `max_length` | `100` | Longer queries get a 400 response |
-| `limit` | `10` | The most suggestions returned |
-| `searches` | `5` | How many suggested searches to add. `0` leaves them out. |
-| `searches_timeout` | `60` | How many seconds suggested searches are cached |
-| `query_param` | `"q"` | The query parameter |
+`QueryField(autocomplete_url=reverse_lazy("recipe-suggestions"))` adds the URL to the search box as `data-autocomplete-url`, and the [`autocomplete()` function of sift.js](sift-js.md#autocomplete) shows the list. What the list shows is set up per search page, in the search console or in the form's `Meta.suggestions`. See [Search suggestions](search-suggestions.md) for all of it: the settings, the templates, the JSON and pictures.
 
 Limit what each user can see in `get_base_search()`, the same way as on the search page. See [Security in Django](security.md#scope-searches-per-user).
 
-To render the dropdown, use the [`autocomplete()` function of sift.js](sift-js.md#autocomplete). `QueryField(autocomplete_url=reverse_lazy("recipe-autocomplete"))` adds the endpoint's URL to the search box as `data-autocomplete-url`.
-
 ### Suggested searches
 
-The autocomplete endpoint can also suggest whole searches. These appear under `searches` in the JSON, and `searches` on the view sets how many (5 by default, `0` for none).
+The list can also suggest whole searches. These appear under `searches` in the JSON, and the page's suggestions set how many (5 by default, `0` for none).
 
 Admins add suggested searches, such as the name of a campaign, in the Django admin under **Suggested searches**. Each one is offered to visitors who type its start. An admin can also hide a search so it's never suggested.
 

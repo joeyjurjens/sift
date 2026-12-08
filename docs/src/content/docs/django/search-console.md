@@ -115,6 +115,10 @@ Entries that the code locks show a lock and can't be edited.
 
 Changes apply when you save, without a rebuild. Settings you leave empty follow the code.
 
+### Search suggestions
+
+Each search page has a **Search suggestions** tab next to **Filters and sorting**. It sets up the list that drops down under the search box while visitors type: whether it suggests searches and items, how many of each, and how each item looks, built from lines such as a picture, the name, the brand and the price. A preview beside it shows the list as visitors get it, before you save. The **Search preview** shows the same list under its own search box. See [Search suggestions](search-suggestions.md).
+
 ## Relevance
 
 The **Relevance** section has a **Try a search** box at the top. It shows what a search becomes before the engine receives it: synonyms added, stopwords left out, and curations triggered.
@@ -173,7 +177,7 @@ The console uses Django's permissions:
 | `django_sift.use_search_preview` | The **Search preview**, which shows every stored field of every document |
 | `django_sift_analytics.view_searchqueryday` | **Insights**. What people type can be personal, so this permission is separate. |
 | `django_sift.view_analyzer` | The **Analyzers** section, together with `view_indexjob` |
-| The add, change and delete permissions of each model | Editing fields, search pages, analyzers, profiles, synonyms, stopwords and curations |
+| The add, change and delete permissions of each model | Editing fields, search pages, search suggestions, analyzers, profiles, synonyms, stopwords and curations |
 
 Superusers have every permission. Other users see the pages they can view but not change as read-only.
 
@@ -183,3 +187,4 @@ Superusers have every permission. Other users see the pages they can view but no
 - [Relevance](../guides/relevance.md)
 - [Analytics](analytics.md)
 - [Search pages](search-pages.md)
+- [Search suggestions](search-suggestions.md)

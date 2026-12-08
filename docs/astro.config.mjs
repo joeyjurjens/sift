@@ -113,6 +113,7 @@ export default defineConfig({
             "django/automatic-updates",
             "django/search-pages",
             "django/sift-js",
+            "django/search-suggestions",
             "django/drf-and-django-filter",
             "django/search-console",
             "django/searching-codes",

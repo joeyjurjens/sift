@@ -192,7 +192,9 @@ packages/
     │                      VersionedLoader), changes/ (writing it, one module per kind of
     │                      setting), drift.py (code and documents drifting from it),
     │                      rewrites.py, looks.py, variants.py
-    ├── signals.py, suggestions.py, clients.py, coordination.py
+    ├── suggestions/       the list under a search box: definition.py (what it shows),
+    │                      searches.py (the searches it suggests), dropdown.py (putting it together)
+    ├── signals.py, thumbnails.py, clients.py, coordination.py
     ├── console/           the search console's pages (base.py: ConsoleBase, IndexPage);
     │                      api.py the editors' JSON, editors/ the editors inside pages,
     │                      previews/ what the bucket, value-group and variant editors

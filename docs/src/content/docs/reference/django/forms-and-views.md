@@ -238,7 +238,7 @@ With `search="auto"`, the box shows when the facet lists as many values as its `
 |---|---|
 | `SearchView`, `AsyncSearchView` | A rendered template |
 | `SearchJsonView`, `AsyncSearchJsonView` | JSON |
-| `AutocompleteView`, `AsyncAutocompleteView` | Suggestions as JSON |
+| `AutocompleteView`, `AsyncAutocompleteView` | The list under a search box, as HTML or JSON |
 | `FacetValuesView`, `AsyncFacetValuesView` | The values of one facet that match some text, as JSON |
 
 The `Async` variants await the search. They have the same attributes and methods.
@@ -359,30 +359,33 @@ The response holds `total`, `total_is_exact`, `page`, `page_size`, `num_pages`, 
 
 ### `AutocompleteView`
 
-Answers `GET ?q=...` with `{"results": [...], "searches": [...]}`. Each result has `id`, `label`, `highlighted` (safe HTML with the matches in `<mark>`) and, with `document_fields`, `document`. Each search has `query` and `highlighted`. Every word must match, the last one as a prefix, on the index's `autocomplete=True` fields.
+Answers `GET ?q=...` with the list under a search box: the searches and items the form's suggestions say (`Meta.suggestions`, with the search console's changes). A request preferring `text/html` gets `template_name` rendered with `dropdown`; others get JSON with `query`, `searches`, `items_label` and `items`. Items are found with `sift.Autocomplete`: every word must match, the last one as a prefix. See [Search suggestions](../../django/search-suggestions.md).
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `index` | | The index to search. Required. |
-| `label_field` | | The field shown as each suggestion's label, as a field or a name. Required. |
-| `document_fields` | `()` | Extra document fields to include with each result |
+| `form_class` | `None` | The form whose suggestions to show |
+| `index` | `None` | Without a `form_class`, the index whose default form to use |
+| `template_name` | `"sift/suggestions/dropdown.html"` | The template for HTML answers |
 | `query_param` | `"q"` | The query key |
-| `min_length` | `2` | Shorter text returns no results |
+| `min_length` | `2` | Shorter text gets an empty list |
 | `max_length` | `100` | Longer text is a 400 response |
-| `limit` | `10` | The most results |
-| `searches` | `5` | How many suggested searches to add. `0` leaves them out. |
 | `searches_timeout` | `60` | Seconds suggested searches are kept in Django's cache |
 | `using` | `None` | A backend alias to use instead of the index's first |
 | `search_throttle_scope` | `"autocomplete"` | The rate limit to count against |
 
 | Method | Meaning |
 |---|---|
-| `get_base_search()` | The search suggestions come from. Override it to scope them for the request. |
-| `get_search(text)` | The search for `text` |
+| `get_form_class()` | `form_class`, or the index's default form |
+| `get_suggestions()` | What the list shows, a `Suggestions` |
+| `get_base_search()` | The search items come from. Override it to scope them for the request. |
+| `get_search(text, suggestions)` | The search for the items |
+| `get_item_url(hit)` | Where choosing an item goes, or `""` to search for its title |
 | `get_text(request)` | The text, or a 400 response when it's too long |
-| `get_json(results, searches)` | The response data |
-| `searches_for(text)` | The suggested searches for `text`, as JSON. `asearches_for()` is the async version. |
-| `suggested_searches(typed)` | The suggested search texts, cached. `asuggested_searches()` is the async version. |
+| `get_dropdown(text, suggestions, searches, results)` | The list, a `Dropdown` |
+| `render_dropdown(request, dropdown)` | The response, HTML or JSON |
+| `suggested_searches(text, limit)` | The suggested search texts, cached. `asuggested_searches()` is the async version. |
+
+`AsyncAutocompleteView` finds the searches and the items at the same time.
 
 ## See also
 

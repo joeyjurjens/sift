@@ -38,8 +38,7 @@ class ArticleSearchJson(PublishedOnly, SearchJsonView):
 
 
 class ArticleSuggest(PublishedOnly, AutocompleteView):
-    index = ArticleIndex
-    label_field = ArticleIndex.title
+    form_class = ArticleSearchForm
 ```
 
 `get_base_search()` takes no arguments on every view: the search page, JSON, autocomplete and facet values views, and `SearchAPIView`. One mixin can therefore scope all of them.
