@@ -1,0 +1,39 @@
+{% load i18n %}{% comment %}One line of the items a search page suggests: which field, how it shows,
+and the options of that way of showing; `number` names the row for screen
+readers.{% endcomment %}<li class="sift-line" data-sift-line draggable="true">
+  {% if line.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ line.non_field_errors }}</div>{% endif %}
+  <div class="sift-line-move">
+    <span class="sift-entry-handle" aria-hidden="true" title="{% translate 'Drag to move' %}">⠿</span>
+    <button type="button" class="sift-icon-btn" data-sift-move="-1" aria-label="{% if number %}{% blocktranslate %}Move line {{ number }} up{% endblocktranslate %}{% else %}{% translate 'Move this line up' %}{% endif %}">↑</button>
+    <button type="button" class="sift-icon-btn" data-sift-move="1" aria-label="{% if number %}{% blocktranslate %}Move line {{ number }} down{% endblocktranslate %}{% else %}{% translate 'Move this line down' %}{% endif %}">↓</button>
+  </div>
+  <div class="sift-line-fields">
+    <label class="sift-line-field">
+      <span class="sift-line-label">{% translate "Field" %}</span>
+      {{ line.field }}
+      {{ line.field.errors }}
+    </label>
+    <label class="sift-line-field">
+      <span class="sift-line-label">{% translate "Shown as" %}</span>
+      {{ line.show }}
+      {{ line.show.errors }}
+    </label>
+    <label class="sift-line-field" data-sift-line-option="image">
+      <span class="sift-line-label">{% translate "Size" %}</span>
+      {{ line.size }}
+    </label>
+    <label class="sift-line-field" data-sift-line-option="price">
+      <span class="sift-line-label">{% translate "Before the amount" %}</span>
+      {{ line.currency }}
+    </label>
+    <label class="sift-line-check" data-sift-line-option="title text price">
+      {{ line.labelled }}
+      <span>{% translate "With its name" %}<span class="sift-sub"> · {% translate "“Brand: Acme”" %}</span></span>
+    </label>
+    <label class="sift-line-field" data-sift-position>
+      <span class="sift-line-label">{% translate "Position" %}</span>
+      <input type="number" name="{{ line.position.html_name }}" id="{{ line.position.id_for_label }}" value="{{ line.position.value|default_if_none:'' }}">
+    </label>
+  </div>
+  <label class="sift-icon-action sift-danger-action sift-remove" title="{% translate 'Remove' %}">{{ line.delete }}{% include "sift/console/icon.html" with name="trash" %}<span class="sift-visually-hidden">{% if number %}{% blocktranslate %}Remove line {{ number }}{% endblocktranslate %}{% else %}{% translate "Remove this line" %}{% endif %}</span></label>
+</li>

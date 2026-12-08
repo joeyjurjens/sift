@@ -33,7 +33,28 @@
       history.replaceState(history.state, "", response.url); // where a removed filter redirected
     };
 
-    import(siftModule).then(({ facetSearch }) => {
+    // The search box drops down the chosen page's suggestions, as on the
+    // site; picking one searches for it here.
+    const box = form.querySelector("[data-sift-suggestions-url]");
+    const page = form.querySelector("select[name=sift_form]");
+    let suggestions = null;
+    const suggest = (autocomplete) => {
+      suggestions?.destroy();
+      const url = page?.selectedOptions[0]?.dataset.siftSuggestionsUrl || box?.dataset.siftSuggestionsUrl;
+      if (!box || !url) return;
+      suggestions = autocomplete(box, {
+        mode: "html",
+        url,
+        onSelect: ({ value }, { input }) => {
+          input.value = value;
+          soon(0);
+        },
+      });
+    };
+
+    import(siftModule).then(({ facetSearch, autocomplete }) => {
+      suggest(autocomplete);
+      page?.addEventListener("change", () => suggest(autocomplete));
       values = facetSearch(form, {
         url: form.getAttribute("action") || location.pathname,
         query: () => {

@@ -10,6 +10,7 @@
 {% block actions %}<a class="sift-btn" href="{{ try_url }}">{% include "sift/console/icon.html" with name="search" %}{% translate "Try it" %}</a>{% endblock %}
 
 {% block page %}
+{% include "sift/console/forms/tabs.html" with current="page" %}
 <div class="sift-builder" data-sift-builder data-preview-url="{{ preview_url }}">
   <form method="post" id="sift-builder-form" class="sift-builder-main" data-sift-dirty data-buckets-url="{{ buckets_url }}" data-can-edit="{{ can_edit|yesno:'true,false' }}">{% csrf_token %}
     <section class="sift-card" aria-labelledby="sift-entries-title">

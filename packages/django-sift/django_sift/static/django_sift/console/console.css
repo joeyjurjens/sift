@@ -2723,3 +2723,114 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
   flex: none;
   max-width: 60%;
 }
+
+/* Search suggestions: the lines of an item as rows, and the dropdown
+   previewed under a search box, in the console's colours. */
+.sift-lines {
+  display: grid;
+  gap: var(--sift-space-2);
+  margin-bottom: var(--sift-space-3);
+}
+.sift-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sift-space-3);
+  padding: var(--sift-space-2) var(--sift-space-3);
+  border: 1px solid var(--sift-hairline);
+  border-radius: var(--sift-radius);
+  background: var(--sift-bg);
+}
+.sift-line.sift-dragging {
+  opacity: 0.4;
+}
+.sift-line:has(.sift-remove input:checked) > .sift-line-fields {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.sift-line-move {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+}
+.sift-line-fields {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--sift-space-2) var(--sift-space-4);
+  min-width: 0;
+}
+.sift-console .sift-line-field {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  font-weight: normal;
+}
+.sift-console .sift-line-label {
+  color: var(--sift-quiet);
+  font-size: 0.8rem;
+}
+.sift-console .sift-line-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0 0 0.4rem;
+  font-weight: normal;
+}
+.sift-line > .sift-remove {
+  margin-inline-start: auto;
+}
+.sift-console .sift-count-input {
+  width: 5rem;
+}
+.sift-row-sub {
+  padding-inline-start: var(--sift-space-5);
+}
+.sift-reset-card .sift-card-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sift-space-3);
+}
+.sift-reset-card p {
+  margin: 0;
+}
+.sift-builder.sift-suggest {
+  grid-template-columns: minmax(0, 1fr) 24rem;
+}
+@media (max-width: 1100px) {
+  .sift-builder.sift-suggest {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sift-console .sift-suggest-typed-label {
+  display: block;
+  margin: var(--sift-space-3) 0 var(--sift-space-1);
+  padding: 0;
+  font-weight: 600;
+  color: var(--sift-loud);
+}
+.sift-suggest-box input[type="search"] {
+  width: 100%;
+}
+.sift-suggest-note {
+  margin: var(--sift-space-2) 0 0;
+}
+.sift-console .sift-suggestions {
+  --sift-suggestions-background: var(--sift-bg);
+  --sift-suggestions-text: var(--sift-text);
+  --sift-suggestions-muted: var(--sift-quiet);
+  --sift-suggestions-border: var(--sift-hairline);
+  --sift-suggestions-accent: var(--sift-selected);
+}
+.sift-suggest-box .sift-suggestions {
+  position: static;
+  max-height: none;
+}
+.sift-preview-search {
+  position: relative;
+  flex: 1;
+}

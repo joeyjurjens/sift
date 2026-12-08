@@ -38,6 +38,7 @@ VIEW_QUERIES = "django_sift_analytics.view_searchqueryday"
 """Insights, with analytics installed. What people type can be personal:
 a permission of its own."""
 SUGGEST = _manage("suggestedsearch")
+EDIT_SUGGESTIONS = _manage("searchsuggestions", "suggestionline")
 
 
 def has_perm(request: HttpRequest, *permissions: str) -> bool:

@@ -43,6 +43,7 @@ from django_sift.console.search_pages import (
     SearchPages,
 )
 from django_sift.console.search_preview import Curate, Preview
+from django_sift.console.search_suggestions import SuggestionsPage, SuggestionsPreview
 from django_sift.indexing.jobs import start_job
 from django_sift.models import IndexJob
 
@@ -182,6 +183,16 @@ def _core_urls(host: Host, name: Callable[[str], str]) -> list[URLPattern]:
             "<str:name>/forms/<str:key>/preview/",
             host.wrap(SearchPagePreview.as_view(host=host)),
             name=name("form_preview"),
+        ),
+        path(
+            "<str:name>/forms/<str:key>/suggestions/",
+            host.wrap(SuggestionsPage.as_view(host=host)),
+            name=name("form_suggestions"),
+        ),
+        path(
+            "<str:name>/forms/<str:key>/suggestions/preview/",
+            host.wrap(SuggestionsPreview.as_view(host=host)),
+            name=name("form_suggestions_preview"),
         ),
         path(
             "<str:name>/api/groups/",

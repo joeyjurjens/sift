@@ -143,6 +143,8 @@ class SearchPageBuilder(IndexPage):
             can_edit=access.has_perm(request, *access.EDIT_FORMS),
             code_path=_code_path(managed),
             pages_url=self.host.url("forms", name),
+            page_url=self.host.url("form", name, managed.key),
+            suggestions_url=self.host.url("form_suggestions", name, managed.key),
             buckets_url=self.host.url("buckets", name),
             preview_url=self.host.url("form_preview", name, managed.key),
             try_url=f"{self.host.url('search', name)}?sift_form={managed.key}",

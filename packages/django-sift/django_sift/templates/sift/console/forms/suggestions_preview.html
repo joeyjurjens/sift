@@ -1,0 +1,5 @@
+{% load i18n %}{% comment %}The dropdown visitors get for `preview.text`, drawn with the same template
+as on the site (sift/suggestions/dropdown.html), or why it can't be.{% endcomment %}{% if preview.error %}<p class="sift-error-text" role="status">{{ preview.error }}</p>
+{% elif not preview.text %}<p class="sift-sub sift-suggest-note">{% translate "Type a few letters to see the list." %}</p>
+{% elif preview.dropdown %}{% include "sift/suggestions/dropdown.html" with dropdown=preview.dropdown %}
+{% else %}<p class="sift-sub sift-suggest-note">{% blocktranslate with text=preview.text %}Nothing to suggest for “{{ text }}”: visitors see no list.{% endblocktranslate %}</p>{% endif %}
