@@ -152,7 +152,7 @@ def _apply(
 
 
 rules = RuleSource(Synonyms(), _apply, order=3, native=Feature.TEXT_SYNONYMS)
-"""Synonyms for every search: ``synonyms.rules.use(lambda index: parse([...]))``.
+"""Synonyms for every search: ``synonyms.rules.use(lambda index, language: parse([...]))``.
 Engines with native synonyms get them on setup and rebuild (and
 ``backend.set_synonyms()`` pushes changes); other backends get expanded
 queries. django-sift points ``rules.source`` at its admin-managed rules."""

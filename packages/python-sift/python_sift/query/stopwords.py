@@ -78,6 +78,6 @@ rules = RuleSource(
     apply_native=_apply_native,
 )
 """Stopwords left out of every search:
-``stopwords.rules.use(lambda index: parse("the, a"))``. Engines with native
+``stopwords.rules.use(lambda index, language: parse("the, a"))``. Engines with native
 stopwords get the list on setup and rebuild (and ``backend.set_stopwords()``
 pushes changes); other backends get queries without them."""

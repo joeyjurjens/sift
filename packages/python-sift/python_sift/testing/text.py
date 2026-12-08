@@ -42,8 +42,8 @@ class TextConformance(ConformanceBase):
         previous = synonyms.rules.source, stopwords.rules.source
         registered = list(rewrite.rewriters)
         parsed = synonyms.parse(["flat, apartment"])
-        synonyms.rules.use(lambda _: parsed)
-        stopwords.rules.use(lambda _: frozenset({"quiet"}))
+        synonyms.rules.use(lambda index, language: parsed)
+        stopwords.rules.use(lambda index, language: frozenset({"quiet"}))
         try:
             yield
         finally:

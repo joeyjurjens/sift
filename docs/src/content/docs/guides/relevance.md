@@ -154,10 +154,18 @@ Supply the rules in code:
 from python_sift.query import synonyms
 
 rules = synonyms.parse(["tv, television, telly", "i-pod => ipod"])
-synonyms.rules.use(lambda index: rules)
+synonyms.rules.use(lambda index, language: rules)
 ```
 
-The function receives the index, so you can return different rules per index. Calling `use()` again replaces the rules.
+The function receives the index and the language the search reads its text in, so you can return different rules per index and per language. Calling `use()` again replaces the rules.
+
+The language is the partition's for an [index per language](languages.md), and the search's (else the active one) for an index with translated fields. It's `None` for an index without languages. Engines that apply synonyms themselves get one index's rules at once: an index per language gets its language's rules, and an index holding several languages gets every language's rules, with `None` as the language.
+
+```python
+dutch = synonyms.parse(["fiets, rijwiel"])
+english = synonyms.parse(["bike, bicycle"])
+synonyms.rules.use(lambda index, language: dutch if language == "nl" else english)
+```
 
 Meilisearch, Typesense and Solr apply synonyms themselves. sift gives them the rules when it sets an index up. After you change the rules, push them with `backend.set_synonyms(index, rules)`.
 
@@ -168,7 +176,7 @@ Stopwords are common words such as "the", "a" and "of". Left in a query, they ma
 ```python
 from python_sift.query import stopwords
 
-stopwords.rules.use(lambda index: stopwords.parse("the, a, of, and"))
+stopwords.rules.use(lambda index, language: stopwords.parse("the, a, of, and"))
 ```
 
 Only `Match` text loses its stopwords. Phrase, fuzzy and autocomplete queries keep every word. A query made only of stopwords is searched as typed.
@@ -186,7 +194,7 @@ from python_sift.query import curation
 from python_sift.query.curation import Curation, MatchType
 
 curation.rules.use(
-    lambda index: [
+    lambda index, language: [
         Curation("summer sale", pinned=("42", "17")),
         Curation("tv", MatchType.CONTAINS, hidden=("99",)),
         Curation("", pinned=("7",), when=("category", "shoes")),

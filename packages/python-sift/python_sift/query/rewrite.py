@@ -76,7 +76,11 @@ class RuleSource[R]:
     """Where one kind of rule (synonyms, stopwords, curations) comes from,
     and the rewriter applying them: a ``Rewriter`` itself.
 
-    ``source`` gives an index's rules; django-sift points it at the admin's.
+    ``source(index, language)`` gives an index's rules for searches in
+    ``language`` (``localize.search_language``): rules can differ per
+    language. ``language`` is ``None`` for an index without languages, and
+    for engines given one index's rules for all of its languages at once.
+    django-sift points it at the admin's.
     ``use()`` sets it and registers the rewriter once, so using it again
     replaces the rules instead of applying two sets. ``order`` places it
     among the other kinds, whichever is used first: curations match the
@@ -101,13 +105,20 @@ class RuleSource[R]:
         self.order = order
         self.native = native
         self.apply_native = apply_native
-        self.source: Callable[[type["Index"]], R] | None = None
+        self.source: Callable[[type["Index"], str | None], R] | None = None
 
     def for_index(self, index: type["Index"]) -> R:
-        return self.source(index) if self.source is not None else self.empty
+        """The rules an engine holding ``index`` is given: a language
+        partition's in its language, else every language's."""
+        from python_sift.query.localize import search_language
 
-    def use(self, source: Callable[[type["Index"]], R]) -> None:
-        """Apply ``source(index)``'s rules to every search, without Django."""
+        if self.source is None:
+            return self.empty
+        return self.source(index, search_language(index, None))
+
+    def use(self, source: Callable[[type["Index"], str | None], R]) -> None:
+        """Apply ``source(index, language)``'s rules to every search,
+        without Django."""
         self.source = source
         register_rewriter(self)
 
@@ -123,7 +134,9 @@ class RuleSource[R]:
         apply = self.apply_native if native else self.apply
         if apply is None:
             return spec
-        found = self.source(index)
+        from python_sift.query.localize import search_language
+
+        found = self.source(index, search_language(index, spec))
         return apply(index, spec, found) if found else spec
 
 

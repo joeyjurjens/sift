@@ -123,3 +123,37 @@ def test_the_overview_lists_partitions_and_rebuilds_one(
         base + "run/", {"backend": "default", "action": "rebuild", "partition": "x"}
     )
     assert IndexJob.objects.count() == 1, "an unknown partition is refused"
+
+
+def test_rebuilding_one_partition_leaves_the_others_as_they_are(
+    registered,
+    django_capture_on_commit_callbacks,
+):
+    from django_sift.indexing.jobs import start_job
+
+    indexing.clear(Catalog)
+    with django_capture_on_commit_callbacks(execute=True):
+        start_job(Catalog, "default", "rebuild", partition="globex")
+    assert Catalog.in_partition("globex").search().execute().total == 1
+    assert Catalog.in_partition("acme").search().execute().total == 0
+
+
+def test_synonyms_and_stopwords_apply_per_language_partition():
+    from django_sift.models import StopwordList, SynonymRule
+
+    SynonymRule.objects.create(index_name="partitioned_brochures", rule="ketel, pot")
+    SynonymRule.objects.create(
+        index_name="partitioned_brochures", language="nl", rule="kookpot, ketel"
+    )
+    StopwordList.objects.create(
+        index_name="partitioned_brochures", language="en", words="de"
+    )
+    with translation.override("nl"):
+        assert Brochures.search().query("kookpot").execute().total == 1
+        assert Brochures.search().query("pot").execute().total == 1, "any language"
+        dutch = Brochures.search().query("de ketel").rewritten().query
+        assert dutch is not None and "de" in str(dutch), "English stopwords stay out"
+    with translation.override("en"):
+        assert Brochures.search().query("kookpot").execute().total == 0
+        english = Brochures.search().query("de kettle").rewritten().query
+        assert english is not None and "'de" not in str(english)

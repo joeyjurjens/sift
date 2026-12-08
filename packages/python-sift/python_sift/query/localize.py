@@ -191,6 +191,31 @@ def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
     )
 
 
+def search_language(index: type["Index"], spec: "SearchSpec | None") -> str | None:
+    """The language a search of ``index`` reads its text in, for rules
+    that differ per language (synonyms, stopwords): a language partition's
+    own; for translated fields, or objects that each have a language, the
+    search's (else the active one) as the index has it; ``None`` for an
+    index without languages, or, with no search, one holding several."""
+    base = index._partition_of or index
+    partitions = base._meta.partitions
+    if index._partition_of is not None and partitions is not None:
+        return index.partition if partitions.language else None
+    if spec is None:
+        return None
+    requested = spec.language or translations.active()
+    for logical in index._translated.values():
+        if logical.translation is not None:
+            return logical.translation.resolve(requested)
+    field = index._fields.get(translations.LANGUAGE_FIELD)
+    current = translations.source()
+    if field is not None and field.object_language and current is not None:
+        return translations.resolve_language(
+            requested, tuple(current.languages()), current.default_language()
+        )
+    return None
+
+
 def _one_language(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
     field = index._fields.get(translations.LANGUAGE_FIELD)
     current = translations.source()

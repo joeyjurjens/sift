@@ -18,6 +18,16 @@ class SynonymRule(models.Model):
             "The search index this rule applies to. Leave empty to apply it to every index."
         ),
     )
+    language = models.CharField(
+        _("language"),
+        max_length=20,
+        blank=True,
+        help_text=_(
+            "Only for searches in this language, as a code such as “nl” or “en”. "
+            "Leave empty to apply the rule in every language. Useful where a site "
+            "searches in several languages: “fiets, rijwiel” is Dutch only."
+        ),
+    )
     rule = models.CharField(
         _("rule"),
         max_length=500,
@@ -45,7 +55,7 @@ class SynonymRule(models.Model):
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
-        ordering = ["index_name", "rule"]
+        ordering = ["index_name", "language", "rule"]
         verbose_name = _("synonym rule")
         verbose_name_plural = _("synonym rules")
 
@@ -74,6 +84,16 @@ class StopwordList(models.Model):
             "every index."
         ),
     )
+    language = models.CharField(
+        _("language"),
+        max_length=20,
+        blank=True,
+        help_text=_(
+            "Only for searches in this language, as a code such as “nl” or “en”. "
+            "Leave empty to leave the words out in every language: “de” is a "
+            "common Dutch word, but an English search for “de” means something."
+        ),
+    )
     words = models.TextField(
         _("words"),
         help_text=_(
@@ -96,7 +116,7 @@ class StopwordList(models.Model):
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
     class Meta:
-        ordering = ["index_name"]
+        ordering = ["index_name", "language"]
         verbose_name = _("stopword list")
         verbose_name_plural = _("stopword lists")
 

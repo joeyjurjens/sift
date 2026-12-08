@@ -132,7 +132,7 @@ class TestCurations:
 
     def test_a_mixed_profile_search_pins_and_can_suggest(self):
         indexing.update(Shelf, SHELVES)
-        curation.rules.use(lambda index: [Curation("lamp", pinned=("2",))])
+        curation.rules.use(lambda index, language: [Curation("lamp", pinned=("2",))])
         try:
             results = Shelf.search("lamp").execute()
             assert [hit.id for hit in results][0] == "2"
@@ -215,9 +215,9 @@ def test_use_rules_without_django():
 
     indexing.update(PlaceIndex, PLACES)
     rules = synonyms.parse(["hut, cabin"])
-    synonyms.rules.use(lambda index: rules)
-    stopwords.rules.use(lambda index: frozenset({"the"}))
-    curations.rules.use(lambda index: [Curation("forest", pinned=("1",))])
+    synonyms.rules.use(lambda index, language: rules)
+    stopwords.rules.use(lambda index, language: frozenset({"the"}))
+    curations.rules.use(lambda index, language: [Curation("forest", pinned=("1",))])
     try:
         assert [hit.id for hit in PlaceIndex.search("hut").execute()] == ["3"]
         assert PlaceIndex.search("the hut").rewritten().query == Match("hut cabin")
@@ -236,9 +236,9 @@ def test_rules_apply_in_their_own_order_whichever_is_used_first():
         return spec
 
     sift.register_rewriter(custom)
-    synonyms.rules.use(lambda index: parse(["forest, woods"]))
-    stopwords.rules.use(lambda index: frozenset({"the"}))
-    curations.rules.use(lambda index: [Curation("the forest", pinned=("1",))])
+    synonyms.rules.use(lambda index, language: parse(["forest, woods"]))
+    stopwords.rules.use(lambda index, language: frozenset({"the"}))
+    curations.rules.use(lambda index, language: [Curation("the forest", pinned=("1",))])
     try:
         # The curation sees the words as typed, before stopwords and synonyms.
         query = PlaceIndex.search("the forest").rewritten().query
@@ -258,13 +258,62 @@ def test_rules_apply_in_their_own_order_whichever_is_used_first():
         curations.rules.source = None
 
 
+class Shop(sift.Index):
+    title = sift.TextField(searchable=True, source="title_{partition}")
+
+    class Meta:
+        name = "rewrites_language_shop"
+        partitions = sift.Partitions(("en", "nl"), language=True)
+
+
+class Catalogue(sift.Index):
+    title = sift.TextField(searchable=True, translate=sift.Translate(("en", "nl")))
+
+    class Meta:
+        name = "rewrites_translated_catalogue"
+
+
+def test_rules_are_asked_for_the_language_a_search_reads():
+    from python_sift.query import synonyms
+
+    by_language = {
+        "nl": synonyms.parse(["fiets, rijwiel"]),
+        "en": synonyms.parse(["bike, bicycle"]),
+    }
+    asked = []
+
+    def source(index, language):
+        asked.append((index._meta.name, language))
+        return by_language.get(language or "", synonyms.Synonyms())
+
+    synonyms.rules.use(source)
+    try:
+        dutch = Shop.search("fiets").language("nl").rewritten().query
+        assert dutch == Match("fiets rijwiel"), "a language partition's own"
+        assert Shop.search("bike").language("en").rewritten().query == Match(
+            "bike bicycle"
+        )
+        translated = Catalogue.search("fiets").language("nl-BE").rewritten().query
+        assert isinstance(translated, Match)
+        assert translated.text == "fiets rijwiel", "translated: the search's language"
+        assert PlaceIndex.search("hut").rewritten().query == Match("hut")
+        assert asked[-1] == (PlaceIndex._meta.name, None), "no languages: None"
+        # Engines holding the rules get a partition's language, else None.
+        synonyms.rules.for_index(Shop.in_partition("nl"))
+        assert asked[-1] == ("rewrites_language_shop__nl", "nl")
+        synonyms.rules.for_index(Catalogue)
+        assert asked[-1] == ("rewrites_translated_catalogue", None)
+    finally:
+        synonyms.rules.source = None
+
+
 def test_using_rules_again_replaces_them_instead_of_applying_both():
     from python_sift.query import synonyms
 
     first = synonyms.parse(["hut, cabin"])
     second = synonyms.parse(["hut, shack"])
-    synonyms.rules.use(lambda index: first)
-    synonyms.rules.use(lambda index: second)
+    synonyms.rules.use(lambda index, language: first)
+    synonyms.rules.use(lambda index, language: second)
     try:
         assert PlaceIndex.search("hut").rewritten().query == Match("hut shack")
         assert asyncio.run(PlaceIndex.search("hut").arewritten()).query == Match(

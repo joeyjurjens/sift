@@ -130,4 +130,4 @@ rules = RuleSource[Iterable[Curation]](
     (), lambda index, spec, curations: apply(spec, curations, index), order=1
 )
 """Curations for every search, without Django:
-``curation.rules.use(lambda index: [Curation(...)])``."""
+``curation.rules.use(lambda index, language: [Curation(...)])``."""

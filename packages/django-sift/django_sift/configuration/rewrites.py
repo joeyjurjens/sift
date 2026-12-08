@@ -39,6 +39,11 @@ logger = logging.getLogger(__name__)
 
 VERSION_KEY = "sift:rewrites:version"
 ALL_INDEXES = ""
+ALL_LANGUAGES = ""
+
+type Scope = tuple[str, str]
+"""Whose rules: an index's name (``ALL_INDEXES``: every index's) and a
+language (``ALL_LANGUAGES``: every language's)."""
 
 
 @dataclass
@@ -59,9 +64,9 @@ class ScheduledCuration:
 
 @dataclass
 class Rules:
-    synonyms: dict[str, Synonyms] = field(default_factory=dict)
+    synonyms: dict[Scope, Synonyms] = field(default_factory=dict)
     curations: dict[str, list[ScheduledCuration]] = field(default_factory=dict)
-    stopwords: dict[str, frozenset[str]] = field(default_factory=dict)
+    stopwords: dict[Scope, frozenset[str]] = field(default_factory=dict)
 
     def __bool__(self) -> bool:
         return bool(self.synonyms or self.curations or self.stopwords)
@@ -70,13 +75,13 @@ class Rules:
 def load() -> Rules:
     from django_sift.models import Curation, StopwordList, SynonymRule
 
-    rules_by_index: dict[str, list[str]] = defaultdict(list)
-    for index_name, rule in SynonymRule.objects.filter(enabled=True).values_list(
-        "index_name", "rule"
-    ):
-        rules_by_index[index_name].append(rule)
+    rules_by_scope: dict[Scope, list[str]] = defaultdict(list)
+    for index_name, language, rule in SynonymRule.objects.filter(
+        enabled=True
+    ).values_list("index_name", "language", "rule"):
+        rules_by_scope[index_name, language].append(rule)
     synonyms = {}
-    for index_name, rules in rules_by_index.items():
+    for scope, rules in rules_by_scope.items():
         valid = []
         for rule in rules:
             try:
@@ -84,7 +89,7 @@ def load() -> Rules:
             except InvalidRule:
                 continue  # the admin rejects these; skip any written another way
             valid.append(rule)
-        synonyms[index_name] = parse(valid)
+        synonyms[scope] = parse(valid)
 
     curations: dict[str, list[ScheduledCuration]] = defaultdict(list)
     for row in Curation.objects.filter(enabled=True):
@@ -103,35 +108,56 @@ def load() -> Rules:
                 row.redirect,
             )
         )
-    lists: dict[str, set[str]] = defaultdict(set)
-    for index_name, listed in StopwordList.objects.filter(enabled=True).values_list(
-        "index_name", "words"
-    ):
-        lists[index_name] |= stopwords.parse(listed)
+    lists: dict[Scope, set[str]] = defaultdict(set)
+    for index_name, language, listed in StopwordList.objects.filter(
+        enabled=True
+    ).values_list("index_name", "language", "words"):
+        lists[index_name, language] |= stopwords.parse(listed)
     return Rules(
         synonyms,
         dict(curations),
-        {name: frozenset(words) for name, words in lists.items()},
+        {scope: frozenset(words) for scope, words in lists.items()},
     )
 
 
 loader = VersionedLoader(VERSION_KEY, load, Rules)
 
 
-def synonyms_for(rules: Rules, index_name: str) -> Synonyms:
-    shared = rules.synonyms.get(ALL_INDEXES)
-    own = rules.synonyms.get(index_name)
-    if shared and own:
-        merged = {**shared.mapping}
-        for term, targets in own.mapping.items():
+def _applies(scope: Scope, index_name: str, language: str | None) -> bool:
+    """Whether rules for ``scope`` apply to ``index_name``'s searches in
+    ``language``; with ``None``, in any of its languages."""
+    name, own_language = scope
+    return name in (ALL_INDEXES, index_name) and (
+        language is None or own_language in (ALL_LANGUAGES, language)
+    )
+
+
+def synonyms_for(
+    rules: Rules, index_name: str, language: str | None = None
+) -> Synonyms:
+    """The synonyms for ``index_name``'s searches in ``language``: every
+    index's and its own, every language's and that language's; with
+    ``language`` ``None``, those of all its languages together."""
+    merged: dict[tuple[str, ...], tuple[tuple[str, ...], ...]] = {}
+    for scope, found in sorted(rules.synonyms.items()):
+        if not _applies(scope, index_name, language):
+            continue
+        for term, targets in found.mapping.items():
             merged[term] = tuple(dict.fromkeys((*merged.get(term, ()), *targets)))
-        return Synonyms(merged)
-    return own or shared or Synonyms()
+    return Synonyms(merged)
 
 
-def stopwords_for(rules: Rules, index_name: str) -> frozenset[str]:
-    return rules.stopwords.get(ALL_INDEXES, frozenset()) | rules.stopwords.get(
-        index_name, frozenset()
+def stopwords_for(
+    rules: Rules, index_name: str, language: str | None = None
+) -> frozenset[str]:
+    """The stopwords for ``index_name``'s searches in ``language``, as
+    ``synonyms_for`` picks them."""
+    return frozenset().union(
+        *(
+            found
+            for scope, found in rules.stopwords.items()
+            if _applies(scope, index_name, language)
+        )
     )
 
 
@@ -204,26 +230,42 @@ async def run_blocking(work: Callable[[], "SearchSpec"]) -> "SearchSpec":
     return await sync_to_async(work)()
 
 
-def index_curations(index: type["Index"]) -> list[curation.Curation]:
-    """The curations active now for ``index``, a draft being tried included."""
-    return _curations(index._meta.name, loader.get())
+def index_curations(
+    index: type["Index"], language: str | None = None
+) -> list[curation.Curation]:
+    """The curations active now for ``index`` (in any language), a draft
+    being tried included."""
+    return _curations(rules_name(index), loader.get())
 
 
-def index_synonyms(index: type["Index"]) -> Synonyms:
-    """The current rules for ``index``: what native-synonym engines are given."""
-    return synonyms_for(loader.get(), index._meta.name)
+def rules_name(index: type["Index"]) -> str:
+    """The name the admin's rules for ``index`` go by: a partition's are
+    its index's, as the console shows one index."""
+    return (index._partition_of or index)._meta.name
 
 
-def index_stopwords(index: type["Index"]) -> frozenset[str]:
-    """The current stopwords for ``index``: what native-stopword engines are given."""
-    return stopwords_for(loader.get(), index._meta.name)
+def index_synonyms(index: type["Index"], language: str | None = None) -> Synonyms:
+    """The current rules for ``index``'s searches in ``language``
+    (``python_sift.query.rewrite.RuleSource``)."""
+    return synonyms_for(loader.get(), rules_name(index), language)
+
+
+def index_stopwords(
+    index: type["Index"], language: str | None = None
+) -> frozenset[str]:
+    """The current stopwords for ``index``'s searches in ``language``."""
+    return stopwords_for(loader.get(), rules_name(index), language)
 
 
 def push_stopwords() -> None:
     """Give every native-stopword backend its indexes' current stopwords."""
+    from python_sift.query import stopwords as rules
+
     _push(
         native_stopwords,
-        lambda backend, index: backend.set_stopwords(index, index_stopwords(index)),
+        lambda backend, index: backend.set_stopwords(
+            index, rules.rules.for_index(index)
+        ),
     )
 
 
@@ -233,9 +275,13 @@ def push_synonyms() -> None:
     Failures are logged, not raised: a saved rule shouldn't fail because an
     engine is down; the next setup or rebuild pushes the rules again.
     """
+    from python_sift.query import synonyms as rules
+
     _push(
         native_synonyms,
-        lambda backend, index: backend.set_synonyms(index, index_synonyms(index)),
+        lambda backend, index: backend.set_synonyms(
+            index, rules.rules.for_index(index)
+        ),
     )
 
 
@@ -249,7 +295,8 @@ def _push(native: Any, push: Any) -> None:
             if not native(backend):
                 continue
             try:
-                push(backend, index)
+                for stored in index.partitions():
+                    push(backend, stored)
             except Exception:  # noqa: BLE001 - logged; retried on setup/rebuild
                 logger.warning(
                     "Couldn't push rules for %s to %s.",
@@ -285,10 +332,10 @@ def _changed(sender: Any, **kwargs: Any) -> None:
         transaction.on_commit(push_stopwords)
 
 
-def explain(index_name: str, text: str) -> dict[str, Any]:
-    """What the admin's rules do to a search for ``text``: the curations it
-    triggers, the words synonyms add, and the stopwords left out. For people
-    asking why a search finds what it finds."""
+def explain(index_name: str, text: str, language: str | None = None) -> dict[str, Any]:
+    """What the admin's rules do to a search for ``text`` in ``language``:
+    the curations it triggers, the words synonyms add, and the stopwords
+    left out. For people asking why a search finds what it finds."""
     typed = words(text)
     rules = loader.get()
     now = timezone.now()
@@ -297,7 +344,7 @@ def explain(index_name: str, text: str) -> dict[str, Any]:
         for scheduled in rules.curations.get(index_name, [])
         if scheduled.active(now) and scheduled.rule.matches(typed)
     ]
-    synonyms = synonyms_for(rules, index_name)
+    synonyms = synonyms_for(rules, index_name, language)
     expanded = []
     for phrase, alternatives in synonyms.mapping.items():
         size = len(phrase)
@@ -308,7 +355,7 @@ def explain(index_name: str, text: str) -> dict[str, Any]:
                     "also": [" ".join(alternative) for alternative in alternatives],
                 }
             )
-    common = stopwords_for(rules, index_name)
+    common = stopwords_for(rules, index_name, language)
     return {
         "curations": found_curations,
         "synonyms": expanded,

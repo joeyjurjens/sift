@@ -51,11 +51,11 @@ class SynonymRuleAdmin(admin.ModelAdmin):
         # Edited in each index's Relevance section; reachable here by URL.
         return False
 
-    list_display = ["rule", "index_label", "enabled", "note", "updated_at"]
+    list_display = ["rule", "index_label", "language", "enabled", "note", "updated_at"]
     list_editable = ["enabled"]
-    list_filter = ["enabled", "index_name"]
+    list_filter = ["enabled", "index_name", "language"]
     search_fields = ["rule", "note"]
-    fields = ["rule", "index_name", "enabled", "note", "expands"]
+    fields = ["rule", "index_name", "language", "enabled", "note", "expands"]
     readonly_fields = ["expands"]
 
     def formfield_for_dbfield(
@@ -99,11 +99,18 @@ class StopwordListAdmin(admin.ModelAdmin):
         # Edited in each index's Relevance section; reachable here by URL.
         return False
 
-    list_display = ["index_label", "word_count", "enabled", "note", "updated_at"]
+    list_display = [
+        "index_label",
+        "language",
+        "word_count",
+        "enabled",
+        "note",
+        "updated_at",
+    ]
     list_editable = ["enabled"]
-    list_filter = ["enabled", "index_name"]
+    list_filter = ["enabled", "index_name", "language"]
     search_fields = ["words", "note"]
-    fields = ["index_name", "words", "enabled", "note", "left_out"]
+    fields = ["index_name", "language", "words", "enabled", "note", "left_out"]
     readonly_fields = ["left_out"]
 
     def formfield_for_dbfield(

@@ -272,9 +272,7 @@ class Index(Record):
         if partitions is None:
             return [cls]
         # The values once: a function giving them would run per partition.
-        return [
-            cast(type[Self], cls._made_partition(value)) for value in partitions.all()
-        ]
+        return [cls._made_partition(value) for value in partitions.all()]
 
     @classmethod
     def translated_class(cls) -> type | None:
