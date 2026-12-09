@@ -19,6 +19,7 @@ from django_sift.models.suggestions import (
     SuggestedSearch,
     SuggestionLine,
 )
+from django_sift.models.typos import TypoRules
 
 __all__ = [
     "Analyzer",
@@ -39,6 +40,7 @@ __all__ = [
     "SuggestedSearch",
     "SuggestionLine",
     "SynonymRule",
+    "TypoRules",
     "ValueLook",
     "ValueLookSource",
 ]

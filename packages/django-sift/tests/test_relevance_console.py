@@ -307,3 +307,56 @@ def test_a_share_of_the_words_is_offered_only_where_an_engine_counts_them():
     assert offered(counting) == ["any", "all", "all_but_one", "most"]
     assert offered(Capabilities()) == ["any", "all"]
     assert offered(Capabilities(), saved="most") == ["any", "all", "most"]
+
+
+def test_the_typos_tab_sets_which_typos_searches_forgive(admin_client, articles):
+    from django.test import TestCase
+
+    from django_sift.models import TypoRules
+    from python_sift.query.nodes import Fuzzy
+
+    def found(text):
+        title = _index().title.boosted(1)
+        hits = _index().search(Fuzzy(text, fields=(title,))).execute().hits
+        return [hit.doc.title for hit in hits]
+
+    tab = admin_client.get(PAGE, {"tab": "typos"}).content.decode()
+    assert "Letters before one typo" in tab and "Words kept exact" in tab
+    assert "Not set yet" in tab and "forgives one typo from 3 letters" in tab
+    # "kettel" has six letters and one typo of "kettle".
+    assert found("kettel") == ["Kettle reviews"]
+    typos = {"action": "typos", "one_from": "7", "two_from": "", "numbers": "no"}
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = admin_client.post(PAGE, {**typos, "exact": "IKEA, Bosch"})
+    assert response.status_code == 302
+    rules = TypoRules.objects.get()
+    assert (rules.one_from, rules.two_from, rules.exact_words()) == (
+        7,
+        None,
+        ["bosch", "ikea"],
+    )
+    assert found("kettel") == [], "six letters are too few for a typo now"
+    assert "Changed here" in admin_client.get(PAGE, {"tab": "typos"}).content.decode()
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        admin_client.post(PAGE, {"action": "typos_reset"})
+    assert not TypoRules.objects.exists()
+    assert found("kettel") == ["Kettle reviews"]
+
+
+def test_two_typos_need_more_letters_than_one(admin_client):
+    from django_sift.models import TypoRules
+
+    response = admin_client.post(
+        PAGE, {"action": "typos", "one_from": "5", "two_from": "4", "numbers": "no"}
+    )
+    assert "Two typos need more letters than one." in response.content.decode()
+    assert not TypoRules.objects.exists()
+
+
+def test_typo_rules_need_permission():
+    user = User.objects.create_user("viewer2", is_staff=True)
+    user.user_permissions.set(Permission.objects.filter(codename="view_indexjob"))
+    client = Client()
+    client.force_login(user)
+    response = client.post(PAGE, {"action": "typos", "one_from": "3"})
+    assert response.status_code == 403

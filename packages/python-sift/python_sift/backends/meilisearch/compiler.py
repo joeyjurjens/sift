@@ -17,7 +17,7 @@ from python_sift.backends.meilisearch.values import (
     literal,
 )
 from python_sift.exceptions import FieldError, UnsupportedFeature
-from python_sift.query import syntax
+from python_sift.query import syntax, typos
 from python_sift.query.nodes import (
     And,
     AnyOf,
@@ -246,6 +246,13 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
         if isinstance(node.vector, Nearest):
             params["vector"] = list(node.vector.vector)
         return replace(text, params=params)
+    for part in profile_parts(node) or (node,):
+        if isinstance(part, Fuzzy) and part.typos not in (None, typos.for_index(index)):
+            raise UnsupportedFeature(
+                "typo rules for one search (Fuzzy(typos=...))",
+                backend=alias,
+                hint="Meilisearch keeps typo rules per index: set Meta.typos.",
+            )
     node = _profile_query(node) or node
     if not isinstance(node, TextNode):
         raise UnsupportedFeature(

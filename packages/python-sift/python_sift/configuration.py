@@ -54,6 +54,7 @@ from python_sift.text.normalizers import Normalizer
 
 if TYPE_CHECKING:
     from python_sift.query.profiles import Searched
+    from python_sift.query.typos import Typos
     from python_sift.schema.index import Index
 
 __all__ = [
@@ -158,6 +159,9 @@ class IndexSettings:
     """Value groups per field name, each stored in ``<field>_grouped``."""
     profiles: Mapping[str, ProfileSettings] = field(default_factory=dict)
     """Search profiles by name; they don't change what's stored."""
+    typos: "Typos | None" = None
+    """Typo rules replacing the code's (``Meta.typos``); they don't change
+    what's stored."""
 
     @cached_property
     def version(self) -> str:

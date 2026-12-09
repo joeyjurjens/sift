@@ -12,6 +12,7 @@ from enum import StrEnum
 from typing import Any, ClassVar
 
 from python_sift.backends.base.features import Feature
+from python_sift.query.typos import Typos
 
 
 class Node:
@@ -259,8 +260,20 @@ class Phrase(TextNode):
 
 @dataclass(frozen=True)
 class Fuzzy(TextNode):
+    """Words, forgiving typos: "lmap" finds "lamp". ``typos`` says which
+    (``python_sift.query.typos``); without them the index's rules apply,
+    else the engine's own."""
+
     requires = Feature.TEXT_FUZZY
-    distance: int | None = None
+    typos: Typos | None = None
+
+    def features(self) -> tuple[Feature, ...]:
+        if self.typos is None:
+            return super().features()
+        extra = (Feature.TEXT_TYPO_PER_SEARCH,)
+        if self.typos.exact:
+            extra += (Feature.TEXT_TYPO_EXACT_WORDS,)
+        return (*super().features(), *extra)
 
 
 @dataclass(frozen=True)

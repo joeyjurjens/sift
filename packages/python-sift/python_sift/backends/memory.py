@@ -20,7 +20,7 @@ from python_sift.backends.base.pinning import PINNED_SCORE
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.display import highlight
 from python_sift.exceptions import InvalidCursor
-from python_sift.query import ranking, spelling
+from python_sift.query import ranking, spelling, typos
 from python_sift.query.evaluate import (
     ID_KEY,
     Data,
@@ -43,6 +43,7 @@ from python_sift.query.nodes import (
     Autocomplete,
     Everything,
     FieldBoost,
+    Fuzzy,
     Match,
     Nearest,
     Node,
@@ -55,6 +56,7 @@ from python_sift.query.nodes import (
     ValueMatch,
 )
 from python_sift.query.sorting import SCORE, by_score
+from python_sift.query.typos import AUTO, Typos
 from python_sift.results import (
     Bucket,
     FacetResult,
@@ -78,6 +80,8 @@ type Row = tuple[str, Data, float | None]
 
 _PREFIX_SHARE = 0.5
 """What a word that a prefix only starts scores, against the whole word."""
+_TYPO_SHARE = 0.5
+"""What a word with typos counts for against one spelled right."""
 
 
 def _tokens(value: Any) -> list[str]:
@@ -136,9 +140,12 @@ class TextCompiler(Compiler[Scorer]):
         self,
         default_fields: tuple[FieldBoost, ...],
         similarities: Mapping[str, Similarity] | None = None,
+        typos: Typos | None = None,
     ) -> None:
         self.default_fields = default_fields
         self.similarities = similarities or {}
+        self.typos = typos
+        """The index's typo rules, for searches without their own."""
 
     @handles(Nearest)
     def nearest(self, node: Nearest) -> Scorer:
@@ -195,6 +202,28 @@ class TextCompiler(Compiler[Scorer]):
             if found < node.words_needed(len(per_term)):
                 return 0.0
             return sum(per_term.values())
+
+        return score
+
+    @handles(Fuzzy)
+    def fuzzy(self, node: Fuzzy) -> Scorer:
+        """Words within their typos of a word in the field: one spelled
+        right counts fully, one with typos half."""
+        rules = node.typos or self.typos or AUTO
+        pieces = rules.per_word(node.text)
+        fields = node.fields or self.default_fields
+
+        def score(data: Data) -> float:
+            total = 0.0
+            for field in fields:
+                counts = Counter(_tokens(data.get(field.field)))
+                for word, edits in pieces:
+                    for token, count in counts.items():
+                        typed = spelling.distance(word, token, edits)
+                        if typed <= edits:
+                            share = 1.0 if typed == 0 else _TYPO_SHARE
+                            total += count * field.boost * share
+            return total
 
         return score
 
@@ -297,6 +326,10 @@ class MemoryBackend(BaseBackend):
         supported=frozenset(
             {
                 Feature.TEXT_MATCH,
+                Feature.TEXT_FUZZY,
+                Feature.TEXT_TYPO_RULES,
+                Feature.TEXT_TYPO_PER_SEARCH,
+                Feature.TEXT_TYPO_EXACT_WORDS,
                 Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
@@ -392,7 +425,9 @@ class MemoryBackend(BaseBackend):
             if isinstance(field, VectorField)
         }
         scorer = (
-            TextCompiler(index.searchable_fields(), similarities).compile(spec.query)
+            TextCompiler(
+                index.searchable_fields(), similarities, typos.for_index(index)
+            ).compile(spec.query)
             if spec.query is not None
             else None
         )

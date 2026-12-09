@@ -219,6 +219,8 @@ Under **Words**, **Words a result needs** says how many of the words visitors ty
 
 **Ignored words** lists the words left out of this index's searches, as chips: one list for every language and, where the index has languages, one per language. Words ignored in all search indexes show under them.
 
+**Typos** says which typos searches forgive, so "lmap" still finds lamps: the letters a word needs before one typo and before two, whether words with digits may have typos, and words kept exact, such as brand names close to common words. Until you save, the tab shows what the index's engine does on its own. The rules apply to fields set to match **Despite typos**, and the tab says when no search does yet. Meilisearch forgives typos in every search, and gets the new rules at once. Typesense can't keep words exact, so that setting isn't offered there. **Undo changes** goes back to the rules your developer set (`Meta.typos`), or to the engine's own. They're stored as `TypoRules`, one per index. The tab shows only where one of the index's backends forgives typos.
+
 **Other kinds of search** lists the index's other searches, such as the one that suggests while visitors type, with their fields and importance. **New kind of search** adds one. Search pages pick which one their search box uses.
 
 Changes apply at once. On Meilisearch, Typesense and Solr, new synonyms and ignored words are pushed to the engine.

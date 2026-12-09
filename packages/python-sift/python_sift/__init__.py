@@ -83,6 +83,7 @@ from python_sift.query.profiles import Matching, Profile, Searched, Words
 from python_sift.query.rewrite import register_rewriter
 from python_sift.query.search import Search, SearchSpec
 from python_sift.query.sorting import Sort, score
+from python_sift.query.typos import Typos
 from python_sift.registry import register, registry
 from python_sift.results import Bucket, FacetResult, Highlights, Hit, Results, Stats
 from python_sift.schema.attributes import Attributes
@@ -207,6 +208,7 @@ __all__ = [
     "TextField",
     "Translate",
     "Translations",
+    "Typos",
     "UnsupportedFeature",
     "UserQuery",
     "VectorField",

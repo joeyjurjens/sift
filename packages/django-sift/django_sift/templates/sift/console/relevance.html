@@ -121,6 +121,39 @@
   {% if can_edit_stopwords %}{% translate "Save ignored words" as save_label %}{% include "sift/console/savebar.html" with save_label=save_label %}{% endif %}
 </form>
 
+{% elif chosen_tab == "typos" %}
+<form method="post" id="sift-typos-form" data-sift-dirty>{% csrf_token %}
+  <input type="hidden" name="action" value="typos">
+  {% if typos_unused %}<div class="sift-banner" role="status">{% translate "No search here forgives typos yet, so these rules change nothing until one does. Under Field importance, set a field to match “Despite typos”." %}</div>{% endif %}
+  {% if typos_form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ typos_form.non_field_errors }}</div>{% endif %}
+  <section class="sift-card" aria-labelledby="sift-typos-title">
+    <header class="sift-card-head-row">
+      <div>
+        <h2 id="sift-typos-title">{% translate "Typos" %}</h2>
+        <p>{% if can.typos_everywhere %}{% translate "Which typos searches forgive, so “lmap” still finds lamps. Meilisearch forgives them in every search." %}{% else %}{% translate "Which typos searches forgive, so “lmap” still finds lamps. They apply to fields that match despite typos: see Field importance." %}{% endif %}</p>
+      </div>
+      {% if typos_from == "here" %}<span class="sift-badge sift-badge-accent">{% translate "Changed here" %}</span>{% elif typos_from == "code" %}<span class="sift-badge">{% translate "Set up by your developer" %}</span>{% else %}<span class="sift-badge">{% translate "Not set yet" %}</span>{% endif %}
+    </header>
+    <div class="sift-card-body sift-rows">
+      {% for field in typos_form %}
+      {% if field.name == "numbers" %}
+      {% include "sift/console/yes_no_row.html" with field=field label=field.label %}
+      {% else %}
+      <div class="sift-row">
+        <div class="sift-row-text"><label class="sift-row-label" for="{{ field.id_for_label }}">{{ field.label }}</label><span class="sift-row-help">{{ field.help_text }}</span></div>
+        <div class="sift-row-control{% if field.name == "exact" %} sift-row-control-wide{% endif %}">{{ field }}{{ field.errors }}</div>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+    {% if typos_from == "engine" and typos_by_engine %}<div class="sift-card-foot"><p class="sift-sub">{% translate "Until you save:" %} {{ typos_by_engine }}</p></div>{% endif %}
+  </section>
+  {% if can_edit_typos %}
+  {% if typos_from == "here" %}<p><button type="submit" name="action" value="typos_reset" class="sift-btn" formnovalidate data-confirm="{% translate 'Undo the typo rules set here?' %}">{% include "sift/console/icon.html" with name="undo" %}{% translate "Undo changes" %}</button></p>{% endif %}
+  {% translate "Save typo rules" as save_label %}{% include "sift/console/savebar.html" with save_label=save_label %}
+  {% endif %}
+</form>
+
 {% else %}
 <section class="sift-card" aria-labelledby="sift-profiles-title">
   <header class="sift-card-head-row">

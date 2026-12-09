@@ -19,7 +19,7 @@ from python_sift.backends.solr.values import (
     solr_value,
 )
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query import syntax
+from python_sift.query import syntax, typos
 from python_sift.query.nodes import (
     And,
     AnyOf,
@@ -287,8 +287,14 @@ class TextCompiler(Compiler[Any]):
 
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> Json:
-        distance = 2 if node.distance is None else min(2, node.distance)
-        words = " ".join(f"{escape(word)}~{distance}" for word in node.text.split())
+        rules = typos.for_search(self.index, node)
+        # Solr forgives up to two typos; by length, as Elasticsearch does
+        # (AUTO), unless the index or the search has its own rules.
+        per_word = (rules or typos.AUTO).per_word(node.text)
+        words = " ".join(
+            f"{escape(word)}~{edits}" if edits else escape(word)
+            for word, edits in per_word
+        )
         if not words:
             return MATCH_NONE
         return self._edismax(words, node.fields, "OR")

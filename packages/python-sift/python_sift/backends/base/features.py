@@ -14,6 +14,13 @@ class Feature(StrEnum):
     TEXT_MATCH = "text.match"
     TEXT_PHRASE = "text.phrase"
     TEXT_FUZZY = "text.fuzzy"
+    TEXT_TYPO_RULES = "text.typo_rules"
+    """An index's typo rules (``python_sift.query.typos``): letters before
+    one or two typos, and typos in words with digits."""
+    TEXT_TYPO_PER_SEARCH = "text.typo_per_search"
+    """Typo rules given to one search (``Fuzzy(typos=...)``)."""
+    TEXT_TYPO_EXACT_WORDS = "text.typo_exact_words"
+    """Words never read as a typo of another (``Typos(exact=...)``)."""
     TEXT_AUTOCOMPLETE = "text.autocomplete"
     TEXT_LANGUAGE = "text.language"
     """Text fields analysed in their own ``language``: split into words and

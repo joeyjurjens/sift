@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from python_sift.query.search import SearchSpec
     from python_sift.query.spelling import Suggestion
     from python_sift.query.synonyms import Synonyms
+    from python_sift.query.typos import Typos
     from python_sift.results import Results
     from python_sift.schema.index import Document, Index
     from python_sift.text.analysis import Analyzer, Stage
@@ -592,6 +593,10 @@ class BaseBackend:
     def set_synonyms(self, index: type["Index"], rules: "Synonyms") -> None:
         """Store ``index``'s synonym rules in the engine (``Feature.TEXT_SYNONYMS``)."""
         raise NotImplementedError(f"{type(self).__name__} applies no synonyms itself.")
+
+    def set_typos(self, index: type["Index"], rules: "Typos | None") -> None:
+        """Give the engine ``index``'s typo rules, where it keeps them per
+        index; most read them with each search, so there's nothing to do."""
 
     def start_rebuild(
         self, index: type["Index"], *, force: bool = False

@@ -64,6 +64,7 @@ from django_sift.configuration.changes.suggestions import (
     reset_suggestions,
     save_suggestions,
 )
+from django_sift.configuration.changes.typos import reset_typos, save_typos
 
 __all__ = [
     "FLAGS",
@@ -100,6 +101,7 @@ __all__ = [
     "remove_entry",
     "reset_field",
     "reset_profile",
+    "reset_typos",
     "reset_suggestion",
     "reset_suggestions",
     "resolve_analyzer",
@@ -110,6 +112,7 @@ __all__ = [
     "save_looks",
     "save_picking",
     "save_profile",
+    "save_typos",
     "save_rules",
     "save_stopwords",
     "save_suggestions",

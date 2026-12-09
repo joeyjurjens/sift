@@ -55,6 +55,7 @@ from python_sift.backends.esfamily.mapping import (
 )
 from python_sift.backends.esfamily.results import expired_snapshot, parse_response
 from python_sift.exceptions import ConfigurationError, DocumentError
+from python_sift.query import typos
 from python_sift.query.embedding import find_text
 from python_sift.query.facets import FACET_SCAN, TermsFacet
 from python_sift.query.sorting import SCORE, by_score
@@ -178,6 +179,9 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
                 Feature.INDEXING_NATIVE_VARIANTS,
                 Feature.RANKING_PINNED,
                 Feature.TEXT_FUZZY,
+                Feature.TEXT_TYPO_RULES,
+                Feature.TEXT_TYPO_PER_SEARCH,
+                Feature.TEXT_TYPO_EXACT_WORDS,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
                 Feature.FILTER_GEO_POLYGON,
@@ -492,6 +496,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
             index.searchable_fields(),
             autocomplete_names(index),
             [filters.compile(node) for node in spec.filters],
+            typos.for_index(index),
         )
 
     def build_body(self, index: type["Index"], spec: "SearchSpec") -> Json:

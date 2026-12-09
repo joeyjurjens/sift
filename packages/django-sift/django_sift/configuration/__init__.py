@@ -143,6 +143,7 @@ def load() -> Loaded:
         FormSetting,
         SearchProfile,
         SearchSuggestions,
+        TypoRules,
         ValueLook,
         ValueLookSource,
     )
@@ -244,8 +245,10 @@ def load() -> Loaded:
             words=profile.words,
             relax=profile.relax,
         )
-    for name in {*fields, *added, *profiles}:
+    typos = {rules.index_name: rules.to_typos() for rules in TypoRules.objects.all()}
+    for name in {*fields, *added, *profiles, *typos}:
         loaded.settings[name] = IndexSettings(
+            typos=typos.get(name),
             groupings=groupings.get(name, {}),
             fields=fields.get(name, {}),
             added=tuple(added.get(name, ())),
@@ -455,6 +458,7 @@ def connect() -> None:
         SearchProfile,
         SearchSuggestions,
         SuggestionLine,
+        TypoRules,
         ValueLook,
         ValueLookSource,
     )
@@ -470,6 +474,7 @@ def connect() -> None:
         FormPicking,
         SearchSuggestions,
         SuggestionLine,
+        TypoRules,
         ValueLook,
         ValueLookSource,
     ):

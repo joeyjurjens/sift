@@ -10,6 +10,7 @@ import pytest
 
 import python_sift as sift
 from python_sift import indexing
+from python_sift.backends.base.features import Feature
 from python_sift.exceptions import DocumentError
 from python_sift.query.evaluate import PredicateCompiler
 from python_sift.query.lookups import lookups
@@ -154,6 +155,29 @@ class TestValidation:
             words=sift.Words.MOST,
         )
         assert isinstance(typing.node("sea vi"), sift.Autocomplete)
+
+    def test_typo_rules_count_letters_digits_and_exact_words(self):
+        rules = sift.Typos(one_from=4, two_from=8, exact={"IKEA"})
+        assert [rules.edits(w) for w in ("lmp", "lmap", "lampshde", "ikea")] == [
+            0,
+            1,
+            2,
+            0,
+        ]
+        assert rules.edits("v8x4") == 0, "words with digits stay as typed"
+        assert sift.Typos(numbers=True).edits("v8x4") == 1
+        assert sift.Typos(two_from=None).edits("lampshades") == 1
+        assert rules.per_word("Lmap shde") == [("lmap", 1), ("shde", 1)]
+        with pytest.raises(ValueError):
+            sift.Typos(one_from=0)
+        with pytest.raises(ValueError):
+            sift.Typos(one_from=5, two_from=5)
+
+    def test_typo_rules_for_one_search_are_asked_for_as_features(self):
+        assert sift.Fuzzy("lmap").features() == (Feature.TEXT_FUZZY,)
+        own = sift.Fuzzy("lmap", typos=sift.Typos(exact={"ikea"})).features()
+        assert Feature.TEXT_TYPO_PER_SEARCH in own
+        assert Feature.TEXT_TYPO_EXACT_WORDS in own
 
     def test_at_least_refuses_values_that_mean_nothing(self):
         with pytest.raises(ValueError):

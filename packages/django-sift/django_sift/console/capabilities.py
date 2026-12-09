@@ -78,6 +78,22 @@ class Capabilities:
         return self.can(Feature.TEXT_KEYWORD_VALUES)
 
     @property
+    def typo_rules(self) -> bool:
+        """Rules for which typos an index's searches forgive."""
+        return self.can(Feature.TEXT_TYPO_RULES)
+
+    @property
+    def typo_exact_words(self) -> bool:
+        """Words typo rules keep exact."""
+        return self.can(Feature.TEXT_TYPO_EXACT_WORDS)
+
+    @property
+    def typos_everywhere(self) -> bool:
+        """Whether an engine forgives typos in every search, not only in
+        fields matched despite typos (Meilisearch does)."""
+        return "Meilisearch" in self.engines
+
+    @property
     def some_words(self) -> bool:
         """Results that need a number or a share of the typed words, not
         just any or all of them."""

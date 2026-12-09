@@ -28,6 +28,7 @@ runs on a Django database instead.
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -51,6 +52,7 @@ from python_sift.backends.sql.base import (
 )
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, DocumentError
+from python_sift.query import typos
 from python_sift.query.facets import CalendarInterval, HistogramFacet
 from python_sift.query.nodes import (
     Autocomplete,
@@ -325,20 +327,33 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
     def fuzzy(self, node: Fuzzy) -> TextPart:
         """Trigram word similarity (pg_trgm), so misspellings still match.
 
-        Uses pg_trgm's ``word_similarity_threshold`` (0.6 by default);
-        ``distance`` has no trigram equivalent and is ignored.
+        Uses pg_trgm's ``word_similarity_threshold`` (0.6 by default), which
+        has no count of typos: with typo rules, a word that may have none
+        (too short, kept exact, with digits) must be there as typed, and
+        the others match by similarity.
         """
         fields = self.fields_of(node)
         if not fields:
             return self.empty()
-        text = sa.literal(node.text, sa.Text())
         values = [sa.func.coalesce(self.backend.scalar(b.field), "") for b in fields]
+        rules = typos.for_search(self.index, node)
+        pieces = [(node.text, 1)] if rules is None else rules.per_word(node.text)
+        if not pieces:
+            return self.empty()
+
+        def found(word: str, edits: int, value: Any) -> Any:
+            if edits:
+                return sa.literal(word, sa.Text()).op("<%", is_comparison=True)(value)
+            return value.op("~*", is_comparison=True)(rf"\m{re.escape(word)}\M")
+
         condition = sa.or_(
-            *(text.op("<%", is_comparison=True)(value) for value in values)
+            *(found(word, edits, value) for word, edits in pieces for value in values)
         )
         rank = sum(
             (
-                boost.boost * sa.func.word_similarity(text, value)
+                boost.boost
+                * sa.func.word_similarity(sa.literal(word, sa.Text()), value)
+                for word, _edits in pieces
                 for boost, value in zip(fields, values, strict=True)
             ),
             start=sa.literal(0.0),
@@ -437,9 +452,21 @@ class PostgresBackend(SqlBackend):
         extra = {Feature.TEXT_FUZZY, Feature.TEXT_SUGGEST} if self.fuzzy else set()
         if self.vectors:
             extra.add(Feature.VECTOR_NEAREST)
+        emulated = (
+            {
+                Feature.TEXT_TYPO_RULES,
+                Feature.TEXT_TYPO_PER_SEARCH,
+                Feature.TEXT_TYPO_EXACT_WORDS,
+            }
+            if self.fuzzy
+            else set()
+        )
         if extra:
+            # Trigram similarity counts no typos: sift approximates the rules.
             self.features = replace(
-                type(self).features, supported=type(self).features.supported | extra
+                type(self).features,
+                supported=type(self).features.supported | extra,
+                emulated=type(self).features.emulated | emulated,
             )
 
     def build_table(self, metadata: sa.MetaData) -> sa.Table:

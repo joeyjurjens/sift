@@ -19,7 +19,7 @@ from python_sift.backends.typesense.values import (
     literal,
 )
 from python_sift.exceptions import FieldError, UnsupportedFeature
-from python_sift.query import syntax
+from python_sift.query import syntax, typos
 from python_sift.query.nodes import (
     And,
     AnyOf,
@@ -343,6 +343,16 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         }
     mixed = _profile_params(node)
     if mixed is not None:
+        fuzzy = next(
+            (p for p in profile_parts(node) or () if isinstance(p, Fuzzy)), None
+        )
+        forgiving = mixed.pop("forgiving")
+        if fuzzy is not None:
+            found = _typo_params(typos.for_search(index, fuzzy), alias)
+            # Only the fields matched despite typos forgive them.
+            most = found.pop("num_typos")
+            mixed.update(found)
+            mixed["num_typos"] = ",".join(str(most if on else 0) for on in forgiving)
         return mixed
     if not isinstance(node, TextNode):
         raise UnsupportedFeature(
@@ -378,8 +388,7 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
     else:
         params["prefix"] = "false"
         if isinstance(node, Fuzzy):
-            params["num_typos"] = 2 if node.distance is None else node.distance
-            params["typo_tokens_threshold"] = 100
+            params.update(_typo_params(typos.for_search(index, node), alias))
         elif (
             isinstance(node, Match) and node.operator is Operator.AND and not node.relax
         ):
@@ -389,16 +398,39 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
     return params
 
 
+def _typo_params(rules: typos.Typos | None, alias: str) -> Json:
+    """Typesense's typo settings for a search that forgives typos: its
+    own (two, from 4 and 7 letters) without rules."""
+    found: Json = {"typo_tokens_threshold": 100}
+    if rules is None:
+        return {**found, "num_typos": 2}
+    if rules.exact:
+        raise UnsupportedFeature(
+            "words kept exact in typo rules (Typos(exact=...))",
+            backend=alias,
+            hint="Typesense forgives typos by word length only.",
+        )
+    return {
+        **found,
+        "num_typos": 1 if rules.two_from is None else 2,
+        "min_len_1typo": rules.one_from,
+        "min_len_2typo": rules.two_from or rules.one_from,
+        "enable_typos_for_numerical_tokens": rules.numbers,
+        "enable_typos_for_alpha_numerical_tokens": rules.numbers,
+    }
+
+
 def _profile_params(node: Node) -> Json | None:
     """A profile mixing ways of matching as one Typesense query: each field
     matched as a prefix or not (``prefix`` per field) and with its weight;
-    fuzzy fields keep Typesense's typo tolerance. Phrases are read as words
-    here."""
+    ``forgiving`` says per field whether it's matched despite typos, for
+    the caller to drop. Phrases are read as words here."""
     parts = profile_parts(node)
     if parts is None:
         return None
     fields: list[FieldBoost] = []
     prefix: list[str] = []
+    forgiving: list[bool] = []
     for part in parts:
         for boost in part.fields:
             if boost.field in (f.field for f in fields):
@@ -408,12 +440,14 @@ def _profile_params(node: Node) -> Json | None:
                 isinstance(part, Match) and part.prefix_last
             )
             prefix.append("true" if prefixed else "false")
+            forgiving.append(isinstance(part, Fuzzy))
     if not fields:
         return None
     return {
         "q": plain_text(parts[0].text),
         **_weighted(tuple(fields)),
         "prefix": ",".join(prefix),
+        "forgiving": forgiving,
     }
 
 

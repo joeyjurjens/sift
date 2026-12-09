@@ -32,6 +32,7 @@ EDIT_SYNONYMS = _manage("synonymrule")
 ADD_SYNONYM = "django_sift.add_synonymrule"
 EDIT_STOPWORDS = _manage("stopwordlist")
 EDIT_PROFILES = _manage("searchprofile")
+EDIT_TYPOS = _manage("typorules")
 VIEW_CURATIONS = (VIEW, "django_sift.view_curation")
 CURATE = _manage("curation")
 VIEW_QUERIES = "django_sift_analytics.view_searchqueryday"

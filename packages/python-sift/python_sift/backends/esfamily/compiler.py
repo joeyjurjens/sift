@@ -49,6 +49,7 @@ from python_sift.query.nodes import (
 )
 from python_sift.query.ranking import Boost
 from python_sift.query.sorting import SCORE, by_score
+from python_sift.query.typos import Typos
 from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
@@ -198,11 +199,14 @@ class TextCompiler(Compiler[Json]):
         default_fields: tuple[FieldBoost, ...],
         shingled: frozenset[str] = frozenset(),
         filters: list[Json] | None = None,
+        typos: Typos | None = None,
     ) -> None:
         self.backend = backend
         self.default_fields = default_fields
         self.shingled = shingled
         self.filters = filters or []
+        self.typos = typos
+        """The index's typo rules, for searches without their own."""
 
     def query(self, spec: "SearchSpec") -> Json:
         """The request's ``query``: the spec's query, within its filters."""
@@ -391,12 +395,36 @@ class TextCompiler(Compiler[Json]):
 
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> Json:
+        rules = node.typos if node.typos is not None else self.typos
+        fields = self._fields(node)
+        if rules is None:
+            return {
+                "multi_match": {
+                    "query": node.text,
+                    "fields": fields,
+                    "type": "most_fields",
+                    "fuzziness": "AUTO",
+                }
+            }
+        # The typos each word may have are sift's to decide (exact words,
+        # digits), so each word is its own clause, any of them matching.
+        words = rules.per_word(node.text)
+        if not words:
+            return {"match_none": {}}
         return {
-            "multi_match": {
-                "query": node.text,
-                "fields": self._fields(node),
-                "type": "most_fields",
-                "fuzziness": "AUTO" if node.distance is None else node.distance,
+            "bool": {
+                "should": [
+                    {
+                        "multi_match": {
+                            "query": word,
+                            "fields": fields,
+                            "type": "most_fields",
+                            "fuzziness": edits,
+                        }
+                    }
+                    for word, edits in words
+                ],
+                "minimum_should_match": 1,
             }
         }
 

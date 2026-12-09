@@ -736,6 +736,7 @@ html[data-theme="dark"] .sift-console,
 }
 .sift-badge {
   display: inline-block;
+  white-space: nowrap;
   padding: 0.05rem 0.45rem;
   border-radius: 4px;
   font-size: 0.75rem;

@@ -5,11 +5,13 @@ from collections.abc import Iterator
 
 import pytest
 
+from python_sift import configuration
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.features import Feature
+from python_sift.backends.base.features import Feature, Support
+from python_sift.configuration import IndexSettings
 from python_sift.display.highlight import Snippets
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query import rewrite, stopwords, synonyms
+from python_sift.query import rewrite, stopwords, synonyms, typos
 from python_sift.query.nodes import (
     Autocomplete,
     Fuzzy,
@@ -19,7 +21,9 @@ from python_sift.query.nodes import (
     UserQuery,
 )
 from python_sift.query.search import Search
+from python_sift.query.typos import Typos
 from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
+from python_sift.testing.configured import configured
 from python_sift.testing.documents import (
     DUTCH,
     PLACES,
@@ -269,6 +273,65 @@ class TextConformance(ConformanceBase):
     ) -> None:
         requires(backend, Feature.TEXT_FUZZY)
         assert ids(search.query(Fuzzy("cotage")))[0] == "1"
+
+    def test_an_index_says_how_long_a_word_is_before_a_typo_is_forgiven(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_FUZZY, Feature.TEXT_TYPO_RULES)
+        # "cotage" has six letters and one typo of "cottage".
+        strict = IndexSettings(typos=Typos(one_from=7))
+        with configured(backend, ConformancePlaceIndex, strict):
+            assert ids(search.query(Fuzzy("cotage"))) == []
+        lenient = IndexSettings(typos=Typos(one_from=4))
+        with configured(backend, ConformancePlaceIndex, lenient):
+            assert ids(search.query(Fuzzy("cotage")))[0] == "1"
+
+    def test_typo_rules_reach_the_engine_without_a_rebuild(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        """Rules changed in the admin are given to the engine as they are
+        (``set_typos``), where it keeps them per index."""
+        requires(backend, Feature.TEXT_FUZZY, Feature.TEXT_TYPO_RULES)
+        index = ConformancePlaceIndex
+        strict = IndexSettings(typos=Typos(one_from=7))
+        previous = configuration.provider
+        configuration.use(lambda configured: strict if configured is index else None)
+        try:
+            backend.set_typos(index, strict.typos)
+            assert ids(search.query(Fuzzy("cotage"))) == []
+        finally:
+            configuration.use(previous)
+            backend.set_typos(index, typos.for_index(index))
+        assert ids(search.query(Fuzzy("cotage")))[0] == "1"
+
+    def test_an_index_keeps_chosen_words_exact(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_FUZZY, Feature.TEXT_TYPO_EXACT_WORDS)
+        kept = IndexSettings(typos=Typos(one_from=3, exact={"Cotage"}))
+        with configured(backend, ConformancePlaceIndex, kept):
+            assert ids(search.query(Fuzzy("cotage"))) == []
+            assert ids(search.query(Fuzzy("cabn")))[0] == "3"
+
+    def test_a_search_brings_its_own_typo_rules(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_FUZZY)
+        strict = Fuzzy("cotage", typos=Typos(one_from=7))
+        if not backend.features.has(Feature.TEXT_TYPO_PER_SEARCH):
+            with pytest.raises(UnsupportedFeature):
+                ids(search.query(strict))
+            return
+        assert ids(search.query(strict)) == []
+        lenient = Fuzzy("cotage", typos=Typos(one_from=4))
+        assert ids(search.query(lenient))[0] == "1"
+        assert asyncio.run(aids(search.query(lenient)))[0] == "1"
+        if backend.features.support(Feature.TEXT_TYPO_PER_SEARCH) is Support.NATIVE:
+            # "kottaje" is two typos from "cottage": one isn't enough.
+            once = Fuzzy("kottaje", typos=Typos(one_from=3, two_from=None))
+            assert ids(search.query(once)) == []
+            twice = Fuzzy("kottaje", typos=Typos(one_from=3, two_from=7))
+            assert ids(search.query(twice))[0] == "1"
 
     def test_spelling_suggestions_correct_unknown_words(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

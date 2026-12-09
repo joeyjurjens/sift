@@ -13,6 +13,8 @@ from python_sift.backends.meilisearch.values import (
     document_key,
     geo_field,
 )
+from python_sift.query import typos
+from python_sift.query.typos import Typos
 from python_sift.schema.fields import VectorField
 from python_sift.schema.index import Document
 from python_sift.text import languages
@@ -108,6 +110,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     ]
     # Tokenization per language; Meilisearch doesn't stem.
     settings["localizedAttributes"] = localized or None
+    settings["typoTolerance"] = typo_tolerance(typos.for_index(index))
     vector_fields = vectors_of(index)
     if vector_fields:
         # Vectors come with the documents, unless Meilisearch embeds them.
@@ -117,6 +120,28 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
             for name, declared in vector_fields.items()
         }
     return settings
+
+
+def typo_tolerance(rules: Typos | None) -> Json:
+    """Meilisearch's typo settings for ``rules``; its own without them, so
+    rules taken away are undone."""
+    if rules is None:
+        return {
+            "enabled": True,
+            "minWordSizeForTypos": {"oneTypo": 5, "twoTypos": 9},
+            "disableOnWords": [],
+            "disableOnNumbers": False,
+        }
+    return {
+        "enabled": True,
+        "minWordSizeForTypos": {
+            "oneTypo": rules.one_from,
+            # Two typos only from a length no word reaches: never.
+            "twoTypos": rules.two_from or 255,
+        },
+        "disableOnWords": sorted(rules.exact),
+        "disableOnNumbers": not rules.numbers,
+    }
 
 
 def to_meili(index: type["Index"], doc: Document) -> Json:

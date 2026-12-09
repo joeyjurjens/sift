@@ -28,6 +28,32 @@ class ForgivingBackend(MemoryBackend):
     )
 
 
+class ExactBackend(MemoryBackend):
+    """Stands in for an engine that matches words only as typed."""
+
+    features = dataclasses.replace(
+        MemoryBackend.features,
+        supported=MemoryBackend.features.supported
+        - {
+            Feature.TEXT_FUZZY,
+            Feature.TEXT_TYPO_RULES,
+            Feature.TEXT_TYPO_PER_SEARCH,
+            Feature.TEXT_TYPO_EXACT_WORDS,
+        },
+    )
+
+
+@pytest.fixture
+def exact(settings):
+    settings.SEARCH_BACKENDS = {
+        **settings.SEARCH_BACKENDS,
+        "default": {"BACKEND": "tests.test_console_capabilities.ExactBackend"},
+    }
+    backends.close_all()
+    yield
+    backends.close_all()
+
+
 @pytest.fixture
 def forgiving(settings):
     settings.SEARCH_BACKENDS = {
@@ -41,7 +67,7 @@ def forgiving(settings):
 
 def test_what_any_of_an_index_s_backends_can_do_counts():
     can = capabilities.of_index(ArticleIndex)
-    assert not can.analyzers and not can.languages and not can.fuzzy
+    assert not can.analyzers and not can.languages and can.fuzzy
     assert can.can(Feature.RANKING_PINNED)
     assert can.engine_names == "the memory backend"
 
@@ -68,7 +94,7 @@ def test_engines_read_as_a_sentence():
 def test_a_section_the_engines_cant_do_leaves_the_sidebar(
     admin_client: Client, monkeypatch
 ):
-    monkeypatch.setitem(capabilities.SECTIONS, "relevance", Feature.TEXT_FUZZY)
+    monkeypatch.setitem(capabilities.SECTIONS, "relevance", Feature.TEXT_STEMMING)
     overview = admin_client.get(INDEX).content.decode()
     assert f'href="{INDEX}relevance/"' not in overview
     answer = admin_client.get(INDEX + "relevance/", follow=True)
@@ -80,10 +106,12 @@ def test_a_section_the_engines_cant_do_leaves_the_sidebar(
 
 
 def test_typo_tolerant_matching_is_offered_only_where_an_engine_forgives_typos(
-    admin_client: Client,
+    exact, admin_client: Client
 ):
     page = admin_client.get(INDEX + "relevance/profiles/new/").content.decode()
     assert 'value="fuzzy"' not in page and 'value="phrase"' in page
+    relevance = admin_client.get(INDEX + "relevance/").content.decode()
+    assert "?tab=typos" not in relevance, "no typo rules where nothing forgives typos"
 
 
 def test_typo_tolerant_matching_where_an_engine_forgives_typos(

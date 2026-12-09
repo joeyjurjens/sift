@@ -86,11 +86,16 @@ def test_behave_like_must_name_a_backend():
 
 
 def test_checks_find_searches_the_engine_would_refuse():
-    # Meilisearch can't tolerate typos in one field of a profile and not in others.
-    found = checks.check([Titled], handler(behave_like=MEILISEARCH).__getitem__)
+    # Meilisearch keeps typo rules per index: a search can't bring its own.
+    def own_typos(index):
+        return [("typo search", index.search(sift.Fuzzy("x", typos=sift.Typos())))]
+
+    found = checks.check(
+        [Titled], handler(behave_like=MEILISEARCH).__getitem__, searches=(own_typos,)
+    )
     errors = [issue for issue in found if issue.id == "sift.E101"]
-    assert errors and "profile 'main'" in errors[0].message
-    assert "text.fuzzy" in errors[0].message
+    assert errors and "typo search" in errors[0].message
+    assert "text.typo_per_search" in errors[0].message
     assert all("checks_titled" in issue.message for issue in errors)
 
 

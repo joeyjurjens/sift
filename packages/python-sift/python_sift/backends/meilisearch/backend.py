@@ -30,6 +30,7 @@ from python_sift.backends.meilisearch.schema import (
     engine_embedded,
     settings_for,
     to_meili,
+    typo_tolerance,
 )
 from python_sift.backends.meilisearch.values import (
     KEY_FIELD,
@@ -42,6 +43,7 @@ from python_sift.exceptions import BackendError, DocumentError
 from python_sift.query import stopwords, synonyms
 from python_sift.query.nodes import DocumentIds, Hybrid, TextNode
 from python_sift.query.synonyms import Synonyms
+from python_sift.query.typos import Typos
 from python_sift.results import Bucket, Results
 from python_sift.schema.index import Document
 
@@ -103,6 +105,8 @@ class MeilisearchBackend(BaseBackend):
                 Feature.TEXT_RELAX,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_FUZZY,
+                Feature.TEXT_TYPO_RULES,
+                Feature.TEXT_TYPO_EXACT_WORDS,
                 Feature.TEXT_AUTOCOMPLETE,
                 # localizedAttributes: words split per language, not stemmed.
                 Feature.TEXT_LANGUAGE,
@@ -233,6 +237,17 @@ class MeilisearchBackend(BaseBackend):
         self.wait(
             self.client.index(self.index_uid(index)).update_synonyms(
                 synonyms.pairs(rules)
+            )
+        )
+
+    def set_typos(self, index: type["Index"], rules: Typos | None) -> None:
+        self.wait(
+            self.client.index(self.index_uid(index)).update_typo_tolerance(
+                # OPTIONS' index_settings win, as they do on setup.
+                {
+                    **typo_tolerance(rules),
+                    **self.index_settings.get("typoTolerance", {}),
+                }
             )
         )
 

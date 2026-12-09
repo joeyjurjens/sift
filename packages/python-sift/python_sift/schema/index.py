@@ -9,6 +9,7 @@ from python_sift.exceptions import ConfigurationError, FieldError
 from python_sift.query import profiles
 from python_sift.query.nodes import FieldBoost
 from python_sift.query.profiles import Profile
+from python_sift.query.typos import Typos
 from python_sift.schema import dimensions, embedders, translations
 from python_sift.schema.attributes import Attributes
 from python_sift.schema.fields import (
@@ -105,6 +106,10 @@ class IndexOptions:
             else (inherited.translations if inherited else translations.Translations())
         )
         """How languages are stored (``python_sift.schema.translations``); ``None``: not at all."""
+        self.typos: Typos | None = getattr(meta, "typos", None) or (
+            inherited.typos if inherited else None
+        )
+        """Which typos searches that forgive them let through (``python_sift.query.typos``)."""
         self.partitioned = True
         """Whether ``partitions`` applies: a partition's own index isn't partitioned."""
         if not self.abstract and not self.name:

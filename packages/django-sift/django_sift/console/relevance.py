@@ -32,11 +32,18 @@ from django_sift.console.base import ANALYTICS, IndexPage, console_search, index
 from django_sift.console.capabilities import Capabilities
 from django_sift.console.controls import SwitchField, WeightField, WeightInput, on
 from django_sift.console.search_preview import title_field
-from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
+from django_sift.models import (
+    ProfileField,
+    SearchProfile,
+    StopwordList,
+    SynonymRule,
+    TypoRules,
+)
 from python_sift.configuration import ProfileSettings
 from python_sift.exceptions import SiftError
-from python_sift.query import stopwords
+from python_sift.query import stopwords, typos
 from python_sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched, Words
+from python_sift.query.typos import Typos
 from python_sift.schema.fields import KeywordField
 from python_sift.schema.index import Index
 from python_sift.text.words import words
@@ -200,6 +207,108 @@ class StopwordsForm(forms.Form):
         return found
 
 
+class TyposForm(forms.Form):
+    """Which typos the index's searches forgive (``python_sift.query.typos``)."""
+
+    one_from = forms.IntegerField(
+        label=gettext_lazy("Letters before one typo"),
+        min_value=1,
+        max_value=30,
+        help_text=gettext_lazy(
+            "A word this long or longer may have one typo: with 4, “lmap” finds "
+            "“lamp”, but “tv” never finds “to”."
+        ),
+    )
+    two_from = forms.IntegerField(
+        label=gettext_lazy("Letters before two typos"),
+        min_value=2,
+        max_value=30,
+        required=False,
+        help_text=gettext_lazy(
+            "A word this long or longer may have two. Leave it empty to forgive "
+            "one at most."
+        ),
+    )
+    numbers = SwitchField(
+        label=gettext_lazy("Typos in words with digits"),
+        help_text=gettext_lazy(
+            "Whether “iphone 15” may find “iphone 16”. Usually not: a typo there "
+            "is another model, size or year."
+        ),
+    )
+    exact = forms.CharField(
+        label=gettext_lazy("Words kept exact"),
+        required=False,
+        widget=forms.Textarea(
+            attrs={"rows": 2, "spellcheck": "false", "data-sift-tags": "words"}
+        ),
+        help_text=gettext_lazy(
+            "Never read as a typo of another word: brand names close to common "
+            "words, say. Separated by spaces, commas or new lines."
+        ),
+    )
+
+    def __init__(self, *args: Any, can: Capabilities, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if not can.typo_exact_words:
+            del self.fields["exact"]
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        one, two = cleaned.get("one_from"), cleaned.get("two_from")
+        if one is not None and two is not None and two <= one:
+            self.add_error("two_from", _("Two typos need more letters than one."))
+        return cleaned
+
+
+ENGINE_TYPOS = {
+    "Elasticsearch": (3, 6),
+    "OpenSearch": (3, 6),
+    "Solr": (3, 6),
+    "Meilisearch": (5, 9),
+    "Typesense": (4, 7),
+    "the memory backend": (3, 6),
+}
+"""Letters before one and two typos where nobody set rules, per engine."""
+
+
+def engine_typos(engines: tuple[str, ...]) -> str:
+    """What the index's engines forgive without rules, in a sentence."""
+    said = []
+    for engine in dict.fromkeys(engines):
+        if engine == "PostgreSQL":
+            said.append(_("PostgreSQL forgives words that look alike enough."))
+        elif engine in ENGINE_TYPOS:
+            one, two = ENGINE_TYPOS[engine]
+            said.append(
+                _(
+                    "%(engine)s forgives one typo from %(one)s letters and two "
+                    "from %(two)s."
+                )
+                % {"engine": engine, "one": one, "two": two}
+            )
+    return " ".join(said)
+
+
+def forgives_typos(index: type[Index]) -> bool:
+    """Whether any of ``index``'s searches reads a field despite typos."""
+    return any(
+        entry.match is Matching.FUZZY
+        for profile in index.get_profiles().values()
+        for entry in profile.entries
+    )
+
+
+def typo_rules_now(index: type[Index]) -> tuple[Typos | None, str]:
+    """``index``'s typo rules and where they come from: ``"here"`` (the
+    admin's), ``"code"`` or ``"engine"`` (none: each engine's own)."""
+    if TypoRules.objects.filter(index_name=index._meta.name).exists():
+        return typos.for_index(index), "here"
+    if index._meta.typos is not None:
+        return index._meta.typos, "code"
+    return None, "engine"
+
+
 def shown_rule(rule: str) -> dict[str, Any]:
     """A rule as the page shows it: the words that mean the same, or, one
     way, the words searched and what they also find."""
@@ -215,6 +324,7 @@ TABS = (
     ("weights", gettext_lazy("Field importance")),
     ("synonyms", gettext_lazy("Synonyms")),
     ("stopwords", gettext_lazy("Ignored words")),
+    ("typos", gettext_lazy("Typos")),
     ("advanced", gettext_lazy("Other kinds of search")),
 )
 """The parts of the Ranking and synonyms page: key (``?tab=``) and label."""
@@ -234,6 +344,8 @@ class Relevance(IndexPage):
             return self._save_stopwords(request, f"{here}?tab=stopwords")
         if action == "weights":
             return self._save_weights(request, here)
+        if action in ("typos", "typos_reset"):
+            return self._save_typos(request, f"{here}?tab=typos")
         if not access.has_perm(request, *access.EDIT_SYNONYMS):
             raise PermissionDenied
         synonyms = f"{here}?tab=synonyms"
@@ -263,6 +375,34 @@ class Relevance(IndexPage):
             messages.success(request, _("Saved “%(rule)s”.") % {"rule": saved.rule})
             return HttpResponseRedirect(synonyms)
         return self._page(request, failed=form, tab="synonyms")
+
+    def _save_typos(self, request: HttpRequest, here: str) -> HttpResponse:
+        if not access.has_perm(request, *access.EDIT_TYPOS):
+            raise PermissionDenied
+        if request.POST.get("action") == "typos_reset":
+            try:
+                changes.reset_typos(self.index)
+            except changes.ChangeError as exc:
+                messages.error(request, str(exc))
+            else:
+                messages.success(request, _("Typos are forgiven as before again."))
+            return HttpResponseRedirect(here)
+        form = TyposForm(request.POST, can=self.capabilities())
+        if form.is_valid():
+            try:
+                changes.save_typos(
+                    self.index,
+                    one_from=form.cleaned_data["one_from"],
+                    two_from=form.cleaned_data["two_from"],
+                    numbers=form.cleaned_data["numbers"],
+                    exact=words(form.cleaned_data.get("exact", "")),
+                )
+            except changes.ChangeError as exc:
+                form.add_error(None, str(exc))
+            else:
+                messages.success(request, _("Saved the typo rules."))
+                return HttpResponseRedirect(here)
+        return self._page(request, typos_form=form, tab="typos")
 
     def _rule(self, pk: Any) -> SynonymRule | None:
         if not str(pk or "").isdigit():
@@ -335,6 +475,7 @@ class Relevance(IndexPage):
         tab: str = "",
         weights: Any = None,
         weights_error: str = "",
+        typos_form: TyposForm | None = None,
     ) -> HttpResponse:
         context = self.context(request)
         name = self.index._meta.name
@@ -349,7 +490,11 @@ class Relevance(IndexPage):
             )
         # ``?rule=`` starts a rule, e.g. from a search that found nothing.
         started = request.GET.get("rule", "")[:500]
-        tabs = dict(TABS)
+        can = self.capabilities()
+        shown_tabs = [
+            (key, label) for key, label in TABS if key != "typos" or can.typo_rules
+        ]
+        tabs = dict(shown_tabs)
         chosen = tab or request.GET.get("tab", "")
         if chosen not in tabs:
             chosen = "synonyms" if started else "weights"
@@ -403,7 +548,22 @@ class Relevance(IndexPage):
         )
         weights = weights if weights is not None else self._weights()
         profiles = self._profiles()
+        typo_rules, typos_from = typo_rules_now(self.index)
+        if typos_form is None:
+            known = [ENGINE_TYPOS[e] for e in can.engines if e in ENGINE_TYPOS]
+            # Unset, the form starts from what the engine does now.
+            shown = typo_rules or (Typos(*known[0]) if known else Typos())
+            typos_form = TyposForm(
+                initial={
+                    "one_from": shown.one_from,
+                    "two_from": shown.two_from,
+                    "numbers": shown.numbers,
+                    "exact": "\n".join(sorted(shown.exact)),
+                },
+                can=can,
+            )
         counts = {
+            "typos": 0,
             "weights": len(weights.initial or ()),
             "synonyms": len(rules),
             "stopwords": len(own_words),
@@ -425,7 +585,7 @@ class Relevance(IndexPage):
                     "count": counts[key],
                     "url": f"{self.host.url('relevance', name)}?tab={key}",
                 }
-                for key, label in TABS
+                for key, label in shown_tabs
             ],
             chosen_tab=chosen,
             weights=weights,
@@ -457,6 +617,11 @@ class Relevance(IndexPage):
             can_edit_synonyms=access.has_perm(request, *access.EDIT_SYNONYMS),
             can_edit_stopwords=access.has_perm(request, *access.EDIT_STOPWORDS),
             can_edit_profiles=access.has_perm(request, *access.EDIT_PROFILES),
+            can_edit_typos=access.has_perm(request, *access.EDIT_TYPOS),
+            typos_form=typos_form,
+            typos_from=typos_from,
+            typos_by_engine=engine_typos(can.engines),
+            typos_unused=not can.typos_everywhere and not forgives_typos(self.index),
             new_profile_url=self.host.url("profile_new", name),
         )
         return self.respond(request, context)

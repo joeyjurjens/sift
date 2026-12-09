@@ -97,6 +97,8 @@ class TypesenseBackend(BaseBackend):
                 Feature.TEXT_RELAX,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_FUZZY,
+                Feature.TEXT_TYPO_RULES,
+                Feature.TEXT_TYPO_PER_SEARCH,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
                 Feature.TEXT_STEMMING,
