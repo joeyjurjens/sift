@@ -151,7 +151,7 @@ Several boosts add up. Documents without a value aren't lifted. The field must b
 
 Elasticsearch and OpenSearch use `function_score`, and Solr uses a function query. PostgreSQL, SQLite and the memory backend compute the same formula in SQL or Python.
 
-Meilisearch and Typesense have no numeric scoring per query, so `boost()` raises `UnsupportedFeature` there. Use their own ranking settings instead. See [Meilisearch](../reference/backends/meilisearch.md#ranking) and [Typesense](../reference/backends/typesense.md#ranking).
+Meilisearch and Typesense can't multiply a score per query, so sift re-ranks there. It fetches the first 200 matches, or as many as fill the page asked for, up to 1,000 and the engine's own limit. It multiplies each one's score, and cuts the page from that order. The total and facet counts are the engine's. A match below that window can't be lifted into it, so with many matches a strongly boosted item may rank lower than on the other engines. Their own ranking settings still apply too. See [Meilisearch](../reference/backends/meilisearch.md#ranking) and [Typesense](../reference/backends/typesense.md#ranking).
 
 ## Synonyms
 

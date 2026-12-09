@@ -62,7 +62,7 @@ In Django, the backend runs on Django's own connection, the same way as the [Pos
 | `Match`, all words (`Operator.AND`) | One lookup per word, combined with `INTERSECT`. Each word must occur in at least one of the fields. This keeps long queries within SQLite's limit of 64 joins. |
 | `Phrase` | An FTS5 phrase |
 | `Autocomplete` | All the words, with the last as a prefix (`"pol"*`), combined like `Operator.AND` |
-| `Fuzzy` | Unsupported |
+| `Fuzzy` | The indexed words within each typed word's typos, found in FTS5's vocabulary (`fts5vocab`) and counted by a Python function on the connection. A word spelled right counts fully, one with typos half. Follows the [typo rules](../../guides/searching.md#typo-rules). |
 
 Ranking uses FTS5's BM25 with its default parameters. Each field's score is multiplied by the field's boost, and the scores are summed. The BM25 parameters can't be configured.
 
@@ -81,9 +81,9 @@ Highlighting uses FTS5's `highlight()` function. sift cuts the snippets itself.
 
 | State | Features |
 |---|---|
-| Emulated | Synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
+| Emulated | `Fuzzy` and typo rules (through FTS5's vocabulary), synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
 | Limited | "Did you mean" only suggests words with the same first letter. Vector search is exact: it scans the rows that pass the filters. |
-| Unsupported | `Fuzzy`, per-field `language`, custom analyzers, `analyze()`, snapshots |
+| Unsupported | Per-field `language`, custom analyzers, `analyze()`, snapshots |
 | Native | Everything else |
 
 ## Engine features

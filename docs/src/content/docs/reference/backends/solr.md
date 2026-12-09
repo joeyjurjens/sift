@@ -89,7 +89,7 @@ Solr ranks with BM25. Text queries use the `edismax` parser, combined through th
 | Every text query | `edismax`, with `qf` set to the fields and their boosts |
 | `Match` | `q.op=OR` or `q.op=AND` |
 | `Phrase` | A quoted query |
-| `Fuzzy` | `word~2` for each word, at most 2 edits |
+| `Fuzzy` | `word~N` for each word, with N from the [typo rules](../../guides/searching.md#typo-rules), or one typo from 3 letters and two from 6 without them. Solr allows at most 2. |
 | `Autocomplete` | Every word required, with the last as a prefix |
 | `UserQuery` | edismax's own syntax |
 | `boost()` | The `boost` query parser, with the same function that sift uses on other backends |

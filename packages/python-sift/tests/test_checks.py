@@ -60,10 +60,11 @@ def handler(**options) -> BackendHandler:
 def test_a_backend_behaving_like_another_refuses_what_that_one_cant_do():
     plain = handler()["dev"]
     like = handler(behave_like=MEILISEARCH)["dev"]
-    assert plain.features.has(Feature.RANKING_BOOST)
-    assert not like.features.has(Feature.RANKING_BOOST)
-    with pytest.raises(UnsupportedFeature, match="ranking.boost") as refused:
-        like.validate(Titled.search().boost(Titled.views).spec, Titled)
+    assert plain.features.has(Feature.TEXT_TYPO_PER_SEARCH)
+    assert not like.features.has(Feature.TEXT_TYPO_PER_SEARCH)
+    own_typos = sift.Fuzzy("x", typos=sift.Typos())
+    with pytest.raises(UnsupportedFeature, match="text.typo_per_search") as refused:
+        like.validate(Titled.search(own_typos).spec, Titled)
     assert refused.value.like == "MeilisearchBackend"
     assert "not supported by MeilisearchBackend" in str(refused.value)
     assert "'dev' stands in for" in str(refused.value)
@@ -108,13 +109,14 @@ def test_checks_report_field_settings_a_backend_ignores():
 
 
 def test_checks_take_more_searches():
-    def popular_first(index):
-        return [("results page", index.search().boost(index.views))]
+    def own_typo_rules(index):
+        own_typos = sift.Fuzzy("x", typos=sift.Typos())
+        return [("results page", index.search(own_typos))]
 
     found = checks.check(
         [Titled],
         handler(behave_like=MEILISEARCH).__getitem__,
-        searches=(popular_first,),
+        searches=(own_typo_rules,),
     )
     assert [issue.id for issue in found if "results page" in issue.message] == [
         "sift.E101"

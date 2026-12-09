@@ -102,7 +102,7 @@ A document's score is the sum, over the searched fields, of the field's boost ti
 
 ### Typo tolerance
 
-With `fuzzy` enabled, a word matches when its similarity is above `pg_trgm.word_similarity_threshold`, which is 0.6 by default. To change the threshold, run `ALTER DATABASE ... SET pg_trgm.word_similarity_threshold = 0.5`. The `distance` of a `Fuzzy` query is ignored.
+With `fuzzy` enabled, a word matches when its similarity is above `pg_trgm.word_similarity_threshold`, which is 0.6 by default. To change the threshold, run `ALTER DATABASE ... SET pg_trgm.word_similarity_threshold = 0.5`. Trigram similarity counts no typos, so [typo rules](../../guides/searching.md#typo-rules) are approximated: a word that may have no typos (too short, kept exact, or with digits) must match as typed, and the others match by similarity.
 
 ### Other details
 

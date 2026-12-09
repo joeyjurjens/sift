@@ -123,6 +123,9 @@ class TypesenseBackend(BaseBackend):
         ),
         emulated=frozenset(
             {
+                Feature.PAGINATION_CURSOR,
+                Feature.PAGINATION_CURSOR_BY_RELEVANCE,
+                Feature.RANKING_BOOST,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,

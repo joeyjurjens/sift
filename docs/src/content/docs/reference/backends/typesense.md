@@ -62,7 +62,7 @@ Typesense ranks documents by its text match score.
 | `Match`, all words | `drop_tokens_threshold: 0` |
 | `Match`, `Phrase` | `prefix: false` |
 | `Phrase` | A quoted query |
-| `Fuzzy` | `num_typos`: 2, or the node's `distance` |
+| `Fuzzy` | `num_typos`: 2, or the [typo rules](../../guides/searching.md#typo-rules) as `num_typos`, `min_len_1typo`, `min_len_2typo` and the digit switches. In a profile, only fields matched despite typos get typos. |
 | `Autocomplete` | `prefix: true` on every field, and `drop_tokens_threshold: 0` |
 | `Pinned` | The native `pinned_hits`, with `filter_curated_hits`, so pinned documents must pass the filters |
 
@@ -70,7 +70,7 @@ Typo tolerance is on by default, with `num_typos: 2`. This also applies to `Matc
 
 Typesense keeps a pinned position for an id even when it doesn't return the document. sift therefore first looks up which pinned documents exist and pass the filters, and pins only those. This takes one extra request.
 
-Typesense can't adjust scores by a number per query, so `boost()` raises `UnsupportedFeature`. Typesense's own approach is to sort by text match in buckets and then by a field. You can do this with `native()`:
+Typesense can't adjust scores by a number per query, so sift re-ranks the top matches for `boost()` (see [Ranking boosts](../../guides/relevance.md#ranking-boosts)). Typesense's own approach is to sort by text match in buckets and then by a field. You can do this with `native()`:
 
 ```python
 def popular_first(params):
@@ -86,6 +86,8 @@ def popular_first(params):
 | "Did you mean" | Emulated | Reads which words typo-tolerant searches matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
+| Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Extra pages of up to 250 hits |
+| Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |
 
 These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), facet value search (`facet_query`), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
@@ -97,8 +99,6 @@ The facets of a collapsed search are counted in separate queries. They count doc
 ### Unsupported features
 
 - Combined text queries (`a | b`).
-- `boost()`.
-- Cursors and `scan()`. Keyset paging needs to compare text values, and Typesense filters can't.
 - Excluding by `startswith` or by a geo filter. Typesense filters have no NOT, so sift rewrites a negation into the opposite comparison, and these filters have no opposite.
 - Negation inside `match()`, and excluding a `match()`.
 - Pinning ids that contain `,`, or that the id filter can't express.
@@ -106,6 +106,8 @@ The facets of a collapsed search are counted in separate queries. They count doc
 - Filtering by a blank string.
 - Snapshots.
 - Custom analyzers.
+- A number or share of the words (`Match(at_least=...)`).
+- Words kept exact in typo rules (`Typos(exact=...)`).
 
 ## Engine features
 

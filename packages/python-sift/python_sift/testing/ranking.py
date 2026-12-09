@@ -1,12 +1,13 @@
 """Ranking: pinned documents and boosts."""
 
+import asyncio
 import datetime as dt
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.query.nodes import Everything, Match, Pinned
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, ids, requires
+from python_sift.testing.base import ConformanceBase, aids, ids, requires
 from python_sift.testing.documents import ConformancePlaceIndex
 
 
@@ -69,6 +70,8 @@ class RankingConformance(ConformanceBase):
         requires(backend, Feature.RANKING_BOOST)
         index = ConformancePlaceIndex
         assert ids(search.boost(index.price)) == ["2", "4", "1", "3"]
+        assert ids(search.boost(index.price).page(2, size=2)) == ["1", "3"]
+        assert asyncio.run(aids(search.boost(index.price))) == ["2", "4", "1", "3"]
         newest = search.boost(index.listed, half_life=dt.timedelta(days=30))
         assert ids(newest) == ["4", "3", "2", "1"]
         assert sorted(ids(search.query("sea").boost(index.price, weight=2))) == [

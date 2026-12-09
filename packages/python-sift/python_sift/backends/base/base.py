@@ -30,8 +30,10 @@ from python_sift.query import (
     cursor,
     embedding,
     hybrid,
+    positions,
     range_selection,
     relax,
+    rerank,
     similar,
     spelling,
 )
@@ -250,6 +252,24 @@ class BaseBackend:
     ) -> Steps["Results[I]"]:
         """One search, from the spec to results: the logic both ``execute``
         and ``aexecute`` run, cheapest checks first."""
+        if spec.after is not None and positions.position_of(spec.after) is not None:
+            # A cursor holding a position: the pages that cover it.
+            return (
+                yield Call(
+                    lambda: positions.execute(self, index, spec),
+                    lambda: positions.aexecute(self, index, spec),
+                )
+            )
+        if positions.needed(self, spec):
+            start = (spec.page - 1) * spec.page_size
+            # Each hit's position becomes its cursor.
+            found = yield from self._unnumbered_steps(index, spec)
+            return positions.numbered(found, start)
+        return (yield from self._unnumbered_steps(index, spec))
+
+    def _unnumbered_steps[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> Steps["Results[I]"]:
         if hybrid.find_hybrid(spec) is not None and not self.native_hybrid(index, spec):
             # Two searches fused here; each embeds and validates its own part.
             self.require(Feature.VECTOR_HYBRID)
@@ -268,6 +288,14 @@ class BaseBackend:
                 yield Call(
                     lambda: relax.execute(self, index, spec),
                     lambda: relax.aexecute(self, index, spec),
+                )
+            )
+        if rerank.reranking(self, spec):
+            # Boosts the engine can't apply: sift re-ranks the top hits.
+            return (
+                yield Call(
+                    lambda: rerank.execute(self, index, spec),
+                    lambda: rerank.aexecute(self, index, spec),
                 )
             )
         if (

@@ -32,8 +32,8 @@ A document's score is the number of times the query's words occur in each search
 | State | Features |
 |---|---|
 | Emulated | Synonyms and stopwords (applied to the query), search box syntax, more like this, facet value search, hybrid search |
-| Unsupported | `Fuzzy`, per-field `language`, custom analyzers, `analyze()`, snapshots, `native()` hooks |
-| Native | Everything else, including vector search. Vector search is exact: every candidate is scored. |
+| Unsupported | Per-field `language`, custom analyzers, `analyze()`, snapshots, `native()` hooks |
+| Native | Everything else, including `Fuzzy` with [typo rules](../../guides/searching.md#typo-rules) (typos counted exactly) and vector search. Vector search is exact: every candidate is scored. |
 
 The memory backend has no engine request for a `native()` hook to edit. A search with a hook raises `UnsupportedFeature` rather than run without it. This also holds with `behave_like`, because the memory backend can't run the other engine's hook.
 

@@ -76,7 +76,7 @@ sift maps its ranking onto these rules:
 - `exactness` comes before `wordPosition`, so a whole word ranks above words it only starts, wherever it stands in the field. Meilisearch's default ranks by word position first, so "Training runs" would come before "The night train" for "train". Servers with a single `attribute` rule instead of `attributeRank` and `wordPosition` keep their default order.
 - Typo tolerance is always on. To tune or disable it, set `typoTolerance` in `index_settings`.
 
-Meilisearch has no boosts per query, so `boost()` raises `UnsupportedFeature`. To rank by a sortable field such as popularity, add a ranking rule instead:
+Meilisearch has no boosts per query, so sift re-ranks the top matches for `boost()` (see [Ranking boosts](../../guides/relevance.md#ranking-boosts)). To rank every match by a sortable field such as popularity, add a ranking rule instead:
 
 ```python
 "OPTIONS": {
@@ -98,16 +98,19 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | "Did you mean" | Emulated | Runs a typo-tolerant search per word, and reads which words the hits matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
+| Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Up to 1,000 hits fetched |
+| Cursors over relevance | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | Hybrid search | Native or emulated | Native (`hybrid.semanticRatio`) for text plus a vector, without `order_by()` or a cursor. Otherwise sift fuses two searches. | When fused, two searches |
 
-These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, facet value search and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
+These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches, facet value search and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
 
 These features are unsupported:
 
 - `match()` on nested fields;
 - combined text queries (`a | b`);
-- `boost()`;
-- cursors over relevance or distance, and cursors over searches with pinned results;
+- cursors over distance;
+- a number or share of the words (`Match(at_least=...)`);
+- typo rules for one search (`Fuzzy(typos=...)`): Meilisearch keeps them per index;
 - pinning vector search results, and sorting vector searches;
 - snapshots;
 - custom analyzers.

@@ -110,7 +110,7 @@ Ranking uses BM25, the engine's default. sift doesn't change it. To use another 
 |---|---|
 | `Match` | `multi_match` of type `most_fields`, with the operator and the fields' boosts (`title^3`) |
 | `Phrase` | `multi_match` of type `phrase` |
-| `Fuzzy` | `multi_match` of type `most_fields`, with `fuzziness: "AUTO"` or the node's `distance` |
+| `Fuzzy` | `multi_match` of type `most_fields`, with `fuzziness: "AUTO"`. With [typo rules](../../guides/searching.md#typo-rules), one clause per word with the typos sift allows that word. |
 | `Autocomplete` | `multi_match` of type `bool_prefix`, over the `search_as_you_type` subfields |
 | `Pinned` | Elasticsearch: the native `pinned` query. OpenSearch: constant-score clauses that rank above everything else. |
 | `boost()` | `function_score`, with `field_value_factor` (`ln1p`) for numbers and an `exp` decay for dates |

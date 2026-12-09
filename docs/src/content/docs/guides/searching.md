@@ -332,7 +332,7 @@ A cursor holds the last hit's sort values in compressed form, in at most 32,768 
 
 Cursors are signed, so a forged cursor is refused. Call `python_sift.query.cursor.set_secret(key)` at startup to set the signing key. django-sift sets it from `SECRET_KEY`. A `Cursor` parameter of [`SearchParams`](apis.md#parameters) refuses to work until a secret is set.
 
-Cursors work on every backend except Typesense. Meilisearch can't continue a relevance order, so a cursor search there needs an `order_by()` on fields.
+Cursors work on every backend. Typesense can't continue after a hit's sort values, and Meilisearch can't for a relevance order. There the cursor holds the hit's position instead, signed the same way, and sift fetches the pages that cover it. A cost of positions is that a document added or removed above that position between two pages shifts the next page by one. Meilisearch also stops at its `max_total_hits`, 1,000 by default.
 
 A cursor continues from the index as it is now. Documents added or removed between two pages can appear or go missing. Use a snapshot if that matters.
 

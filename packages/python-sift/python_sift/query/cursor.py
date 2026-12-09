@@ -169,8 +169,11 @@ def check_key(
     """
     from decimal import Decimal, InvalidOperation
 
+    from python_sift.query import positions
     from python_sift.query.sorting import SCORE
 
+    if positions.position_of(key) is not None:
+        return  # a position, on engines that page by position
     names = [item.field for item in sort] or ([SCORE] if scored else [])
     if len(key) != len(names) + 1 or not isinstance(key[-1], str):
         raise InvalidCursor("This cursor doesn't match the search's sort.")

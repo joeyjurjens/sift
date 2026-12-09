@@ -1,3 +1,4 @@
+import python_sift as sift
 from django_sift.views import (
     AsyncAutocompleteView,
     AsyncFacetValuesView,
@@ -68,12 +69,13 @@ class RankedSearchView(ArticleSearchView):
     form_class = RankedArticleForm
 
 
-class PopularFirstView(ArticleSearchView):
-    """Popular articles ranked higher, in the view rather than its form: only
-    the view's own search shows it (for the checks' tests)."""
+class ForgivingView(ArticleSearchView):
+    """Its own typo rules, set in the view rather than its form: only the
+    view's own search shows them (for the checks' tests)."""
 
     def get_base_search(self):
-        return super().get_base_search().boost(ArticleIndex.views)
+        forgiving = sift.Fuzzy("news", typos=sift.Typos(5, 9))
+        return super().get_base_search().query(forgiving)
 
 
 class LiveWidgetsView(ArticleSearchView):
