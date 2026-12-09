@@ -30,13 +30,13 @@ from django_sift.console import access
 from django_sift.console import languages as index_languages
 from django_sift.console.base import ANALYTICS, IndexPage, console_search, index_title
 from django_sift.console.capabilities import Capabilities
-from django_sift.console.controls import WeightField, WeightInput
+from django_sift.console.controls import SwitchField, WeightField, WeightInput, on
 from django_sift.console.search_preview import title_field
 from django_sift.models import ProfileField, SearchProfile, StopwordList, SynonymRule
 from python_sift.configuration import ProfileSettings
 from python_sift.exceptions import SiftError
 from python_sift.query import stopwords
-from python_sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched
+from python_sift.query.profiles import AUTOCOMPLETE, MAIN, Matching, Searched, Words
 from python_sift.schema.fields import KeywordField
 from python_sift.schema.index import Index
 from python_sift.text.words import words
@@ -315,16 +315,12 @@ class Relevance(IndexPage):
             raise PermissionDenied
         weights = self._weights(request.POST)
         if weights.is_valid():
-            stored = SearchProfile.objects.filter(
-                index_name=self.index._meta.name, key=MAIN
-            ).first()
             try:
                 changes.save_profile(
                     self.index,
                     MAIN,
                     _entries(weights),
-                    label=stored.label if stored is not None else "",
-                    description=stored.description if stored is not None else "",
+                    **changes.profile_settings_now(self.index, MAIN),
                 )
             except changes.ChangeError as exc:
                 return self._page(request, weights=weights, weights_error=str(exc))
@@ -603,6 +599,36 @@ class ProfileMetaForm(forms.Form):
         required=False,
         help_text=gettext_lazy("What it's for, for whoever changes it next."),
     )
+    words = forms.ChoiceField(
+        label=gettext_lazy("Words a result needs"),
+        choices=SearchProfile.Words.choices,
+        initial=Words.ANY.value,
+        required=False,
+        help_text=gettext_lazy(
+            "Of the words visitors type, how many a result must contain. “All "
+            "but one” keeps a stray word from emptying the results."
+        ),
+    )
+    relax = SwitchField(
+        label=gettext_lazy("Leave out words when nothing matches"),
+        help_text=gettext_lazy(
+            "When no result has enough of the words, search again without the "
+            "last one, so “blue linen shirt xl” still shows the blue linen shirts."
+        ),
+    )
+
+    def __init__(self, *args: Any, can: Capabilities, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # A number or share of the words only where an engine can count
+        # them, or where it's saved already (so the page shows it).
+        saved = self.initial.get("words")
+        words = self.fields["words"]
+        assert isinstance(words, forms.ChoiceField)
+        words.choices = [
+            (value, label)
+            for value, label in SearchProfile.Words.choices
+            if value in (Words.ANY, Words.ALL) or can.some_words or value == saved
+        ]
 
 
 def searchable_choices(index: Any) -> list[tuple[str, str]]:
@@ -669,7 +695,12 @@ class ProfilePage(IndexPage):
                     if current
                     else ""
                 ),
+                "words": (
+                    saved.words if saved else current.words.value if current else "any"
+                ),
+                "relax": saved.relax if saved else bool(current and current.relax),
             },
+            can=self.capabilities(),
         )
         if self.key:
             meta.fields["key"].disabled = True
@@ -730,6 +761,8 @@ class ProfilePage(IndexPage):
                     _entries(entries),
                     label=meta.cleaned_data["label"],
                     description=meta.cleaned_data["description"],
+                    words=meta.cleaned_data["words"] or Words.ANY.value,
+                    relax=meta.cleaned_data["relax"],
                 )
             except changes.ChangeError as exc:
                 meta.add_error(None, str(exc))
@@ -859,11 +892,14 @@ class ProfilePreview(IndexPage):
         )
         result: dict[str, Any] = {"text": text}
         if text and key and entries.is_valid() and _entries(entries):
+            words = request.POST.get("words", "")
             draft = ProfileSettings(
                 tuple(
                     Searched(e.field, e.boost, Matching(e.match))
                     for e in _entries(entries)
-                )
+                ),
+                words=words if words in Words else Words.ANY.value,
+                relax=on(request.POST.get("relax")),
             )
             existing = key in self.index.get_profiles()
             result["before"] = self._hits(text, key) if existing else None

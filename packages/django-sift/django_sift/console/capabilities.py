@@ -78,6 +78,12 @@ class Capabilities:
         return self.can(Feature.TEXT_KEYWORD_VALUES)
 
     @property
+    def some_words(self) -> bool:
+        """Results that need a number or a share of the typed words, not
+        just any or all of them."""
+        return self.can(Feature.TEXT_MINIMUM_MATCH)
+
+    @property
     def vectors(self) -> bool:
         return self.can(Feature.VECTOR_NEAREST)
 

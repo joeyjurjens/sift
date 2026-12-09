@@ -89,6 +89,38 @@ Text queries can be combined with `&`, `|` and `~`, for example `sift.Phrase("cl
 
 Typo tolerance differs per engine. Meilisearch and Typesense tolerate typos in every query. PostgreSQL needs its `fuzzy` option for typo tolerance. SQLite and the memory backend have none.
 
+### How many of the words a result needs
+
+Plain text finds results with any of the words, and those with more of them rank higher. `Operator.AND` asks for every word. In between, `at_least` asks for some of them:
+
+```python
+import python_sift as sift
+
+sift.Match("red linen summer dress", at_least=2)  # two of the four
+sift.Match("red linen summer dress", at_least=0.75)  # three in four, rounded down
+sift.Match("red linen summer dress", at_least=-1)  # all but one
+```
+
+sift never asks for fewer than one word or more than there are. A search for two words with `at_least=-1` needs one of them.
+
+With `relax=True`, a search that finds nothing drops its last word and searches again, until something is found or one word is left. "blue linen shirt xl" still finds the blue linen shirts when no shirt has "xl". It works with `Operator.AND` and with `at_least`:
+
+```python
+sift.Match("blue linen shirt xl", operator=sift.Operator.AND, relax=True)
+```
+
+| Engine | `at_least` | `relax` |
+|---|---|---|
+| Elasticsearch, OpenSearch | Native (`minimum_should_match`) | sift searches again |
+| Solr | Native (`mm`) | sift searches again |
+| PostgreSQL, SQLite, memory | sift counts the matched words in the query | sift searches again |
+| Meilisearch | Refused | Native (`matchingStrategy: last`) |
+| Typesense | Refused | Native (`drop_tokens_threshold`) |
+
+Meilisearch and Typesense always rank results with more of the words first, and drop words from the end when too few results have them all. They can't require a number of words, so `at_least` raises `UnsupportedFeature` there. When they relax a search, they also fill the page with results for fewer words, where sift's own relaxing stops at the first search that finds something.
+
+A search profile sets both for the text searches that use it. See [Search profiles](relevance.md#search-profiles).
+
 ### Words that are still being typed
 
 Plain text matches whole words, so "trai" finds nothing. On a page that searches while someone types, the last word is often unfinished. Pass `prefix_last=True` to also match the last word as the start of a word:

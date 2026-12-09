@@ -112,6 +112,7 @@ class SolrBackend(BaseBackend):
         supported=frozenset(
             {
                 Feature.TEXT_MATCH,
+                Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_AUTOCOMPLETE,

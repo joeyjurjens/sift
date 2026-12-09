@@ -47,7 +47,6 @@ from python_sift.query.nodes import (
     Nearest,
     Node,
     Not,
-    Operator,
     Or,
     Phrase,
     Pinned,
@@ -192,7 +191,8 @@ class TextCompiler(Compiler[Scorer]):
                         if token != prefix and token.startswith(prefix)
                     )
                     per_term[prefix] += started * field.boost * _PREFIX_SHARE
-            if node.operator is Operator.AND and not all(per_term.values()):
+            found = sum(1 for value in per_term.values() if value)
+            if found < node.words_needed(len(per_term)):
                 return 0.0
             return sum(per_term.values())
 
@@ -297,6 +297,7 @@ class MemoryBackend(BaseBackend):
         supported=frozenset(
             {
                 Feature.TEXT_MATCH,
+                Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_KEYWORD_VALUES,

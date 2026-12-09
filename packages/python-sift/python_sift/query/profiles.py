@@ -34,6 +34,7 @@ from python_sift.query.nodes import (
     Fuzzy,
     Match,
     Node,
+    Operator,
     Or,
     Phrase,
     TextNode,
@@ -60,6 +61,28 @@ class Matching(StrEnum):
     """Words, forgiving typos."""
     PHRASE = "phrase"
     """The words together, in order."""
+
+
+class Words(StrEnum):
+    """How many of the typed words a result needs, where fields match words."""
+
+    ANY = "any"
+    """Any of them; results with more of them rank higher."""
+    ALL = "all"
+    """Every one of them."""
+    ALL_BUT_ONE = "all_but_one"
+    """Every one but one, so one stray word doesn't empty the results."""
+    MOST = "most"
+    """Three in four of them, rounded down."""
+
+    def options(self) -> dict[str, Any]:
+        """The ``Match`` options this asks for."""
+        return {
+            Words.ANY: {},
+            Words.ALL: {"operator": Operator.AND},
+            Words.ALL_BUT_ONE: {"at_least": -1},
+            Words.MOST: {"at_least": 0.75},
+        }[self]
 
 
 _NODES: dict[Matching, type[TextNode]] = {
@@ -92,12 +115,20 @@ class Profile:
         *fields: "Field[Any] | FieldBoost | Searched",
         label: str = "",
         description: str = "",
+        words: Words | str = Words.ANY,
+        relax: bool = False,
     ) -> None:
+        """``words`` and ``relax`` apply to fields matched by their words
+        (``Matching.WORDS``): how many of the typed words a result needs,
+        and whether to leave words out from the end when nothing has
+        enough of them (``Match.at_least``, ``Match.relax``)."""
         if not fields:
             raise ConfigurationError("A profile reads at least one field.")
         self.entries = tuple(_entry(item) for item in fields)
         self.label = label
         self.description = description
+        self.words = Words(words)
+        self.relax = relax
 
     @classmethod
     def of(cls, name: str, entries: tuple[Searched, ...], **kwargs: Any) -> "Profile":
@@ -119,7 +150,13 @@ class Profile:
                 FieldBoost(entry.name, entry.boost)
             )
         nodes = [
-            Match(text, fields=tuple(boosts), prefix_last=prefix_last)
+            Match(
+                text,
+                fields=tuple(boosts),
+                prefix_last=prefix_last,
+                relax=self.relax,
+                **self.words.options(),
+            )
             if match is Matching.WORDS
             else _NODES[match](text, fields=tuple(boosts))
             for match, boosts in groups.items()
@@ -210,7 +247,12 @@ def configured(index: type["Index"]) -> dict[str, Profile]:
         )
         if entries:
             found[name] = Profile.of(
-                name, entries, label=given.label, description=given.description
+                name,
+                entries,
+                label=given.label,
+                description=given.description,
+                words=given.words,
+                relax=given.relax,
             )
     return found
 

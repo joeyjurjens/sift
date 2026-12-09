@@ -111,6 +111,45 @@ class TextConformance(ConformanceBase):
             typed = Autocomplete("seaside gard", fields=fields)
             assert ids(search.query(typed)) == ["1"]
 
+    def test_a_number_or_share_of_words_must_match(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        two = search.query(Match("sea garden cabin", at_least=2))
+        if not backend.features.has(Feature.TEXT_MINIMUM_MATCH):
+            with pytest.raises(UnsupportedFeature):
+                ids(two)
+            return
+        # Only the cottage has two of the three: "sea" and "garden".
+        assert ids(two) == ["1"]
+        assert asyncio.run(aids(two)) == ["1"]
+        # Two of "sea forest cabin" only in the cabin, as a share or all but one.
+        assert ids(search.query(Match("sea forest cabin", at_least=0.67))) == ["3"]
+        assert ids(search.query(Match("sea forest cabin", at_least=-1))) == ["3"]
+        # More than there are words asks for all of them; one is any of them.
+        assert ids(search.query(Match("forest cabin", at_least=5))) == ["3"]
+        one = Match("forest cabin seaside", at_least=1)
+        assert set(ids(search.query(one))) == {"1", "3"}
+
+    def test_a_typed_last_word_still_counts_towards_the_words_needed(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.TEXT_MINIMUM_MATCH)
+        typed = Match("sea forest cab", at_least=2, prefix_last=True)
+        assert ids(search.query(typed)) == ["3"]
+
+    def test_words_are_dropped_from_the_end_until_something_is_found(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH)
+        strict = Match("seaside cottage castle", operator=Operator.AND)
+        assert ids(search.query(strict)) == [], "no place has a castle"
+        relaxed = Match("seaside cottage castle", operator=Operator.AND, relax=True)
+        assert ids(search.query(relaxed)) == ["1"]
+        assert asyncio.run(aids(search.query(relaxed))) == ["1"]
+        nothing = Match("castle moat", operator=Operator.AND, relax=True)
+        assert ids(search.query(nothing)) == []
+
     def test_autocomplete_matches_prefixes_of_the_last_word(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

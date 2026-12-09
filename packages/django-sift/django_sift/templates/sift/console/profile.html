@@ -63,6 +63,17 @@
       {% if can_edit %}<div class="sift-card-foot"><button type="button" class="sift-btn" data-sift-add-entry hidden>{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a field" %}</button></div>{% endif %}
     </section>
 
+    <section class="sift-card" aria-labelledby="sift-profile-words">
+      <header><h2 id="sift-profile-words">{% translate "Words" %}</h2><p>{% translate "For fields matched by their words. While typing, every word counts." %}</p></header>
+      <div class="sift-card-body sift-rows">
+        <div class="sift-row">
+          <div class="sift-row-text"><label class="sift-row-label" for="{{ meta.words.id_for_label }}">{{ meta.words.label }}</label><span class="sift-row-help">{{ meta.words.help_text }}</span></div>
+          <div class="sift-row-control sift-row-control-wide">{{ meta.words }}{{ meta.words.errors }}</div>
+        </div>
+        {% include "sift/console/yes_no_row.html" with field=meta.relax label=meta.relax.label %}
+      </div>
+    </section>
+
     {% if key %}
     <details class="sift-advanced"{% if meta_open %} open{% endif %}>
       <summary><span class="sift-advanced-title">{% translate "Advanced" %}</span><span class="sift-advanced-hint">{% translate "Its name and description" %}</span></summary>

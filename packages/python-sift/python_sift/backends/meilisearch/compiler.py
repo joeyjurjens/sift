@@ -275,9 +275,12 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
     if isinstance(node, Autocomplete):
         # The last word is matched as a prefix; every word must match.
         return TextQuery(text, {**params, "matchingStrategy": "all"})
-    strategy = (
-        "all" if isinstance(node, Match) and node.operator is Operator.AND else "last"
+    # "last" drops words from the end while too little is found: what any
+    # word (OR) comes closest to here, and what relax=True asks for.
+    every_word = (
+        isinstance(node, Match) and node.operator is Operator.AND and not node.relax
     )
+    strategy = "all" if every_word else "last"
     # A trailing space stops Meilisearch from matching the last word as a prefix.
     prefixed = isinstance(node, Fuzzy) or (isinstance(node, Match) and node.prefix_last)
     q = text if prefixed else f"{text} "

@@ -143,6 +143,9 @@ class ProfileSettings:
     entries: tuple["Searched", ...]
     label: str = ""
     description: str = ""
+    words: str = "any"
+    """How many typed words a result needs: a ``profiles.Words`` value."""
+    relax: bool = False
 
 
 @dataclass(frozen=True)

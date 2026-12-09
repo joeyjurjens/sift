@@ -73,7 +73,7 @@ class TrickyConformance(ConformanceBase):
         # Syntax is read as words, never as syntax: nothing matches everything.
         for text in ["*:*", "*", "x AND y", "NOT x", 'x" OR "1"="1', "-x"]:
             for node in (Match(text), Autocomplete(text)):
-                if node.requires and not backend.features.has(node.requires):
+                if any(not backend.features.has(f) for f in node.features()):
                     continue
                 assert len(ids(tricky.query(node))) < len(TRICKY), (node, text)
         # Sift's own search syntax: words, phrases and -exclusions only.

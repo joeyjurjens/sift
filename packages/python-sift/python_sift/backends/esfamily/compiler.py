@@ -66,25 +66,25 @@ STAT_FORMATS = {"date": "yyyy-MM-dd", "datetime": "strict_date_time"}
 
 
 def _each_word(text: str, fields: list[str]) -> Json:
-    """Every whitespace-separated word of ``text``, each in any of ``fields``.
+    """Every whitespace-separated word of ``text``, each in any of ``fields``."""
+    return bool_query(must=[_word(word, fields) for word in text.split()])
+
+
+def _word(word: str, fields: list[str]) -> Json:
+    """One word in any of ``fields``.
 
     A word the analyzer drops (a stopword) leaves no terms; ``zero_terms_query``
     keeps it from vetoing the whole search.
     """
-    return bool_query(
-        must=[
-            {
-                "multi_match": {
-                    "query": word,
-                    "fields": fields,
-                    "type": "most_fields",
-                    "operator": "and",
-                    "zero_terms_query": "all",
-                }
-            }
-            for word in text.split()
-        ]
-    )
+    return {
+        "multi_match": {
+            "query": word,
+            "fields": fields,
+            "type": "most_fields",
+            "operator": "and",
+            "zero_terms_query": "all",
+        }
+    }
 
 
 def bool_query(**clauses: list[Json]) -> Json:
@@ -247,6 +247,8 @@ class TextCompiler(Compiler[Json]):
         # most_fields sums the per-field scores, like the database backends.
         fields = self._fields(node)
         words = WORD.findall(node.text)
+        if node.at_least is not None and words:
+            return self._at_least(node, fields, words)
         if node.prefix_last and words:
             return self._prefix_last(node, fields, words)
         if node.operator is Operator.AND:
@@ -259,6 +261,28 @@ class TextCompiler(Compiler[Json]):
                 "fields": fields,
                 "type": "most_fields",
                 "operator": node.operator.value,
+            }
+        }
+
+    def _at_least(self, node: Match, fields: list[str], words: list[str]) -> Json:
+        """Some of the words, each in any of the fields: one clause per
+        word, so a word counts once wherever it's found."""
+        clauses = [_word(word, fields) for word in words]
+        if node.prefix_last:
+            typing = {
+                "multi_match": {
+                    "query": words[-1],
+                    "fields": fields,
+                    "type": "bool_prefix",
+                }
+            }
+            clauses[-1] = {
+                "bool": {"should": [clauses[-1], typing], "minimum_should_match": 1}
+            }
+        return {
+            "bool": {
+                "should": clauses,
+                "minimum_should_match": node.words_needed(len(words)),
             }
         }
 

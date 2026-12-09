@@ -48,6 +48,7 @@ from django_sift.configuration.changes.looks import save_look_sources, save_look
 from django_sift.configuration.changes.profiles import (
     ProfileEntry,
     add_to_profile,
+    profile_settings_now,
     reset_profile,
     save_profile,
 )
@@ -75,6 +76,7 @@ __all__ = [
     "add_entry",
     "add_field",
     "add_to_profile",
+    "profile_settings_now",
     "add_variant",
     "analyzer_spec",
     "analyzer_steps",

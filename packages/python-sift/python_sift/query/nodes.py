@@ -18,6 +18,11 @@ class Node:
     requires: ClassVar[Feature | None] = None
     family: ClassVar[str | None] = None
 
+    def features(self) -> tuple[Feature, ...]:
+        """What a backend needs to run this node: ``requires``, plus what
+        its options ask for (``Match(at_least=...)``)."""
+        return (self.requires,) if self.requires is not None else ()
+
     def __and__(self, other: "Node") -> "And":
         left = self.children if isinstance(self, And) else (self,)
         right = other.children if isinstance(other, And) else (other,)
@@ -202,6 +207,49 @@ class Match(TextNode):
     requires = Feature.TEXT_MATCH
     operator: Operator = Operator.OR
     prefix_last: bool = False
+    at_least: int | float | None = None
+    """With ``Operator.OR``, how many of the words a result must contain:
+    a count (``2``), a share of them (``0.75``, rounded down), or all but
+    some (``-1``). Never fewer than one, nor more than there are words."""
+    relax: bool = False
+    """When nothing has all the words (or ``at_least`` of them), drop words
+    from the end until something does: "blue linen shirt xl" still finds
+    the blue linen shirts. Meilisearch and Typesense do this themselves;
+    elsewhere sift searches again with fewer words."""
+
+    def __post_init__(self) -> None:
+        if self.at_least is None:
+            return
+        if self.operator is Operator.AND:
+            raise ValueError("at_least= goes with Operator.OR; AND needs every word.")
+        if isinstance(self.at_least, float) and not 0 < self.at_least < 1:
+            raise ValueError("A share of the words is between 0 and 1, e.g. 0.75.")
+        if self.at_least == 0:
+            raise ValueError("at_least=0 would match everything; leave it out.")
+
+    def features(self) -> tuple[Feature, ...]:
+        extra = (Feature.TEXT_MINIMUM_MATCH,) if self.at_least is not None else ()
+        return (*super().features(), *extra)
+
+    def words_needed(self, words: int) -> int:
+        """How many of ``words`` typed words a result must contain."""
+        if self.operator is Operator.AND:
+            return words
+        if self.at_least is None:
+            return min(1, words)
+        if isinstance(self.at_least, float):
+            needed = int(words * self.at_least)
+        elif self.at_least < 0:
+            needed = words + self.at_least
+        else:
+            needed = self.at_least
+        return max(1, min(words, needed))
+
+    @property
+    def strict(self) -> bool:
+        """Whether a result needs more than one of the words, so dropping
+        words (``relax``) can find more."""
+        return self.operator is Operator.AND or self.at_least is not None
 
 
 @dataclass(frozen=True)

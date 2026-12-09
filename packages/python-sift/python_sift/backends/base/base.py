@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from python_sift.backends.base.cache import ResultCache
 from python_sift.backends.base.facet_values import value_matches
-from python_sift.backends.base.features import Feature, Features, WriteVisibility
+from python_sift.backends.base.features import (
+    Feature,
+    Features,
+    Support,
+    WriteVisibility,
+)
 from python_sift.backends.base.health import Issue
 from python_sift.backends.base.steps import Call, Offload, Steps, arun, run
 from python_sift.backends.base.writes import (
@@ -26,6 +31,7 @@ from python_sift.query import (
     embedding,
     hybrid,
     range_selection,
+    relax,
     similar,
     spelling,
 )
@@ -144,8 +150,8 @@ class BaseBackend:
                             or node.family in self.node_families
                         ),
                     )
-                if node.requires is not None:
-                    self.require(node.requires)
+                for feature in node.features():
+                    self.require(feature)
         for facet in spec.facets:
             self.require(facet.requires)
             if isinstance(facet, TermsFacet) and facet.multi:
@@ -247,6 +253,17 @@ class BaseBackend:
                 yield Call(
                     lambda: hybrid.execute(self, index, spec),
                     lambda: hybrid.aexecute(self, index, spec),
+                )
+            )
+        if (
+            relax.relaxing(spec)
+            and self.features.support(Feature.TEXT_RELAX) is not Support.NATIVE
+        ):
+            # Searched again with fewer words while nothing is found.
+            return (
+                yield Call(
+                    lambda: relax.execute(self, index, spec),
+                    lambda: relax.aexecute(self, index, spec),
                 )
             )
         if similar.find(spec) is not None and not self.features.has(

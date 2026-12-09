@@ -126,6 +126,43 @@ class TestValidation:
         whole = PlaceIndex.search().query("sea vi").spec.query
         assert isinstance(whole, sift.Match) and not whole.prefix_last
 
+    def test_words_needed_reads_a_count_a_share_or_all_but(self):
+        assert sift.Match("a b c").words_needed(3) == 1
+        assert sift.Match("a b c", operator=sift.Operator.AND).words_needed(3) == 3
+        assert sift.Match("a b c", at_least=2).words_needed(3) == 2
+        assert sift.Match("a b c", at_least=9).words_needed(3) == 3
+        assert sift.Match("a b c d", at_least=0.5).words_needed(4) == 2
+        assert sift.Match("a b c", at_least=0.1).words_needed(3) == 1
+        assert sift.Match("a b c", at_least=-1).words_needed(3) == 2
+        assert sift.Match("a b c", at_least=-5).words_needed(3) == 1
+
+    def test_profiles_say_how_many_words_a_result_needs(self):
+        def node(**options):
+            profile = sift.Profile(PlaceIndex.title, **options)
+            found = profile.node("sea view")
+            assert isinstance(found, sift.Match)
+            return found
+
+        assert node().operator is sift.Operator.OR and node().at_least is None
+        assert node(words=sift.Words.ALL).operator is sift.Operator.AND
+        assert node(words="all_but_one").at_least == -1
+        assert node(words=sift.Words.MOST).at_least == 0.75
+        assert node(relax=True).relax
+        # Only fields matched by their words: as-you-type ones need them all.
+        typing = sift.Profile(
+            sift.Searched(PlaceIndex.title, match=sift.Matching.PREFIX),
+            words=sift.Words.MOST,
+        )
+        assert isinstance(typing.node("sea vi"), sift.Autocomplete)
+
+    def test_at_least_refuses_values_that_mean_nothing(self):
+        with pytest.raises(ValueError):
+            sift.Match("a b", at_least=0)
+        with pytest.raises(ValueError):
+            sift.Match("a b", at_least=1.5)
+        with pytest.raises(ValueError):
+            sift.Match("a b", at_least=2, operator=sift.Operator.AND)
+
     def test_engine_nodes_are_refused_by_other_backends(self):
         from python_sift.backends.esfamily import query as es
 

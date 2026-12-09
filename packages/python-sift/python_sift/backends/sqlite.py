@@ -251,7 +251,32 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
             terms[-1] = f"({terms[-1]} OR {terms[-1]}*)"
         if node.operator is Operator.AND:
             return self._every_term(self.fields_of(node), terms)
+        if node.at_least is not None:
+            return self._enough_terms(
+                self.fields_of(node), terms, node.words_needed(len(terms))
+            )
         return self._subquery(self.fields_of(node), " OR ".join(terms))
+
+    def _enough_terms(
+        self, fields: tuple[FieldBoost, ...], terms: list[str], needed: int
+    ) -> TextPart:
+        """Documents with at least ``needed`` of the terms, each in any of
+        ``fields``: a lookup per term, counted per document."""
+        lookups = []
+        for position, term in enumerate(terms):
+            fts = self.backend.fts.alias()
+            lookups.append(
+                sa.select(fts.c.doc_id, sa.literal(position).label("term")).where(
+                    *self._matching(fts, fields, term)
+                )
+            )
+        found = sa.union(*lookups).subquery()
+        enough = (
+            sa.select(found.c.doc_id)
+            .group_by(found.c.doc_id)
+            .having(sa.func.count(sa.distinct(found.c.term)) >= needed)
+        )
+        return self._subquery(fields, " OR ".join(terms), within=[enough])
 
     @handles(Autocomplete)
     def autocomplete(self, node: Autocomplete) -> TextPart:
@@ -291,6 +316,7 @@ class SQLiteBackend(SqlBackend):
         supported=frozenset(
             {
                 Feature.TEXT_MATCH,
+                Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_KEYWORD_VALUES,

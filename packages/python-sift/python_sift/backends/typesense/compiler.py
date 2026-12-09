@@ -373,14 +373,18 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         params.update(prefix=",".join(["true"] * len(fields)), drop_tokens_threshold=0)
     elif isinstance(node, Match) and node.prefix_last:
         params["prefix"] = "true"
-        if node.operator is Operator.AND:
+        if node.operator is Operator.AND and not node.relax:
             params["drop_tokens_threshold"] = 0
     else:
         params["prefix"] = "false"
         if isinstance(node, Fuzzy):
             params["num_typos"] = 2 if node.distance is None else node.distance
             params["typo_tokens_threshold"] = 100
-        elif isinstance(node, Match) and node.operator is Operator.AND:
+        elif (
+            isinstance(node, Match) and node.operator is Operator.AND and not node.relax
+        ):
+            # Every word; with relax, Typesense's default drops words from
+            # the end (drop_tokens_threshold 1) when nothing has them all.
             params["drop_tokens_threshold"] = 0
     return params
 

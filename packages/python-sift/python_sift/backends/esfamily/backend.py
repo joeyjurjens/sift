@@ -168,6 +168,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         supported=frozenset(
             {
                 Feature.TEXT_MATCH,
+                Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_KEYWORD_VALUES,

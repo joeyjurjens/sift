@@ -267,12 +267,17 @@ class TextCompiler(Compiler[Any]):
         op = "AND" if node.operator is Operator.AND else "OR"
         words = list(WORD.finditer(node.text))
         if not node.prefix_last or not words:
-            return self._edismax(escape(node.text), node.fields, op)
-        # The last word as a word or a prefix. A prefix query scores a
-        # constant, so a whole word, which matches both, ranks first.
-        before, typing = node.text[: words[-1].start()], escape(words[-1].group())
-        query = f"{escape(before)} ({typing} OR {typing}*)"
-        return self._edismax(query, node.fields, op)
+            query = escape(node.text)
+        else:
+            # The last word as a word or a prefix. A prefix query scores a
+            # constant, so a whole word, which matches both, ranks first.
+            before, typing = node.text[: words[-1].start()], escape(words[-1].group())
+            query = f"{escape(before)} ({typing} OR {typing}*)"
+        found = self._edismax(query, node.fields, op)
+        if node.at_least is not None and words:
+            # mm counts the query's clauses: one per word, each over every field.
+            found["edismax"]["mm"] = str(node.words_needed(len(words)))
+        return found
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> Json:

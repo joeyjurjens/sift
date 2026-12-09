@@ -16,6 +16,12 @@ class SearchProfile(models.Model):
     ``autocomplete`` as you type) or adds one; deleting it goes back to the
     code's. Applies at once, without a rebuild."""
 
+    class Words(models.TextChoices):
+        ANY = "any", _("Any of them, best matches first")
+        ALL = "all", _("All of them")
+        ALL_BUT_ONE = "all_but_one", _("All but one of them")
+        MOST = "most", _("Three in four of them")
+
     index_name = models.CharField(
         _("index"), max_length=200, help_text=_("The search index it searches.")
     )
@@ -38,6 +44,26 @@ class SearchProfile(models.Model):
         max_length=300,
         blank=True,
         help_text=_("What it's for, for whoever edits it next."),
+    )
+    words = models.CharField(
+        _("words a result needs"),
+        max_length=20,
+        choices=Words.choices,
+        default=Words.ANY,
+        help_text=_(
+            "Of the words visitors type, how many a result must contain, in "
+            "fields matched by their words. “All but one” keeps a stray word "
+            "from emptying the results; “Three in four” suits long searches."
+        ),
+    )
+    relax = models.BooleanField(
+        _("leave out words when nothing matches"),
+        default=False,
+        help_text=_(
+            "When no result has enough of the words, search again without the "
+            "last word, and so on, so “blue linen shirt xl” still shows the "
+            "blue linen shirts."
+        ),
     )
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 

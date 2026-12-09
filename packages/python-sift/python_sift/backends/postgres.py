@@ -258,7 +258,47 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
                 [*(sa.func.plainto_tsquery(config, word) for word in complete), last]
             )
 
-        return self._text(node, query_in)
+        part = self._text(node, query_in)
+        if node.at_least is None or not node.strict:
+            return part
+        return replace(
+            part, condition=sa.and_(part.condition, self._enough_words(node, words))
+        )
+
+    def _enough_words(self, node: Match, words: list[str]) -> Condition:
+        """At least ``node.words_needed()`` of ``words`` in the searched
+        fields, each counted once whichever field or configuration has it."""
+        fields = self.fields_of(node)
+        configs = sorted({self.backend.config_for(self.index, b.field) for b in fields})
+        vector = (
+            _joined([self._vector(b.field) for b in fields])
+            if node.fields
+            else self.backend.table.c.search
+        )
+
+        def word_query(word: str, typing: bool) -> Expr:
+            def one(config: Expr) -> list[Expr]:
+                found = [sa.func.plainto_tsquery(config, word)]
+                if typing:
+                    found.append(sa.func.to_tsquery(config, f"'{word}':*"))
+                return found
+
+            return _any(
+                query for config in configs for query in one(_regconfig(config))
+            )
+
+        last = len(words) - 1
+        found = sum(
+            (
+                sa.cast(
+                    _matches(vector, word_query(word, node.prefix_last and n == last)),
+                    sa.Integer(),
+                )
+                for n, word in enumerate(words)
+            ),
+            start=sa.literal(0),
+        )
+        return found >= node.words_needed(len(words))
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> TextPart:
@@ -331,6 +371,7 @@ class PostgresBackend(SqlBackend):
         supported=frozenset(
             {
                 Feature.TEXT_MATCH,
+                Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_KEYWORD_VALUES,

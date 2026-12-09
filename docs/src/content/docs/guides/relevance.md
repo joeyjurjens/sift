@@ -89,6 +89,26 @@ A keyword field, such as `sku` above, matches the typed text as a whole value af
 
 A profile that mixes kinds of matching searches each way and adds up the scores.
 
+A profile also says how many of the typed words a result needs, in its `WORDS` fields, and whether to drop words from the end when nothing has enough of them:
+
+```python
+main = sift.Profile(
+    sift.Searched(title, boost=3),
+    sift.Searched(description),
+    words=sift.Words.ALL_BUT_ONE,
+    relax=True,
+)
+```
+
+| `sift.Words` | A result needs |
+|---|---|
+| `ANY` | Any of the words, with more of them ranking higher. This is the default. |
+| `ALL` | Every word |
+| `ALL_BUT_ONE` | Every word but one |
+| `MOST` | Three in four of the words, rounded down |
+
+`ALL_BUT_ONE` and `MOST` need an engine that can count words, which Meilisearch and Typesense can't. See [How many of the words a result needs](searching.md#how-many-of-the-words-a-result-needs).
+
 Search boxes use `main`. To use another profile, pass `profile` to `python_sift.params.Query`.
 
 ### Profiles on Meilisearch and Typesense

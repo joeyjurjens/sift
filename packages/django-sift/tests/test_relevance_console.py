@@ -216,6 +216,38 @@ def test_editing_the_main_profile_changes_what_text_search_reads(
     ]
 
 
+def test_a_profile_says_how_many_words_a_result_needs(admin_client, articles):
+    from django_sift import configuration
+
+    form = admin_client.get(PROFILES + "main/").content.decode()
+    assert "Words a result needs" in form and "All but one of them" in form
+    data = entries(("title", 1, "words"), ("body", 1, "words"))
+    admin_client.post(PROFILES + "main/", {**data, "words": "all", "relax": "yes"})
+    configuration.loader.invalidate()
+    profile = SearchProfile.objects.get(key="main")
+    assert (profile.words, profile.relax) == ("all", True)
+    main = _index().get_profiles()["main"]
+    assert (main.words, main.relax) == ("all", True)
+    # "castle" is nowhere: every word is needed, so it's left out again.
+    found = _index().search().query("kettle reviews castle").execute()
+    assert [hit.doc.title for hit in found.hits] == ["Kettle reviews"]
+    # Changing the weights on the Ranking page keeps them.
+    admin_client.post(PAGE, {**weights(("title", 2, "words")), "action": "weights"})
+    profile.refresh_from_db()
+    assert (profile.words, profile.relax) == ("all", True)
+
+
+def test_the_comparison_reads_the_words_a_result_needs(admin_client, articles):
+    data = entries(
+        ("title", 1, "words"),
+        ("body", 1, "words"),
+        extra={"try": "kettle pots", "profile_key": "main", "words": "all"},
+    )
+    page = admin_client.post(PROFILES + "preview/", data).content.decode()
+    after = page[page.index("With your changes") :]
+    assert "Kettle reviews" in after and "Gardening" not in after
+
+
 def test_a_profile_only_reads_searchable_fields(admin_client):
     response = admin_client.post(PROFILES + "main/", entries(("category", 1, "words")))
     assert (
@@ -257,3 +289,21 @@ def test_editing_profiles_needs_permission():
         client.post(PROFILES + "main/", entries(("title", 1, "words"))).status_code
         == 403
     )
+
+
+def test_a_share_of_the_words_is_offered_only_where_an_engine_counts_them():
+    from django import forms
+
+    from django_sift.console.capabilities import Capabilities
+    from django_sift.console.relevance import ProfileMetaForm
+    from python_sift.backends.base.features import Feature
+
+    def offered(can, saved="any"):
+        words = ProfileMetaForm(initial={"words": saved}, can=can).fields["words"]
+        assert isinstance(words, forms.ChoiceField)
+        return [value for value, _label in list(words.choices)]  # ty: ignore[invalid-argument-type]
+
+    counting = Capabilities(features=frozenset({Feature.TEXT_MINIMUM_MATCH}))
+    assert offered(counting) == ["any", "all", "all_but_one", "most"]
+    assert offered(Capabilities()) == ["any", "all"]
+    assert offered(Capabilities(), saved="most") == ["any", "all", "most"]

@@ -241,6 +241,8 @@ def load() -> Loaded:
             ),
             label=profile.label,
             description=profile.description,
+            words=profile.words,
+            relax=profile.relax,
         )
     for name in {*fields, *added, *profiles}:
         loaded.settings[name] = IndexSettings(

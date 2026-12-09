@@ -40,6 +40,12 @@ class Feature(StrEnum):
     """Keyword fields a text search reads match its whole text, or with
     ``Matching.PREFIX`` the start of their value (``ValueMatch``), after
     the field's normalizer. Without it the engine reads them as words."""
+    TEXT_MINIMUM_MATCH = "text.minimum_match"
+    """``Match(at_least=...)``: results need that many of the words."""
+    TEXT_RELAX = "text.relax"
+    """``Match(relax=True)``: words are dropped from the end when nothing
+    has them all. Native on engines that do it themselves; sift searches
+    again with fewer words everywhere else."""
     TEXT_SUGGEST = "text.suggest"
     """Spelling suggestions: ``Search.suggest()``."""
     FILTER_STARTSWITH = "filter.startswith"
@@ -140,6 +146,9 @@ class Features:
             self.has(Feature.TEXT_MATCH) and self.has(Feature.VECTOR_NEAREST)
         ):
             # The core fuses a text and a vector search on any such backend.
+            return Support.EMULATED
+        if feature is Feature.TEXT_RELAX and self.has(Feature.TEXT_MATCH):
+            # The core searches again with fewer words on any such backend.
             return Support.EMULATED
         return None
 

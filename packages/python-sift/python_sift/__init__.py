@@ -79,7 +79,7 @@ from python_sift.query.nodes import (
     Similarity,
     UserQuery,
 )
-from python_sift.query.profiles import Matching, Profile, Searched
+from python_sift.query.profiles import Matching, Profile, Searched, Words
 from python_sift.query.rewrite import register_rewriter
 from python_sift.query.search import Search, SearchSpec
 from python_sift.query.sorting import Sort, score
@@ -210,6 +210,7 @@ __all__ = [
     "UnsupportedFeature",
     "UserQuery",
     "VectorField",
+    "Words",
     "WriteResult",
     "WriteVisibility",
     "handles",
