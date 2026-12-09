@@ -37,17 +37,19 @@
         <h2 id="backend-{{ status.alias }}">{{ storage.label }}</h2>
         {% if several_storages %}<p class="sift-sub">{% blocktranslate with alias=status.alias %}Named “{{ alias }}” in the settings{% endblocktranslate %}</p>{% endif %}
       </div>
-      {% if status.error %}<span class="sift-status sift-status-bad">{% translate "Can't be reached" %}</span>
+      {% if status.missing %}<span class="sift-status sift-status-warn">{% translate "Not built yet" %}</span>
+      {% elif status.error %}<span class="sift-status sift-status-bad">{% translate "Needs attention" %}</span>
       {% elif status.pending %}<span class="sift-status sift-status-warn">{% blocktranslate count count=status.pending|length %}{{ count }} setting waiting for a rebuild{% plural %}{{ count }} settings waiting for a rebuild{% endblocktranslate %}</span>
       {% else %}<span class="sift-status sift-status-ok">{% translate "Up to date" %}</span>{% endif %}
     </header>
     <div class="sift-card-body">
       {% if status.error %}
-        <p class="sift-error-text">{{ status.error }}</p>
+        <p class="{% if status.missing %}sift-warn-text{% else %}sift-error-text{% endif %}">{{ status.error }}</p>
+        <details class="sift-dev"><summary>{% translate "For developers: what the search engine said" %}</summary><pre class="sift-code">{{ status.detail }}</pre></details>
       {% elif not storage.parts %}
         <p class="sift-big-number">{{ status.documents }} <span>{% blocktranslate count count=status.documents|default:0 %}item{% plural %}items{% endblocktranslate %}</span></p>
       {% endif %}
-      {% if status.pending %}<p class="sift-sub">{% translate "Waiting for a rebuild:" %} {{ status.pending|join:", " }}</p>{% endif %}
+      {% if status.pending %}<div class="sift-pending-list"><p class="sift-sub">{% translate "Waiting for a rebuild:" %}</p><ul>{% for change in status.pending_words %}<li>{{ change }}</li>{% endfor %}</ul></div>{% endif %}
 
       {% if storage.parts %}
       <table class="sift-list sift-parts">
@@ -55,7 +57,7 @@
         <tbody>
         {% for part in storage.parts %}
           <tr>
-            <th scope="row">{{ part.label }}{% if part.default %} <span class="sift-badge">{% translate "default" %}</span>{% endif %}{% if part.label != part.value %} <span class="sift-sub sift-sub-inline"><code>{{ part.value }}</code></span>{% endif %}</th>
+            <th scope="row" class="sift-nowrap">{{ part.label }}{% if part.default %} <span class="sift-badge">{% translate "default" %}</span>{% endif %}{% if not languages and part.label != part.value %} <span class="sift-sub sift-sub-inline"><code>{{ part.value }}</code></span>{% endif %}</th>
             <td>{{ part.documents|default:0 }}</td>
             {% if can_run %}<td class="sift-row-actions">
               <form method="post" action="{{ run_url }}" class="sift-inline-form">{% csrf_token %}

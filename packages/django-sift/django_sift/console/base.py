@@ -78,7 +78,7 @@ def index_header(
         {
             "backend": status.alias,
             "label": capabilities.stored_in(status.alias),
-            "changes": status.pending,
+            "changes": status.pending_words,
         }
         for status in statuses
         if status.pending
@@ -106,11 +106,7 @@ def index_header(
 
 def pending_fields(context: dict[str, Any]) -> set[str]:
     """Fields with changes a rebuild would apply, on any backend."""
-    return {
-        change.split(":", 1)[0]
-        for status in context["backends"]
-        for change in status.pending
-    }
+    return {change.field for status in context["backends"] for change in status.pending}
 
 
 def _partitions(index: type[Index]) -> list[str]:

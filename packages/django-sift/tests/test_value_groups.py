@@ -106,7 +106,9 @@ def test_the_field_page_saves_groups_and_a_rebuild_is_due(admin_client: Client):
     )
     assert FieldConfig.objects.get(name="category").groups == COLOURS
     reload()
-    assert "category_grouped: added" in drift.pending_changes(ArticleIndex, "default")
+    assert drift.Change("category_grouped", "added") in drift.pending_changes(
+        ArticleIndex, "default"
+    )
     page = admin_client.get(FIELDS + "category/").content.decode()
     assert 'class="sift-value-groups"' in page and "value-groups.js" in page
 

@@ -132,8 +132,8 @@ def test_pending_changes_until_a_rebuild():
     )
     reload()
     changes = drift.pending_changes(ArticleIndex, "default")
-    assert "size: added" in changes
-    assert "category: filterable changed" in changes
+    assert drift.Change("size", "added") in changes
+    assert drift.Change("category", "changed", ("filterable",)) in changes
     FieldConfig.objects.create(
         index_name="testapp.article", name="title", label="Headline"
     )
@@ -149,7 +149,9 @@ def test_index_pages_show_fields_attributes_and_pending(admin_client: Client):
     added_field(index_name="testapp.article", name="size", source="meta", key="size")
     reload()
     overview = admin_client.get(DETAIL).content.decode()
-    assert "1 setting waiting for a rebuild" in overview and "size: added" in overview
+    assert (
+        "1 setting waiting for a rebuild" in overview and "Size: new field" in overview
+    )
     fields = admin_client.get(FIELDS).content.decode()
     assert "from meta.size" in fields, "added fields listed with the code's"
     assert f'href="{FIELDS}category/"' in fields, "each field has its page"
@@ -477,3 +479,29 @@ def test_viewers_cant_change_fields():
     assert client.post(FIELDS + "category/", field_data("category")).status_code == 403
     assert client.get(ADD_FIELD).status_code == 403
     assert "Add a field" not in client.get(FIELDS).content.decode()
+
+
+def test_changes_waiting_for_a_rebuild_are_named_by_label():
+    from django_sift.console.status import describe
+
+    assert describe(ArticleIndex, drift.Change("gone", "removed")) == (
+        "Gone: no longer a field"
+    )
+    changed = drift.Change("category", "changed", ("facetable", "analyzer"))
+    assert describe(ArticleIndex, changed) == (
+        "Category: Filter list, word handling changed"
+    )
+
+
+def test_a_missing_index_says_to_rebuild(admin_client: Client, monkeypatch):
+    class NotFoundError(Exception):
+        status_code = 404
+
+    def fail(*args, **kwargs):
+        raise NotFoundError("index_not_found_exception")
+
+    monkeypatch.setattr(ArticleIndex, "partitions", fail)
+    overview = admin_client.get(DETAIL).content.decode()
+    assert "been built here yet" in overview
+    assert "index_not_found_exception" in overview, "kept for developers"
+    assert "be reached" not in overview

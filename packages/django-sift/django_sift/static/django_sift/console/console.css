@@ -1101,9 +1101,21 @@ html[data-theme="dark"] .sift-console,
   padding: 0.15rem 0;
   cursor: pointer;
 }
+.sift-facet-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
 .sift-facet-range input {
+  flex: 1 1 6rem;
+  min-width: 0;
   width: 6rem;
-  margin-right: 0.3rem;
+  margin: 0;
+}
+/* Dates need their whole "dd/mm/yyyy" and picker: one per line. */
+.sift-facet-range input[type="date"] {
+  flex-basis: 100%;
+  width: 100%;
 }
 .sift-facet-colour {
   display: inline-block;
@@ -1864,10 +1876,10 @@ fieldset.sift-setting:has(.sift-check-grid) { display: block; border: 0; padding
 }
 .sift-console .sift-yesno-option:has(input:checked),
 .sift-console .sift-yesno-option[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--sift-loud) 16%, var(--sift-bg));
-  color: var(--sift-loud);
+  background: var(--sift-accent);
+  color: var(--sift-accent-fg);
   font-weight: 600;
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.12);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
   cursor: default;
 }
 .sift-yesno-option:has(input:focus-visible) {
@@ -2722,10 +2734,10 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
   .sift-row:not(:has(.sift-row-control-wide)) > .sift-row-control {
     max-width: none;
   }
-  .sift-row > .sift-row-control[data-sift-origin] {
+  .sift-row > .sift-row-control {
     justify-content: flex-start;
   }
-  .sift-row > .sift-row-control[data-sift-origin] .sift-origin {
+  .sift-row > .sift-row-control .sift-origin {
     flex-basis: auto;
     text-align: start;
   }
@@ -2843,4 +2855,69 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
 }
 .sift-console .sift-preview-search .sift-preview-q {
   width: 100%;
+}
+.sift-pending-list {
+  margin-bottom: var(--sift-space-3);
+}
+.sift-pending-list p {
+  margin: 0;
+}
+.sift-pending-list ul {
+  margin: 0.3rem 0 0;
+  padding-left: 1.1rem;
+}
+
+/* On a phone some lists stack: each row's first cell (what it is), then
+   the rest in a line, rather than a table running off the side. */
+@container sift-main (max-width: 36rem) {
+  :is(.sift-field-list, .sift-weights, .sift-analyzer-list),
+  :is(.sift-field-list, .sift-weights, .sift-analyzer-list) tbody {
+    display: block;
+  }
+  :is(.sift-field-list, .sift-weights, .sift-analyzer-list) thead {
+    display: none;
+  }
+  :is(.sift-field-list, .sift-weights, .sift-analyzer-list) tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.6rem;
+    padding: 0.7rem 1rem;
+    border-top: 1px solid var(--sift-hairline);
+  }
+  :is(.sift-field-list, .sift-weights, .sift-analyzer-list) tbody tr:first-child {
+    border-top: 0;
+  }
+  :is(.sift-field-list, .sift-weights, .sift-analyzer-list) :is(td, th) {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  :is(.sift-field-list, .sift-weights, .sift-analyzer-list) tr > :first-child {
+    flex: 1 1 100%;
+  }
+  .sift-field-list td:nth-child(2) {
+    color: var(--sift-quiet);
+    font-size: 0.85rem;
+  }
+  .sift-field-list td.sift-row-actions:not(:has(*)) {
+    display: none;
+  }
+  .sift-field-list tr.sift-grouped td:first-child {
+    padding-left: 1rem;
+  }
+  .sift-console .sift-weights select {
+    min-width: 0;
+    width: 100%;
+  }
+  .sift-weights .sift-row-actions {
+    margin-inline-start: auto;
+  }
+}
+
+/* Django admin's fields are shorter than the console's buttons: the same
+   height, so a box and its button line up. */
+.sift-console:not(.sift-console-wagtail) :where(input:not([type=checkbox], [type=radio], [type=color], [type=range], [type=hidden], [type=file]), select) {
+  box-sizing: border-box;
+  min-height: 2.25rem;
 }

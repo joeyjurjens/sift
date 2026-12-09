@@ -39,7 +39,7 @@ def test_the_page_lists_analyzers_and_names_engines_that_ignore_them(
     configuration.loader.invalidate()
     page = admin_client.get(BASE).content.decode()
     assert "The memory backend can't apply these" in page
-    assert "Typing" in page and "testapp.article.title" in page
+    assert "Typing" in page and "Articles › Title" in page
     assert "Cut into words" in page and "Stemming (English)" in page, (
         "the steps, in words"
     )

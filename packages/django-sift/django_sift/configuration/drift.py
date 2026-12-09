@@ -26,6 +26,22 @@ OVERRIDABLE = (
 
 
 @dataclass(frozen=True)
+class Change:
+    """A field's change a rebuild would apply: the field ``added`` or
+    ``removed``, or the signature keys (``schema_signature()``) that
+    ``changed``. Pages name it in their own words; ``str()`` is for logs."""
+
+    field: str
+    kind: str
+    settings: tuple[str, ...] = ()
+
+    def __str__(self) -> str:
+        if self.kind == "changed":
+            return f"{self.field}: {', '.join(self.settings)} changed"
+        return f"{self.field}: {self.kind}"
+
+
+@dataclass(frozen=True)
 class Notice:
     """Something about an index's configuration that needs a look."""
 
@@ -122,7 +138,7 @@ def applied_signatures(
 def pending_by_backend(
     index: type[Index],
     applied: Mapping[tuple[str, str], dict[str, Any]] | None = None,
-) -> dict[str, list[str]]:
+) -> dict[str, list[Change]]:
     """``pending_changes()`` for each of the index's backends, from
     ``applied_signatures()`` when given (a page about many indexes reads
     them all at once), else in one query."""
@@ -142,7 +158,7 @@ def pending_by_backend(
     return found
 
 
-def pending_changes(index: type[Index], alias: str) -> list[str]:
+def pending_changes(index: type[Index], alias: str) -> list[Change]:
     """How the configuration differs from what ``alias``'s documents were
     built with: what a rebuild would apply. Empty when they match, or when
     nothing was recorded yet."""
@@ -153,9 +169,9 @@ def pending_changes(index: type[Index], alias: str) -> list[str]:
     return _differences(before, sift_configuration.schema_signature(index))
 
 
-def _differences(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
-    changes = [f"{name}: added" for name in now if name not in before]
-    changes += [f"{name}: removed" for name in before if name not in now]
+def _differences(before: dict[str, Any], now: dict[str, Any]) -> list[Change]:
+    changes = [Change(name, "added") for name in now if name not in before]
+    changes += [Change(name, "removed") for name in before if name not in now]
     for name in now:
         if name not in before:
             continue
@@ -166,5 +182,5 @@ def _differences(before: dict[str, Any], now: dict[str, Any]) -> list[str]:
             key for key in keys if before[name].get(key) != now[name].get(key)
         )
         if changed:
-            changes.append(f"{name}: {', '.join(changed)} changed")
+            changes.append(Change(name, "changed", tuple(changed)))
     return changes

@@ -30,7 +30,7 @@ stored, and what needs attention first.{% endcomment %}
       {% for storage in index.storages %}{% with status=storage.status %}
       <li>
         <strong>{{ storage.label }}</strong>
-        {% if status.error %}<span class="sift-error-text">{% translate "Can't be reached:" %} {{ status.error|truncatechars:140 }}</span>
+        {% if status.error %}<span class="{% if status.missing %}sift-warn-text{% else %}sift-error-text{% endif %}">{{ status.error }}</span>
         {% else %}<span>{% if index.languages.kind == "partitions" %}{% blocktranslate with names=index.languages.names count count=storage.items|default:0 %}{{ count }} item in {{ names }}{% plural %}{{ count }} items in {{ names }}{% endblocktranslate %}{% else %}{% blocktranslate count count=storage.items|default:0 %}{{ count }} item{% plural %}{{ count }} items{% endblocktranslate %}{% endif %}</span>{% if status.pending %} <span class="sift-badge sift-badge-pending">{% blocktranslate count count=status.pending|length %}{{ count }} setting waiting for a rebuild{% plural %}{{ count }} settings waiting for a rebuild{% endblocktranslate %}</span>{% endif %}{% endif %}
       </li>
       {% endwith %}{% endfor %}

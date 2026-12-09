@@ -24,7 +24,7 @@ from django.utils.translation import gettext_lazy
 
 from django_sift.configuration import changes
 from django_sift.console import access, capabilities
-from django_sift.console.base import ConsolePage
+from django_sift.console.base import ConsolePage, index_title
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
@@ -98,7 +98,10 @@ def uses(host: Any) -> dict[str, list[Use]]:
             if analyzer is None:
                 continue
             found.setdefault(analyzer.name, []).append(
-                Use(f"{name}.{field_name}", host.url("field", name, field_name))
+                Use(
+                    f"{index_title(index)} › {declared.display_label}",
+                    host.url("field", name, field_name),
+                )
             )
     return found
 

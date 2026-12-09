@@ -107,3 +107,29 @@ JOBS = {
     ),
 }
 """The jobs an index can run: the button's words and what it does."""
+
+STORED_SETTINGS = {
+    "type": _("type"),
+    "many": _("one value or several"),
+    "searchable": FIELD_USE_CHIPS["searchable"],
+    "filterable": FIELD_USE_CHIPS["filterable"],
+    "facetable": FIELD_USE_CHIPS["facetable"],
+    "sortable": FIELD_USE_CHIPS["sortable"],
+    "language": _("language"),
+    "analyzer": _("word handling"),
+    "normalizer": _("what doesn't matter when comparing"),
+    "options": _("search engine options"),
+    "attribute": _("where its value comes from"),
+    "grouping": _("value groups"),
+}
+"""The settings that change what's stored for a field, as the list of
+changes waiting for a rebuild names them."""
+
+STORAGE_MISSING = _(
+    "The search index hasn't been built here yet. Rebuild it to fill it with "
+    "your site's items."
+)
+STORAGE_ERROR = _(
+    "The search engine gave an error when asked about this index, so its "
+    "searches may fail too."
+)

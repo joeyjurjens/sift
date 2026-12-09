@@ -70,7 +70,9 @@ def test_fields_get_analyzers_and_changes_need_a_rebuild():
     reload()
     applied = ArticleIndex.get_field("title").analyzer
     assert applied is not None and applied.name == "typing"
-    assert "title: analyzer changed" in drift.pending_changes(ArticleIndex, "default")
+    assert drift.Change("title", "changed", ("analyzer",)) in drift.pending_changes(
+        ArticleIndex, "default"
+    )
     drift.record_applied(ArticleIndex, "default")
     AnalyzerStep.objects.create(analyzer=analyzer, position=5, kind="asciifolding")
     reload()

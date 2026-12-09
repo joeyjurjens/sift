@@ -43,6 +43,7 @@ from python_sift.query import profiles
 from python_sift.query.profiles import AUTOCOMPLETE, MAIN
 from python_sift.schema.attributes import sample
 from python_sift.schema.fields import Field, KeywordField, ListField, TextField
+from python_sift.schema.index import Index
 from python_sift.text.analysis import PRESETS
 from python_sift.text.languages import LANGUAGES
 from python_sift.text.normalizers import INSENSITIVE, Normalizer
@@ -126,6 +127,31 @@ def type_label(declared: Field[Any]) -> str:
     if isinstance(declared, ListField):
         return str(_("%(type)s, several")) % {"type": label}
     return label
+
+
+UNITS = {
+    unit.lower(): unit
+    for unit in (
+        "g kg mg l ml cl dl m cm mm km A V W kW kWh Wh mAh Hz dB h ft lb oz px dpi"
+    ).split()
+}
+"""Units a key often ends with ("weight_g"), written as units are."""
+
+
+def key_label(key: str) -> str:
+    """A label for an attribute's key: "weight_g" becomes "Weight (g)"."""
+    words = key.replace(".", "_").split("_")
+    unit = UNITS.get(words[-1].lower()) if len(words) > 1 else None
+    if unit is not None:
+        words = words[:-1]
+    label = " ".join(words).capitalize()
+    return f"{label} ({unit})" if unit else label
+
+
+def _display_label(index: type[Index], name: str) -> str:
+    """A field's label, or its name where it isn't a field (any more)."""
+    declared = index.get_fields().get(name) if name else None
+    return declared.display_label if declared is not None else name
 
 
 @dataclass
@@ -320,7 +346,8 @@ class FieldList(IndexPage):
             detail.append(str(_("sorts by its lowest or highest value")))
         if row is not None and row.variant_of:
             detail.append(
-                str(_("an extra way to match %(field)s")) % {"field": row.variant_of}
+                str(_("an extra way to match %(field)s"))
+                % {"field": _display_label(self.index, row.variant_of)}
             )
         elif row is not None:
             detail.append(
@@ -997,8 +1024,7 @@ class FieldPage(IndexPage):
 
     def _label_of(self, name: str) -> str:
         """Another field's label, for naming it on this one's page."""
-        other = self.index.get_fields().get(name) if name else None
-        return other.display_label if other is not None else name
+        return _display_label(self.index, name)
 
     def _main_weight(self) -> float | None:
         """The field's weight in the main search where that search lists
@@ -1235,7 +1261,7 @@ class AddFieldPage(IndexPage):
                     prefix=f"n-{source_name}-{entry.key}",
                     initial={
                         "name": suggested_name(entry.key),
-                        "label": entry.key.replace("_", " ").capitalize(),
+                        "label": key_label(entry.key),
                         "type": entry.type,
                         "many": entry.many,
                     },

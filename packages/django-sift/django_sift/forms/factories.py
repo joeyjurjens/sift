@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from django import forms
+from django.utils.translation import gettext_lazy as _
 
 from django_sift.forms.fields import (
     DateRangeField,
@@ -21,9 +22,12 @@ from python_sift.schema.index import Index
 
 def formfield_for(param: params.Param[Any]) -> forms.Field | None:
     """The Django form field for a search parameter; None for paging, which views handle."""
-    label = param.help if param.help and len(param.help) < 40 else None
+    # A short help ("Length") names the field; a sentence ("Text to search
+    # for.", the defaults) explains it instead.
+    help = param.help or ""
+    label = help if help and len(help) < 40 and not help.endswith(".") else None
     if isinstance(param, params.Query):
-        return QueryField(param=param, label=label or "Text")
+        return QueryField(param=param, label=label or _("Search"))
     if isinstance(param, params.Facet):
         return FacetField(param=param, label=label)
     if isinstance(param, params.Range):
@@ -31,7 +35,7 @@ def formfield_for(param: params.Param[Any]) -> forms.Field | None:
     if isinstance(param, params.DateRange):
         return DateRangeField(param=param, label=label or param.name)
     if isinstance(param, params.Sort):
-        return SortField(param=param, label=label)
+        return SortField(param=param, label=label or _("Sort"))
     return None
 
 

@@ -128,7 +128,7 @@ def test_a_variant_of_an_added_field_and_when_its_field_goes():
 def test_the_field_list_says_what_a_variant_is_of(admin_client):
     changes.add_variant(ArticleIndex, "title", "exact")
     configuration.loader.invalidate()
-    assert "an extra way to match title" in admin_client.get(FIELDS).content.decode()
+    assert "an extra way to match Title" in admin_client.get(FIELDS).content.decode()
 
 
 @pytest.fixture
