@@ -7,7 +7,7 @@ import pytest
 
 from python_sift import configuration
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.features import Feature
+from python_sift.backends.base.features import Feature, Support
 from python_sift.configuration import IndexSettings
 from python_sift.display.highlight import Snippets
 from python_sift.exceptions import UnsupportedFeature
@@ -81,7 +81,7 @@ class TextConformance(ConformanceBase):
         assert found("sea garden") == ["1"], "all words"
         assert found("sea -apartment") == ["1", "2"], "-word excludes"
         assert found('"sea view"') == ["4"], "quotes make a phrase"
-        if not backend.features.has(Feature.TEXT_USER_SYNTAX):
+        if backend.features.support(Feature.TEXT_USER_SYNTAX) is not Support.NATIVE:
             assert found("cabin or loft") == ["2", "3"], "or joins neighbours"
 
     def test_a_phrase_matches_its_words_in_order(

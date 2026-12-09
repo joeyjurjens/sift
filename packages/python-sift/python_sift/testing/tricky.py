@@ -3,7 +3,7 @@
 import pytest
 
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.features import Feature
+from python_sift.backends.base.features import Feature, Support
 from python_sift.exceptions import DocumentError, UnsupportedFeature
 from python_sift.query.nodes import (
     Autocomplete,
@@ -77,7 +77,7 @@ class TrickyConformance(ConformanceBase):
                     continue
                 assert len(ids(tricky.query(node))) < len(TRICKY), (node, text)
         # Sift's own search syntax: words, phrases and -exclusions only.
-        if backend.features.has(Feature.TEXT_USER_SYNTAX):
+        if backend.features.support(Feature.TEXT_USER_SYNTAX) is Support.NATIVE:
             assert ids(tricky.query(UserQuery('"x" AND y'))) == ["x AND y"]
             excluded = ids(tricky.query(UserQuery("x -AND")))
             assert "x AND y" not in excluded and "NOT x" in excluded

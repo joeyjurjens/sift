@@ -137,6 +137,19 @@ class Limits:
         return min(wanted, self.max_page_size)
 
 
+_BY_SIFT_WITH_TEXT = frozenset(
+    {
+        Feature.TEXT_SYNONYMS,
+        Feature.TEXT_STOPWORDS,
+        Feature.TEXT_USER_SYNTAX,
+        Feature.TEXT_MORE_LIKE_THIS,
+    }
+)
+"""What the core does on any backend that matches words, where the engine
+doesn't: synonyms and stopwords rewrite the query, search syntax is parsed
+by sift, and similar documents are found from their own words."""
+
+
 @dataclass(frozen=True)
 class Features:
     supported: frozenset[Feature] = frozenset()
@@ -156,6 +169,8 @@ class Features:
             return Support.EMULATED
         if feature is Feature.TEXT_RELAX and self.has(Feature.TEXT_MATCH):
             # The core searches again with fewer words on any such backend.
+            return Support.EMULATED
+        if feature in _BY_SIFT_WITH_TEXT and self.has(Feature.TEXT_MATCH):
             return Support.EMULATED
         return None
 

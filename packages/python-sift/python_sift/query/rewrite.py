@@ -188,7 +188,10 @@ def _user_syntax(spec: "SearchSpec", backend: "BaseBackend") -> "SearchSpec":
     from python_sift.query import syntax
     from python_sift.query.nodes import Everything, Node, UserQuery, transform
 
-    if backend.features.has(Feature.TEXT_USER_SYNTAX) or spec.query is None:
+    if (
+        backend.features.support(Feature.TEXT_USER_SYNTAX) is Support.NATIVE
+        or spec.query is None
+    ):
         return spec
 
     def expand(node: Node) -> Node:

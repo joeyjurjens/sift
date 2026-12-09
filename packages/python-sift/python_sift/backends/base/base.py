@@ -270,8 +270,9 @@ class BaseBackend:
                     lambda: relax.aexecute(self, index, spec),
                 )
             )
-        if similar.find(spec) is not None and not self.features.has(
-            Feature.TEXT_MORE_LIKE_THIS
+        if (
+            similar.find(spec) is not None
+            and self.features.support(Feature.TEXT_MORE_LIKE_THIS) is not Support.NATIVE
         ):
             spec = yield self.blocking(lambda: similar.emulate(self, index, spec))
         # Embedding only turns nearest_text() into nearest(), which needs the
