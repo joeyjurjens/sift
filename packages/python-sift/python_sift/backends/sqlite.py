@@ -52,11 +52,12 @@ from python_sift.backends.sql.base import (
 from python_sift.backends.sql.connection import SqlConnection
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError
-from python_sift.query import spelling
+from python_sift.query import spelling, typos
 from python_sift.query.facets import CalendarInterval, HistogramFacet
 from python_sift.query.nodes import (
     Autocomplete,
     FieldBoost,
+    Fuzzy,
     Match,
     Nearest,
     Node,
@@ -79,6 +80,8 @@ _FIELDS = 64
 _DELETE_BATCH = 500
 # SQLite caps the selects in one compound select (SQLITE_MAX_COMPOUND_SELECT).
 _COMPOUND_SELECTS = 500
+_TYPO_SHARE = 0.5
+"""What a word with typos counts for against one spelled right."""
 
 
 def _distance_km(lat1: Any, lon1: Any, lat2: float, lon2: float) -> float | None:
@@ -123,6 +126,9 @@ def register_functions(dbapi_connection: Any) -> None:
     )
     dbapi_connection.create_function(
         "sift_vector_score", 3, _vector_score, deterministic=True
+    )
+    dbapi_connection.create_function(
+        "sift_typos", 3, spelling.distance, deterministic=True
     )
 
 
@@ -278,6 +284,59 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         )
         return self._subquery(fields, " OR ".join(terms), within=[enough])
 
+    @handles(Fuzzy)
+    def fuzzy(self, node: Fuzzy) -> TextPart:
+        """Words within their typos of an indexed word, found through
+        FTS5's vocabulary (SQLite has no typo tolerance of its own): one
+        spelled right counts fully, one with typos half.
+
+        With a stemming tokenizer (``porter``) the vocabulary holds stems,
+        which a typed word is compared with as typed.
+        """
+        fields = self.fields_of(node)
+        rules = typos.for_search(self.index, node) or typos.AUTO
+        pieces = rules.per_word(node.text)
+        if not fields or not pieces:
+            return self.empty()
+        backend = self.backend
+        terms = sa.table(f"{backend.fts_name}_terms", sa.column("term", sa.Text()))
+        vocab = sa.table(
+            f"{backend.fts_name}_vocab", sa.column("term", sa.Text()), sa.column("doc")
+        )
+        fts = backend.fts
+
+        def near(word: str, edits: int) -> Condition:
+            if not edits:
+                return vocab.c.term == word
+            close = sa.select(terms.c.term).where(
+                sa.func.length(terms.c.term).between(
+                    len(word) - edits, len(word) + edits
+                ),
+                sa.func.sift_typos(terms.c.term, word, edits) <= edits,
+            )
+            return vocab.c.term.in_(close)
+
+        boosts = sa.case(
+            {boost.field: boost.boost for boost in fields}, value=fts.c.field, else_=0
+        )
+        typed = [word for word, _edits in pieces]
+        share = sa.case((vocab.c.term.in_(typed), 1.0), else_=_TYPO_SHARE)
+        subquery = (
+            sa.select(fts.c.doc_id, sa.func.sum(boosts * share).label("score"))
+            .select_from(vocab.join(fts, fts.c.rowid == vocab.c.doc))
+            .where(
+                sa.or_(*(near(word, edits) for word, edits in pieces)),
+                fts.c.index_name == self.index._meta.name,
+                fts.c.field.in_([boost.field for boost in fields]),
+            )
+            .group_by(fts.c.doc_id)
+            .subquery(f"t{len(self.joins)}")
+        )
+        self.joins.append(subquery)
+        return TextPart(
+            subquery.c.doc_id.is_not(None), sa.func.coalesce(subquery.c.score, 0)
+        )
+
     @handles(Autocomplete)
     def autocomplete(self, node: Autocomplete) -> TextPart:
         words = WORD.findall(node.text)
@@ -342,7 +401,16 @@ class SQLiteBackend(SqlBackend):
                 Feature.VECTOR_NEAREST,
             }
         ),
-        emulated=frozenset({Feature.FACET_SEARCH}),
+        # Typos are found through FTS5's vocabulary by sift.
+        emulated=frozenset(
+            {
+                Feature.FACET_SEARCH,
+                Feature.TEXT_FUZZY,
+                Feature.TEXT_TYPO_RULES,
+                Feature.TEXT_TYPO_PER_SEARCH,
+                Feature.TEXT_TYPO_EXACT_WORDS,
+            }
+        ),
     )
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
@@ -451,6 +519,13 @@ class SQLiteBackend(SqlBackend):
                     sa.text(
                         f'CREATE VIRTUAL TABLE IF NOT EXISTS "{self.fts_name}_vocab" '
                         f"USING fts5vocab(\"{self.fts_name}\", 'instance')"
+                    )
+                )
+                # Each indexed word once, for words within a typo or two.
+                self.run(
+                    sa.text(
+                        f'CREATE VIRTUAL TABLE IF NOT EXISTS "{self.fts_name}_terms" '
+                        f"USING fts5vocab(\"{self.fts_name}\", 'row')"
                     )
                 )
             except Exception as exc:

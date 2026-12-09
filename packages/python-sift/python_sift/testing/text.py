@@ -7,7 +7,7 @@ import pytest
 
 from python_sift import configuration
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.features import Feature, Support
+from python_sift.backends.base.features import Feature
 from python_sift.configuration import IndexSettings
 from python_sift.display.highlight import Snippets
 from python_sift.exceptions import UnsupportedFeature
@@ -326,7 +326,7 @@ class TextConformance(ConformanceBase):
         lenient = Fuzzy("cotage", typos=Typos(one_from=4))
         assert ids(search.query(lenient))[0] == "1"
         assert asyncio.run(aids(search.query(lenient)))[0] == "1"
-        if backend.features.support(Feature.TEXT_TYPO_PER_SEARCH) is Support.NATIVE:
+        if not backend.approximate_typos:
             # "kottaje" is two typos from "cottage": one isn't enough.
             once = Fuzzy("kottaje", typos=Typos(one_from=3, two_from=None))
             assert ids(search.query(once)) == []

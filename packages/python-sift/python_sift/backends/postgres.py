@@ -446,6 +446,8 @@ class PostgresBackend(SqlBackend):
             int(vector_index["ef_search"]) if "ef_search" in vector_index else None
         )
         self.fuzzy: bool = self.options.get("fuzzy", False)
+        # pg_trgm compares how alike words look; it counts no typos.
+        self.approximate_typos = self.fuzzy
         self.vectors: bool = self.options.get("vectors", False)
         self._iterative: bool | None = None
         # Fuzzy matching and spelling suggestions both need pg_trgm.

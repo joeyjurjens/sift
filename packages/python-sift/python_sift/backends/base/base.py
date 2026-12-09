@@ -69,6 +69,9 @@ class BaseBackend:
     node_families: ClassVar[frozenset[str]] = frozenset()
     """Node families accepted besides ``family``, e.g. ones shared with a sibling engine."""
     features: Features = Features()
+    approximate_typos: bool = False
+    """Whether typo rules are approximated (words that look alike enough)
+    rather than typos counted."""
     field_options: ClassVar[bool] = False
     """Whether a field's ``options[family]`` reach the engine, merged into
     its mapping or schema. Engines without settings per field ignore them."""

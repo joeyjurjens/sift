@@ -267,6 +267,7 @@ ENGINE_TYPOS = {
     "Solr": (3, 6),
     "Meilisearch": (5, 9),
     "Typesense": (4, 7),
+    "SQLite": (3, 6),
     "the memory backend": (3, 6),
 }
 """Letters before one and two typos where nobody set rules, per engine."""
