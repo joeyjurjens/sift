@@ -107,7 +107,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 | Ranges, stats | Meilisearch, Typesense | Stats from the engine's facet stats; one count query per range | Extra queries, in the same multi-search request |
 | Histograms | Meilisearch, Typesense | The field's bounds with the search, then a count per bucket | A second request; at most 100 buckets |
 | Histograms | Solr | The field's min and max, then a `range` facet | A second request; numeric histograms at most 100 buckets |
-| Facet value search | Memory, PostgreSQL, SQLite, Solr | Looks for a word starting with the typed text in order of frequency | Memory filters before sorting. The others read pages of 1,000 values until enough match or all have been checked. |
+| Facet value search | Memory, PostgreSQL, SQLite, Solr | Looks for a word starting with the typed text in order of frequency | Memory filters before sorting. SQL streams counts in batches of 1,000. Solr makes one request per 1,000 values examined. |
 | [Ranking boosts](../../guides/relevance.md#ranking-boosts) | Meilisearch, Typesense | Ranks all matches before paging | Fetches up to 10,000 hits per page requested. Refuses larger or incomplete searches. |
 | Text variants | Memory, PostgreSQL, SQLite, Meilisearch, Typesense; keyword and normalized variants everywhere | Copies the field's value into the variant when indexing | Larger documents |
 | Hybrid search | Memory, PostgreSQL, SQLite, Elasticsearch, Solr; others in some cases | Runs the text and the vector search with the same filters, and merges them with reciprocal rank fusion | Two searches. Facets and highlights come from the text side. |

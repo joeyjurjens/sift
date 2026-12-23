@@ -9,8 +9,8 @@ Django's test databases.
 """
 
 import weakref
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, ClassVar
 
 from django.db import connections, transaction
@@ -84,6 +84,25 @@ class DjangoConnection:
                 [tuple(row) for row in cursor.fetchall()] if cursor.description else []
             )
             return Executed(rows, cursor.rowcount)
+
+    @contextmanager
+    def stream(
+        self, statement: Executable, batch: int
+    ) -> Generator[Iterator[tuple[Any, ...]]]:
+        sql, params = self._compile(statement)
+        db = connections[self.alias]
+        # A server-side cursor keeps large PostgreSQL facets out of memory.
+        with (
+            self._cursor()
+            if db.settings_dict.get("DISABLE_SERVER_SIDE_CURSORS")
+            else db.chunked_cursor()
+        ) as cursor:
+            cursor.execute(sql, params)
+            yield (
+                tuple(row)
+                for rows in iter(lambda: cursor.fetchmany(batch), [])
+                for row in rows
+            )
 
     def executemany(
         self, statement: Executable, rows: Sequence[Mapping[str, Any]]

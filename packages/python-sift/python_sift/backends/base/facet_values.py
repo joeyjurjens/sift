@@ -16,6 +16,7 @@ class ValuePage(TermsFacet):
 
     offset: int
     prefix: str
+    wanted: int
 
 
 def value_matches(value: object, prefix: str) -> bool:

@@ -71,6 +71,7 @@ class BaseBackend:
 
     family: ClassVar[str] = ""
     facet_offsets: ClassVar[bool] = False
+    max_values_per_facet: int | None = None
     node_families: ClassVar[frozenset[str]] = frozenset()
     """Node families accepted besides ``family``, e.g. ones shared with a sibling engine."""
     features: Features = Features()
@@ -529,7 +530,10 @@ class BaseBackend:
             return []
         narrowed = replace(
             spec,
-            boosts=(),
+            boosts=spec.boosts
+            if self.features.support(Feature.RANKING_BOOST) is Support.NATIVE
+            else (),
+            snapshot=None,
             filters=(
                 *spec.filters,
                 *selection_filters(spec.facets, leaving_out=field),
@@ -574,7 +578,10 @@ class BaseBackend:
         found: list[Bucket] = []
         offset = 0
         while True:
-            page = ValuePage(field, size=FACET_SCAN, prefix=prefix, offset=offset)
+            batch = min(FACET_SCAN, self.max_values_per_facet or FACET_SCAN)
+            page = ValuePage(
+                field, size=batch, prefix=prefix, offset=offset, wanted=size
+            )
             scan = replace(spec, facets=(page,))
             buckets = self.execute(index, scan).facets[field].buckets
             found.extend(b for b in buckets if value_matches(b.value, prefix))

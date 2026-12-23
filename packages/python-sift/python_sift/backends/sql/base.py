@@ -21,7 +21,7 @@ from sqlalchemy.sql.selectable import TableValuedAlias
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.compiler import Compiler, handles
-from python_sift.backends.base.facet_values import ValuePage
+from python_sift.backends.base.facet_values import ValuePage, value_matches
 from python_sift.backends.base.health import Issue, unreachable
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.sql.connection import EngineConnection, SqlConnection
@@ -1012,8 +1012,21 @@ class SqlBackend(BaseBackend):
             .group_by(values.c.v)
             .order_by(count.desc(), values.c.v)
         )
-        if isinstance(facet, ValuePage) and facet.offset:
-            terms = terms.offset(facet.offset)
+        if isinstance(facet, ValuePage):
+            # One aggregation, even for an absent prefix. Third-party
+            # connections without a streaming cursor can still page by offset.
+            if stream := getattr(self.connection, "stream", None):
+                matches = []
+                with stream(terms, facet.size) as rows:
+                    for raw, n in rows:
+                        value = inner.from_json(raw)
+                        if value_matches(value, facet.prefix):
+                            matches.append(Bucket(value, n))
+                            if len(matches) == facet.wanted:
+                                break
+                return FacetResult(facet.field, tuple(matches))
+            if facet.offset:
+                terms = terms.offset(facet.offset)
         counts = {
             inner.from_json(value): n for value, n in self.run(terms.limit(facet.size))
         }

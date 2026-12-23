@@ -151,7 +151,7 @@ The counts are over the search's matches. The field's own selection is ignored, 
 
 `size` sets how many values are returned. It defaults to 10 and can be at most 100.
 
-Elasticsearch, OpenSearch, Meilisearch and Typesense search text and keyword values natively. Memory filters the counts before choosing the most common matches. SQLite, PostgreSQL and Solr read counts in pages of 1,000, stopping when they find enough matching values or reach the end. Looking up an uncommon or missing value can take several requests. If a fallback can't read past a full page, sift raises `UnsupportedFeature` rather than treating an incomplete list as exhaustive.
+Elasticsearch, OpenSearch, Meilisearch and Typesense search text and keyword values natively. Memory filters the counts before choosing the most common matches. SQLite and PostgreSQL stream one ordered set of counts. Solr reads pages of 1,000 values until enough match or it reaches the end. If a fallback can't read past a full page, sift raises `UnsupportedFeature` rather than treating an incomplete list as exhaustive.
 
 To show matching values as JSON, pass them to a facet parameter's [`describe_buckets()`](apis.md#generating-parameters-and-documentation).
 

@@ -9,7 +9,7 @@ framework's transactions.
 
 import asyncio
 import weakref
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -86,6 +86,16 @@ class EngineConnection:
             result = connection.execute(statement)
             rows = [tuple(row) for row in result] if result.returns_rows else []
             return Executed(rows, result.rowcount)
+
+    @contextmanager
+    def stream(
+        self, statement: Executable, batch: int
+    ) -> Generator[Iterator[tuple[Any, ...]]]:
+        with self._connection() as connection:
+            with connection.execute(
+                statement, execution_options={"yield_per": batch}
+            ) as rows:
+                yield (tuple(row) for row in rows)
 
     def executemany(
         self, statement: Executable, rows: Sequence[Mapping[str, Any]]
