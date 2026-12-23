@@ -52,6 +52,8 @@ class RelevanceCase:
 
     def __post_init__(self) -> None:
         expected, forbidden = _ids(self.expected), _ids(self.forbidden)
+        object.__setattr__(self, "expected", expected)
+        object.__setattr__(self, "forbidden", forbidden)
         if self.top < 1:
             raise ValueError(f"{self.name!r}: top must be at least 1.")
         if not expected and not forbidden:
@@ -444,7 +446,9 @@ def _outcome(case: RelevanceCase, results: Results[Any]) -> RelevanceOutcome:
         raise ValueError(
             f"{_title(case)}: the backend did not return a complete top {case.top}."
         )
-    return RelevanceOutcome(case, results.hits, results.total, results.total_is_exact)
+    return RelevanceOutcome(
+        case, results.hits[: case.top], results.total, results.total_is_exact
+    )
 
 
 def _require(outcome: RelevanceOutcome) -> None:

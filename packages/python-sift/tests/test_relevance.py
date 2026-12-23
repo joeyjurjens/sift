@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -275,6 +276,18 @@ def test_ids_that_are_not_text_match_the_documents(
 
     assert_relevant(recipes.query("tomato"), expected=[key, 7])
     assert_relevant(recipes.query("winter"), expected=7, forbidden=key)
+
+
+def test_report_keeps_the_requested_cutoff_and_ids(recipes):
+    @sift.register_rewriter
+    def more(index, spec, backend):
+        return replace(spec, page_size=2)
+
+    ids = ["stew"]
+    case = RelevanceCase("first", "tomato", expected=ids, top=1)
+    report = evaluate_relevance(lambda text: by_title(recipes, text), [case])
+    ids.clear()
+    assert report.failures[0].missing == ("stew",)
 
 
 def test_cached_results_are_not_used(search_backends: dict[str, Any]) -> None:
