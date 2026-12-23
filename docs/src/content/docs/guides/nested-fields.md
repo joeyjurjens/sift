@@ -125,7 +125,9 @@ Each facet then counts only elements that fit the selections in the other facets
 
 Search forms and `sift.SearchParams` do this by default when they have facets on two or more sub-fields of the same nested field. Sometimes the elements aren't one thing to pick. The rooms of a house are an example: one room can have a sea view and another a balcony. To turn the behaviour off, set `pick_within = []` in the form's or params' `Meta`. You can also list the names of the nested fields that should pick within one element.
 
-When a nested field has a selection, sift runs one extra search for each facet on that field. It reads all matching products in pages of up to 1,000, so a facet can cost several requests. A product counts only once per value, even if several variants match. If the backend can't return every match or only estimates the total, sift raises `UnsupportedFeature` rather than showing partial counts. Narrow the search with filters or raise the backend's paging limit.
+When a nested field has a selection, sift runs one extra search for each facet on that field. It reads matching products in pages of up to 1,000. A product counts only once per value, even if several variants match. If the pages disagree, sift retries that facet once without the cache.
+
+Each facet can count up to **10,000 products**, or fewer if the backend limits paging. This limit applies with the facet's own selection left out, so even a short list of hits can exceed it. If the search exceeds the limit, the total is an estimate, or the backend can't return every match, sift raises `UnsupportedFeature` rather than showing partial counts. Narrow the search with filters. For a hybrid or nearest search that can't return the full ranking, try a text-only query.
 
 ## Periods: availability and date spans
 

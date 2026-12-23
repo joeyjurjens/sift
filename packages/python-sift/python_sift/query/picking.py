@@ -23,8 +23,9 @@ it, the selections on the field's facets hold for one element together:
   with "M" ticked, the colour facet counts products with an M variant of
   that colour. The elements come with the documents, so sift counts them
   itself, alike on every engine. Each facet in a group with a selection
-  costs one search, in pages of up to ``FACET_SCAN`` products. If the
-  engine can't return all of them, sift refuses to report partial counts.
+  costs one search, in pages of up to ``FACET_SCAN`` products. If more
+  than ``MAX_HITS`` match, or the engine can't return all of them, sift
+  refuses to report partial counts.
 """
 
 import asyncio
@@ -37,10 +38,18 @@ from typing import TYPE_CHECKING, Any
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query import cursor, facets
+from python_sift.query import cursor, facets, hybrid
 from python_sift.query.evaluate import element_test
 from python_sift.query.facets import FACET_SCAN, TermsFacet
-from python_sift.query.nodes import And, AnyOf, Node, Within
+from python_sift.query.nodes import (
+    And,
+    AnyOf,
+    Hybrid,
+    Nearest,
+    NearestText,
+    Node,
+    Within,
+)
 from python_sift.query.sorting import by_score
 from python_sift.results import Bucket, FacetResult, FacetResults
 
@@ -49,6 +58,9 @@ if TYPE_CHECKING:
     from python_sift.query.search import Search, SearchSpec
     from python_sift.results import Results
     from python_sift.schema.index import Index
+
+MAX_HITS = 10_000
+"""Matches per facet, before its own selection narrows the search."""
 
 
 def facets_per_nested(index: type["Index"], faceted: Iterable[str]) -> dict[str, int]:
@@ -168,24 +180,20 @@ class Plan:
         rewritten = yield Call(self.counting.rewritten, self.counting.arewritten)
         counts = self.counts(rewritten)
         if self.main.spec.snapshot is None:
+            tasks = [_Counter(backend, index).count(count) for count in counts]
 
-            async def together() -> tuple["Results[Any]", list[FacetResult]]:
+            async def together() -> "Results[Any]":
                 main, found = await asyncio.gather(
                     self.main.aexecute(),
-                    asyncio.gather(
-                        *(arun(_count(backend, index, count)) for count in counts)
-                    ),
+                    asyncio.gather(*(arun(task) for task in tasks)),
                 )
-                return main, [result for result, _ in found]
+                return _merge(main, found)
 
-            main, found = yield Call(
-                lambda: (
-                    self.main.execute(),
-                    [run(_count(backend, index, count))[0] for count in counts],
-                ),
-                together,
+            return (
+                yield Call(
+                    lambda: _merge(self.main.execute(), map(run, tasks)), together
+                )
             )
-            return _merge(main, found)
         if backend.features.support(Feature.PAGINATION_SNAPSHOT) is Support.EMULATED:
             # The stored hits already exclude products that another choice
             # would admit. Save the facets at collection time, not on replay.
@@ -195,7 +203,8 @@ class Plan:
             )
             return self.main._annotate(main, backend.alias)
         main = yield Call(self.main.execute, self.main.aexecute)
-        return (yield from counted(backend, index, main, counts))
+        opened = self.main.spec.snapshot.id is None
+        return (yield from counted(backend, index, main, counts, opened=opened))
 
 
 def plan(search: "Search[Any]") -> Plan | None:
@@ -215,11 +224,21 @@ def plan(search: "Search[Any]") -> Plan | None:
         filters=(*spec.filters, *within),
         facets=tuple(f for f in spec.facets if id(f) not in grouped_facets),
     )
-    limits = search.get_backend().features.limits
+    features = search.get_backend().features
+    limits = features.limits
+    limit = min(MAX_HITS, limits.max_total_hits or MAX_HITS)
+    size = limits.page_size(min(FACET_SCAN, limit))
+    if limits.max_total_hits is not None:
+        # Spread the hits over whole pages so only a small remainder can
+        # need a different page size at the end of the engine's window.
+        size = limit // -(-limit // size)
     counting = replace(
         spec,
         sort=(),
-        boosts=(),
+        # Native boosts can change which k nearest documents qualify.
+        boosts=spec.boosts
+        if features.support(Feature.RANKING_BOOST) is Support.NATIVE
+        else (),
         highlight=(),
         snippets=None,
         collapse=None,
@@ -227,9 +246,7 @@ def plan(search: "Search[Any]") -> Plan | None:
         after_sort="",
         snapshot=None,
         page=1,
-        page_size=limits.page_size(
-            min(FACET_SCAN, limits.max_total_hits or FACET_SCAN)
-        ),
+        page_size=size,
         cache=spec.cache and spec.snapshot is None,
     )
     return Plan(replace(search, spec=main), replace(search, spec=counting))
@@ -240,75 +257,102 @@ def counted(
     index: type["Index"],
     results: "Results[Any]",
     counts: tuple[Count, ...],
+    *,
+    opened: bool = False,
 ) -> Steps["Results[Any]"]:
     # A point-in-time id can change with every request. Pass it on from
     # the main search through each facet and back to the caller's cursor.
-    snapshot = results.spec.snapshot
-    found = []
-    for count in counts:
-        result, snapshot = yield from _count(backend, index, count, snapshot)
-        found.append(result)
-    return _merge(
-        replace(results, spec=replace(results.spec, snapshot=snapshot)), found
-    )
+    counter = _Counter(backend, index, results.spec.snapshot)
+    try:
+        found = []
+        for count in counts:
+            found.append((yield from counter.count(count)))
+        spec = replace(results.spec, snapshot=counter.snapshot)
+        return _merge(replace(results, spec=spec), found)
+    except (Exception, asyncio.CancelledError):
+        snapshot = counter.snapshot
+        if opened and snapshot is not None and snapshot.id is not None:
+            yield backend.blocking(lambda: backend.close_snapshot(snapshot))
+        raise
 
 
-def _count(
-    backend: "BaseBackend",
-    index: type["Index"],
-    count: Count,
-    snapshot: cursor.Snapshot | None = None,
-) -> Steps[tuple[FacetResult, cursor.Snapshot | None]]:
-    """The facet's values counted on the elements meeting the group's other
-    selections: a product counts once per value one of its qualifying
-    elements has."""
-    facet, others = count.counted, count.others
-    path, _dot, sub = facet.field.partition(".")
-    test = (
-        element_test(path, others.child)
-        if isinstance(others, Within)
-        else (lambda element: True)
-    )
-    tally: dict[Any, int] = {}
-    page = replace(count.spec, snapshot=snapshot)
-    seen = 0
-    previous: set[str] = set()
-    while True:
-        found: Results[Any] = yield Call(
-            lambda: backend.execute(index, page), lambda: backend.aexecute(index, page)
+@dataclass
+class _Counter:
+    backend: "BaseBackend"
+    index: type["Index"]
+    snapshot: cursor.Snapshot | None = None
+
+    def count(self, count: Count) -> Steps[FacetResult]:
+        tally = yield from self._tally(count, cache=count.spec.cache)
+        if tally is None:
+            # Pages cached on opposite sides of a write will keep disagreeing.
+            tally = yield from self._tally(count, cache=False)
+        if tally is None:
+            raise self._refuse(count, "incomplete or changing matches")
+        return _buckets(count, tally)
+
+    def _refuse(self, count: Count, reason: str) -> UnsupportedFeature:
+        hint = "Narrow the search with filters or remove pick_within()."
+        query = count.spec.query
+        if query is not None:
+            for node in query.walk():
+                if isinstance(node, Hybrid | Nearest | NearestText):
+                    kind = "hybrid" if isinstance(node, Hybrid) else "nearest"
+                    hint = (
+                        f"The {kind} search must return every match for exact counts. "
+                        "Narrow the search with filters or use a text-only query."
+                    )
+                    break
+        return UnsupportedFeature(
+            f"pick_within() counts for {count.facet.field} with {reason}",
+            backend=self.backend.alias,
+            hint=hint,
         )
-        snapshot = found.spec.snapshot
-        if not seen:
-            total = found.total
-        ids = {hit.id for hit in found.hits}
-        if (
-            not found.total_is_exact
-            or found.total != total
-            or len(found.hits) != min(page.page_size, total - seen)
-            or len(ids) != len(found.hits)
-            or not previous.isdisjoint(ids)
-        ):
-            raise UnsupportedFeature(
-                f"pick_within() counts for {count.facet.field} with incomplete "
-                "matches or an inexact total",
-                backend=backend.alias,
-                hint="Narrow the search with filters or try again when the index is stable.",
+
+    def _tally(self, count: Count, *, cache: bool) -> Steps[dict[Any, int] | None]:
+        """One count per product and value on qualifying elements. None
+        means the pages didn't add up, so the search can be tried again."""
+        path, _dot, sub = count.counted.field.partition(".")
+        test = (
+            element_test(path, count.others.child)
+            if isinstance(count.others, Within)
+            else (lambda element: True)
+        )
+        tally: dict[Any, int] = {}
+        page = replace(count.spec, snapshot=self.snapshot, cache=cache)
+        seen: set[str] = set()
+        while True:
+            found: Results[Any] = yield Call(
+                lambda: self.backend.execute(self.index, page),
+                lambda: self.backend.aexecute(self.index, page),
             )
-        for hit in found.hits:
-            values: set[Any] = set()
-            for element in hit.doc._data.get(path) or ():
-                if test(element):
-                    value = element.get(sub)
-                    for item in value if isinstance(value, list) else [value]:
-                        if item is not None:
-                            values.add(item)
-            for value in values:
-                tally[value] = tally.get(value, 0) + 1
-        seen += len(found.hits)
-        if seen == total:
-            return _buckets(count, tally), snapshot
-        previous = ids
-        page = _following(backend, page, found, seen)
+            self.snapshot = found.spec.snapshot
+            if not found.total_is_exact:
+                raise self._refuse(count, "an inexact total")
+            if not seen:
+                total = found.total
+                if total > MAX_HITS:
+                    raise self._refuse(count, f"over {MAX_HITS} matches")
+            if found.total != total or len(found.hits) != min(
+                page.page_size, total - len(seen)
+            ):
+                return None
+            for hit in found.hits:
+                if hit.id in seen:
+                    return None
+                seen.add(hit.id)
+                values: set[Any] = set()
+                for element in hit.doc._data.get(path) or ():
+                    if test(element):
+                        value = element.get(sub)
+                        for item in value if isinstance(value, list) else [value]:
+                            if item is not None:
+                                values.add(item)
+                for value in values:
+                    tally[value] = tally.get(value, 0) + 1
+            if len(seen) == total:
+                return tally
+            page = _following(self.backend, page, found, len(seen))
 
 
 def _following(
@@ -320,6 +364,7 @@ def _following(
     scored = by_score(page)
     if (
         key is not None
+        and hybrid.find_hybrid(page) is None
         and features.support(Feature.PAGINATION_CURSOR) is Support.NATIVE
         and (
             not scored
