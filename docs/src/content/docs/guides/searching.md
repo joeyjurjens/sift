@@ -157,10 +157,14 @@ sift.Match("blue linen shirt xl", operator=sift.Operator.AND, relax=True)
 | Elasticsearch, OpenSearch | Native (`minimum_should_match`) | sift searches again |
 | Solr | Native (`mm`) | sift searches again |
 | PostgreSQL, SQLite, memory | sift counts the matched words in the query | sift searches again |
-| Meilisearch | Refused | Native (`matchingStrategy: last`) |
-| Typesense | Refused | Native (`drop_tokens_threshold`) |
+| Meilisearch | sift counts the matched words in the hits | Native (`matchingStrategy: last`) |
+| Typesense | sift counts the matched words in the hits | Native (`drop_tokens_threshold`) |
 
-Meilisearch and Typesense always rank results with more of the words first, and drop words from the end when too few results have them all. They can't require a number of words, so `at_least` raises `UnsupportedFeature` there. When they relax a search, they also fill the page with results for fewer words, where sift's own relaxing stops at the first search that finds something.
+On Meilisearch and Typesense, sift searches each word separately and counts how many searches found each document. More matched words rank first unless you choose another order. This takes one or more requests per word. Synonym rules that need several words together don't apply.
+
+sift checks up to 1,000 hits per word and keeps up to 1,000 qualifying documents, or fewer if the engine's limit is lower. Totals and facet counts cover only those documents.
+
+When `at_least` and `relax=True` are combined on these engines, sift searches again without the last word only when nothing qualifies. Without `at_least`, Meilisearch and Typesense relax natively. They then also fill the page with results for fewer words, where sift's own relaxing stops at the first search that finds something.
 
 A search profile sets both for the text searches that use it. See [Search profiles](relevance.md#search-profiles).
 

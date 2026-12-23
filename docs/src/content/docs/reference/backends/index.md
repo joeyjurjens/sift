@@ -28,6 +28,7 @@ Notes after a mark describe limits, such as "one geo field". "with `fuzzy`" mean
 | `backend.analyze()` | – | ✓ | – | ✓ | ✓ | – | – | ✓ |
 | Synonyms | E | E | E | E | E | ✓ | ✓ | ✓ |
 | Stopwords | E | E | E | E | E | ✓ | ✓ | ✓ |
+| A number or share of the words (`at_least`) | ✓ | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
 | "Did you mean" (`suggest()`) | ✓ | with `fuzzy` | ✓ | ✓ | ✓ | E | E | ✓ |
 | More like this (`similar_to()`) | E | E | E | ✓ | ✓ | E | E | E |
 
@@ -89,6 +90,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 |---|---|---|---|
 | Synonyms | Memory, PostgreSQL, SQLite, Elasticsearch, OpenSearch | Expands `Match` text with the synonyms before sending it | None: a longer query |
 | Stopwords | Memory, PostgreSQL, SQLite, Elasticsearch, OpenSearch | Removes them from the query text | None |
+| A number or share of the words | Meilisearch, Typesense | Searches each typed word separately (up to 1,000 hits per word), counts the matching ids and keeps the top 1,000 that qualify. Totals and facets cover only those. | One or more requests per word |
 | Search box syntax | All but Meilisearch, Typesense, Solr | Parses quotes, `-` and `or` into `Match` and `Phrase` queries | None |
 | "Did you mean" | Meilisearch, Typesense | A typo-tolerant search per typed word, all in one multi-search request, reading which words the top 25 hits matched | One request |
 | More like this | All but Elasticsearch, OpenSearch | Reads the given documents, takes their most frequent words (`terms=`, default 12), and searches for those | One extra request. `terms=` and `fields=` are per search. |

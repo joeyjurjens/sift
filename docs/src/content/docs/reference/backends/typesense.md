@@ -88,6 +88,7 @@ def popular_first(params):
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
 | Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Extra pages of up to 250 hits |
 | Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
+| A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each typed word separately (up to 1,000 hits per word, or fewer if the engine allows fewer), counts the matching ids and keeps the top 1,000 that qualify. Totals and facets cover only those. | One or more requests per word |
 | Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |
 
 These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), facet value search (`facet_query`), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
@@ -106,7 +107,6 @@ The facets of a collapsed search are counted in separate queries. They count doc
 - Filtering by a blank string.
 - Snapshots.
 - Custom analyzers.
-- A number or share of the words (`Match(at_least=...)`).
 - Words kept exact in typo rules (`Typos(exact=...)`).
 
 ## Engine features

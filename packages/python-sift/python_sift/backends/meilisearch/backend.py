@@ -130,6 +130,7 @@ class MeilisearchBackend(BaseBackend):
         ),
         emulated=frozenset(
             {
+                Feature.TEXT_MINIMUM_MATCH,
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
                 Feature.RANKING_BOOST,
                 Feature.RANKING_PINNED,

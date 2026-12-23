@@ -30,6 +30,7 @@ from python_sift.query import (
     cursor,
     embedding,
     hybrid,
+    minimum,
     positions,
     range_selection,
     relax,
@@ -260,7 +261,7 @@ class BaseBackend:
                     lambda: positions.aexecute(self, index, spec),
                 )
             )
-        if positions.needed(self, spec):
+        if positions.needed(self, spec) or minimum.needed(self, spec):
             start = (spec.page - 1) * spec.page_size
             # Each hit's position becomes its cursor.
             found = yield from self._unnumbered_steps(index, spec)
@@ -270,7 +271,10 @@ class BaseBackend:
     def _unnumbered_steps[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> Steps["Results[I]"]:
-        if hybrid.find_hybrid(spec) is not None and not self.native_hybrid(index, spec):
+        counting = minimum.needed(self, spec)
+        if hybrid.find_hybrid(spec) is not None and (
+            counting or not self.native_hybrid(index, spec)
+        ):
             # Two searches fused here; each embeds and validates its own part.
             self.require(Feature.VECTOR_HYBRID)
             return (
@@ -280,7 +284,8 @@ class BaseBackend:
                 )
             )
         if (
-            relax.relaxing(spec)
+            not counting
+            and relax.relaxing(spec)
             and self.features.support(Feature.TEXT_RELAX) is not Support.NATIVE
         ):
             # Searched again with fewer words while nothing is found.
@@ -298,6 +303,9 @@ class BaseBackend:
                     lambda: rerank.aexecute(self, index, spec),
                 )
             )
+        if counting:
+            self.validate(spec, index)
+            return (yield from minimum.search(self, index, spec))
         if (
             similar.find(spec) is not None
             and self.features.support(Feature.TEXT_MORE_LIKE_THIS) is not Support.NATIVE
@@ -527,6 +535,8 @@ class BaseBackend:
             after_sort="",
         )
         self.validate(narrowed, index)
+        if minimum.needed(self, narrowed):
+            narrowed = minimum.for_facets(self, index, narrowed)
         return self._facet_values(
             index, narrowed, field, prefix, min(size, MAX_FACET_VALUES)
         )

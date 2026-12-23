@@ -51,6 +51,10 @@ def _apply(
 
 
 def _finished(node: Node, stopwords: frozenset[str]) -> Node:
+    if isinstance(node, Match) and node.at_least is not None:
+        # A word the engine ignores must not raise the minimum or be
+        # searched on its own when sift counts matches.
+        return _without(node, stopwords)
     if isinstance(node, Match) and node.prefix_last:
         typed = WORD.findall(node.text)
         if typed and typed[-1].lower() in stopwords:

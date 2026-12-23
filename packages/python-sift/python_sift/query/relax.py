@@ -1,10 +1,11 @@
 """Dropping words when nothing has them all (``Match(relax=True)``).
 
 Meilisearch (``matchingStrategy: last``) and Typesense
-(``drop_tokens_threshold``) do this in the engine. Everywhere else sift
+(``drop_tokens_threshold``) do this in the engine unless sift counts the
+words for ``at_least``. Everywhere else sift
 does: when a search with every word (or ``at_least`` of them) finds
 nothing, it searches again without the last word, until something is found
-or one word is left. Each try is one more request, and only searches that
+or one word is left. Each try is another search, and only searches that
 find nothing pay for it.
 
 Every relaxing ``Match`` in the query loses its last word together: a

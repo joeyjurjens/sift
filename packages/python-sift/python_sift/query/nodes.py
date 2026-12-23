@@ -215,8 +215,8 @@ class Match(TextNode):
     relax: bool = False
     """When nothing has all the words (or ``at_least`` of them), drop words
     from the end until something does: "blue linen shirt xl" still finds
-    the blue linen shirts. Meilisearch and Typesense do this themselves;
-    elsewhere sift searches again with fewer words."""
+    the blue linen shirts. Meilisearch and Typesense do this themselves
+    for ``Operator.AND``; elsewhere sift searches again with fewer words."""
 
     def __post_init__(self) -> None:
         if self.at_least is None:

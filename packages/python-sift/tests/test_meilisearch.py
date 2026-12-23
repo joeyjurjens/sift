@@ -45,6 +45,14 @@ class TestMeilisearchBackend(BackendConformance):
         with pytest.raises(UnsupportedFeature):
             search.query("sea").order_by(sift.score.desc(), index.price.asc()).execute()
 
+    def test_minimum_match_reports_a_truncated_window(self, search, monkeypatch):
+        from python_sift.query import fusion
+
+        monkeypatch.setattr(fusion, "MAX_WINDOW", 2)
+        results = search.query(sift.Match("sea forest", at_least=1)).execute()
+        assert results.total == len(results.hits) == 2
+        assert not results.total_is_exact
+
     def test_pinned_documents_lead_the_first_page_only(self, search) -> None:
         pinned = search.query(sift.Pinned(("3", "2"), sift.Match("sea")))
         first = [hit.id for hit in pinned.page(1, size=3).execute()]

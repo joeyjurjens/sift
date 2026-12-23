@@ -135,6 +135,66 @@ class TextConformance(ConformanceBase):
         one = Match("forest cabin seaside", at_least=1)
         assert set(ids(search.query(one))) == {"1", "3"}
 
+    def test_minimum_match_pages_only_places_with_enough_words(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.TEXT_MINIMUM_MATCH)
+        # The cottage has "garden" and "sea", the apartment "sea" and "view";
+        # the loft and cabin each have just one word.
+        query = Match("garden forest sea view", at_least=2)
+        ordered = search.query(query).order_by(ConformancePlaceIndex.price.asc())
+        first = ordered.page(1, size=1).execute()
+        second = ordered.page(2, size=1).execute()
+        assert [hit.id for hit in first] == ["1"]
+        assert [hit.id for hit in second] == ["4"]
+        assert first.total == second.total == 2
+        if backend.features.has(Feature.PAGINATION_CURSOR):
+            assert first.next_cursor
+            assert ids(ordered.page(1, size=1).after(first.next_cursor)) == ["4"]
+
+    def test_minimum_match_counts_only_qualifying_hits_in_facets(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MINIMUM_MATCH, Feature.FACET_DISJUNCTIVE)
+        kind = ConformancePlaceIndex.kind
+        selected = kind.terms(multi=True).select("apartment")
+        query = Match("garden forest sea view", at_least=2)
+        result = search.query(query).facet(selected).execute()
+        assert [hit.id for hit in result] == ["4"]
+        assert {b.value: b.count for b in result.facets[kind].buckets} == {
+            "apartment": 1,
+            "cottage": 1,
+        }
+        if backend.features.has(Feature.FACET_SEARCH):
+            values = search.query(query).facet_values(kind, "ap")
+            assert [(b.value, b.count) for b in values] == [("apartment", 1)]
+
+    def test_relaxing_recalculates_how_many_words_must_match(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.TEXT_MINIMUM_MATCH)
+        text = "sea garden castle moat"
+        assert ids(search.query(Match(text, at_least=-1))) == []
+        # Dropping "moat" lowers the threshold from three words to two.
+        relaxed = search.query(Match(text, at_least=-1, relax=True))
+        assert ids(relaxed) == ["1"]
+        assert asyncio.run(aids(relaxed)) == ["1"]
+
+    def test_counting_words_before_choosing_the_best_in_a_group(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MINIMUM_MATCH, Feature.RESULTS_COLLAPSE)
+        index = ConformancePlaceIndex
+        query = search.query(Match("sea city loft view", at_least=2))
+        ranked = ids(query)
+        assert sorted(ranked) == ["2", "4"]
+        # Native scores can give a rarer word more weight than two others.
+        if backend.features.support(Feature.TEXT_MINIMUM_MATCH) is Support.EMULATED:
+            assert ranked[0] == "2"
+        best = query.only(index.title).collapse(index.kind).execute()
+        assert [hit.id for hit in best] == ranked[:1]
+        assert best.total == 1
+
     def test_a_typed_last_word_still_counts_towards_the_words_needed(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
@@ -423,6 +483,9 @@ class TextConformance(ConformanceBase):
         assert ids(search.query("flat", prefix_last=True)) == ["4"]
         typing = Match("cabin quiet", operator=Operator.AND, prefix_last=True)
         assert ids(search.query(typing)) == ["3"], "a last stopword is left out"
+        if backend.features.has(Feature.TEXT_MINIMUM_MATCH):
+            counted = Match("quiet forest garden", at_least=-1)
+            assert sorted(ids(search.query(counted))) == ["1", "3"]
 
     def test_profiles_choose_the_fields_a_search_reads(
         self, backend: BaseBackend, titled: Search[ConformanceTitledIndex]

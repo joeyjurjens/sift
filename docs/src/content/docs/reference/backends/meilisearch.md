@@ -100,6 +100,7 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
 | Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Up to 1,000 hits fetched |
 | Cursors over relevance | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
+| A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each word separately and keeps up to 1,000 qualifying hits. The lower of 1,000 and `max_total_hits` limits each word and the final results. Totals and facets cover only those results. | One request per word, plus a search for facets, field sorting or pins |
 | Hybrid search | Native or emulated | Native (`hybrid.semanticRatio`) for text plus a vector, without `order_by()` or a cursor. Otherwise sift fuses two searches. | When fused, two searches |
 
 These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches, facet value search and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
@@ -109,7 +110,6 @@ These features are unsupported:
 - `match()` on nested fields;
 - combined text queries (`a | b`);
 - cursors over distance;
-- a number or share of the words (`Match(at_least=...)`);
 - typo rules for one search (`Fuzzy(typos=...)`): Meilisearch keeps them per index;
 - pinning vector search results, and sorting vector searches;
 - snapshots;
