@@ -203,7 +203,7 @@ Hybrid searches always rank by relevance, so `order_by()` and cursors raise `Inv
 | Backend | Vector search |
 |---|---|
 | Memory, SQLite | Exact. Every candidate is scored, which is fine for small indexes. |
-| PostgreSQL | `pgvector` with an HNSW index. Set the `vectors` option. With pgvector 0.8 or later, filtered searches use iterative scans and still find `k` hits. |
+| PostgreSQL | Exact by default: SQL compares the vector of every document that passes the filters. Set `vectors` to use `pgvector` with an HNSW index. With pgvector 0.8 or later, filtered searches use iterative scans and still find `k` hits. |
 | Elasticsearch | `dense_vector` and the `knn` query |
 | OpenSearch | `knn_vector` (Lucene HNSW) and the `knn` query |
 | Meilisearch | A `userProvided` embedder per field. Cosine only. |

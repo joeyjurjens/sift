@@ -51,6 +51,7 @@ from python_sift.backends.sql.base import (
     SqlTextCompiler,
     TextPart,
 )
+from python_sift.backends.sql.postgres_vectors import score as exact_score
 from python_sift.backends.sql.postgres_words import IndexedWords
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, DocumentError
@@ -468,13 +469,23 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
 
     @handles(Nearest)
     def nearest(self, node: Nearest) -> TextPart:
-        """The k closest among the filtered documents, via pgvector.
+        """The k closest among the filtered documents.
 
-        The vector is read from ``data`` with the same expression as the
+        With pgvector, read from ``data`` with the same expression as the
         per-index HNSW index, so the planner can use it.
         """
         declared = self.index.get_field(node.field)
         assert isinstance(declared, VectorField)
+        if not self.backend.vectors:
+            stored = self.backend.table.c.data.op("->", return_type=pg.JSONB())(
+                _key(node.field)
+            )
+            present = sa.func.jsonb_typeof(stored) == "array"
+            # A boolean query can rank rows without a vector too.
+            value = exact_score(
+                sa.case((present, stored)), node.vector, declared.similarity
+            )
+            return self.closest(node.k, present, value.desc(), value)
         operator, score = _VECTOR_OPERATORS[declared.similarity]
         query = "[" + ",".join(repr(x) for x in node.vector) + "]"
         distance = self.backend.vector(node.field, declared).op(
@@ -528,6 +539,7 @@ class PostgresBackend(SqlBackend):
                 Feature.TEXT_TYPO_RULES,
                 Feature.TEXT_TYPO_PER_SEARCH,
                 Feature.TEXT_TYPO_EXACT_WORDS,
+                Feature.VECTOR_NEAREST,
             }
         ),
     )
@@ -678,7 +690,7 @@ class PostgresBackend(SqlBackend):
         # HNSW scans stop after ef_search candidates, so a filtered search
         # could return fewer than k hits. Iterative scans (pgvector 0.8+)
         # keep scanning until enough rows pass the filters.
-        if find_nearest(spec.query) is None:
+        if not self.vectors or find_nearest(spec.query) is None:
             return
         if self.iterative_scans():
             self.run(sa.text("SET LOCAL hnsw.iterative_scan = relaxed_order"))

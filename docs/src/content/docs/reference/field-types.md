@@ -68,7 +68,7 @@ Every field takes these options. They are all keyword-only.
 | `DateField`, `DateTimeField` | `date` | `pdate` | hidden numeric field | JSON |
 | `BooleanField` | `boolean` | `boolean` | boolean | JSON |
 | `GeoPointField` | `geo_point` | `location` | `_geo` (Meilisearch: one per document) / geopoint | JSON, with distance computed in SQL |
-| `VectorField` | `dense_vector` / `knn_vector` | `DenseVectorField` | embedder / `float[]` | `pgvector` / scored in Python |
+| `VectorField` | `dense_vector` / `knn_vector` | `DenseVectorField` | embedder / `float[]` | JSONB scored in SQL or `pgvector` / scored in Python |
 
 Engines that filter and sort decimals store them as doubles. Very precise decimals are therefore filtered with double precision.
 

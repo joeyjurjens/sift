@@ -70,7 +70,7 @@ Notes after a mark describe limits, such as "one geo field". PostgreSQL's `fuzzy
 
 | Feature | Memory | PostgreSQL | SQLite | Elasticsearch | OpenSearch | Meilisearch | Typesense | Solr |
 |---|---|---|---|---|---|---|---|---|
-| Vector search | ✓ exact | with `vectors` | ✓ exact | ✓ | ✓ | ✓ cosine only | ✓ cosine, inner product | ✓ |
+| Vector search | ✓ exact | E exact or ✓ with `vectors` | ✓ exact | ✓ | ✓ | ✓ cosine only | ✓ cosine, inner product | ✓ |
 | Engine embeds text | – | – | – | – | ✓ | ✓ | ✓ | – |
 | Hybrid search | E | E | E | E | ✓ (see notes) | ✓ (see notes) | ✓ (see notes) | E |
 
@@ -106,6 +106,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 | Facet value search | Memory, PostgreSQL, SQLite, Solr | Reads the field's 1,000 most common values among the matches and keeps those with a word starting with the typed text | One request. Exact unless the field has more than 1,000 distinct values among the matches. |
 | Text variants | Memory, PostgreSQL, SQLite, Meilisearch, Typesense; keyword and normalized variants everywhere | Copies the field's value into the variant when indexing | Larger documents |
 | Hybrid search | Memory, PostgreSQL, SQLite, Elasticsearch, Solr; others in some cases | Runs the text and the vector search with the same filters, and merges them with reciprocal rank fusion | Two searches. Facets and highlights come from the text side. |
+| Vector search | PostgreSQL by default | Scores JSONB vectors in SQL | Compares every dimension of each candidate after filters |
 
 ### Features with a cost on every backend
 

@@ -280,7 +280,6 @@ class TestPostgresAsyncEngine(BackendConformance):
             "OPTIONS": {
                 "url": url,
                 "async_url": url,
-                "vectors": True,
                 "table": "sift_engine_async",
             },
         }

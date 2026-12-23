@@ -5,9 +5,14 @@ from django.db import connections
 
 import pytest
 
+from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.handler import backends
 from python_sift.backends.sql.base import SqlRequest
+from python_sift.query.nodes import Similarity
+from python_sift.schema.fields import VectorField
+from python_sift.schema.index import Index
 from python_sift.testing import BackendConformance, ConformancePlaceIndex
+from python_sift.testing.vectors import VectorConformance
 
 pytestmark = pytest.mark.containers
 
@@ -35,6 +40,54 @@ def postgres_database(postgres_url: str) -> Iterator[str]:
     yield alias
     connections[alias].close()
     del connections.settings[alias]
+
+
+class TestPostgresWithoutPgvector(VectorConformance):
+    @pytest.fixture
+    def alias(self, settings, postgres_database, django_db_blocker) -> Iterator[str]:
+        settings.SEARCH_BACKENDS = {
+            **settings.SEARCH_BACKENDS,
+            "plain": {
+                "BACKEND": "django_sift.backends.postgres.PostgresBackend",
+                "OPTIONS": {"database": postgres_database, "table": "sift_plain"},
+            },
+        }
+        backends.close_all()
+        with django_db_blocker.unblock():
+            yield "plain"
+
+    @pytest.mark.parametrize(
+        ("metric", "expected"),
+        [
+            (Similarity.COSINE, [0.8, 0.5, 0.0]),
+            (Similarity.DOT_PRODUCT, [2.0, 0.5, 0.0]),
+            (Similarity.L2, [1 / 2, 1 / 5, 1 / 21]),
+        ],
+    )
+    def test_exact_scores_skip_missing_vectors(self, backend, metric, expected):
+        class Points(Index):
+            point = VectorField(dims=2, similarity=metric, null=True)
+
+            class Meta:
+                name = "sift_plain_points"
+
+        assert backend.features.support(Feature.VECTOR_NEAREST) is Support.EMULATED
+        backend.setup(Points)
+        backend.upsert(
+            Points,
+            Points.prepare_many(
+                [
+                    {"id": 1, "point": (3, 4)},
+                    {"id": 2, "point": (0, 0)},
+                    {"id": 3, "point": (-1, 0)},
+                    {"id": 4, "point": None},
+                ]
+            ),
+        ).wait()
+        query = Points.search(Points.point.nearest((1, 0))).using(backend.alias)
+        result = query.execute()
+        assert result.total == 3
+        assert [hit.score for hit in result] == pytest.approx(expected)
 
 
 class TestPostgresBackend(BackendConformance):

@@ -43,7 +43,7 @@ sift.search_backends.configure(
 | `rank` | `"ts_rank"` | The ranking function. `"ts_rank"` ranks by how often the words occur. `"ts_rank_cd"` also considers how close together they are. |
 | `rank_normalization` | `0` | PostgreSQL's [normalization flags](https://www.postgresql.org/docs/current/textsearch-controls.html#TEXTSEARCH-RANKING), summed, from 0 to 63. `0` ignores the document's length. |
 | `fuzzy` | `False` | Uses `pg_trgm` for `Fuzzy` queries and "did you mean" instead of checking the vocabulary in sift. |
-| `vectors` | `False` | Enables vector search, using the `pgvector` extension. |
+| `vectors` | `False` | Uses `pgvector` and HNSW indexes instead of comparing every candidate's vector. |
 | `vector_index` | `{}` | HNSW index tuning. `m` and `ef_construction` apply when the index is built, so changing them needs a rebuild. `ef_search` applies to each search. |
 
 `sift setup` creates the extensions that the enabled options need. The database user needs the privilege to create extensions. Alternatively, have a superuser run `CREATE EXTENSION pg_trgm` and `CREATE EXTENSION vector` first.
@@ -131,9 +131,11 @@ The backend performs well into the hundreds of thousands of documents.
 |---|---|
 | Emulated | Synonyms (added to the query), stopwords (removed from the query, in addition to `config`'s own), search box syntax (parsed by sift), more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
 | Emulated by default | `Fuzzy` and "did you mean". Set `fuzzy` to use `pg_trgm` instead. |
-| Needs an option | Vector search needs `vectors`. |
+| Vector search | Exact in SQL by default. Set `vectors` to use `pgvector`. |
 | Unsupported | Snapshots, custom analyzers |
 | Native | Everything else |
+
+By default, PostgreSQL compares the query with the JSONB vector of every document that passes the filters. This needs no extension or rebuild. The cost grows with the number of candidates and dimensions.
 
 With pgvector 0.8 or later, filtered vector searches use iterative index scans. They still return `k` hits when the filters exclude many of the nearest vectors.
 

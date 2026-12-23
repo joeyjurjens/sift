@@ -79,7 +79,7 @@ See [PostgreSQL](backends/postgres.md#options) for details.
 | `rank` | `"ts_rank"` | The ranking function: `"ts_rank"` or `"ts_rank_cd"`. |
 | `rank_normalization` | `0` | PostgreSQL's rank normalization flags, summed (0 to 63). |
 | `fuzzy` | `False` | Uses `pg_trgm` for typo tolerance and "did you mean" instead of checking the vocabulary in sift. |
-| `vectors` | `False` | Enables vector search through `pgvector`. |
+| `vectors` | `False` | Uses `pgvector` and HNSW instead of exact vector comparisons in SQL. |
 | `vector_index` | `{}` | HNSW tuning: `m`, `ef_construction` and `ef_search`. |
 
 ### SQLite
