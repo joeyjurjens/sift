@@ -86,6 +86,7 @@ def popular_first(params):
 | "Did you mean" | Emulated | Reads which words typo-tolerant searches matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
+| Keyword fields in text searches | Emulated | Checks the stored values against the normalized text and combines them with the word matches. Totals and facets cover up to 1,000 results. | A separate filter search per keyword field, up to 1,000 hits each |
 | Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Extra pages of up to 250 hits |
 | Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each typed word separately (up to 1,000 hits per word, or fewer if the engine allows fewer), counts the matching ids and keeps the top 1,000 that qualify. Totals and facets cover only those. | One or more requests per word |

@@ -124,6 +124,7 @@ class TypesenseBackend(BaseBackend):
         emulated=frozenset(
             {
                 Feature.TEXT_MINIMUM_MATCH,
+                Feature.TEXT_KEYWORD_VALUES,
                 Feature.PAGINATION_CURSOR,
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
                 Feature.RANKING_BOOST,

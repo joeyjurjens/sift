@@ -66,3 +66,14 @@ class KeywordConformance(ConformanceBase):
         self, coded: Search[ConformanceCodedIndex]
     ) -> None:
         assert asyncio.run(aids(coded.query("221 2411")))[0] == "clamp"
+
+    def test_a_code_can_match_without_returning_the_matching_field(
+        self, coded: Search[ConformanceCodedIndex]
+    ) -> None:
+        index = ConformanceCodedIndex
+        by_code = coded.query("AB 12/3", fields=[index.reference_match]).only(
+            index.title
+        )
+        (hit,) = by_code.execute().hits
+        assert hit.doc.title == "Bicycle bell"
+        assert hit.doc.reference_match is None

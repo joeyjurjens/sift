@@ -156,7 +156,11 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     filterable = {KEY_FIELD}
     sortable = {KEY_FIELD}
     for name, declared in fields.items():
-        if declared.filterable or declared.facetable:
+        if (
+            declared.filterable
+            or declared.facetable
+            or (declared.searchable and declared.element.type_name == "keyword")
+        ):
             filterable.add(name)
             filterable.add(attribute(index, name))
         if declared.sortable:

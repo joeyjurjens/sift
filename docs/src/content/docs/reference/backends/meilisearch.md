@@ -35,7 +35,7 @@ SEARCH_BACKENDS = {
 | Setting | Value |
 |---|---|
 | `searchableAttributes` | The searchable fields, ordered by boost, highest first |
-| `filterableAttributes` | The filterable and facetable fields, plus `sift_key`, `_geo`, `_geojson` and, for nested fields, `sift_c_<field>`, `sift_v_<field>` and `sift_e_<field>.<sub-field>` |
+| `filterableAttributes` | The filterable and facetable fields, searchable keyword fields, plus `sift_key`, `_geo`, `_geojson` and, for nested fields, `sift_c_<field>`, `sift_v_<field>` and `sift_e_<field>.<sub-field>` |
 | `sortableAttributes` | The sortable fields, plus `sift_key` and `_geo` |
 | `rankingRules` | The default rules, with `sort` moved to the front and `exactness` moved before `wordPosition` |
 | `synonyms`, `stopWords` | Your synonym and stopword rules |

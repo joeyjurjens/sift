@@ -96,9 +96,7 @@ Some codes carry a word in front, such as "WAGO 221/413". Its whole value starts
 
 ## Engines
 
-The memory, SQLite, PostgreSQL, Elasticsearch, OpenSearch and Solr backends compare keyword fields by their whole value, as this page describes.
-
-Meilisearch and Typesense take one query string for all fields, so they read keyword fields as words. The console offers them the matching choices of text fields. Meilisearch joins words typed apart, so "221 2411" still finds "2212411", but it ranks by its own rules. Typesense leaves out dashes and slashes inside a word, but a code typed with a space doesn't find one stored without.
+Every backend compares keyword fields by their whole value. On Meilisearch and Typesense, sift searches the codes separately from the words and combines up to 1,000 hits from each search. Totals and facets cover the top 1,000 combined results at most.
 
 ## See also
 

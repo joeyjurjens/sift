@@ -156,7 +156,7 @@ Facets show the normalized values. For that reason, normalize a variant that is 
 
 A searchable keyword field matches the whole text someone types, after the field's normalizer, not its single words. In a [search profile](relevance.md#search-profiles), `Matching.WORDS` matches the exact value, and `Matching.PREFIX` also matches values that start with the text. An equal value ranks above one that only starts with the text. `prefix_last=True` doesn't change how a keyword field matches: with `WORDS`, it matches complete values only.
 
-Meilisearch and Typesense take one query string for all fields, so they read keyword fields as words instead. See [Searching codes](../django/searching-codes.md) for a full example.
+On Meilisearch and Typesense, sift combines separate searches for the words and each keyword field, keeping up to 1,000 hits. Run setup on existing Meilisearch indexes to make searchable keywords filterable. See [Searching codes](../django/searching-codes.md) for a full example.
 
 ## Variants: one value stored several ways
 

@@ -113,7 +113,7 @@ Search boxes use `main`. To use another profile, pass `profile` to `python_sift.
 
 ### Profiles on Meilisearch and Typesense
 
-Meilisearch and Typesense take a single query per search. On these engines a profile becomes one query over all its fields, and keyword fields are read as words.
+Meilisearch and Typesense take a single query per search. A profile with only text fields normally becomes one query over all of them. For [keyword fields](fields.md#keyword-fields-in-text-searches), sift searches each value separately and combines the results.
 
 Typesense matches each field as a prefix or not, as the profile says.
 

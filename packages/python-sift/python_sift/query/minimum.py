@@ -1,8 +1,11 @@
-"""Count matching words on engines that can only drop them from the ends.
+"""Combine searches on engines that take only one query string.
 
 A single request can miss a hit that matched just the first and last
 words. Search each word separately so the engine still handles typos,
 single-word synonyms and prefixes. Repeated occurrences in a hit count only once.
+
+Keyword fields need the whole search text, not its words. They contribute
+their own filtered hits to the same ranking.
 """
 
 from collections import Counter, defaultdict
@@ -13,7 +16,18 @@ from typing import TYPE_CHECKING
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, run
 from python_sift.query import fusion, relax
-from python_sift.query.nodes import DocumentIds, Hybrid, Match, Node, Or, Pinned
+from python_sift.query.nodes import (
+    Compare,
+    Comparison,
+    DocumentIds,
+    Hybrid,
+    Match,
+    Node,
+    Or,
+    Pinned,
+    StartsWith,
+    ValueMatch,
+)
 from python_sift.query.sorting import SCORE
 from python_sift.results import Hit, Results
 from python_sift.text.words import WORD
@@ -26,18 +40,24 @@ if TYPE_CHECKING:
 
 def needed(backend: "BaseBackend", spec: "SearchSpec") -> bool:
     query = spec.query
-    if (
-        query is None
-        or backend.features.support(Feature.TEXT_MINIMUM_MATCH) is not Support.EMULATED
-    ):
+    if query is None:
         return False
     if isinstance(query, Pinned):
         query = query.query
     if isinstance(query, Hybrid):
         query = query.text
-    return any(
-        isinstance(node, Match) and node.at_least is not None
-        for node in (query.children if isinstance(query, Or) else (query,))
+    if isinstance(query, Or):
+        return any(_combines(backend, part) for part in query.children)
+    return _combines(backend, query)
+
+
+def _combines(backend: "BaseBackend", node: Node) -> bool:
+    if isinstance(node, ValueMatch):
+        return backend.features.support(Feature.TEXT_KEYWORD_VALUES) is Support.EMULATED
+    return (
+        isinstance(node, Match)
+        and node.at_least is not None
+        and backend.features.support(Feature.TEXT_MINIMUM_MATCH) is Support.EMULATED
     )
 
 
@@ -106,6 +126,50 @@ def _remember[I: "Index"](
     hits[hit.id] = replace(previous, highlights=marked)
 
 
+def _values[I: "Index"](
+    backend: "BaseBackend",
+    index: type[I],
+    probe: "SearchSpec",
+    part: ValueMatch,
+    limit: int,
+    hits: dict[str, Hit[I]],
+    scores: dict[str, float],
+) -> Steps[bool]:
+    if not part.value:
+        return True
+    condition = (
+        StartsWith(part.field, part.value)
+        if part.prefix
+        else Compare(part.field, Comparison.EQ, part.value)
+    )
+    fields = probe.fields
+    if fields is not None and part.field not in fields:
+        fields = (*fields, part.field)
+    filtered = replace(
+        probe,
+        query=None,
+        filters=(*probe.filters, condition),
+        fields=fields,
+        highlight=(),
+    )
+    found = yield from _window(backend, index, filtered, limit)
+    for hit in found:
+        # Engine filters can ignore case or match a prefix within a value.
+        # Compare the actual stored value before admitting the hit.
+        value = hit.doc._data.get(part.field)
+        values = value if isinstance(value, list | tuple) else (value,)
+        if part.value in values:
+            scores[hit.id] += part.boost
+        elif part.prefix and any(
+            isinstance(v, str) and v.startswith(part.value) for v in values
+        ):
+            scores[hit.id] += part.boost * 0.5
+        else:
+            continue
+        hits.setdefault(hit.id, hit)
+    return found.total_is_exact
+
+
 def search[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> Steps[Results[I]]:
@@ -149,6 +213,11 @@ def _count[I: "Index"](
     exact = True
     # A mixed profile matches if any one of its field groups matches.
     for part in query.children if isinstance(query, Or) else (query,):
+        if isinstance(part, ValueMatch):
+            exact &= yield from _values(
+                backend, index, probe, part, limit, hits, scores
+            )
+            continue
         searches, required = _queries(part)
         counts: Counter[str] = Counter()
         ranks: defaultdict[str, float] = defaultdict(float)
