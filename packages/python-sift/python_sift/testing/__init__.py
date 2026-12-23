@@ -14,8 +14,24 @@ Assertions stick to what users can rely on everywhere: membership, order and
 counts, never exact relevance scores. Each concern is a mixin of its own
 (``python_sift.testing.text``, ``python_sift.testing.facets``, …), so a backend can also
 run only some. Requires pytest.
+
+For testing how well a project's own searches rank, instead of a backend, see
+``python_sift.relevance``.
 """
 
+from python_sift.relevance import (
+    RelevanceCase,
+    RelevanceChange,
+    RelevanceComparison,
+    RelevanceOutcome,
+    RelevanceReport,
+    aassert_relevant,
+    acompare_relevance,
+    aevaluate_relevance,
+    assert_relevant,
+    compare_relevance,
+    evaluate_relevance,
+)
 from python_sift.testing.configured import ConfiguredConformance
 from python_sift.testing.documents import (
     CODED,
@@ -96,11 +112,22 @@ __all__ = [
     "LanguageConformance",
     "NestedConformance",
     "RankingConformance",
+    "RelevanceCase",
+    "RelevanceChange",
+    "RelevanceComparison",
+    "RelevanceOutcome",
+    "RelevanceReport",
     "SearchingConformance",
     "SortingPagingConformance",
     "TextConformance",
     "TrickyConformance",
     "VectorConformance",
+    "aassert_relevant",
+    "acompare_relevance",
+    "aevaluate_relevance",
+    "assert_relevant",
+    "compare_relevance",
+    "evaluate_relevance",
 ]
 
 

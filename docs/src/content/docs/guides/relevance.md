@@ -283,6 +283,8 @@ Rewriters apply to every search, so they can't see who is searching. For rules t
 
 ## See also
 
+- [Testing relevance](testing-relevance.md), to check what a new ranking improves and what gets worse
+
 - [Search console](../django/search-console.md#ranking-and-synonyms), to edit these settings in the Django admin
 - [Languages](languages.md)
 - [Analytics](../django/analytics.md), to find searches that need a synonym or a curation

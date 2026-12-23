@@ -100,6 +100,8 @@ Django's PostgreSQL and SQLite backends write to the search table on Django's ow
 
 ## See also
 
+- [Testing relevance](../guides/testing-relevance.md), to compare search configurations on the same queries
+
 - [Testing your search](../guides/testing.md)
 - [Troubleshooting](../troubleshooting.md)
 - [Management commands](../reference/django/management-commands.md)

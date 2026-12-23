@@ -53,6 +53,8 @@ The fixture also puts back the backends' previous settings and the registered re
 
 ## What to assert
 
+For queries with known good answers, [test relevance](testing-relevance.md) against expected and unwanted documents. You can compare two profiles or backends on the same queries before switching.
+
 Assert which documents come back, in what order, and how many. Don't assert scores. Each engine computes relevance in its own way, and the memory backend's score is a simple word count. Tests that check membership, order and counts give the same result on every engine.
 
 ## Make the test backend behave like production

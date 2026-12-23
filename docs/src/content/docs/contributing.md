@@ -175,6 +175,7 @@ packages/
 │   │                      filters.py, paging.py, declared.py (SearchParams)
 │   ├── configuration.py   settings an admin layers over the code's indexes
 │   ├── checks.py, registry.py, exceptions.py
+│   ├── relevance.py       relevance cases, reports and comparisons
 │   └── testing/           the shared backend test suite: BackendConformance (__init__)
 │                          composing a mixin per concern (text.py, filters.py, facets.py, …),
 │                          base.py (fixtures, documents loaded once per class) and
