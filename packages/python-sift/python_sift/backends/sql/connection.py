@@ -92,9 +92,12 @@ class EngineConnection:
         self, statement: Executable, batch: int
     ) -> Generator[Iterator[tuple[Any, ...]]]:
         with self._connection() as connection:
-            with connection.execute(
-                statement, execution_options={"yield_per": batch}
-            ) as rows:
+            # PostgreSQL requires a transaction for a server-side cursor.
+            buffered = self.dialect.name == "postgresql" and getattr(
+                connection.connection.driver_connection, "autocommit", False
+            )
+            options = {} if buffered else {"yield_per": batch}
+            with connection.execute(statement, execution_options=options) as rows:
                 yield (tuple(row) for row in rows)
 
     def executemany(

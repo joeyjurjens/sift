@@ -110,6 +110,23 @@ class TestPostgresEngine(BackendConformance):
         backends.close_all()
         yield "sql"
 
+    def test_facet_values_on_an_autocommit_engine(
+        self, search, search_backends, postgres_url
+    ):
+        url = sa.make_url(postgres_url).set(drivername="postgresql+psycopg")
+        engine = sa.create_engine(url, isolation_level="AUTOCOMMIT")
+        search_backends["autocommit"] = {
+            "BACKEND": "python_sift.backends.postgres.PostgresBackend",
+            "OPTIONS": {"engine": engine, "table": "sift_engine", "vectors": True},
+        }
+        try:
+            values = search.using("autocommit").facet_values(
+                ConformancePlaceIndex.kind, "ap"
+            )
+            assert [(b.value, b.count) for b in values] == [("apartment", 2)]
+        finally:
+            engine.dispose()
+
     def test_ranking_and_vector_index_options(
         self, search_backends: dict[str, Any], postgres_url: str
     ) -> None:
