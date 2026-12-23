@@ -554,28 +554,17 @@ class Search[I: "Index"]:
 
     def execute(self) -> "Results[I]":
         plan = picking.plan(self)
-        backend = self.get_backend()
         if plan is not None:
-            counts = plan.counts(plan.counting.rewritten())
-            index = self.stored_index()
-            return picking.merge(
-                plan.main.execute(),
-                [(count, backend.execute(index, count.spec)) for count in counts],
-            )
+            return plan.execute()
+        backend = self.get_backend()
         results = backend.execute(self.stored_index(), self.rewritten())
         return self._annotate(results, backend.alias)
 
     async def aexecute(self) -> "Results[I]":
         plan = picking.plan(self)
-        backend = self.get_backend()
         if plan is not None:
-            counts = plan.counts(await plan.counting.arewritten())
-            index = self.stored_index()
-            main, *found = await asyncio.gather(
-                plan.main.aexecute(),
-                *(backend.aexecute(index, count.spec) for count in counts),
-            )
-            return picking.merge(main, zip(counts, found, strict=True))
+            return await plan.aexecute()
+        backend = self.get_backend()
         spec = await self.arewritten()
         return self._annotate(
             await backend.aexecute(self.stored_index(), spec), backend.alias

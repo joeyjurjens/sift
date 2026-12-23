@@ -13,9 +13,7 @@ from python_sift.exceptions import InvalidSearch
 from python_sift.query.nodes import And, AnyOf, Compare, Comparison, Exists, Node, Or
 
 FACET_SCAN = 1000
-"""Values or documents sift looks through where it counts facets itself:
-the values an emulated ``facet_values()`` searches, the products a
-``pick_within`` facet is counted from."""
+"""Batch size for facet value lookups and ``pick_within`` counts."""
 
 
 class CalendarInterval(StrEnum):

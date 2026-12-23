@@ -120,7 +120,7 @@ These features cost extra on every backend, including those where they are nativ
 | Feature | Cost |
 |---|---|
 | A multi-select range facet with a selection | One extra count-only query for its own counts |
-| `pick_within()` with selections | One extra request per facet on the nested field with a selection; counts exact over the first 1,000 matches |
+| `pick_within()` with selections | Reads all qualifying documents per grouped facet in batches of up to 1,000. Refuses incomplete counts. |
 | `sift.in_queryset()` on a search engine | One database query for the ids, and no result cache |
 | `MultiSearch` page `n` | Each search fetches its first `n × size` hits |
 

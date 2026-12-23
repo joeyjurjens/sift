@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.steps import Call, Offload, Steps
 from python_sift.exceptions import InvalidCursor, UnsupportedFeature
-from python_sift.query import hybrid, positions, rerank
+from python_sift.query import hybrid, picking, positions, rerank
 
 if TYPE_CHECKING:
     from python_sift.backends.base.base import BaseBackend
@@ -26,6 +26,7 @@ MAX_OPEN = 32
 class _Entry:
     result: "Results[Any]"
     expires: float
+    counts: tuple[picking.Count, ...]
 
 
 class Store:
@@ -110,7 +111,12 @@ class Store:
         return replace(first, hits=tuple(hits), raw=None, spec=plain)
 
     def page[I: "Index"](
-        self, backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+        self,
+        backend: "BaseBackend",
+        index: type[I],
+        spec: "SearchSpec",
+        *,
+        counts: tuple[picking.Count, ...] = (),
     ) -> Steps["Results[I]"]:
         backend.validate(spec, index)
         snapshot = spec.snapshot
@@ -145,13 +151,15 @@ class Store:
             self._reserve()
             try:
                 first = yield from self._collect(backend, index, plain, limit)
+                if counts:
+                    first = yield from picking.counted(backend, index, first, counts)
                 if len(first.hits) < start + spec.page_size:
                     return replace(first, hits=first.hits[start:], spec=spec)
                 result = yield Offload(lambda: deepcopy(first))
                 key = secrets.token_urlsafe(24)
                 with self._lock:
                     self._entries[key] = _Entry(
-                        result, time.monotonic() + snapshot.keep_alive
+                        result, time.monotonic() + snapshot.keep_alive, counts
                     )
                     self._schedule()
             finally:
@@ -172,7 +180,11 @@ class Store:
                         "This snapshot has expired; start again from the first page."
                     )
                 result = entry.result
-                if result.index is not index or result.spec != plain:
+                if (
+                    result.index is not index
+                    or result.spec != plain
+                    or entry.counts != counts
+                ):
                     raise InvalidCursor("This snapshot came from another search.")
                 entry.expires = now + snapshot.keep_alive
         page_hits = result.hits[start : start + spec.page_size]

@@ -22,23 +22,30 @@ it, the selections on the field's facets hold for one element together:
   (its own left out, so values stay pickable together, red *and* blue):
   with "M" ticked, the colour facet counts products with an M variant of
   that colour. The elements come with the documents, so sift counts them
-  itself, alike on every engine: exact up to ``FACET_SCAN`` (1,000) products a
-  facet's count search finds (fewer where an engine pages less), and
-  from those first ones beyond. One extra request per facet in a group
-  with a selection.
+  itself, alike on every engine. Each facet in a group with a selection
+  costs one search, in pages of up to ``FACET_SCAN`` products. If the
+  engine can't return all of them, sift refuses to report partial counts.
 """
 
+import asyncio
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
+from heapq import nsmallest
+from math import gcd
 from typing import TYPE_CHECKING, Any
 
-from python_sift.query import facets
+from python_sift.backends.base.features import Feature, Support
+from python_sift.backends.base.steps import Call, Steps, arun, run
+from python_sift.exceptions import UnsupportedFeature
+from python_sift.query import cursor, facets
 from python_sift.query.evaluate import element_test
 from python_sift.query.facets import FACET_SCAN, TermsFacet
 from python_sift.query.nodes import And, AnyOf, Node, Within
+from python_sift.query.sorting import by_score
 from python_sift.results import Bucket, FacetResult, FacetResults
 
 if TYPE_CHECKING:
+    from python_sift.backends.base.base import BaseBackend
     from python_sift.query.search import Search, SearchSpec
     from python_sift.results import Results
     from python_sift.schema.index import Index
@@ -149,6 +156,47 @@ class Plan:
                 found.append(Count(original, facet, others, spec))
         return tuple(found)
 
+    def execute(self) -> "Results[Any]":
+        return run(self._search())
+
+    async def aexecute(self) -> "Results[Any]":
+        return await arun(self._search())
+
+    def _search(self) -> Steps["Results[Any]"]:
+        backend = self.main.get_backend()
+        index = self.main.stored_index()
+        rewritten = yield Call(self.counting.rewritten, self.counting.arewritten)
+        counts = self.counts(rewritten)
+        if self.main.spec.snapshot is None:
+
+            async def together() -> tuple["Results[Any]", list[FacetResult]]:
+                main, found = await asyncio.gather(
+                    self.main.aexecute(),
+                    asyncio.gather(
+                        *(arun(_count(backend, index, count)) for count in counts)
+                    ),
+                )
+                return main, [result for result, _ in found]
+
+            main, found = yield Call(
+                lambda: (
+                    self.main.execute(),
+                    [run(_count(backend, index, count))[0] for count in counts],
+                ),
+                together,
+            )
+            return _merge(main, found)
+        if backend.features.support(Feature.PAGINATION_SNAPSHOT) is Support.EMULATED:
+            # The stored hits already exclude products that another choice
+            # would admit. Save the facets at collection time, not on replay.
+            spec = yield Call(self.main.rewritten, self.main.arewritten)
+            main = yield from backend._snapshots.page(
+                backend, index, spec, counts=counts
+            )
+            return self.main._annotate(main, backend.alias)
+        main = yield Call(self.main.execute, self.main.aexecute)
+        return (yield from counted(backend, index, main, counts))
+
 
 def plan(search: "Search[Any]") -> Plan | None:
     """How to run ``search``; None when nothing needs picking."""
@@ -167,10 +215,11 @@ def plan(search: "Search[Any]") -> Plan | None:
         filters=(*spec.filters, *within),
         facets=tuple(f for f in spec.facets if id(f) not in grouped_facets),
     )
-    limit = search.get_backend().features.limits.max_page_size
+    limits = search.get_backend().features.limits
     counting = replace(
         spec,
         sort=(),
+        boosts=(),
         highlight=(),
         snippets=None,
         collapse=None,
@@ -178,12 +227,38 @@ def plan(search: "Search[Any]") -> Plan | None:
         after_sort="",
         snapshot=None,
         page=1,
-        page_size=FACET_SCAN if limit is None else min(limit, FACET_SCAN),
+        page_size=limits.page_size(
+            min(FACET_SCAN, limits.max_total_hits or FACET_SCAN)
+        ),
+        cache=spec.cache and spec.snapshot is None,
     )
     return Plan(replace(search, spec=main), replace(search, spec=counting))
 
 
-def _count(count: Count, found: "Results[Any]") -> FacetResult:
+def counted(
+    backend: "BaseBackend",
+    index: type["Index"],
+    results: "Results[Any]",
+    counts: tuple[Count, ...],
+) -> Steps["Results[Any]"]:
+    # A point-in-time id can change with every request. Pass it on from
+    # the main search through each facet and back to the caller's cursor.
+    snapshot = results.spec.snapshot
+    found = []
+    for count in counts:
+        result, snapshot = yield from _count(backend, index, count, snapshot)
+        found.append(result)
+    return _merge(
+        replace(results, spec=replace(results.spec, snapshot=snapshot)), found
+    )
+
+
+def _count(
+    backend: "BaseBackend",
+    index: type["Index"],
+    count: Count,
+    snapshot: cursor.Snapshot | None = None,
+) -> Steps[tuple[FacetResult, cursor.Snapshot | None]]:
     """The facet's values counted on the elements meeting the group's other
     selections: a product counts once per value one of its qualifying
     elements has."""
@@ -195,22 +270,99 @@ def _count(count: Count, found: "Results[Any]") -> FacetResult:
         else (lambda element: True)
     )
     tally: dict[Any, int] = {}
-    for hit in found.hits:
-        values: set[Any] = set()
-        for element in hit.doc._data.get(path) or ():
-            if test(element):
-                value = element.get(sub)
-                for item in value if isinstance(value, list) else [value]:
-                    if item is not None:
-                        values.add(item)
-        for value in values:
-            tally[value] = tally.get(value, 0) + 1
+    page = replace(count.spec, snapshot=snapshot)
+    seen = 0
+    previous: set[str] = set()
+    while True:
+        found: Results[Any] = yield Call(
+            lambda: backend.execute(index, page), lambda: backend.aexecute(index, page)
+        )
+        snapshot = found.spec.snapshot
+        if not seen:
+            total = found.total
+        ids = {hit.id for hit in found.hits}
+        if (
+            not found.total_is_exact
+            or found.total != total
+            or len(found.hits) != min(page.page_size, total - seen)
+            or len(ids) != len(found.hits)
+            or not previous.isdisjoint(ids)
+        ):
+            raise UnsupportedFeature(
+                f"pick_within() counts for {count.facet.field} with incomplete "
+                "matches or an inexact total",
+                backend=backend.alias,
+                hint="Narrow the search with filters or try again when the index is stable.",
+            )
+        for hit in found.hits:
+            values: set[Any] = set()
+            for element in hit.doc._data.get(path) or ():
+                if test(element):
+                    value = element.get(sub)
+                    for item in value if isinstance(value, list) else [value]:
+                        if item is not None:
+                            values.add(item)
+            for value in values:
+                tally[value] = tally.get(value, 0) + 1
+        seen += len(found.hits)
+        if seen == total:
+            return _buckets(count, tally), snapshot
+        previous = ids
+        page = _following(backend, page, found, seen)
+
+
+def _following(
+    backend: "BaseBackend", page: "SearchSpec", found: "Results[Any]", seen: int
+) -> "SearchSpec":
+    # Native cursors can continue past a backend's offset window.
+    features = backend.features
+    key = found.hits[-1].sort_key
+    scored = by_score(page)
+    if (
+        key is not None
+        and features.support(Feature.PAGINATION_CURSOR) is Support.NATIVE
+        and (
+            not scored
+            or features.support(Feature.PAGINATION_CURSOR_BY_RELEVANCE)
+            is Support.NATIVE
+        )
+    ):
+        return replace(
+            page,
+            snapshot=found.spec.snapshot,
+            after=key,
+            after_sort=cursor.sort_fingerprint(page.sort, scored),
+        )
+    limit = features.limits.max_total_hits
+    size = page.page_size
+    if limit is not None:
+        if found.total > limit:
+            raise UnsupportedFeature(
+                f"pick_within() counts beyond {limit} matches",
+                backend=backend.alias,
+                hint="Narrow the search with filters or raise the backend's paging limit.",
+            )
+        if seen + size > limit:
+            # Numbered pages must start exactly at `seen` and end within
+            # the window, even when its size isn't a multiple of the batch.
+            size = gcd(seen, limit)
+    return replace(
+        page,
+        page=seen // size + 1,
+        page_size=size,
+        after=None,
+        after_sort="",
+        snapshot=found.spec.snapshot,
+    )
+
+
+def _buckets(count: Count, tally: dict[Any, int]) -> FacetResult:
+    facet = count.counted
     chosen = set(facet.selected)
-    ordered = sorted(tally.items(), key=lambda item: (-item[1], str(item[0])))
-    buckets = [
-        Bucket(value, tallied, value in chosen)
-        for value, tallied in ordered[: facet.size]
-    ]
+    ordered = nsmallest(
+        facet.size, tally.items(), key=lambda item: (-item[1], str(item[0]))
+    )
+    buckets = [Bucket(value, tallied, value in chosen) for value, tallied in ordered]
     shown = {bucket.value for bucket in buckets}
     buckets += [
         Bucket(value, tally.get(value, 0), True)
@@ -220,12 +372,10 @@ def _count(count: Count, found: "Results[Any]") -> FacetResult:
     return FacetResult(count.facet.field, tuple(buckets))
 
 
-def merge(
-    results: "Results[Any]", counted: Iterable[tuple[Count, "Results[Any]"]]
-) -> "Results[Any]":
+def _merge(results: "Results[Any]", counted: Iterable[FacetResult]) -> "Results[Any]":
     """``results`` with the grouped facets' counts, selections marked (a
     selected value with no count left still shows, at 0)."""
     merged = dict(results.facets.items())
-    for count, found in counted:
-        merged[count.facet.field] = _count(count, found)
+    for facet in counted:
+        merged[facet.field] = facet
     return replace(results, facets=FacetResults(merged))
