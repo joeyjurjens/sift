@@ -29,6 +29,27 @@ class ESFamilyConformance(BackendConformance):
     def only_cabins(self, request: Any) -> Any:
         raise NotImplementedError
 
+    def test_facet_values_page_past_false_word_boundaries(self, backend, loaded):
+        class Labels(sift.Index):
+            tags = sift.ListField(sift.KeywordField(), facetable=True)
+
+            class Meta:
+                name = "sift_word_boundaries"
+
+        common = [f"aaa_zen{i}" for i in range(1001)]
+        search = loaded.ensure(
+            backend,
+            Labels,
+            [
+                {"id": 1, "tags": [*common, "zenith", "Évora"]},
+                {"id": 2, "tags": common},
+            ],
+        )
+        assert [b.value for b in search.facet_values(Labels.tags, "zen", size=1)] == [
+            "zenith"
+        ]
+        assert [b.value for b in search.facet_values(Labels.tags, "év")] == ["Évora"]
+
     @pytest.mark.usefixtures("changes_places")
     def test_ids_over_512_bytes_are_refused_and_never_looked_up(
         self, backend, search
