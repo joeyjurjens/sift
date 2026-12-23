@@ -21,6 +21,26 @@ in characters Meilisearch neither refuses in a key nor folds in a filter
 MAX_FACET_BYTES = 468
 """Meilisearch filters and facets by a string's first 468 bytes (milli's
 ``MAX_FACET_VALUE_LENGTH``)."""
+ELEMENTS_PREFIX = "sift_e_"
+"""Before a nested field's name: its elements for ``match()``, each value under
+its sub-field and the element's position. Meilisearch flattens an array of
+objects into one list per key, which loses the values that belong together;
+keys per position keep them."""
+COUNT_PREFIX = "sift_c_"
+"""Before a nested field's name: how many elements it has."""
+COVERED_PREFIX = "sift_v_"
+"""Before a nested field's name: which sub-fields the document has positions
+for (``covered``). Documents written before a sub-field was filterable lack
+it, and ``match()`` would judge them without that sub-field's values."""
+POSITIONS_VERSION = 1
+"""Goes up when positions are stored differently, so older ones don't count."""
+MAX_FILTER_BYTES = 500_000
+"""How long ``match()`` may make one search's filter. A search repeats its
+filter in every facet and bucket query, up to some hundred, and Meilisearch
+takes 100 MB per request by default."""
+MAX_ATTRIBUTES = 65_536
+"""How many attributes Meilisearch keeps per index; one document past it
+fails the whole batch it's written with."""
 GEO_FIELD = "_geo"
 GEOJSON_FIELD = "_geojson"
 
@@ -90,6 +110,32 @@ def attribute(index: type["Index"], name: str) -> str:
     if index.get_field(name).element.type_name in NUMERIC_SHADOW:
         return NUMBER_PREFIX + name
     return name
+
+
+def count_attribute(path: str) -> str:
+    """The attribute holding how many elements a nested field has."""
+    return COUNT_PREFIX + path
+
+
+def covered_attribute(path: str) -> str:
+    """The attribute listing the sub-fields a document has positions for."""
+    return COVERED_PREFIX + path
+
+
+def covered(name: str) -> str:
+    """How that list names a sub-field: spelled as keys are, since filters
+    would take ``Size`` for ``size``."""
+    return f"{POSITIONS_VERSION}:{document_key(name)}"
+
+
+def positions_attribute(path: str, name: str) -> str:
+    """The attribute holding a sub-field's value per element, by position."""
+    return f"{ELEMENTS_PREFIX}{path}.{name}"
+
+
+def element_attribute(path: str, name: str, position: int) -> str:
+    """The attribute of one sub-field of the element at ``position``."""
+    return f"{positions_attribute(path, name)}.{position}"
 
 
 def literal(value: Any) -> str:

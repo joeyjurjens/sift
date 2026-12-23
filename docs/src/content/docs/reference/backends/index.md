@@ -37,7 +37,7 @@ Notes after a mark describe limits, such as "one geo field". "with `fuzzy`" mean
 | Feature | Memory | PostgreSQL | SQLite | Elasticsearch | OpenSearch | Meilisearch | Typesense | Solr |
 |---|---|---|---|---|---|---|---|---|
 | Filters, `startswith` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (no excluding by `startswith`) | ✓ |
-| Nested `match()` | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ (no negation inside) | ✓ |
+| Nested `match()` | ✓ | ✓ | ✓ | ✓ | ✓ | E | ✓ (no negation inside) | ✓ |
 | Geo radius, box, polygon | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding) | ✓ |
 | Sort by distance | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Ranking boosts (`boost()`) | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
@@ -97,6 +97,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 | Pinned results | OpenSearch, Solr | Each pinned id as a clause with a constant score above any relevance score | None |
 | Pinned results | Meilisearch | Fetches the pinned documents first, then searches without them | One extra request |
 | Multi-select facets | Meilisearch, Typesense | One extra query per selected facet, so its own counts ignore its selection | Extra queries, in the same multi-search request |
+| Nested `match()` | Meilisearch | Stores filterable values by position and checks all conditions at the same position | A larger index and one extra request to find the longest list |
 | Ranges, stats | Meilisearch, Typesense | Stats from the engine's facet stats; one count query per range | Extra queries, in the same multi-search request |
 | Histograms | Meilisearch, Typesense | The field's bounds with the search, then a count per bucket | A second request; at most 100 buckets |
 | Histograms | Solr | The field's min and max, then a `range` facet | A second request; numeric histograms at most 100 buckets |

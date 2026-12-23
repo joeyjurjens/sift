@@ -24,14 +24,17 @@ How sift maps onto Meilisearch:
 - Dates, datetimes and decimals are also stored as numbers in hidden
   ``sift_n_<field>`` attributes, which filters and sorting use; the first geo
   field is stored as ``_geo``.
+- Nested fields' elements are stored a second time in ``sift_e_<field>``, one
+  key per sub-field and position, so ``match()`` can filter the positions one by one. How
+  many there are is asked first, in a request of its own.
 - Meilisearch has one query string per search, so text queries must be a
   single ``Match``/``Phrase``/``Fuzzy``/``Autocomplete`` (optionally
   ``Pinned``); ``And``/``Or`` of text raises ``UnsupportedFeature``. Every
   word is typo-tolerant, so ``Fuzzy`` is a plain query here.
 - Pinned results, disjunctive facets and histogram, range and stats facets
   are emulated with extra queries, sent together in multi-search requests:
-  a search takes one, plus one before it when pinning and one after it for
-  histogram buckets.
+  a search takes one, plus one before it when pinning, one before it with
+  ``match()`` filters and one after it for histogram buckets.
 - Writes are tasks: ``WriteResult.wait()`` waits for the task and raises if
   it failed. Document ids may only contain ``a-z A-Z 0-9 - _``.
 - Rebuilds fill a staging index and swap it in atomically.

@@ -1,10 +1,29 @@
 """Meilisearch runs the shared suite plus its own mapping tests."""
 
+import asyncio
+import datetime as dt
+from decimal import Decimal
+from types import SimpleNamespace
+
 import pytest
+import requests
+from meilisearch.errors import MeilisearchApiError
 
 import python_sift as sift
+from python_sift import configuration, indexing
+from python_sift.backends.base.features import Feature, Support
+from python_sift.backends.base.handler import backends
 from python_sift.backends.meilisearch import MeilisearchBackend
-from python_sift.exceptions import DocumentError, UnsupportedFeature
+from python_sift.backends.meilisearch.compiler import FilterCompiler
+from python_sift.backends.meilisearch.schema import settings_for, to_meili
+from python_sift.backends.meilisearch.values import MAX_FILTER_BYTES
+from python_sift.configuration import FieldSettings, IndexSettings
+from python_sift.exceptions import (
+    BackendError,
+    ConfigurationError,
+    DocumentError,
+    UnsupportedFeature,
+)
 from python_sift.query import cursor
 from python_sift.testing import (
     PLACES,
@@ -12,9 +31,484 @@ from python_sift.testing import (
     ConformancePlaceIndex,
 )
 
-pytestmark = pytest.mark.containers
+
+class Option(sift.Object):
+    color = sift.KeywordField(filterable=True, facetable=True, null=True)
+    size = sift.KeywordField(filterable=True, facetable=True)
+    price = sift.DecimalField(filterable=True, null=True)
+    from_day = sift.DateField(filterable=True, null=True)
+    note = sift.TextField(null=True)
 
 
+class ShirtIndex(sift.Index):
+    title = sift.TextField()
+    brand = sift.KeywordField(filterable=True, facetable=True)
+    rank = sift.IntegerField(filterable=True, sortable=True)
+    options = sift.NestedField(Option)
+
+    class Meta:
+        name = "sift_meili_shirts"
+
+
+def shirt(key, brand, options):
+    return {
+        "id": key,
+        "title": "Linen shirt",
+        "brand": brand,
+        "rank": int(key),
+        "options": [
+            {"color": color, "size": size, "price": price, "from_day": day}
+            for color, size, price, day in options
+        ],
+    }
+
+
+DAY = dt.date(2027, 1, 2)
+SHIRTS = [
+    shirt("1", "acme", [("red", "M", 10, None), ("blue", "S", 20, None)]),
+    # Red and M, on different elements.
+    shirt("2", "acme", [("red", "S", 10, None), ("blue", "M", 20, None)]),
+    # Red and M on the last of more elements than any other shirt has.
+    shirt("3", "zeta", [("blue", "S", 20, None)] * 11 + [("red", "M", 30, DAY)]),
+    shirt("4", "zeta", []),
+    shirt("5", "acme", [(None, "M", None, None)]),
+]
+
+
+def compiled(node, most):
+    return FilterCompiler(ShirtIndex, "meili", {"options": most}).compile(node)
+
+
+def test_elements_are_stored_by_position_with_only_what_filters_read():
+    elements = [("red", "M", 10, DAY), (None, "M", 10, DAY)]
+    doc = ShirtIndex.prepare(shirt("1", "acme", elements))
+    stored = to_meili(ShirtIndex, doc)
+    seconds = (DAY - dt.date(1970, 1, 1)).days * 86400
+    assert stored["sift_c_options"] == 2
+    assert stored["sift_v_options"] == ["1:color", "1:size", "1:price", "1:from_5fday"]
+    assert stored["sift_e_options"] == {
+        "color": {"0": "red"},
+        "size": {"0": "M", "1": "M"},
+        "price": {"0": 10.0, "1": 10.0},
+        "from_day": {"0": seconds, "1": seconds},
+    }
+    filterable = settings_for(ShirtIndex, [])["filterableAttributes"]
+    assert {
+        "sift_c_options",
+        "sift_v_options",
+        "sift_e_options.color",
+    } <= set(filterable)
+    assert "sift_e_options.note" not in filterable
+
+
+def test_match_filters_every_position_on_its_own():
+    options = ShirtIndex.options
+    red_medium = options.match((options.color == "red") & ~(options.size == "M"))
+    assert compiled(red_medium, 2) == " OR ".join(
+        f"(sift_c_options > {n} AND "
+        f'((sift_e_options.color.{n} = "red") AND '
+        f'(NOT (sift_e_options.size.{n} = "M"))))'
+        for n in (0, 1)
+    )
+    # No document has an element: nothing matches, and its negation is everything.
+    assert compiled(red_medium, 0) == "sift_key NOT EXISTS"
+    assert compiled(~red_medium, 0) == "NOT (sift_key NOT EXISTS)"
+
+
+def test_match_compares_dates_and_decimals_as_numbers():
+    options = ShirtIndex.options
+    dated = options.match(options.from_day.exists() & (options.price <= Decimal(15)))
+    assert compiled(dated, 1) == (
+        "(sift_c_options > 0 AND ((NOT (sift_e_options.from_day.0 NOT EXISTS "
+        "OR sift_e_options.from_day.0 IS NULL OR sift_e_options.from_day.0 IS EMPTY)) "
+        'AND (sift_e_options.price.0 <= "15.0")))'
+    )
+
+
+def test_a_match_asks_how_many_elements_there_are_first(monkeypatch):
+    backend = MeilisearchBackend("meili", {})
+    sent = []
+
+    def answer(queries):
+        sent.append(queries)
+        if "facets" in queries[0]:
+            stats = {"sift_c_options": {"min": 0, "max": 3}}
+            return [{"facetStats": stats}, {"totalHits": 0}]
+        return [{"hits": [], "totalHits": 0} for _ in queries]
+
+    monkeypatch.setattr(backend, "_multi", answer)
+    options = ShirtIndex.options
+    matching = ShirtIndex.search().filter(options.match(options.color == "red"))
+    backend.execute(ShirtIndex, matching.spec)
+    (counting, uncovered), (main,) = sent
+    assert counting["facets"] == ["sift_c_options"]
+    assert counting["hitsPerPage"] == 0 and "filter" not in counting
+    # Only what this match() reads has to be there.
+    assert uncovered["filter"] == 'NOT ((sift_v_options = "1:color"))'
+    assert main["filter"].count("sift_c_options >") == 3
+    # The second copy of the elements isn't sent back with the hits.
+    assert "options" in main["attributesToRetrieve"]
+    assert "sift_e_options" not in main["attributesToRetrieve"]
+    # The number can grow with any write, so it's asked again.
+    backend.execute(ShirtIndex, matching.spec)
+    assert len(sent) == 4
+    # Searches without match() don't pay for it.
+    backend.execute(ShirtIndex, ShirtIndex.search().spec)
+    assert len(sent) == 5
+    assert backend.features.support(Feature.FILTER_NESTED) is Support.EMULATED
+
+
+@pytest.fixture
+def configured():
+    """Applies field settings to ShirtIndex, as an admin's would be."""
+    previous = configuration.provider
+
+    def apply(**fields):
+        settings = IndexSettings(fields=fields)
+        configuration.use(lambda index: settings if index is ShirtIndex else None)
+
+    yield apply
+    configuration.use(previous)
+
+
+def test_configuration_decides_which_sub_fields_match(configured):
+    configured(
+        **{
+            "options.note": FieldSettings(filterable=True),
+            "options.price": FieldSettings(filterable=False),
+        }
+    )
+    row = shirt("1", "acme", [("red", "M", 10, DAY)])
+    row["options"][0]["note"] = "Slim fit"
+    stored = to_meili(ShirtIndex, ShirtIndex.prepare(row))
+    assert stored["sift_e_options"]["note"] == {"0": "Slim fit"}
+    assert "price" not in stored["sift_e_options"]
+    filterable = settings_for(ShirtIndex, [])["filterableAttributes"]
+    assert "sift_e_options.note" in filterable
+    assert "sift_e_options.price" not in filterable
+
+
+@pytest.mark.parametrize("name", ["sift_c_parts", "sift_e_parts", "sift_v_parts"])
+def test_a_field_named_like_the_stored_elements_is_refused(name):
+    attrs = {
+        "parts": sift.NestedField(Option),
+        name: sift.KeywordField(),
+        "Meta": type("Meta", (), {"name": f"clash_{name}"}),
+    }
+    clashing = type("ClashingIndex", (sift.Index,), attrs)
+    with pytest.raises(ConfigurationError, match=name):
+        settings_for(clashing, [])
+
+
+def test_a_match_too_long_to_send_is_refused_before_its_built(monkeypatch):
+    options = ShirtIndex.options
+    many = options.match(options.size.any_of([f"size {n}" for n in range(1000)]))
+    assert len(compiled(many, 10)) < MAX_FILTER_BYTES
+    built = []
+    build = FilterCompiler._at
+    monkeypatch.setattr(
+        FilterCompiler,
+        "_at",
+        lambda self, node, at: built.append(at) or build(self, node, at),
+    )
+    with pytest.raises(UnsupportedFeature, match="60,000 elements"):
+        compiled(many, 60_000)
+    assert built == [59_999]
+    # Together, too: each of these fits on its own.
+    compiled(many, 25)
+    with pytest.raises(UnsupportedFeature):
+        compiled(many & options.match(options.size == "M") & many, 25)
+
+
+def engine(monkeypatch, backend, *, uncovered=0, documents=3, refuses=False):
+    """Answers for an existing index: how many documents lack positions, or
+    that it can't filter by them."""
+
+    def answer(queries):
+        if refuses:
+            message = "Attribute `sift_v_options` is not filterable."
+            raise BackendError(f"Meilisearch: {message}")
+        return [{"hits": [], "totalHits": uncovered} for _ in queries]
+
+    live = SimpleNamespace(
+        get_stats=lambda: SimpleNamespace(number_of_documents=documents)
+    )
+    client = SimpleNamespace(get_raw_index=lambda uid: {}, index=lambda uid: live)
+    updated = []
+    monkeypatch.setattr(backend, "_multi", answer)
+    monkeypatch.setattr(backend, "_client", client)
+    monkeypatch.setattr(backend, "create_index", lambda index, uid: updated.append(uid))
+    return updated
+
+
+WILDCARD = {"OPTIONS": {"index_settings": {"filterableAttributes": ["*"]}}}
+
+
+@pytest.mark.parametrize("options", [{}, WILDCARD])
+def test_documents_without_their_positions_are_noticed(monkeypatch, options):
+    backend = MeilisearchBackend("meili", options)
+    updated = engine(monkeypatch, backend, uncovered=1)
+    with pytest.raises(ConfigurationError, match="sift rebuild"):
+        backend.setup(ShirtIndex)
+    assert not updated
+    # In a search too, rather than finding too little or, negated, too much.
+    matching = ShirtIndex.search().exclude(red_medium())
+    with pytest.raises(ConfigurationError, match="sift rebuild"):
+        backend.execute(ShirtIndex, matching.spec)
+    # Neither searches nor indexes without match() are held up.
+    backend.execute(ShirtIndex, ShirtIndex.search().spec)
+    backend.setup(ConformancePlaceIndex)
+    assert updated == ["sift_conformance_places"]
+    updated = engine(monkeypatch, backend, uncovered=0)
+    backend.setup(ShirtIndex)
+    assert updated == ["sift_meili_shirts"]
+
+
+def test_setup_of_an_index_from_before_positions_were_filterable(monkeypatch):
+    backend = MeilisearchBackend("meili", {})
+    engine(monkeypatch, backend, refuses=True)
+    with pytest.raises(ConfigurationError, match="sift rebuild"):
+        backend.setup(ShirtIndex)
+    updated = engine(monkeypatch, backend, refuses=True, documents=0)
+    backend.setup(ShirtIndex)
+    assert updated == ["sift_meili_shirts"]
+    # Own settings that leave the positions out only rule out match().
+    own = {"index_settings": {"filterableAttributes": ["brand"]}}
+    backend = MeilisearchBackend("meili", {"OPTIONS": own})
+    updated = engine(monkeypatch, backend, refuses=True)
+    backend.setup(ShirtIndex)
+    assert updated == ["sift_meili_shirts"]
+
+
+class FakeServer:
+    """The tasks of a rebuild: each write succeeds, or fails when told to."""
+
+    def __init__(self):
+        self.tasks = {}
+        self.indexes = {"sift_meili_shirts"}
+        self.failing = False
+        self.swapped = False
+
+    def _task(self, status="succeeded"):
+        uid = len(self.tasks) + 1
+        error = {"message": "too many attributes"} if status == "failed" else None
+        task = SimpleNamespace(uid=uid, task_uid=uid, status=status, error=error)
+        self.tasks[uid] = task
+        return task
+
+    def get_raw_index(self, uid):
+        if uid not in self.indexes:
+            raise MeilisearchApiError("", missing_index())
+        return {}
+
+    def create_index(self, uid, options):
+        self.indexes.add(uid)
+        return self._task()
+
+    def delete_index(self, uid):
+        self.indexes.remove(uid)
+        return self._task()
+
+    def swap_indexes(self, pairs):
+        self.swapped = True
+        return self._task()
+
+    def index(self, uid):
+        return SimpleNamespace(
+            update_settings=lambda settings: self._task(),
+            add_documents=lambda docs, primary_key: self._task(
+                "failed" if self.failing else "succeeded"
+            ),
+        )
+
+    def wait_for_task(self, uid, timeout_in_ms):
+        return self.tasks[uid]
+
+    def get_tasks(self, parameters):
+        failed = [t for t in self.tasks.values() if t.status == "failed"]
+        return SimpleNamespace(results=failed[::-1][:1])
+
+
+def missing_index():
+    response = requests.Response()
+    response.status_code = 404
+    response._content = b'{"message": "not found", "code": "index_not_found"}'
+    return response
+
+
+@pytest.fixture
+def server(search_backends, monkeypatch):
+    search_backends["meili"] = {
+        "BACKEND": "python_sift.backends.meilisearch.MeilisearchBackend"
+    }
+    backend = backends["meili"]
+    fake = FakeServer()
+    monkeypatch.setattr(backend, "_client", fake)
+    monkeypatch.setattr(backend, "_ranking_rules", [])
+    return fake
+
+
+def test_a_rebuild_with_a_failed_write_leaves_the_live_index(server):
+    server._task("failed")  # an earlier rebuild's, under the same name
+    indexing.rebuild(ShirtIndex, SHIRTS, using=["meili"])
+    assert server.swapped
+    server.swapped, server.failing = False, True
+    with pytest.raises(BackendError, match="too many attributes"):
+        indexing.rebuild(ShirtIndex, SHIRTS, using=["meili"])
+    assert not server.swapped
+    assert server.indexes == {"sift_meili_shirts"}
+    assert backends["meili"].rebuilding(ShirtIndex) is None
+    # So the next one can start.
+    server.failing = False
+    asyncio.run(indexing.arebuild(ShirtIndex, SHIRTS, using=["meili"]))
+    assert server.swapped
+
+
+def test_a_write_from_elsewhere_that_failed_stops_a_rebuild_too(server):
+    rebuild = backends["meili"].start_rebuild(ShirtIndex)
+    rebuild.upsert(ShirtIndex.prepare_many(SHIRTS))
+    server._task("failed")
+    with pytest.raises(BackendError, match="too many attributes"):
+        rebuild.promote()
+    assert not server.swapped
+
+
+def test_a_document_with_more_elements_than_the_index_can_hold_is_refused():
+    backend = MeilisearchBackend("meili", {})
+    backend.check_document(ShirtIndex, ShirtIndex.prepare(SHIRTS[2]))
+    huge = shirt("1", "acme", [("red", "M", 1, None)] * 20_000)
+    doc = ShirtIndex.prepare(huge)
+    with pytest.raises(DocumentError, match="nested elements"):
+        backend.check_document(ShirtIndex, doc)
+
+
+def test_a_range_is_met_by_one_value():
+    # As two comparisons, prices of 10 and 20 would each meet one.
+    price = ShirtIndex.options.price
+    between = FilterCompiler(ShirtIndex, "meili").compile(
+        price.range(Decimal(12), Decimal(18))
+    )
+    assert between == 'sift_n_options.price "12.0" TO "18.0"'
+
+
+def red_medium():
+    options = ShirtIndex.options
+    return options.match((options.color == "red") & (options.size == "M"))
+
+
+@pytest.mark.containers
+class TestMatchingOneElement:
+    @pytest.fixture
+    def shirts(self, meilisearch_backend):
+        backend = backends[meilisearch_backend]
+        assert isinstance(backend, MeilisearchBackend)
+        if backend.index_exists(backend.index_uid(ShirtIndex)):
+            backend.clear(ShirtIndex).wait()
+        backend.setup(ShirtIndex)
+        backend.upsert(ShirtIndex, ShirtIndex.prepare_many(SHIRTS)).wait()
+        return ShirtIndex.search().using(meilisearch_backend)
+
+    @staticmethod
+    def found(search):
+        return sorted(hit.id for hit in search.execute())
+
+    def test_conditions_hold_for_one_element_at_any_position(self, shirts) -> None:
+        options = ShirtIndex.options
+        assert self.found(shirts.filter(red_medium())) == ["1", "3"]
+        assert self.found(shirts.exclude(red_medium())) == ["2", "4", "5"]
+        not_medium = options.match((options.color == "red") & ~(options.size == "M"))
+        assert self.found(shirts.filter(not_medium)) == ["2"]
+        # An element without a colour isn't red; a shirt without elements has none.
+        not_red = options.match(options.color != "red")
+        assert self.found(shirts.filter(not_red)) == ["1", "2", "3", "5"]
+        dated = options.match(options.from_day.exists() & (options.price > Decimal(20)))
+        assert self.found(shirts.filter(dated)) == ["3"]
+        assert self.found(shirts.filter(red_medium() | (ShirtIndex.rank == 4))) == [
+            "1",
+            "3",
+            "4",
+        ]
+
+    async def _all(self, search):
+        return sorted(hit.id for hit in await search.aexecute())
+
+    def test_async_searches_match_too(self, shirts) -> None:
+        assert asyncio.run(self._all(shirts.filter(red_medium()))) == ["1", "3"]
+
+    def test_a_longer_document_is_matched_as_soon_as_its_written(self, shirts) -> None:
+        assert self.found(shirts.filter(red_medium())) == ["1", "3"]
+        many = [("blue", "S", 20, None)] * 40 + [("red", "M", 30, None)]
+        backend = shirts.get_backend()
+        longer = ShirtIndex.prepare_many([shirt("6", "acme", many)])
+        backend.upsert(ShirtIndex, longer).wait()
+        assert self.found(shirts.filter(red_medium())) == ["1", "3", "6"]
+
+    def test_a_document_without_its_positions_is_noticed(self, shirts) -> None:
+        backend = shirts.get_backend()
+        old = to_meili(ShirtIndex, ShirtIndex.prepare(SHIRTS[0])) | {"sift_key": "old"}
+        live = backend.client.index(backend.index_uid(ShirtIndex))
+        for covered in (None, ["1:color"]):
+            old["sift_v_options"] = covered
+            backend.wait(live.add_documents([old]))
+            with pytest.raises(ConfigurationError, match="sift rebuild"):
+                shirts.filter(red_medium()).execute()
+            with pytest.raises(ConfigurationError, match="sift rebuild"):
+                backend.setup(ShirtIndex)
+        # It has the colours, so what only reads those can be answered.
+        options = ShirtIndex.options
+        blue = shirts.filter(options.match(options.color == "blue")).execute()
+        assert blue.total == 4
+
+    def test_a_failed_write_keeps_a_rebuild_from_going_live(self, shirts) -> None:
+        backend = shirts.get_backend()
+        rebuild = backend.start_rebuild(ShirtIndex, force=True)
+        rebuild.upsert(ShirtIndex.prepare_many(SHIRTS[:1]))
+        # Meilisearch refuses a document without its key.
+        backend.client.index(rebuild.target).add_documents([{"title": "No key"}])
+        with pytest.raises(BackendError):
+            rebuild.promote()
+        assert self.found(shirts) == ["1", "2", "3", "4", "5"]
+        assert not backend.index_exists(rebuild.target)
+        backend.start_rebuild(ShirtIndex).abort()
+
+    def test_totals_facets_and_pages_count_the_matches(self, shirts) -> None:
+        brand, rank = ShirtIndex.brand, ShirtIndex.rank
+        matching = shirts.query("linen").filter(red_medium())
+        picked = matching.facet(brand.terms(multi=True).select("acme")).execute()
+        assert [hit.id for hit in picked] == ["1"]
+        assert picked.total == 1
+        assert {b.value: b.count for b in picked.facets[brand].buckets} == {
+            "acme": 1,
+            "zeta": 1,
+        }
+        ordered = matching.order_by(rank.asc())
+        first = ordered.page(1, size=1).execute()
+        assert ([hit.id for hit in first], first.total) == (["1"], 2)
+        assert [hit.id for hit in ordered.page(2, size=1).execute()] == ["3"]
+        after = ordered.page(1, size=1).after(first.next_cursor).execute()
+        assert ([hit.id for hit in after], after.total) == (["3"], 2)
+        assert [(b.value, b.count) for b in matching.facet_values(brand, "z")] == [
+            ("zeta", 1)
+        ]
+
+    def test_pinned_documents_have_to_match_too(self, shirts) -> None:
+        pinned = shirts.query(sift.Pinned(("2", "3"), sift.Match("linen")))
+        results = pinned.filter(red_medium()).execute()
+        assert [hit.id for hit in results] == ["3", "1"]
+        assert results.total == 2
+        assert [len(hit.matched["options"]) for hit in results] == [1, 1]
+
+    def test_a_range_is_met_by_one_value(self, shirts) -> None:
+        price = ShirtIndex.options.price
+        assert self.found(shirts.filter(price.range(Decimal(12), Decimal(18)))) == []
+        assert self.found(shirts.filter(price.range(Decimal(20), Decimal(25)))) == [
+            "1",
+            "2",
+            "3",
+        ]
+
+
+@pytest.mark.containers
 class TestMeilisearchBackend(BackendConformance):
     @pytest.fixture
     def alias(self, meilisearch_backend: str) -> str:
@@ -79,8 +573,6 @@ class TestMeilisearchBackend(BackendConformance):
             nearest.order_by(index.price.asc()).execute()
 
     def test_list_fields_tokenize_in_their_language(self, backend) -> None:
-        from python_sift.backends.meilisearch.schema import settings_for
-
         class NotesIndex(sift.Index):
             tags = sift.ListField(sift.TextField(language="nl"))
 

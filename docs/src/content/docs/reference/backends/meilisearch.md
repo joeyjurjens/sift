@@ -35,7 +35,7 @@ SEARCH_BACKENDS = {
 | Setting | Value |
 |---|---|
 | `searchableAttributes` | The searchable fields, ordered by boost, highest first |
-| `filterableAttributes` | The filterable and facetable fields, plus `sift_key`, `_geo` and `_geojson` |
+| `filterableAttributes` | The filterable and facetable fields, plus `sift_key`, `_geo`, `_geojson` and, for nested fields, `sift_c_<field>`, `sift_v_<field>` and `sift_e_<field>.<sub-field>` |
 | `sortableAttributes` | The sortable fields, plus `sift_key` and `_geo` |
 | `rankingRules` | The default rules, with `sort` moved to the front and `exactness` moved before `wordPosition` |
 | `synonyms`, `stopWords` | Your synonym and stopword rules |
@@ -46,9 +46,30 @@ Dates, datetimes and decimals also get a numeric attribute, `sift_n_<field>`, so
 
 The first geo field is stored as `_geo`, and also as GeoJSON in `_geojson` for polygon filters. Meilisearch allows one geo point per document, so filtering or sorting by any other geo field raises `UnsupportedFeature`.
 
-A rebuild fills a new index and then swaps it with the old one.
+A rebuild fills a new index and then swaps it with the old one. It first waits for all its writes, however long they take. If one failed, the rebuild raises `BackendError`, the new index is deleted and the old one stays.
 
 Writes are tasks. `WriteResult.wait()` waits for the task to finish, and raises an exception if the task failed.
+
+### Nested fields
+
+Meilisearch can't filter within one element of an array: it reads a list of variants as one list of colours and one list of sizes. For `match()`, sift stores the filterable and facetable sub-fields of each element a second time in `sift_e_<field>`, under the sub-field's name and the element's position. `sift_c_<field>` holds the number of elements, and `sift_v_<field>` lists the sub-fields stored this way. A `match()` then becomes the same conditions on position 0, or on position 1, and so on.
+
+Meilisearch evaluates that filter itself, so totals, facets, paging and other filters work as in any search, and negation works inside and around `match()`. This is what it costs:
+
+- **One extra request per search with `match()`.** sift first asks how many elements the longest document has, and whether every document has its elements stored. Searches without `match()` don't pay this.
+- **A longer filter.** It repeats the conditions for every position in the longest document of the index, so one document with 500 variants makes every `match()` check 500 positions. sift raises `UnsupportedFeature` when the `match()` conditions of one search would take more than 500,000 bytes. With two short conditions, that is at about 4,000 elements in one document.
+- **A larger index and slower writes.** Every position of every sub-field is a filterable attribute of its own.
+- **A limit on elements.** Meilisearch holds 65,536 attributes per index. The longest document uses at least one for every combination of an element and a filterable or facetable sub-field. sift raises `DocumentError` for a document that goes over this limit on its own. If documents go over it together, their write task fails.
+
+A document that gains elements between the two requests of a search can be judged without its newest elements in that one search.
+
+Values compare as in [string filters](#string-filters), without regard to case. `hit.matched` is worked out by sift and compares exactly, so it can be empty for a hit whose value differs in case from the filter.
+
+An index filled before sift stored these elements needs a rebuild. So does an index that gains a nested field, or where a sub-field becomes filterable or facetable. This includes a sub-field made filterable in the admin. Until the rebuild, `sift setup` raises `ConfigurationError`, and so does the first write of each process, which runs the setup. Searches keep working, except that a `match()` on a sub-field some document lacks raises an error, so no results go missing silently.
+
+If you set `filterableAttributes` in `index_settings`, include the attributes from the table above. Without them, `match()` raises an error.
+
+On an index with a nested field `parts`, the names `sift_c_parts`, `sift_v_parts` and `sift_e_parts` are taken. A field of your own with such a name raises `ConfigurationError`.
 
 ### Document ids
 
@@ -94,6 +115,7 @@ Take care when you override the settings that sift generates: `searchableAttribu
 |---|---|---|---|
 | Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request |
 | Pinned results | Emulated | Fetches the pinned documents that pass the filters, then searches | One extra request, before the search |
+| `match()` on nested fields | Emulated | Stores each element by position, and filters every position. See [Nested fields](#nested-fields). | One extra request, before the search. A larger index, and a filter that grows with the longest document. |
 | Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request. At most 100 buckets. |
 | "Did you mean" | Emulated | Runs a typo-tolerant search per word, and reads which words the hits matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
@@ -107,7 +129,6 @@ These features are native: text matching, typo tolerance, search box syntax (wit
 
 These features are unsupported:
 
-- `match()` on nested fields;
 - combined text queries (`a | b`);
 - cursors over distance;
 - typo rules for one search (`Fuzzy(typos=...)`): Meilisearch keeps them per index;

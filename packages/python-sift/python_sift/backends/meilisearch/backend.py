@@ -24,17 +24,31 @@ from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.hosted.facets import NumericFacets
 from python_sift.backends.hosted.text import matched_words
 from python_sift.backends.meilisearch.compiler import FilterCompiler
-from python_sift.backends.meilisearch.planning import Plan, RangeCounting, plan
+from python_sift.backends.meilisearch.planning import (
+    Plan,
+    RangeCounting,
+    check_covered,
+    elements_queries,
+    matched_fields,
+    most_elements,
+    plan,
+    uncovered_query,
+)
 from python_sift.backends.meilisearch.results import matched_texts, parse_results
 from python_sift.backends.meilisearch.schema import (
     engine_embedded,
+    matchable,
     settings_for,
     to_meili,
     typo_tolerance,
 )
 from python_sift.backends.meilisearch.values import (
+    COUNT_PREFIX,
+    COVERED_PREFIX,
+    ELEMENTS_PREFIX,
     KEY_FIELD,
     KEY_HINT,
+    MAX_ATTRIBUTES,
     Json,
     attribute,
     keyable,
@@ -52,6 +66,13 @@ if TYPE_CHECKING:
     from python_sift.schema.index import Index
 
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_-]")
+_MATCH_ATTRIBUTE = re.compile(
+    f"attributes? `({COUNT_PREFIX}|{COVERED_PREFIX}|{ELEMENTS_PREFIX})", re.IGNORECASE
+)
+"""How Meilisearch names an attribute of ``match()`` it can't filter by."""
+REBUILD_TIMEOUT = 12 * 60 * 60
+"""Seconds a rebuild waits for each of its writes: Meilisearch takes them in
+together, so one can last as long as indexing everything does."""
 
 
 class MeilisearchRebuild(Rebuild):
@@ -68,12 +89,42 @@ class MeilisearchRebuild(Rebuild):
         self.target = staging_uid(self.live)
         if backend.index_exists(self.target):
             backend.wait(backend.client.delete_index(self.target))  # interrupted
-        backend.create_index(index, self.target)
+        self.created = backend.create_index(index, self.target)
+        """The last task before any document was written."""
+        self.staged: list[WriteResult] = []
 
     def upsert(self, docs: Iterable[Document]) -> WriteResult:
-        return self.backend.add_documents(self.target, self.index, list(docs))
+        written = self.backend.add_documents(self.target, self.index, list(docs))
+        self.staged.append(written)
+        return written
+
+    def _finish_writes(self) -> None:
+        """Wait for the documents; raise if any write to the staging index
+        failed, also one from elsewhere while the rebuild ran."""
+        for written in self.staged:
+            written.wait(REBUILD_TIMEOUT)
+        failed = self.backend.client.get_tasks(
+            {
+                "indexUids": [self.target],
+                "statuses": ["failed", "canceled"],
+                "limit": 1,  # the latest
+            }
+        ).results
+        if failed and failed[0].uid > self.created:
+            raise BackendError(
+                f"Meilisearch task {failed[0].uid} {failed[0].status}: "
+                f"{failed[0].error}"
+            )
 
     def promote(self) -> None:
+        try:
+            self._finish_writes()
+        except BackendError:
+            # The live index stays; without the staging one, a next rebuild
+            # can start and other writes stop following this one.
+            self.abort()
+            self.backend.note_rebuild(self.index, None)
+            raise
         client = self.backend.client
         if self.backend.index_exists(self.live):
             self.backend.wait(
@@ -88,11 +139,22 @@ class MeilisearchRebuild(Rebuild):
             )
 
     def abort(self) -> None:
-        self.backend.wait(self.backend.client.delete_index(self.target))
+        if self.backend.index_exists(self.target):
+            self.backend.wait(self.backend.client.delete_index(self.target))
 
 
 def staging_uid(uid: str) -> str:
     return f"{uid}__rebuild"
+
+
+def _refused(message: str) -> BackendError:
+    if _MATCH_ATTRIBUTE.search(message):
+        message += (
+            " match() reads attributes sift adds to an index with nested fields: "
+            "rebuild the index (sift rebuild), and list them if index_settings "
+            "sets filterableAttributes."
+        )
+    return BackendError(f"Meilisearch: {message}")
 
 
 class MeilisearchBackend(BaseBackend):
@@ -134,6 +196,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
                 Feature.RANKING_BOOST,
                 Feature.RANKING_PINNED,
+                Feature.FILTER_NESTED,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
@@ -215,7 +278,9 @@ class MeilisearchBackend(BaseBackend):
                 self.wait(self.client.delete_index(probe))
         return self._ranking_rules
 
-    def create_index(self, index: type["Index"], uid: str) -> None:
+    def create_index(self, index: type["Index"], uid: str) -> int:
+        """Create the index if needed and apply its settings; returns the
+        number of the task that did."""
         if not self.index_exists(uid):
             self.wait(self.client.create_index(uid, {"primaryKey": KEY_FIELD}))
         settings = {
@@ -226,10 +291,33 @@ class MeilisearchBackend(BaseBackend):
             "faceting": {"maxValuesPerFacet": self.max_values_per_facet},
             **self.index_settings,
         }
-        self.wait(self.client.index(uid).update_settings(settings))
+        task = self.client.index(uid).update_settings(settings)
+        self.wait(task)
+        return task.task_uid
 
     def setup(self, index: type["Index"]) -> None:
-        self.create_index(index, self.index_uid(index))
+        uid = self.index_uid(index)
+        self._check_covered(index, uid)
+        self.create_index(index, uid)
+
+    def _check_covered(self, index: type["Index"], uid: str) -> None:
+        """Raise when the index holds documents without the positions
+        ``match()`` filters by, before anything is written among them."""
+        fields = matchable(index)
+        if not fields or not self.index_exists(uid):
+            return
+        try:
+            (response,) = self._multi([uncovered_query(uid, fields)])
+        except BackendError as error:
+            if not _MATCH_ATTRIBUTE.search(str(error)):
+                raise
+            # Not filterable: set up before there were positions, or settings
+            # of the project's own, with which match() fails as loudly.
+            if "filterableAttributes" in self.index_settings:
+                return
+            documents = self.client.index(uid).get_stats().number_of_documents
+            response = {"totalHits": documents}
+        check_covered(uid, fields, response)
 
     def set_stopwords(self, index: type["Index"], words: frozenset[str]) -> None:
         self.wait(
@@ -272,6 +360,16 @@ class MeilisearchBackend(BaseBackend):
                 f"The {index._meta.name} document id {doc.id[:40]!r} can't be "
                 f"stored: {KEY_HINT}"
             )
+        needed = sum(
+            len(doc.data.get(path) or ()) * len(fields)
+            for path, fields in matchable(index).items()
+        )
+        if needed > MAX_ATTRIBUTES:
+            raise DocumentError(
+                f"The {index._meta.name} document {doc.id[:40]!r} has too many "
+                f"nested elements: match() needs {needed:,} attributes for them, "
+                f"and a Meilisearch index holds {MAX_ATTRIBUTES:,}."
+            )
 
     def _live_target(self, index: type["Index"]) -> str:
         return self.index_uid(index)
@@ -312,15 +410,35 @@ class MeilisearchBackend(BaseBackend):
     ) -> WriteResult:
         return self._delete_in(target, index, ids)
 
-    def plan(self, index: type["Index"], spec: "SearchSpec") -> Plan:
-        result = plan(index, spec, self.index_uid(index), self.alias)
+    def plan(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        elements: Mapping[str, int] | None = None,
+    ) -> Plan:
+        """``elements`` is needed with ``match()`` filters: ``_elements()``."""
+        result = plan(index, spec, self.index_uid(index), self.alias, elements)
         for hook in spec.native:
             result.main = hook(dict(result.main)) or result.main
         return result
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
-        """The multi-search request a spec becomes, for search previews."""
-        return {"queries": self.plan(index, spec).queries()}
+        """The multi-search request a spec becomes, for search previews. With
+        ``match()`` filters this asks Meilisearch how many elements there are."""
+        elements = converse(self._elements(index, spec), self._multi)
+        return {"queries": self.plan(index, spec, elements).queries()}
+
+    def _elements(
+        self, index: type["Index"], spec: "SearchSpec"
+    ) -> Exchange[list[Json], list[Json], dict[str, int]]:
+        """How many elements the nested fields under ``match()`` have at most."""
+        fields = matched_fields(spec)
+        if not fields:
+            return {}
+        uid = self.index_uid(index)
+        counts, uncovered = yield elements_queries(uid, fields)
+        check_covered(uid, fields, uncovered)
+        return most_elements(fields, counts)
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         return converse(self._search(index, spec), self._multi)
@@ -334,7 +452,7 @@ class MeilisearchBackend(BaseBackend):
         try:
             return self.client.multi_search(queries)["results"]
         except MeilisearchApiError as error:
-            raise BackendError(f"Meilisearch: {error.message}") from error
+            raise _refused(str(error.message)) from error
 
     async def _amulti(self, queries: list[Json]) -> list[Json]:
         response = await self.async_client.post(
@@ -345,16 +463,18 @@ class MeilisearchBackend(BaseBackend):
                 message = response.json().get("message")
             except ValueError:
                 message = None
-            raise BackendError(f"Meilisearch: {message or response.text[:500]}")
+            raise _refused(message or response.text[:500])
         return response.json()["results"]
 
     def _search[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> Exchange[list[Json], list[Json], "Results[I]"]:
-        """A search as multi-search rounds: pinned documents first, when
-        pinning (they shift the page); then the search with its facet
-        queries; then histogram buckets, once their bounds are known."""
-        search_plan = self.plan(index, spec)
+        """A search as multi-search rounds: how many elements ``match()`` has
+        to look at; pinned documents, when pinning (they shift the page);
+        then the search with its facet queries; then histogram buckets, once
+        their bounds are known."""
+        elements = yield from self._elements(index, spec)
+        search_plan = self.plan(index, spec, elements)
         numeric = NumericFacets(
             index, spec, RangeCounting(index, search_plan), backend=self.alias
         )
@@ -392,7 +512,8 @@ class MeilisearchBackend(BaseBackend):
         if spec.native or index.get_field(field).element.type_name not in TEXT_TYPES:
             # Hooks edit the main query, which the facet search doesn't send.
             return super()._facet_values(index, spec, field, prefix, size)
-        search_plan = self.plan(index, spec)
+        elements = converse(self._elements(index, spec), self._multi)
+        search_plan = self.plan(index, spec, elements)
         common = search_plan.common
         if "vector" in common or "hybrid" in common:
             return super()._facet_values(index, spec, field, prefix, size)

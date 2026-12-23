@@ -1,6 +1,6 @@
 """The queries a search becomes, sent together in multi-search requests."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -14,12 +14,15 @@ from python_sift.backends.meilisearch.values import (
     Json,
     all_of,
     attribute,
+    count_attribute,
+    covered,
+    covered_attribute,
     geo_field,
     literal,
 )
 from python_sift.display import highlight
-from python_sift.exceptions import UnsupportedFeature
-from python_sift.query.nodes import DocumentIds
+from python_sift.exceptions import ConfigurationError, UnsupportedFeature
+from python_sift.query.nodes import DocumentIds, FieldNode, Within
 from python_sift.query.sorting import SCORE
 
 if TYPE_CHECKING:
@@ -89,6 +92,71 @@ def keyset(keys: Sequence[SortKey], values: Sequence[Any]) -> str:
     return " OR ".join(f"({clause})" for clause in clauses) or f"{KEY_FIELD} NOT EXISTS"
 
 
+def matched_fields(spec: "SearchSpec") -> dict[str, set[str]]:
+    """The sub-fields the search's ``match()`` filters read, per nested field."""
+    found: dict[str, set[str]] = {}
+    for root in spec.filters:
+        for node in root.walk():
+            if isinstance(node, Within):
+                found.setdefault(node.path, set()).update(
+                    part.field.removeprefix(f"{node.path}.")
+                    for part in node.child.walk()
+                    if isinstance(part, FieldNode)
+                )
+    return found
+
+
+def uncovered_query(uid: str, fields: Mapping[str, Iterable[str]]) -> Json:
+    """Counts the documents without positions for all of ``fields``, the
+    sub-fields per nested field."""
+    present = all_of(
+        f"{covered_attribute(path)} = {literal(covered(name))}"
+        for path, names in sorted(fields.items())
+        for name in sorted(names)
+    )
+    return {
+        "indexUid": uid,
+        "q": "",
+        "filter": f"NOT ({present})",
+        "page": 1,
+        "hitsPerPage": 0,
+    }
+
+
+def check_covered(uid: str, fields: Iterable[str], response: Json) -> None:
+    if response["totalHits"]:
+        raise ConfigurationError(
+            f"{uid} holds documents stored without what match() needs on "
+            f"{', '.join(sorted(fields))}; rebuild it (sift rebuild)."
+        )
+
+
+def elements_queries(uid: str, fields: Mapping[str, Iterable[str]]) -> list[Json]:
+    """Asks how many elements each nested field has at most
+    (``most_elements``), and whether every document has positions for them.
+
+    ``match()`` filters each position there is, and a position past the last
+    one it knows of would be missed without a word, so this is asked with
+    every search rather than remembered.
+    """
+    counts = {
+        "indexUid": uid,
+        "q": "",
+        "facets": [count_attribute(path) for path in sorted(fields)],
+        "page": 1,
+        "hitsPerPage": 0,
+    }
+    return [counts, uncovered_query(uid, fields)]
+
+
+def most_elements(paths: Iterable[str], response: Json) -> dict[str, int]:
+    stats = response.get("facetStats") or {}
+    return {
+        path: int(stats[name]["max"]) if (name := count_attribute(path)) in stats else 0
+        for path in paths
+    }
+
+
 @dataclass(frozen=True)
 class PinnedPlan:
     """Extra queries for pinned ids, sent before the others.
@@ -142,8 +210,32 @@ class Plan:
         )
 
 
-def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan:
-    filters = FilterCompiler(index, alias)
+def _retrieved(index: type["Index"], spec: "SearchSpec") -> list[str] | None:
+    """The attributes hits come with; ``None`` for all of them."""
+    fields = spec.fields
+    if fields is None:
+        if not index.nested_fields():
+            return None
+        # Elements are stored a second time for match(); leave that copy out.
+        fields = tuple(index.get_fields())
+    # Sort fields too: cursors are built from the last hit's values.
+    sorted_by = [
+        attribute(index, item.field)
+        for item in spec.sort
+        if item.field != SCORE and item.origin is None
+    ]
+    return list(dict.fromkeys([*fields, *sorted_by, ID_FIELD, KEY_FIELD]))
+
+
+def plan(
+    index: type["Index"],
+    spec: "SearchSpec",
+    uid: str,
+    alias: str,
+    elements: Mapping[str, int] | None = None,
+) -> Plan:
+    """``elements`` is what ``most_elements`` found, for ``match()`` filters."""
+    filters = FilterCompiler(index, alias, elements)
     text = text_query(index, spec.query, alias)
     base = [filters.compile(node) for node in spec.filters]
     if finds_nothing(spec.query):
@@ -189,16 +281,9 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
         if spec.after is not None:
             main["filter"] = all_of([narrowed, keyset(keys, spec.after)])
             result.counts = result.counting()
-    if spec.fields is not None:
-        # Sort fields too: cursors are built from the last hit's values.
-        sorted_by = [
-            attribute(index, item.field)
-            for item in spec.sort
-            if item.field != SCORE and item.origin is None
-        ]
-        main["attributesToRetrieve"] = list(
-            dict.fromkeys([*spec.fields, *sorted_by, ID_FIELD, KEY_FIELD])
-        )
+    retrieved = _retrieved(index, spec)
+    if retrieved is not None:
+        main["attributesToRetrieve"] = retrieved
     if spec.highlight:
         main["attributesToHighlight"] = list(spec.highlight)
         main["highlightPreTag"] = highlight.START
@@ -228,12 +313,14 @@ def plan(index: type["Index"], spec: "SearchSpec", uid: str, alias: str) -> Plan
             )
         return result
     pinned_filter = filters.compile(DocumentIds(text.pinned))
+    chosen_fields = {} if retrieved is None else {"attributesToRetrieve": retrieved}
     result.pinned = PinnedPlan(
         fetch={
             "indexUid": uid,
             "q": "",
             "filter": all_of([narrowed, pinned_filter]),
             "limit": len(text.pinned),
+            **chosen_fields,
         },
         matching={
             **common,

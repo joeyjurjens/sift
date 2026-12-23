@@ -1,5 +1,6 @@
 """Filters as Meilisearch filter expressions, text as its one query string."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -9,10 +10,13 @@ from python_sift.backends.hosted.text import plain_text, profile_parts
 from python_sift.backends.meilisearch.schema import embedder
 from python_sift.backends.meilisearch.values import (
     KEY_FIELD,
+    MAX_FILTER_BYTES,
     Json,
     all_of,
     attribute,
+    count_attribute,
     document_key,
+    element_attribute,
     geo_field,
     literal,
 )
@@ -47,8 +51,9 @@ from python_sift.query.nodes import (
     StartsWith,
     TextNode,
     UserQuery,
+    Within,
 )
-from python_sift.schema.fields import VectorField
+from python_sift.schema.fields import Field, VectorField
 
 if TYPE_CHECKING:
     from python_sift.schema.index import Index
@@ -62,14 +67,38 @@ _COMPARISONS = {
 
 
 class FilterCompiler(Compiler[str]):
-    """Sift filter nodes as a Meilisearch filter expression."""
+    """Sift filter nodes as a Meilisearch filter expression.
 
-    def __init__(self, index: type["Index"], alias: str) -> None:
+    ``elements`` says how many elements the nested fields that ``match()``
+    filters have at most in one document (``planning.most_elements``).
+    """
+
+    def __init__(
+        self,
+        index: type["Index"],
+        alias: str,
+        elements: Mapping[str, int] | None = None,
+    ) -> None:
         self.index = index
         self.alias = alias
+        self.elements = elements or {}
+        self.expanded = 0
+        """The bytes ``match()`` filters took so far."""
+
+    def _declared(self, name: str) -> Field[Any]:
+        """The field of one of ``name``'s values."""
+        return self.index.get_field(name).element
+
+    def _attribute(self, name: str) -> str:
+        """Where a field's values are, in the form they're compared in."""
+        return attribute(self.index, name)
+
+    def _stored(self, name: str) -> str:
+        """Where a field's values are, as the document holds them."""
+        return name
 
     def _value(self, name: str, value: Any) -> str:
-        inner = self.index.get_field(name).element
+        inner = self._declared(name)
         if inner.type_name in NUMERIC_SHADOW:
             return literal(number(inner, value))
         encoded = inner.to_json(value)
@@ -101,9 +130,37 @@ class FilterCompiler(Compiler[str]):
     def not_(self, node: Not) -> str:
         return f"NOT ({self.compile(node.child)})"
 
+    @handles(Within)
+    def within(self, node: Within) -> str:
+        most = self.elements[node.path]
+        if not most:
+            return f"{KEY_FIELD} NOT EXISTS"
+        # The last position is the longest to spell, so this is the most the
+        # filter can take, known before it's built.
+        self.expanded += most * len(f" OR {self._at(node, most - 1)}".encode())
+        if self.expanded > MAX_FILTER_BYTES:
+            raise UnsupportedFeature(
+                f"a match() this long on {node.path!r} ({most:,} elements in one "
+                "document)",
+                backend=self.alias,
+                hint="The filter repeats its conditions for every element of the "
+                f"longest document, up to {MAX_FILTER_BYTES:,} bytes; use fewer "
+                "conditions or values, or shorten that document's list.",
+            )
+        return " OR ".join(self._at(node, position) for position in range(most))
+
+    def _at(self, node: Within, position: int) -> str:
+        element = ElementFilterCompiler(self.index, self.alias, node.path, position)
+        # A negation is also true of a position the document has no element
+        # at, so the position has to be there.
+        return (
+            f"({count_attribute(node.path)} > {position} "
+            f"AND ({element.compile(node.child)}))"
+        )
+
     @handles(Compare)
     def compare(self, node: Compare) -> str:
-        name = attribute(self.index, node.field)
+        name = self._attribute(node.field)
         value = self._value(node.field, node.value)
         if node.op is Comparison.EQ:
             return f"{name} = {value}"
@@ -115,26 +172,31 @@ class FilterCompiler(Compiler[str]):
     @handles(AnyOf)
     def any_of(self, node: AnyOf) -> str:
         values = ", ".join(self._value(node.field, value) for value in node.values)
-        return f"{attribute(self.index, node.field)} IN [{values}]"
+        return f"{self._attribute(node.field)} IN [{values}]"
 
     @handles(Range)
     def range(self, node: Range) -> str:
-        name = attribute(self.index, node.field)
+        name = self._attribute(node.field)
+        if node.gte is not None and node.lte is not None:
+            # One value between both; apart, two values of a list could each
+            # meet one.
+            lowest = self._value(node.field, node.gte)
+            return f"{name} {lowest} TO {self._value(node.field, node.lte)}"
         bounds = [
             f"{name} {symbol} {self._value(node.field, value)}"
             for symbol, value in ((">=", node.gte), ("<=", node.lte))
             if value is not None
         ]
-        return " AND ".join(bounds) or f"{KEY_FIELD} EXISTS"
+        return bounds[0] if bounds else f"{KEY_FIELD} EXISTS"
 
     @handles(Exists)
     def exists(self, node: Exists) -> str:
-        name = node.field
+        name = self._stored(node.field)
         return f"NOT ({name} NOT EXISTS OR {name} IS NULL OR {name} IS EMPTY)"
 
     @handles(StartsWith)
     def startswith(self, node: StartsWith) -> str:
-        return f"{node.field} STARTS WITH {literal(node.value)}"
+        return f"{self._stored(node.field)} STARTS WITH {literal(node.value)}"
 
     @handles(GeoDistance)
     def geo_distance(self, node: GeoDistance) -> str:
@@ -166,6 +228,31 @@ class FilterCompiler(Compiler[str]):
     @handles(TextNode)
     def text(self, node: TextNode) -> str:
         raise TypeError("Text queries belong in search(), not filter().")
+
+
+class ElementFilterCompiler(FilterCompiler):
+    """Filters inside ``match()``, on the element at one position."""
+
+    def __init__(
+        self, index: type["Index"], alias: str, path: str, position: int
+    ) -> None:
+        super().__init__(index, alias)
+        self.path = path
+        self.position = position
+
+    def _sub_field(self, name: str) -> str:
+        return name.removeprefix(f"{self.path}.")
+
+    def _declared(self, name: str) -> Field[Any]:
+        nested = self.index.nested_fields()[self.path]
+        return nested.fields[self._sub_field(name)].element
+
+    def _attribute(self, name: str) -> str:
+        return element_attribute(self.path, self._sub_field(name), self.position)
+
+    def _stored(self, name: str) -> str:
+        # Elements keep one form of a value, the one it's compared in.
+        return self._attribute(name)
 
 
 @dataclass(frozen=True)

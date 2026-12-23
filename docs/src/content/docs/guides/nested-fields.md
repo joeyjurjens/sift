@@ -94,10 +94,10 @@ Support for `match()` differs per backend:
 | Solr | Native block join |
 | PostgreSQL, SQLite | `EXISTS` over the JSON array |
 | Typesense | Native, except negation inside `match()` and excluding a `match()` |
-| Meilisearch | Not supported, because Meilisearch can't filter within one array element |
+| Meilisearch | sift stores each element's filterable values by position and asks Meilisearch to check the conditions at the same position. [One extra request](../reference/backends/meilisearch.md) per search. |
 | Memory | Supported |
 
-Turning a field into a `NestedField` on an existing Elasticsearch index requires a rebuild. So does adding the first `NestedField` to a Typesense collection.
+Turning a field into a `NestedField` on an existing Elasticsearch index requires a rebuild. So does adding the first `NestedField` to a Typesense collection. On Meilisearch, rebuild existing indexes to store the positions of nested values, including when you add a filterable sub-field.
 
 ## Smallest and largest values
 
