@@ -131,6 +131,7 @@ For compound words, store pieces of each word on a variant. This lets "kast" fin
 ```python
 from python_sift.text.analysis import Analyzer, Step
 
+
 class ProductIndex(sift.Index):
     name = sift.TextField(boost=3)
     parts = sift.TextField(
