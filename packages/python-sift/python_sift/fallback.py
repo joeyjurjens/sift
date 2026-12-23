@@ -31,7 +31,10 @@ def first_match[I: "Index"](
     spelling: bool = False,
 ) -> MatchResult[I]:
     """Try the original search, optionally its spelling correction, then
-    named query nodes in order. Return the original if nothing matches."""
+    named query nodes in order. Return the original if nothing matches.
+
+    A correction counts when it finds more than pinned documents and each
+    corrected word is in a document the search may show."""
     return run(_attempts(search, alternatives, spelling))
 
 
@@ -70,11 +73,11 @@ def _attempts[I: "Index"](
     ):
         suggestion = yield from corrections.candidate(search, original.query_text)
         if suggestion is not None:
-            corrected = search.query(
-                corrections.with_text(search.spec.query, suggestion.text)
-            )
+            corrected = corrections.with_text(search, suggestion.text)
             found: Results[I] = yield Call(corrected.execute, corrected.aexecute)
-            if found.hits or found.total or not found.total_is_exact:
+            if found.hits and (
+                yield from corrections.borne_out(corrected, suggestion, found)
+            ):
                 return MatchResult(corrected, found, "spelling", suggestion)
     for name, query in choices:
         other = search.query(query)

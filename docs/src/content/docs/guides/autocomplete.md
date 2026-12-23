@@ -54,6 +54,11 @@ if not results.total:
 
 sift searches for the correction before suggesting it, and returns it only if that search has a hit. It uses the same fields, matching, filters, selected facet values, language, partition, backend, rewriters and native hooks as the original search. So a visitor who follows the suggestion doesn't end up on another empty page, unless the index changed in the meantime.
 
+Two more things must hold:
+
+- The hit isn't there only because it is pinned, by the search or by a curation.
+- Each corrected word is in a document that the search may show, in the fields it searches. A search for any of several words finds a document with one of them. Without this check, the suggestion could reveal a word that only occurs in documents the filters leave out.
+
 Pass `verify=False` to skip that check. The words then come from every searchable field, and the correction may find nothing:
 
 ```python
@@ -72,9 +77,9 @@ With `verify=True`, the correction is searched for as `search.query(text, fields
 
 Each word that isn't in the searched fields is replaced by the closest word that is. Words of up to four letters may be one typo away. Longer words may be two typos away. When several words are equally close, the one found in most documents wins.
 
-`suggest()` returns `None` when nothing needs correcting, when no indexed word is close enough, or when a checked correction finds nothing. `results.suggest()` also returns `None` for results that were pickled, for example in a cache of your own, because pickling leaves out the search to check with. `verify=False` still works on those.
+`suggest()` returns `None` when nothing needs correcting, when no indexed word is close enough, or when a correction doesn't pass the check. `results.suggest()` also returns `None` for results that were pickled, for example in a cache of your own, because pickling leaves out the search to check with. `verify=False` still works on those.
 
-Looking up a suggestion is an extra request to the engine, and checking it is an extra search. Only ask for one when a search found little. `sift.SearchParams.to_json()` adds a suggestion itself when a search finds nothing, and so do Django's search views.
+Looking up a suggestion is an extra request to the engine, and checking it is an extra search. A corrected word that the search's first hit doesn't contain takes one more search. Only ask for a suggestion when a search found little. `sift.SearchParams.to_json()` adds a suggestion itself when a search finds nothing, and so do Django's search views.
 
 The backends find candidate words in different places:
 

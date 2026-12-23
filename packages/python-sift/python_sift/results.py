@@ -209,8 +209,9 @@ class Results[I: "Index"]:
 
         None also when the backend has no suggestions (``Feature.TEXT_SUGGEST``),
         there was no text, or the results were pickled, which leaves out the
-        search to verify with. It takes one or two extra requests, so call it
-        when the search found little, e.g. ``if not results.total``.
+        search to verify with. Each corrected word missing from the first
+        matching hit can take another lookup, so call it when the search
+        found little, e.g. ``if not results.total``.
         """
         backend = self._suggesting_backend()
         if backend is None or self.query_text is None:

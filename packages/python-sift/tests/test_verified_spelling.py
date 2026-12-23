@@ -12,7 +12,7 @@ import python_sift as sift
 from python_sift import indexing
 from python_sift.backends.base.handler import backends
 from python_sift.backends.base.steps import Call, arun, run
-from python_sift.query import corrections, curation, rewrite, synonyms
+from python_sift.query import curation, rewrite, synonyms
 from python_sift.query.curation import Curation
 from python_sift.query.spelling import Suggestion
 from python_sift.results import Results
@@ -98,6 +98,23 @@ def shown(found: Suggestion | None) -> str | None:
     return str(found) if found is not None else None
 
 
+def executed(backend: Any, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The searches ``backend`` runs from here on."""
+    specs: list[Any] = []
+    original = backend._execute
+
+    def execute(index, spec):
+        specs.append(spec)
+        return original(index, spec)
+
+    async def aexecute(index, spec):
+        return execute(index, spec)
+
+    monkeypatch.setattr(backend, "_execute", execute)
+    monkeypatch.setattr(backend, "_aexecute", aexecute)
+    return specs
+
+
 @pytest.fixture(params=[False, True], ids=["sync", "async"])
 def path(request: pytest.FixtureRequest) -> Path:
     return Path(request.param)
@@ -148,6 +165,45 @@ def test_filters_and_ticked_facets_hold_for_the_correction(shirts, path):
         assert path.after(narrowed.query("linne")) is None
         assert path.after(narrowed.query("linne"), verify=False) == "linen"
         assert path.after(narrowed.query("cottn")) == "cotton"
+
+
+def test_each_corrected_word_is_in_a_document_the_search_may_show(shirts, path):
+    index = ShirtIndex
+    merger = {**SHIRTS[1], "id": "3", "title": "Merger", "brand": "Private"}
+    indexing.update(ShirtIndex, [merger])
+    typed = shirts.query("linne mergre")
+    assert path.after(typed) == "linen merger"
+    assert path.after(shirts.query("shirt mergre")) == "shirt merger"
+    public = [
+        typed.exclude(index.brand == "Private"),
+        typed.facet(index.brand.terms().select("Kestrel")),
+        typed.facet(index.brand.terms(multi=True).select("Kestrel")),
+    ]
+    for narrowed in public:
+        assert path.after(narrowed) is None
+        assert path.after(narrowed.query("shirt mergre")) is None
+        assert path.after(narrowed.query("linne wovne")) == "linen woven"
+
+
+def test_only_words_the_hit_does_not_show_are_searched_for(shirts, path, monkeypatch):
+    together = path.execute(shirts.query("linne shrit"))
+    apart = path.execute(shirts.query("linne cottn"))
+    specs = executed(backends["default"], monkeypatch)
+    assert path.of(together) == "linen shirt"
+    assert len(specs) == 1
+    specs.clear()
+    assert path.of(apart) == "linen cotton"
+    assert len(specs) == 2
+
+
+def test_a_synonym_is_no_proof_of_the_word_itself(shirts, path, rules):
+    flax = {**SHIRTS[1], "id": "3", "title": "Flax", "brand": "Merlin"}
+    indexing.update(ShirtIndex, [flax])
+    synonyms.rules.use(lambda index, language: synonyms.parse(["linen, flax"]))
+    merlin = shirts.filter(ShirtIndex.brand == "Merlin")
+    assert path.execute(merlin.query("linen")).total == 1
+    assert path.after(merlin.query("linne")) is None
+    assert path.after(shirts.query("linne")) == "linen"
 
 
 def test_facets_picked_within_one_element_hold_together(shirts, path):
@@ -212,6 +268,32 @@ def test_pinned_documents_are_no_proof(shirts, path):
     assert path.after(osprey) is None
 
 
+def test_documents_a_rule_pins_are_no_proof(shirts, path, rules):
+    curation.rules.use(lambda index, language: [Curation("linen", pinned=("2",))])
+    osprey = shirts.filter(ShirtIndex.brand == "Osprey")
+    assert path.execute(osprey.query("linen")).total == 1
+    assert path.after(osprey.query("linne")) is None
+    assert path.after(shirts.query("linne")) == "linen"
+
+
+def test_rewriters_see_the_corrected_search_with_its_options(shirts, path, monkeypatch):
+    monkeypatch.setattr(rewrite, "rewriters", [])
+    index = ShirtIndex
+
+    @rewrite.register_rewriter
+    def cheap_when_counted(index, spec, backend):
+        if spec.facets and spec.sort and spec.page_size == 5:
+            return replace(spec, filters=(*spec.filters, index.price > 50))
+        return spec
+
+    listed = shirts.page(1, size=5).order_by(index.price.asc())
+    counted = listed.facet(index.brand.terms())
+    assert not path.execute(counted.query("linen")).total
+    assert path.after(counted.query("linne")) is None
+    assert path.after(counted.query("cottn")) == "cotton"
+    assert path.after(listed.query("linne")) == "linen"
+
+
 def test_rules_apply_to_the_corrected_text(shirts, path, rules):
     curation.rules.use(lambda index, language: [Curation("linen", hidden=("1",))])
     assert path.after(shirts.query("linne")) is None
@@ -233,7 +315,9 @@ def test_rules_see_the_text_as_typed_not_as_rewritten(shirts, path, rules):
     assert seen == [sift.Match("linen")]
 
 
-def test_native_hooks_adjust_the_request_they_know(search_backends, tmp_path, path):
+def test_native_hooks_adjust_the_request_they_know(
+    search_backends, tmp_path, path, monkeypatch
+):
     search_backends["default"] = {
         "BACKEND": "python_sift.backends.sqlite.SQLiteBackend",
         "OPTIONS": {"url": f"sqlite:///{tmp_path / 'sift.db'}"},
@@ -255,11 +339,12 @@ def test_native_hooks_adjust_the_request_they_know(search_backends, tmp_path, pa
     )
     results = path.execute(search)
     asked = len(requests)
+    specs = executed(backends["default"], monkeypatch)
     assert path.of(results) == "linen"
     assert len(requests) > asked, "the verifying search is adjusted too"
 
     # What a hook may edit is still in the request.
-    check = corrections._check(search, "linen").spec
+    (check,) = specs
     assert [facet.field for facet in check.facets] == ["brand"]
     assert check.sort == search.spec.sort and check.native == (hook,)
     assert (check.page, check.page_size) == (1, 1)
@@ -275,21 +360,7 @@ def test_the_engine_is_asked_for_one_hit_and_nothing_else(shirts, path, monkeypa
         .page(3)
     )
     results = path.execute(search)
-    backend = backends["default"]
-    specs = []
-    original = backend._execute
-
-    def execute(index, spec):
-        specs.append(spec)
-        return original(index, spec)
-
-    monkeypatch.setattr(backend, "_execute", execute)
-    if hasattr(backend, "_aexecute"):
-
-        async def aexecute(index, spec):
-            return execute(index, spec)
-
-        monkeypatch.setattr(backend, "_aexecute", aexecute)
+    specs = executed(backends["default"], monkeypatch)
     assert path.of(results) == "linen"
     (spec,) = specs
     assert (spec.page, spec.page_size) == (1, 1)
@@ -323,6 +394,47 @@ def test_the_partition_searched_verifies(engine, path):
     with translations.using("nl"):
         active = path.execute(PosterIndex.search("vuurtorne"))
     # Asked for outside the block, where English is the default.
+    assert path.of(active) == "vuurtoren"
+
+
+def test_the_default_language_is_kept(engine, path):
+    english = sift.Translate(languages=("en", "nl"), default="en", fallback=0)
+    dutch = sift.Translate(languages=("en", "nl"), default="nl", fallback=0)
+
+    class PostcardIndex(sift.Index):
+        title = sift.TextField(translate=english)
+
+        class Meta:
+            name = "verified_postcards"
+
+    class MixedIndex(sift.Index):
+        title = sift.TextField(translate=english)
+        caption = sift.TextField(translate=dutch)
+
+        class Meta:
+            name = "verified_mixed"
+
+    card = {
+        "id": "1",
+        "title_en": "Lighthouse",
+        "title_nl": "Vuurtoren",
+        "caption_en": "Harbour",
+        "caption_nl": "Zeehaven",
+    }
+    indexing.update(PostcardIndex, [card])
+    indexing.update(MixedIndex, [card])
+    found = path.execute(PostcardIndex.search("lighthuose"))
+    missed = path.execute(PostcardIndex.search("vuurtorne"))
+    mixed = [
+        path.execute(MixedIndex.search(text)) for text in ("lighthuose", "zeehavne")
+    ]
+    for language in ("en", "nl"):
+        with translations.using(language):
+            assert path.of(found) == "lighthouse"
+            assert path.of(missed) is None
+            assert [path.of(results) for results in mixed] == ["lighthouse", "zeehaven"]
+    with translations.using("nl"):
+        active = path.execute(PostcardIndex.search("vuurtorne"))
     assert path.of(active) == "vuurtoren"
 
 
