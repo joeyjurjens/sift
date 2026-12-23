@@ -4,17 +4,38 @@ one on an engine is on its console page, which the change form links to."""
 from typing import Any
 
 from django.contrib import admin
+from django.core.exceptions import ValidationError
+from django.forms.models import BaseInlineFormSet
 from django.http import HttpRequest, HttpResponse
 from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext_lazy as _
 
 from django_sift.console import capabilities
 from django_sift.models import Analyzer, AnalyzerStep
+from python_sift.exceptions import ConfigurationError
 from python_sift.text.analysis import FILTERS, PRESETS, TOKENIZERS
+from python_sift.text.analysis import Analyzer as Spec
+
+
+class AnalyzerSteps(BaseInlineFormSet):
+    def clean(self) -> None:
+        super().clean()
+        if any(self.errors):
+            return
+        steps = tuple(
+            form.instance.to_step()
+            for form in self.forms
+            if form.cleaned_data.get("kind") and not form.cleaned_data.get("DELETE")
+        )
+        try:
+            Spec("trial", filters=steps)
+        except ConfigurationError as exc:
+            raise ValidationError(str(exc)) from exc
 
 
 class AnalyzerStepInline(admin.TabularInline):
     model = AnalyzerStep
+    formset = AnalyzerSteps
     extra = 1
     fields = ["position", "kind", "language", "minimum", "maximum", "explanation"]
     readonly_fields = ["explanation"]

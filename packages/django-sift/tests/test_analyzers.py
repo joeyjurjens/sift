@@ -128,6 +128,32 @@ def test_presets_fill_the_add_page(admin_client: Client):
     assert "<q>zoe saldana</q> finds <q>Zoë Saldaña</q>" in page
 
 
+def test_admin_checks_the_infix_range_against_its_default(admin_client):
+    page = admin_client.post(
+        "/admin/django_sift/analyzer/add/",
+        {
+            "name": "inside",
+            "tokenizer": "standard",
+            "steps-TOTAL_FORMS": 1,
+            "steps-INITIAL_FORMS": 0,
+            "steps-0-position": 10,
+            "steps-0-kind": "infixes",
+            "steps-0-minimum": 10,
+        },
+    )
+    assert "Infix lengths" in page.content.decode()
+    assert not Analyzer.objects.filter(name="inside").exists()
+
+
+def test_invalid_saved_analyzer_does_not_block_search_or_repairs(admin_client, caplog):
+    analyzer = Analyzer.objects.create(name="broken")
+    AnalyzerStep.objects.create(analyzer=analyzer, kind="infixes", minimum=10)
+    configuration.load()
+    assert "Ignoring analyzer broken" in caplog.text
+    page = admin_client.get("/admin/django_sift/searchindex/analyzers/")
+    assert "broken" in page.content.decode()
+
+
 def test_the_change_form_links_to_trying_it_in_the_console(admin_client: Client):
     analyzer = prefixes()
     page = admin_client.get(

@@ -28,6 +28,7 @@ from django_sift.console.base import ConsolePage, index_title
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
+from python_sift.exceptions import ConfigurationError
 from python_sift.registry import registry
 from python_sift.text.analysis import FILTERS, PRESETS, TOKENIZERS, Stage
 from python_sift.text.analysis import Analyzer as Spec
@@ -137,7 +138,10 @@ def spec_of(name: str) -> Spec | None:
     if name in PRESETS:
         return PRESETS[name]
     mine = Analyzer.objects.filter(name=name).prefetch_related("steps").first()
-    return mine.to_spec() if mine is not None else None
+    try:
+        return mine.to_spec() if mine is not None else None
+    except ConfigurationError:
+        return None
 
 
 def trying(specs: list[Spec], text: str, query: str, alias: str) -> list[Trial]:
@@ -194,11 +198,14 @@ class Analyzers(ConsolePage):
         specs = [spec for name in state["chosen"] if (spec := spec_of(name))]
         mine = []
         for analyzer in Analyzer.objects.prefetch_related("steps"):
-            spec = analyzer.to_spec()
+            try:
+                steps = plain_steps(analyzer.to_spec())
+            except ConfigurationError as exc:
+                steps = [str(exc)]
             mine.append(
                 {
                     "analyzer": analyzer,
-                    "steps": plain_steps(spec),
+                    "steps": steps,
                     "used": used.get(analyzer.name, []),
                     "url": self.host.url("analyzer", analyzer.name),
                 }

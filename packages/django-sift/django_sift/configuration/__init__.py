@@ -16,6 +16,7 @@ and ``import django_sift as sift``.
 """
 
 import dataclasses
+import logging
 from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -153,7 +154,12 @@ def load() -> Loaded:
     # Built-in names are reserved, so these never clash with yours.
     analyzers: dict[str, Any] = dict(PRESETS)
     for analyzer in Analyzer.objects.prefetch_related("steps"):
-        analyzers[analyzer.name] = analyzer.to_spec()
+        try:
+            analyzers[analyzer.name] = analyzer.to_spec()
+        except ConfigurationError as exc:
+            logging.getLogger(__name__).warning(
+                "Ignoring analyzer %s: %s", analyzer.name, exc
+            )
     used: dict[str, set[str]] = {}
     groupings: dict[str, dict[str, Grouping]] = {}
     added: dict[str, list[AddedField]] = {}
