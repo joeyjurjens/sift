@@ -222,6 +222,30 @@ Anything else is read as plain words, so no input can make a search fail. Meilis
 
 Search parameters turn this on with `python_sift.params.Query(syntax=True)`.
 
+## Trying another query when nothing matches
+
+Use `first_match()` to try a spelling correction, a broader query or both. Each attempt keeps the original filters, facet selections and sort. For example, try a phrase first, then its correction, then the original words in any order:
+
+```python
+from python_sift import Match, Operator, Phrase
+from python_sift.fallback import first_match
+
+text = "lemon tatr"
+search = RecipeIndex.search(Phrase(text))
+chosen = first_match(
+    search,
+    {"all words": Match(text, operator=Operator.AND), "any word": Match(text)},
+    spelling=True,
+)
+results = chosen.results
+if chosen.strategy == "spelling":
+    print(f"Showing results for {chosen.suggestion}")
+```
+
+Only an exact zero triggers the next attempt. `spelling=True` tries a correction when the backend offers one. Named queries run in insertion order, each replacing the original query, so give them their own field restrictions. `chosen.strategy` is `"original"` if the first search matched or nothing did, `"spelling"` for a correction, or the name you gave the winning query. Engine errors propagate.
+
+Choose on page one without a snapshot. Use `chosen.search.page(2).execute()` or `chosen.search.after(results.next_cursor).execute()` to keep paging the same query. In async code, await `afirst_match()` from the same module.
+
 ## Filtering
 
 Filters narrow the results without changing their relevance. You write them as expressions on the index's fields:

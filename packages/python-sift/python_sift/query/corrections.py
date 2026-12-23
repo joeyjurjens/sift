@@ -57,16 +57,23 @@ def remembered[I: "Index"](
     return replace(search, index=index, spec=spec, alias=alias)
 
 
+def candidate(search: "Search[Any]", text: str) -> Steps["Suggestion | None"]:
+    backend = search.get_backend()
+    fields = _read_fields(search)
+    return (
+        yield Call(
+            lambda: backend.suggest(search.index, text, fields),
+            lambda: backend.asuggest(search.index, text, fields),
+        )
+    )
+
+
 def verified(search: "Search[Any]", text: str) -> Steps["Suggestion | None"]:
     """``text``, what ``search`` looks for, corrected; ``None`` when nothing
     needs correcting or ``search`` finds nothing for the corrected text."""
     search = replace(search, index=search.stored_index())
     backend = search.get_backend()
-    fields = _read_fields(search)
-    suggestion: Suggestion | None = yield Call(
-        lambda: backend.suggest(search.index, text, fields),
-        lambda: backend.asuggest(search.index, text, fields),
-    )
+    suggestion = yield from candidate(search, text)
     if suggestion is None:
         return None
     check = _check(search, suggestion.text)
@@ -101,7 +108,7 @@ def _read_fields(search: "Search[Any]") -> list[str]:
     return [name for name in names if name in searchable] or searchable
 
 
-def _with_text(query: Node | None, text: str) -> Node | None:
+def with_text(query: Node | None, text: str) -> Node | None:
     """``query`` looking for ``text``, its fields and options kept."""
     # Pinned documents are there whatever the text is, so they say nothing
     # about it.
@@ -122,7 +129,7 @@ def _check(search: "Search[Any]", text: str) -> "Search[Any]":
     """The cheapest search that tells whether ``search`` finds ``text``."""
     spec = replace(
         search.spec,
-        query=_with_text(search.spec.query, text),
+        query=with_text(search.spec.query, text),
         page=1,
         page_size=1,
         after=None,
