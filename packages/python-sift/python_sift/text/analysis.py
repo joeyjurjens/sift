@@ -11,8 +11,8 @@ engines that support custom analysis translate into their own form
 (Elasticsearch and OpenSearch: a custom analyzer, in
 ``python_sift.backends.esfamily.analysis``; Solr: a field type, in
 ``python_sift.backends.solr.analysis``).
-Engines without custom analysis (Meilisearch, Typesense, PostgreSQL) use
-their own, configured per language.
+Where the engine has no custom analysis, sift runs the recipe in Python
+(``python_sift.text.pipeline``).
 
     sift.text.analysis.Analyzer(
         "titles_as_typed",

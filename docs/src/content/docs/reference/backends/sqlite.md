@@ -51,7 +51,7 @@ In Django, the backend runs on Django's own connection, the same way as the [Pos
 | Table | Holds |
 |---|---|
 | The documents table | One row per document, with `index_name`, `doc_id` and `data` (the document as JSON). |
-| An FTS5 table | One row per searchable field of each document, plus one row of stems per field where sift matches word forms. |
+| An FTS5 table | One row per searchable field of each document, plus one extra row for a field's stems or custom analyzer tokens. |
 | Two `fts5vocab` tables over the FTS5 table | Every occurrence of each word, for "did you mean", and each distinct word, for typo matching. |
 
 ## Text matching and ranking
@@ -60,7 +60,7 @@ In Django, the backend runs on Django's own connection, the same way as the [Pos
 |---|---|
 | `Match`, any word | The words, each quoted, joined with `OR`. A word is a run of letters, digits and combining marks. |
 | `Match`, all words (`Operator.AND`) | One lookup per word, combined with `INTERSECT`. Each word must occur in at least one of the fields. This keeps long queries within SQLite's limit of 64 joins. |
-| `Phrase` | An FTS5 phrase |
+| `Phrase` | An FTS5 phrase, or an FTS5 lookup with a position check for [custom analyzers](#custom-analyzers) that change token positions |
 | `Autocomplete` | All the words, with the last as a prefix (`"pol"*`), combined like `Operator.AND` |
 | `Fuzzy` | The indexed words within each typed word's typos, found in FTS5's vocabulary (`fts5vocab`) and counted by a Python function on the connection. A word spelled right counts fully, one with typos half. Follows the [typo rules](../../guides/searching.md#typo-rules). |
 
@@ -74,6 +74,16 @@ The `tokenize` option applies to every row, including fields without a known lan
 
 Highlighting uses FTS5's `highlight()` function. sift puts the marks on the original words and cuts the snippets itself.
 
+### Custom analyzers
+
+With `TextField(analyzer=...)`, sift runs the [analyzer](../../guides/fields.md#analyzers) in Python when indexing and searching. It takes the place of `language`. Rebuild after adding or changing one. Use `backend.explain(analyzer, text)` to inspect its steps, or pass `searching=True` to see the search tokens.
+
+`Match`, `Phrase` and `Autocomplete` search only the analyzer's tokens, encoded so FTS5 won't change their case, accents or punctuation. For example, a whitespace tokenizer keeps `AB-12` together. A keyword tokenizer keeps a whole value, including spaces, together. For a list, each item is analyzed separately. The original text stays available for results, highlights, `Fuzzy` and spelling suggestions.
+
+`AND` and `at_least` can match words across fields. A word the analyzer drops, such as a stopword, doesn't count towards that field's minimum.
+
+For `Phrase`, prefixes of a word share its position, and a stopword leaves a gap. For example, with `search_as_you_type`, `"desk lamp"` matches "Desk lamp" but not "Lamp desk" or "Desk reading lamp". When an analyzer adds or drops tokens, FTS5 finds candidates and sift checks the word positions in the original text.
+
 ## Filters, facets and sorting
 
 - Values are read from the JSON with `json_extract`. These reads aren't indexed, so filters and sorting scan the rows of the index. At the sizes SQLite search is used for, this is fast enough.
@@ -85,10 +95,10 @@ Highlighting uses FTS5's `highlight()` function. sift puts the marks on the orig
 
 | State | Features |
 |---|---|
-| Emulated | Per-field `language` and stemming (except English with `porter`), `Fuzzy` and typo rules (through FTS5's vocabulary), synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
+| Emulated | Custom analyzers, per-field `language` and stemming (except English with `porter`), `Fuzzy` and typo rules (through FTS5's vocabulary), synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
 | Limited | "Did you mean" only suggests words with the same first letter. Vector search is exact: it scans the rows that pass the filters. |
 | [Snapshots](../../guides/searching.md#snapshots) | Keeps up to 10,000 ordered hits in the backend instance |
-| Unsupported | Custom analyzers, `analyze()` |
+| Unsupported | `analyze()` |
 | Native | Everything else |
 
 ## Engine features

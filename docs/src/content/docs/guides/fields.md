@@ -91,7 +91,7 @@ title = sift.TextField(boost=3, autocomplete=True, language="nl")
 | `boost` | `1.0` | How much a match in this field counts, relative to other fields |
 | `autocomplete` | `False` | Search-as-you-type queries read this field. See [Autocomplete](autocomplete.md). |
 | `language` | the backend's | The language to analyse the text in. Depending on the engine, it controls word splitting, stemming (so "katten" finds "kat") and stopwords. |
-| `analyzer` | `None` | A custom analyzer, on Elasticsearch, OpenSearch and Solr |
+| `analyzer` | `None` | A custom analyzer. Rebuild after adding or changing one. |
 
 Languages are two-letter codes. sift supports `ar`, `da`, `de`, `en`, `es`, `fi`, `fr`, `hu`, `it`, `nl`, `no`, `pt`, `ro`, `ru`, `sv` and `tr`, which are listed in `python_sift.text.languages.LANGUAGES`. Changing a field's language requires a rebuild.
 
@@ -108,7 +108,7 @@ Each engine applies `language` in its own way:
 
 ### Analyzers
 
-An analyzer turns text into the words that are searched. It splits the text, and can lowercase it, remove accents and stem words. On Elasticsearch, OpenSearch and Solr, a text field can have its own analyzer:
+An analyzer turns text into the words that are searched. It splits the text, and can lowercase it, remove accents and stem words. Each text field can have its own analyzer:
 
 ```python
 import python_sift as sift
@@ -118,6 +118,10 @@ title_typed = sift.TextField(analyzer=PRESETS["search_as_you_type"])
 ```
 
 The presets are `standard`, `names`, `language`, `search_as_you_type` and `exact_insensitive`. You can also build your own `python_sift.text.analysis.Analyzer`. To see the words an analyzer produces at each step, call `backend.explain(analyzer, text)`.
+
+Elasticsearch, OpenSearch and Solr run the recipe themselves. On the other backends sift runs it in Python. Word boundaries, stopword lists and stems can differ between engines. The `prefixes` step runs only when indexing, so searching for "lamp" doesn't also search for "la".
+
+On Meilisearch and Typesense, sift stores tokens separately from the original text. `Match`, `Autocomplete` and `Phrase` use them. Each analyzed field matches separately, so a requirement for several words must be met within that field. sift first asks for all words together. If fewer words are enough, it also searches each word. A phrase checks the order in the original text. Each search and the combined results cover at most 1,000 hits, including for totals and facets. Matches outside those windows can be missed. Token filters don't provide highlights. `Fuzzy` and native search box syntax use the engine's analysis of the original text.
 
 ## Keyword fields
 

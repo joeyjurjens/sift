@@ -120,6 +120,9 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | "Did you mean" | Emulated | Runs a typo-tolerant search per word, and reads which words the hits matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
+| Custom analyzers | Emulated | Stores tokens in a filterable `sift_tokens_<field>` attribute. [Rebuild when adding an analyzer](../../guides/fields.md#text-fields). | Filter searches per field and sometimes per word, up to 1,000 combined hits |
+| Keyword fields in text searches | Emulated | Filters by normalized value, checking the results in Python | One search per keyword field, plus an exact lookup when the prefix window fills |
+| Snapshots | Emulated | Keeps ordered hits in the backend instance | Fetches all hits up front, below `max_total_hits` and at most 10,000 hits |
 | Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Up to 1,000 hits fetched |
 | Cursors over relevance | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each word separately and keeps up to 1,000 qualifying hits. The lower of 1,000 and `max_total_hits` limits each word and the final results. Totals and facets cover only those results. | One request per word, plus a search for facets, field sorting or pins |
@@ -132,8 +135,7 @@ These features are unsupported:
 - combined text queries (`a | b`);
 - cursors over distance;
 - typo rules for one search (`Fuzzy(typos=...)`): Meilisearch keeps them per index;
-- pinning vector search results, and sorting vector searches;
-- custom analyzers.
+- pinning vector search results, and sorting vector searches.
 
 ## Engine features
 

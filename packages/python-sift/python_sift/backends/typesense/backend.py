@@ -125,6 +125,7 @@ class TypesenseBackend(BaseBackend):
             {
                 Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_KEYWORD_VALUES,
+                Feature.TEXT_ANALYZERS,
                 Feature.PAGINATION_CURSOR,
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
                 Feature.RANKING_BOOST,

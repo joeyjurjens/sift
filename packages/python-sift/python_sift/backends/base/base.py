@@ -586,6 +586,10 @@ class BaseBackend:
     def _explain(
         self, analyzer: "Analyzer", text: str, searching: bool
     ) -> list["Stage"]:
+        if self.features.support(Feature.TEXT_ANALYZERS) is Support.EMULATED:
+            from python_sift.text.pipeline import stages
+
+            return list(stages(analyzer, text, searching))
         raise NotImplementedError
 
     def close_snapshot(self, snapshot: cursor.Snapshot) -> None:

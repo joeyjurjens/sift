@@ -1,8 +1,8 @@
 """Analyzers: how text becomes the words searches compare, for the whole
 site rather than one index.
 
-Only engines that apply analyzers per field (Elasticsearch, OpenSearch,
-Solr) get the section; elsewhere it isn't offered (``capabilities``). The
+Only backends that apply analyzers per field get the section
+(``capabilities``). The
 page first tries some text and a search through a few analyzers on a real
 engine, then lists the built-in analyzers by what each is good for, and
 the project's own, with the fields that use each. An analyzer of your own

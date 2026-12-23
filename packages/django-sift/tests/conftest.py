@@ -36,6 +36,23 @@ def fresh_rewrites(
 
 
 @pytest.fixture
+def without_analyzers(monkeypatch):
+    from dataclasses import replace
+
+    from python_sift.backends.base.features import Feature
+    from python_sift.backends.base.handler import backends
+
+    for alias in ("default", "secondary"):
+        backend = backends[alias]
+        features = backend.features
+        monkeypatch.setattr(
+            backend,
+            "features",
+            replace(features, emulated=features.emulated - {Feature.TEXT_ANALYZERS}),
+        )
+
+
+@pytest.fixture
 def analyzing(settings: Any) -> Iterator[None]:
     """The default backend stands in for Elasticsearch: it applies
     analyzers, reads fields' engine options and explains its tokens."""

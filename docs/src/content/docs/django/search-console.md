@@ -148,7 +148,7 @@ An extra way to match keeps a field's value a second time, prepared for another 
 
 The two choices for exact values ask what doesn't matter when values are compared: capitals, accents, extra spaces, and characters you type, such as dashes and slashes. Beside the Yes and No buttons, the field's own values show as they would be stored, such as "221-2411 → 2212411". Type in **Try what a visitor types** to see what a search is compared as, and which values it finds as the same value or as their start. **Match however it's typed** also puts the field in the search box, matching its exact value or the start of it, with an importance. On a field's page, **Match however it's typed** opens this form with the choice made. Once a way to match exists, the row links to it. [Searching codes](searching-codes.md) walks through it.
 
-A field's page only offers what its index's backends use. **Language** and **In another language** work on every built-in backend. On SQLite and memory, sift matches word forms in the chosen language. **Word handling**, **Match while typing** and **Ignore accents** show when a backend applies word handling of its own: Elasticsearch, OpenSearch or Solr. **Search engine options** show on Elasticsearch, OpenSearch, Solr, Typesense and Meilisearch. When the code sets a language or word handling that the backend ignores, the page says so in one sentence instead of showing the control. Saving the page keeps such settings as they are.
+A field's page only offers what its index's backends use. **Language**, **In another language**, **Word handling**, **Match while typing** and **Ignore accents** work on every built-in backend. **Search engine options** show on Elasticsearch, OpenSearch, Solr, Typesense and Meilisearch. When the code sets a language or word handling that the backend ignores, the page says so in one sentence instead of showing the control. Saving the page keeps such settings as they are.
 
 ### Adding fields
 
@@ -246,7 +246,7 @@ A search sent to a page, for example "returns" to `/help/returns/`, makes search
 
 Word handling decides which searches find which text: whether "running" finds "run", "Zoë" finds "zoe", or "e-mail" finds "email". In code and in the engines it's an analyzer. Each text field uses one, and you pick it on the field's page in **Fields**. Changing it needs a rebuild.
 
-Only Elasticsearch, OpenSearch and Solr apply word handling of their own. The **Word handling** section is in the sidebar of the console's home page when at least one configured backend is one of them. Other engines handle words their own way, so on them the section, the field's setting and the Django admin's list of analyzers are left out. On those engines, set the field's [language](../guides/fields.md#text-fields) instead, where the engine reads text by language.
+Open **Word handling** in the sidebar to try a recipe. Elasticsearch, OpenSearch and Solr apply it themselves. On the other built-in backends sift applies it in Python. See [Text fields](../guides/fields.md#text-fields) for the costs and limits.
 
 The page starts with **Try it**. Type some text and a search for it, and pick up to three to compare. For each one the page says whether the search finds the text, and shows the words the text is stored as and the words the search looks for. **Step by step** shows the words after every step. The try-out runs on a real engine, and starts with an example until you type your own.
 

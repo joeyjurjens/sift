@@ -383,7 +383,11 @@ def test_engines_that_read_no_field_settings_get_no_controls_for_them(
     from python_sift.backends.base.features import Feature, Features
 
     backend = backends["default"]
-    supported = frozenset(Feature) - {Feature.TEXT_LANGUAGE, Feature.TEXT_STEMMING}
+    supported = frozenset(Feature) - {
+        Feature.TEXT_LANGUAGE,
+        Feature.TEXT_STEMMING,
+        Feature.TEXT_ANALYZERS,
+    }
     monkeypatch.setattr(
         backend, "features", backend.features.within(Features(supported=supported))
     )

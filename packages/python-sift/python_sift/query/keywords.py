@@ -22,11 +22,14 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.features import Feature, Support
+from python_sift.backends.hosted import analysis
 from python_sift.query.nodes import (
     Autocomplete,
     FieldBoost,
+    Match,
     Node,
     Or,
+    Phrase,
     TextNode,
     UserQuery,
     ValueMatch,
@@ -52,7 +55,10 @@ def whole_values(
         for name, declared in fields.items()
         if isinstance(declared.element, KeywordField)
     }
-    if not keywords:
+    recipes = (
+        analysis.fields(index) if backend.family in ("meilisearch", "typesense") else {}
+    )
+    if not keywords and not recipes:
         return spec
 
     def split(node: Node) -> Node:
@@ -76,16 +82,29 @@ def whole_values(
             return node
         read = node.fields or _default_fields(index, node)
         values = [boost for boost in read if boost.field in keywords]
-        if not values:
+        analyzed: list[Node] = []
+        if isinstance(node, Match | Autocomplete | Phrase):
+            analyzed = [
+                analysis.Analyzed(node.text, (boost,), source=node)
+                for boost in read
+                if boost.field in recipes
+            ]
+        if not values and not analyzed:
             return node
         prefix = isinstance(node, Autocomplete)
         matches = [
             _value_match(fields[boost.field], boost, node.text, prefix=prefix)
             for boost in values
         ]
-        rest = tuple(boost for boost in read if boost.field not in keywords)
+        rest = tuple(
+            boost
+            for boost in read
+            if boost.field not in keywords and not (analyzed and boost.field in recipes)
+        )
         parts: list[Node] = [replace(node, fields=rest)] if rest else []
-        return Or((*parts, *matches)) if len(parts) + len(matches) > 1 else matches[0]
+        parts.extend(analyzed)
+        parts.extend(matches)
+        return Or(tuple(parts)) if len(parts) > 1 else parts[0]
 
     return replace(spec, query=transform(spec.query, split))
 

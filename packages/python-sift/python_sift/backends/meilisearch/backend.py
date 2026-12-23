@@ -148,7 +148,12 @@ def staging_uid(uid: str) -> str:
 
 
 def _refused(message: str) -> BackendError:
-    if _MATCH_ATTRIBUTE.search(message):
+    if "sift_tokens_" in message:
+        message += (
+            " Rebuild the index (sift rebuild) after adding a custom analyzer. "
+            "If you set filterableAttributes, include the analyzer's token attribute."
+        )
+    elif _MATCH_ATTRIBUTE.search(message):
         message += (
             " match() reads attributes sift adds to an index with nested fields: "
             "rebuild the index (sift rebuild), and list them if index_settings "
@@ -194,6 +199,7 @@ class MeilisearchBackend(BaseBackend):
             {
                 Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_KEYWORD_VALUES,
+                Feature.TEXT_ANALYZERS,
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
                 Feature.RANKING_BOOST,
                 Feature.RANKING_PINNED,

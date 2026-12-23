@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.compiler import Compiler, handles
+from python_sift.backends.hosted import analysis
 from python_sift.backends.hosted.numbers import NUMERIC_SHADOW, number
 from python_sift.backends.hosted.text import plain_text, profile_parts
 from python_sift.backends.typesense.schema import VECTOR_DISTANCES, elements_name
@@ -159,6 +160,12 @@ class FilterCompiler(Compiler[str]):
     def within(self, node: Within) -> str:
         scoped = ElementFilterCompiler(self.index, self.alias, node.path)
         return f"{elements_name(node.path)}.{{{scoped.compile(node.child)}}}"
+
+    @handles(analysis.Token)
+    def token(self, node: analysis.Token) -> str:
+        name = analysis.attribute(node.field)
+        value = literal(analysis.key(node.value))
+        return f"{name}:{value}*" if node.prefix else f"{name}:={value}"
 
     @handles(Compare)
     def compare(self, node: Compare) -> str:

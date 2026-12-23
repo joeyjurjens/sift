@@ -8,8 +8,10 @@ testable without pretending to be BM25.
 import datetime as dt
 import functools
 import math
+import re
 from collections import Counter
 from collections.abc import Callable, Mapping
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base import vectors
@@ -69,6 +71,14 @@ from python_sift.results import (
 from python_sift.schema.fields import VectorField
 from python_sift.schema.index import Document
 from python_sift.text import stemming
+from python_sift.text.readers import (
+    AnalyzedReader,
+    Reader,
+    Typed,
+    Words,
+    plain_words,
+    typed_words,
+)
 from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
@@ -85,31 +95,38 @@ _TYPO_SHARE = 0.5
 """What a word with typos counts for against one spelled right."""
 
 
-def _tokens(value: Any) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, list | tuple):
-        return [token for item in value for token in _tokens(item)]
-    return WORD.findall(str(value).lower())
+_PLAIN = Reader()
+
+
+def readers_for(index: type["Index"], features: Features) -> dict[str, Reader]:
+    """The fields that don't just match words as written."""
+    readers = {
+        name: Reader(stem) for name, stem in stemming.for_index(index, features).items()
+    }
+    if features.has(Feature.TEXT_ANALYZERS):
+        for name, declared in index.get_fields().items():
+            if declared.searchable and (analyzer := declared.element.analyzer):
+                readers[name] = AnalyzedReader(analyzer)
+    return readers
 
 
 class Stored(dict[str, Any]):
-    """Keep stems alongside, but not in, the document returned to callers."""
+    """Keep analyzed text alongside, but not in, the document returned to
+    callers."""
 
-    def __init__(self, data: Data, stemmers: dict[str, stemming.Stem]) -> None:
+    def __init__(self, data: Data, readers: Mapping[str, Reader]) -> None:
         super().__init__(data)
-        self.stems = {
-            name: [stem(word) for word in _tokens(data.get(name))]
-            for name, stem in stemmers.items()
+        self.words = {
+            name: reader.stored(data.get(name)) for name, reader in readers.items()
         }
 
 
-_STEMS = "\x00stems"
+_WORDS = "\x00words"
 
 
-def _indexed(data: Data, name: str) -> list[str]:
-    stems = data[_STEMS]
-    return stems[name] if name in stems else _tokens(data.get(name))
+def _indexed(data: Data, name: str) -> Words:
+    words = data[_WORDS].get(name)
+    return words if words is not None else _PLAIN.stored(data.get(name))
 
 
 GEO_KEY = "\x00geo:"
@@ -159,24 +176,20 @@ class TextCompiler(Compiler[Scorer]):
     def __init__(
         self,
         default_fields: tuple[FieldBoost, ...],
-        stemmers: dict[str, stemming.Stem],
+        readers: Mapping[str, Reader],
         similarities: Mapping[str, Similarity] | None = None,
         typos: Typos | None = None,
     ) -> None:
         self.default_fields = default_fields
-        self.stemmers = stemmers
+        self.readers = readers
         self.similarities = similarities or {}
         self.typos = typos
         """The index's typo rules, for searches without their own."""
 
-    def _analyzed(
-        self, node: TextNode, words: list[str]
-    ) -> dict[FieldBoost, list[str]]:
+    def _typed(self, node: TextNode) -> dict[FieldBoost, list[Typed]]:
         return {
-            field: [stem(word) for word in words]
-            if (stem := self.stemmers.get(field.field))
-            else words
-            for field in node.fields or self.default_fields
+            boost: self.readers.get(boost.field, _PLAIN).typed(node.text)
+            for boost in node.fields or self.default_fields
         }
 
     @handles(Nearest)
@@ -211,34 +224,28 @@ class TextCompiler(Compiler[Scorer]):
 
     @handles(Match)
     def match(self, node: Match) -> Scorer:
-        terms = _tokens(node.text)
-        prefix = terms[-1] if node.prefix_last and terms else None
-        analyzed = self._analyzed(node, terms)
+        typed = self._typed(node)
+        words, left_out = typed_words(node.text, typed.values())
+        needed = node.words_needed(len(words))
 
         def score(data: Data) -> float:
-            per_term = dict.fromkeys(terms, 0.0)
-            for field, forms in analyzed.items():
-                tokens = _indexed(data, field.field)
-                counts = Counter(tokens)
-                for term, form in zip(terms, forms, strict=True):
-                    per_term[term] += counts[form] * field.boost
-                if prefix is not None:
-                    # Words the prefix only starts count for less than the word.
-                    originals = (
-                        _tokens(data.get(field.field))
-                        if field.field in self.stemmers
-                        else tokens
-                    )
-                    started = sum(
-                        1
-                        for token, form in zip(originals, tokens, strict=True)
-                        if form != forms[-1] and token.startswith(prefix)
-                    )
-                    per_term[prefix] += started * field.boost * _PREFIX_SHARE
-            found = sum(1 for value in per_term.values() if value)
-            if found < node.words_needed(len(per_term)):
-                return 0.0
-            return sum(per_term.values())
+            found = set(left_out)
+            total = 0.0
+            for boost, pieces in typed.items():
+                indexed = _indexed(data, boost.field)
+                for position, piece in enumerate(pieces, 1):
+                    count: float = indexed.count(piece)
+                    if node.prefix_last and position == len(pieces):
+                        # Words the prefix only starts count for less than the word.
+                        count += _PREFIX_SHARE * sum(
+                            1
+                            for word, originals in indexed.pieces
+                            if piece.begins(originals) and not piece.is_word(word)
+                        )
+                    if count:
+                        found |= piece.words
+                        total += count * boost.boost
+            return total if len(found) >= needed else 0.0
 
         return score
 
@@ -253,7 +260,7 @@ class TextCompiler(Compiler[Scorer]):
         def score(data: Data) -> float:
             total = 0.0
             for field in fields:
-                counts = Counter(_tokens(data.get(field.field)))
+                counts = Counter(plain_words(data.get(field.field)))
                 for word, edits in pieces:
                     for token, count in counts.items():
                         typed = spelling.distance(word, token, edits)
@@ -266,23 +273,24 @@ class TextCompiler(Compiler[Scorer]):
 
     @handles(Autocomplete)
     def autocomplete(self, node: Autocomplete) -> Scorer:
-        words = _tokens(node.text)
-        if not words:
-            return lambda data: 0.0
-        *complete, prefix = words
-        analyzed = self._analyzed(node, complete)
+        typed = self._typed(node)
+        words, left_out = typed_words(node.text, typed.values())
 
         def score(data: Data) -> float:
-            found = set()
+            found = set(left_out)
             total = 0.0
-            for field, forms in analyzed.items():
-                originals = _tokens(data.get(field.field))
-                if any(word.startswith(prefix) for word in originals):
-                    total += field.boost
-                if complete:
-                    tokens = set(data[_STEMS].get(field.field, originals))
-                    found.update(i for i, form in enumerate(forms) if form in tokens)
-            return total if len(found) == len(complete) else 0.0
+            for boost, pieces in typed.items():
+                if not pieces:
+                    continue
+                *complete, last = pieces
+                indexed = _indexed(data, boost.field)
+                if any(last.begins(originals) for _, originals in indexed.pieces):
+                    found |= last.words
+                    total += boost.boost
+                for piece in complete:
+                    if indexed.count(piece):
+                        found |= piece.words
+            return total if found >= words else 0.0
 
         return score
 
@@ -319,17 +327,14 @@ class TextCompiler(Compiler[Scorer]):
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> Scorer:
-        phrases = self._analyzed(node, _tokens(node.text))
+        phrases = self._typed(node)
 
         def score(data: Data) -> float:
-            total = 0.0
-            for field, phrase in phrases.items():
-                tokens = _indexed(data, field.field)
-                if phrase and any(
-                    tokens[i : i + len(phrase)] == phrase for i in range(len(tokens))
-                ):
-                    total += field.boost
-            return total
+            return sum(
+                boost.boost
+                for boost, phrase in phrases.items()
+                if _indexed(data, boost.field).has_phrase(phrase)
+            )
 
         return score
 
@@ -394,7 +399,12 @@ class MemoryBackend(BaseBackend):
             }
         ),
         emulated=frozenset(
-            {Feature.FACET_SEARCH, Feature.TEXT_LANGUAGE, Feature.TEXT_STEMMING}
+            {
+                Feature.FACET_SEARCH,
+                Feature.TEXT_ANALYZERS,
+                Feature.TEXT_LANGUAGE,
+                Feature.TEXT_STEMMING,
+            }
         ),
     )
 
@@ -413,9 +423,9 @@ class MemoryBackend(BaseBackend):
         self, target: str, index: type["Index"], docs: list[Document]
     ) -> WriteResult:
         store = self.store.setdefault(target, {})
-        stemmers = stemming.for_index(index, self.features)
+        readers = readers_for(index, self.features)
         for doc in docs:
-            store[doc.id] = Stored(doc.data, stemmers)
+            store[doc.id] = Stored(doc.data, readers)
         return WriteResult(self.alias, len(docs))
 
     def _delete_from(
@@ -460,7 +470,7 @@ class MemoryBackend(BaseBackend):
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         filters = PredicateCompiler()
-        stemmers = stemming.for_index(index, self.features)
+        readers = readers_for(index, self.features)
         similarities = {
             name: field.similarity
             for name, field in index.get_fields().items()
@@ -469,7 +479,7 @@ class MemoryBackend(BaseBackend):
         scorer = (
             TextCompiler(
                 index.searchable_fields(),
-                stemmers,
+                readers,
                 similarities,
                 typos.for_index(index),
             ).compile(spec.query)
@@ -480,7 +490,7 @@ class MemoryBackend(BaseBackend):
 
         matched: list[Row] = []
         for doc_id, data in self.documents(index).items():
-            view = {**data, ID_KEY: doc_id, _STEMS: data.stems if stemmers else {}}
+            view = {**data, ID_KEY: doc_id, _WORDS: data.words if readers else {}}
             score = scorer(view) if scorer is not None else None
             if score is not None and score <= 0:
                 continue
@@ -540,21 +550,18 @@ class MemoryBackend(BaseBackend):
             total = len(ordered)
         start = 0 if spec.after is not None else (spec.page - 1) * spec.page_size
         page = ordered[start : start + spec.page_size]
-        terms, prefixes = self._query_terms(spec.query)
         typed = highlight.Typed.of(spec.query)
+        wanted = {
+            name: self._wanted(spec.query, readers.get(name, _PLAIN))
+            for name in spec.highlight
+        }
         hits = tuple(
             Hit(
                 id=doc_id,
                 doc=index.from_document(Document(doc_id, data)),
                 score=score,
                 highlights=self._highlights(
-                    data,
-                    spec.highlight,
-                    terms,
-                    prefixes,
-                    stemmers,
-                    typed,
-                    spec.snippets,
+                    data, wanted, readers, typed, spec.snippets
                 ),
                 sort_key=self._encode_key(key, keys, fields),
             )
@@ -684,57 +691,61 @@ class MemoryBackend(BaseBackend):
         return (*decoded, str(key[-1]))
 
     @staticmethod
-    def _query_terms(node: Node | None) -> tuple[set[str], set[str]]:
-        """Words to highlight whole, and prefixes (autocomplete's last word)."""
-        terms: set[str] = set()
-        prefixes: set[str] = set()
+    def _wanted(node: Node | None, reader: Reader) -> tuple[list[Typed], list[Typed]]:
+        """What to highlight whole, and as a prefix (autocomplete's last word)."""
+        whole: list[Typed] = []
+        prefixes: list[Typed] = []
         for text_node in node.walk() if node is not None else ():
             if not isinstance(text_node, TextNode):
                 continue
-            words = _tokens(text_node.text)
+            pieces = reader.typed(text_node.text)
             prefixed = isinstance(text_node, Autocomplete) or (
                 isinstance(text_node, Match) and text_node.prefix_last
             )
-            if prefixed and words:
-                prefixes.add(words[-1])
+            if prefixed and pieces:
+                prefixes.append(pieces[-1])
                 if isinstance(text_node, Autocomplete):
-                    words.pop()
-            terms.update(words)
-        return terms, prefixes
+                    pieces.pop()
+            whole.extend(pieces)
+        return whole, prefixes
 
     @staticmethod
     def _highlights(
         data: Data,
-        fields: tuple[str, ...],
-        terms: set[str],
-        prefixes: set[str],
-        stemmers: dict[str, stemming.Stem],
+        wanted: Mapping[str, tuple[list[Typed], list[Typed]]],
+        readers: Mapping[str, Reader],
         typed: highlight.Typed,
         snippets: highlight.Snippets | None = None,
     ) -> Highlights:
-        if not terms and not prefixes:
-            return {}
-
         result: dict[str, tuple[str, ...]] = {}
-        for name in fields:
-            stem = stemmers.get(name, stemming.unchanged)
-            forms = {stem(term) for term in terms}
+        for name, (whole, prefixes) in wanted.items():
+            if not whole and not prefixes:
+                continue
+            reader = readers.get(name, _PLAIN)
+            stored = reader.stored(data.get(name))
+            # A word split into parts can match separate words ("40W", "40 W"),
+            # each marked, but only when they follow each other somewhere.
+            matched = {
+                token
+                for piece in whole
+                for spelled in piece.spellings
+                if stored.times(spelled)
+                for token in chain(*spelled)
+            }
 
-            def matches(word: str) -> bool:
-                word = word.lower()
-                return stem(word) in forms or any(word.startswith(p) for p in prefixes)
+            def mark(found: re.Match[str]) -> str:
+                text = found.group()
+                hit = any(
+                    not matched.isdisjoint(word)
+                    or any(prefix.begins(originals) for prefix in prefixes)
+                    for word, originals in reader.stored(text).pieces
+                )
+                return f"{highlight.START}{text}{highlight.END}" if hit else text
 
             fragments = []
             for value in stored_values(data.get(name)):
                 text = str(value)
-                marked = WORD.sub(
-                    lambda m: (
-                        f"{highlight.START}{m.group()}{highlight.END}"
-                        if matches(m.group())
-                        else m.group()
-                    ),
-                    text,
-                )
+                marked = reader.pattern.sub(mark, text)
                 if marked != text:
                     fragments.extend(highlight.fragments(marked, snippets, typed))
             if fragments:

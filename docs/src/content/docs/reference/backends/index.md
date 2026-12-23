@@ -24,7 +24,7 @@ Notes after a mark describe limits, such as "one geo field". PostgreSQL's `fuzzy
 | Search box syntax (`UserQuery`) | E | E | E | E | E | ✓ (no `or`) | ✓ (no `or`) | ✓ |
 | Per-field `language` | E | ✓ | E | ✓ | ✓ | ✓ word splitting | ✓ | ✓ |
 | Stemming in that language | E | ✓ | E (✓ English with `porter`) | ✓ | ✓ | – | ✓ | ✓ |
-| Custom analyzers | – | – | – | ✓ | ✓ | – | – | ✓ |
+| Custom analyzers | E | E | E | ✓ | ✓ | E | E | ✓ |
 | `backend.analyze()` | – | ✓ | – | ✓ | ✓ | – | – | ✓ |
 | Synonyms | E | E | E | E | E | ✓ | ✓ | ✓ |
 | Stopwords | E | E | E | E | E | ✓ | ✓ | ✓ |
@@ -95,6 +95,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 | "Did you mean" | Meilisearch, Typesense | A typo-tolerant search per typed word, all in one multi-search request, reading which words the top 25 hits matched | One request |
 | Typo tolerance and "did you mean" | PostgreSQL by default | Compares the typed words with the vocabulary | More work with more distinct words |
 | Word forms | Memory, SQLite | Snowball stems the words of fields with a language at indexing and search time | Extra stored stems and more work per query |
+| [Custom analyzers](../../guides/fields.md#text-fields) | Memory, SQLite, PostgreSQL, Meilisearch, Typesense | Runs the recipe in Python at indexing and search time | Extra stored tokens. On Meilisearch and Typesense, filter searches per field and sometimes per word, up to 1,000 combined hits. |
 | More like this | All but Elasticsearch, OpenSearch | Reads the given documents, takes their most frequent words (`terms=`, default 12), and searches for those | One extra request. `terms=` and `fields=` are per search. |
 | Pinned results | OpenSearch, Solr | Each pinned id as a clause with a constant score above any relevance score | None |
 | Pinned results | Meilisearch | Fetches the pinned documents first, then searches without them | One extra request |

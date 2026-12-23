@@ -5,7 +5,8 @@ words. Search each word separately so the engine still handles typos,
 single-word synonyms and prefixes. Repeated occurrences in a hit count only once.
 
 Keyword fields need the whole search text, not its words. They contribute
-their own filtered hits to the same ranking.
+their own filtered hits to the same ranking, and so do fields with an
+analyzer, whose tokens are filtered on (``python_sift.backends.hosted.analysis``).
 """
 
 from collections import Counter, defaultdict
@@ -15,6 +16,8 @@ from typing import TYPE_CHECKING
 
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, run
+from python_sift.backends.hosted import analysis
+from python_sift.exceptions import BackendError
 from python_sift.query import fusion, relax
 from python_sift.query.nodes import (
     Compare,
@@ -53,6 +56,8 @@ def needed(backend: "BaseBackend", spec: "SearchSpec") -> bool:
 
 
 def _combines(backend: "BaseBackend", node: Node) -> bool:
+    if isinstance(node, analysis.Analyzed):
+        return True
     if isinstance(node, ValueMatch):
         return backend.features.support(Feature.TEXT_KEYWORD_VALUES) is Support.EMULATED
     return (
@@ -182,6 +187,67 @@ def _values[I: "Index"](
     return found.total_is_exact
 
 
+def _analyzed[I: "Index"](
+    backend: "BaseBackend",
+    index: type[I],
+    probe: "SearchSpec",
+    part: analysis.Analyzed,
+    limit: int,
+    hits: dict[str, Hit[I]],
+    scores: dict[str, float],
+) -> Steps[bool]:
+    (field,) = part.fields
+    analyzer = index.get_field(field.field).element.analyzer
+    assert analyzer is not None
+    search = analysis.FieldSearch(part, analyzer)
+    fields = probe.fields
+    if search.from_text and fields is not None and field.field not in fields:
+        fields = (*fields, field.field)
+    matched: dict[str, dict[str, float]] = {}
+    exact = True
+    for condition, words in search.probes().items():
+        filtered = replace(
+            probe,
+            query=None,
+            filters=(*probe.filters, condition),
+            fields=fields,
+            highlight=(),
+        )
+        try:
+            found = yield from _window(backend, index, filtered, limit)
+        except BackendError as error:
+            # While a new analyzer is waiting for its first rebuild the
+            # live index can still search the original text.
+            message = str(error)
+            if analysis.attribute(field.field) not in message or not (
+                "not filterable" in message
+                or "Could not find a filter field" in message
+            ):
+                raise
+            original = replace(part.source, fields=part.fields)
+            live = yield from _window(
+                backend, index, replace(probe, query=original), limit
+            )
+            for hit, rank in fusion.ranked(live.hits):
+                _remember(hits, hit, probe)
+                scores[hit.id] += field.boost * (1 + rank - 1 / fusion.K)
+            return live.total_is_exact
+        exact &= found.total_is_exact
+        for hit in found.hits:
+            if search.from_text:
+                if hit.id not in matched:
+                    value = hit.doc._data.get(field.field)
+                    matched[hit.id] = search.found(value)
+            else:
+                analysis.merge(matched.setdefault(hit.id, {}), words)
+            hits.setdefault(hit.id, hit)
+    for rank, (key, words) in enumerate(matched.items(), start=1):
+        if share := search.share(words):
+            # Below an equal keyword value, as other text searches are.
+            scores[key] += field.boost * (share + 1 / (fusion.K + rank) - 1 / fusion.K)
+    return exact
+
+
 def search[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> Steps[Results[I]]:
@@ -227,6 +293,11 @@ def _count[I: "Index"](
     for part in query.children if isinstance(query, Or) else (query,):
         if isinstance(part, ValueMatch):
             exact &= yield from _values(
+                backend, index, probe, part, limit, hits, scores
+            )
+            continue
+        if isinstance(part, analysis.Analyzed):
+            exact &= yield from _analyzed(
                 backend, index, probe, part, limit, hits, scores
             )
             continue

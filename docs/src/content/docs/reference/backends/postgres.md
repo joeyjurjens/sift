@@ -67,7 +67,7 @@ A single table holds every index. It isn't a Django model and has no migrations.
 | `index_name` | The name of the index the document belongs to. |
 | `doc_id` | The document's id. |
 | `data` | The document, as JSONB. |
-| `search` | A `tsvector` over the document's searchable fields. |
+| `search` | A `tsvector` over the document's searchable fields, including the tokens of fields with an [analyzer](#analyzers). |
 
 `sift setup` also creates these indexes:
 
@@ -97,6 +97,23 @@ Each text field is analysed with the PostgreSQL configuration for its `language`
 
 Stemmers differ between engines. For example, PostgreSQL's Dutch stemmer keeps "fietsen" and "fiets" apart, while Elasticsearch's Dutch stemmer reduces them to the same word.
 
+### Analyzers
+
+A text field with an [`analyzer`](../../guides/fields.md#analyzers) uses its steps instead of a `language` or `config`. sift runs them in Python when a document is written and when someone searches. Rebuild after adding or changing an analyzer.
+
+The tokens are stored in the `search` column, each marked with its field's name, so the same GIN index serves them. The document in `data`, the hits and the highlights keep the original text.
+
+- Each field reads the query its own way. A field with the `exact_insensitive` preset compares the whole query, spaces included. Without a `lowercase` step, case matters.
+- With `Operator.AND` and `at_least`, each word may match in a different field. A word that a field leaves out, such as a stopword, isn't required of documents that match that field on another word.
+- A word split by the `word_parts` step matches as written, joined, or as its parts next to each other.
+- A prefix is compared with the stored tokens. Where the field stems, an unfinished word that is already longer than its stem, such as "runni" for "running", finds nothing.
+- `Fuzzy` counts typos between the field's own tokens. With the `fuzzy` option, `pg_trgm` compares the original text and ignores the analyzer.
+- "Did you mean" suggests lowercase words, so it can't correct a word that a case-sensitive field only has with capitals.
+
+Every distinct token is stored, so a `prefixes` step makes the column and its index larger. PostgreSQL refuses a document whose `search` value is over 1 MB. Positions stop at 16,383, so phrases aren't reliable after that many words in a document. The stopword lists are short lists of sift's own, and stems come from Snowball in Python, so a few words can differ from a field with the same `language`.
+
+With `word_parts`, a phrase tries at most 64 alternative spellings. A joined word followed by another word can cover up to eight parts. The joined spelling includes all the parts: "desklamp40w" finds "DeskLamp-40W", but "desklamp 40W" doesn't.
+
 ### Ranking
 
 A document's score is the sum, over the searched fields, of the field's boost times `rank(field, query)`. sift doesn't use the `tsvector` weight classes A to D, so a boost can be any number.
@@ -109,11 +126,11 @@ With `fuzzy` enabled, a word matches when its similarity is above `pg_trgm.word_
 
 ### Other details
 
-A search limited with `fields=` builds a `to_tsvector` for each field when the query runs. The result is exact, but the GIN index isn't used, so it is slower on large tables.
+A search limited with `fields=` builds a `to_tsvector` for each field when the query runs. The GIN index first finds the documents with the words in any field, so this costs more the more documents that is. A search of only fields with an analyzer skips this step, because their tokens are stored per field.
 
 Highlighting uses `ts_headline`. sift cuts the snippets itself.
 
-`backend.analyze(index, field, text)` returns the lexemes that PostgreSQL makes of the text, using `ts_debug`.
+`backend.analyze(index, field, text)` returns the lexemes that PostgreSQL makes of the text, using `ts_debug`, or the tokens of the field's analyzer.
 
 ## Filters, facets and sorting
 
@@ -129,11 +146,10 @@ The backend performs well into the hundreds of thousands of documents.
 
 | State | Features |
 |---|---|
-| Emulated | Synonyms (added to the query), stopwords (removed from the query, in addition to `config`'s own), search box syntax (parsed by sift), more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
+| Emulated | [Custom analyzers](#analyzers), synonyms (added to the query), stopwords (removed from the query, in addition to `config`'s own), search box syntax (parsed by sift), more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
 | Emulated by default | `Fuzzy` and "did you mean". Set `fuzzy` to use `pg_trgm` instead. |
 | Vector search | Exact in SQL by default. Set `vectors` to use `pgvector`. |
 | [Snapshots](../../guides/searching.md#snapshots) | Keeps up to 10,000 ordered hits in the backend instance |
-| Unsupported | custom analyzers |
 | Native | Everything else |
 
 By default, PostgreSQL compares the query with the JSONB vector of every document that passes the filters. This needs no extension or rebuild. The cost grows with the number of candidates and dimensions.

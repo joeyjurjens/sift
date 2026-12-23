@@ -86,6 +86,8 @@ def popular_first(params):
 | "Did you mean" | Emulated | Reads which words typo-tolerant searches matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
+| Custom analyzers | Emulated | Stores tokens in a `sift_tokens_<field>` string array. [Rebuild when adding an analyzer](../../guides/fields.md#text-fields). | Filter searches per field and sometimes per word, up to 1,000 combined hits |
+| Snapshots | Emulated | Keeps ordered hits in the backend instance | Fetches up to 10,000 hits up front in pages of 250 |
 | Keyword fields in text searches | Emulated | Checks the stored values against the normalized text and combines them with the word matches. Totals and facets cover up to 1,000 results. | A separate filter search per keyword field, up to 1,000 hits each |
 | Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Extra pages of up to 250 hits |
 | Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
@@ -106,7 +108,6 @@ The facets of a collapsed search are counted in separate queries. They count doc
 - Pinning ids that contain `,`, or that the id filter can't express.
 - Filtering by ids that are empty or `*`, contain a backtick, start or end with a space, or end with a backslash. Deleting such documents still works, with one request per id.
 - Filtering by a blank string.
-- Custom analyzers.
 - Words kept exact in typo rules (`Typos(exact=...)`).
 
 ## Engine features

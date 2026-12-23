@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
+from python_sift.backends.hosted import analysis
 from python_sift.backends.hosted.numbers import (
     NUMBER_PREFIX,
     NUMERIC_SHADOW,
@@ -157,6 +158,10 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         spec.update(declared.options.get("typesense", {}))
         fields.append(spec)
     fields.append({"name": PRESENT_FIELD, "type": "string[]", "optional": True})
+    for name in analysis.fields(index):
+        fields.append(
+            {"name": analysis.attribute(name), "type": "string[]", "optional": True}
+        )
     for name, nested in index.nested_fields().items():
         fields.append(
             {"name": elements_name(name), "type": "object[]", "optional": True}
@@ -192,6 +197,7 @@ def _element_value(declared: Field[Any], value: Any) -> Any:
 
 def to_typesense(index: type["Index"], doc: Document) -> Json:
     body = {**index.to_json(doc.data), "id": doc.id}
+    body.update(analysis.attributes(index, doc))
     for name in engine_embedded(index):
         value = body.get(name)
         if isinstance(value, str):

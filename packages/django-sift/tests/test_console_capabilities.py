@@ -22,7 +22,10 @@ class ForgivingBackend(MemoryBackend):
     """Stands in for an engine that matches despite typos and reads text by language."""
 
     features = MemoryBackend.features.within(
-        Features(supported=frozenset(Feature) - {Feature.TEXT_STEMMING})
+        Features(
+            supported=frozenset(Feature)
+            - {Feature.TEXT_STEMMING, Feature.TEXT_ANALYZERS}
+        )
     )
 
 
@@ -65,7 +68,7 @@ def forgiving(settings):
 
 def test_what_any_of_an_index_s_backends_can_do_counts():
     can = capabilities.of_index(ArticleIndex)
-    assert not can.analyzers and can.languages and can.stemming and can.fuzzy
+    assert can.analyzers and can.languages and can.stemming and can.fuzzy
     assert can.can(Feature.RANKING_PINNED)
     assert can.engine_names == "the memory backend"
 

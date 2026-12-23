@@ -3,7 +3,7 @@ adding it, and whether a search someone types would find them.
 
 Keyword recipes go through their normalizer, exactly as indexing does.
 Text recipes go through their analyzer on an engine that applies analyzers
-(Elasticsearch, OpenSearch, Solr; ``Feature.TEXT_ANALYZERS``): the tokens the
+(``Feature.TEXT_ANALYZERS``): the tokens the
 engine would store. Elsewhere the engine analyses text its own way, so
 the page says that instead of guessing.
 """

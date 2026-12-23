@@ -22,6 +22,8 @@ from python_sift.query.nodes import (
 )
 from python_sift.query.search import Search
 from python_sift.query.typos import Typos
+from python_sift.schema.fields import TextField
+from python_sift.schema.index import Index
 from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
 from python_sift.testing.configured import configured
 from python_sift.testing.documents import (
@@ -35,7 +37,7 @@ from python_sift.testing.documents import (
     ConformanceTitledIndex,
     ConformanceTypingIndex,
 )
-from python_sift.text.analysis import PRESETS
+from python_sift.text.analysis import PRESETS, Analyzer, Step
 
 
 class TextConformance(ConformanceBase):
@@ -535,6 +537,32 @@ class TextConformance(ConformanceBase):
         )
         assert searched[-1].tokens == ("lamp",)
 
+    def test_analyzed_values_keep_spaces_and_original_text(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.TEXT_ANALYZERS)
+
+        class Paint(Index):
+            shade = TextField(analyzer=PRESETS["exact_insensitive"])
+            name = TextField(analyzer=PRESETS["names"])
+
+            class Meta:
+                name = "sift_conformance_paint"
+
+        search = loaded.ensure(
+            backend,
+            Paint,
+            [
+                {"id": "1", "shade": "Dark Gréy", "name": "Zoë Smith"},
+                {"id": "2", "shade": "Light grey", "name": "Smith Zoe"},
+            ],
+        )
+        assert ids(search.query("grey", fields=[Paint.shade])) == []
+        found = search.query("dark grey").only(Paint.name).execute()
+        assert [hit.doc.name for hit in found] == ["Zoë Smith"]
+        assert ids(search.query(Phrase("zoe smith")).only(Paint.shade)) == ["1"]
+        assert sorted(asyncio.run(aids(search.query("zoe")))) == ["1", "2"]
+
     def test_preset_examples_hold(self, backend: BaseBackend) -> None:
         """The admin shows each preset's example; the engine must agree."""
         requires(backend, Feature.TEXT_ANALYZERS)
@@ -544,6 +572,61 @@ class TextConformance(ConformanceBase):
             kept = set(backend.explain(preset, stored)[-1].tokens)
             searched = backend.explain(preset, query, searching=True)[-1].tokens
             assert set(searched) <= kept, (preset.name, searched, kept)
+
+    def test_hosted_token_filters_keep_words_and_their_alternatives_together(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        if backend.family not in {"meilisearch", "typesense"}:
+            pytest.skip("Hosted token filters only")
+
+        class Bulbs(Index):
+            code = TextField(
+                analyzer=Analyzer(
+                    "codes", Step("whitespace"), (Step("word_parts"), Step("lowercase"))
+                )
+            )
+            name = TextField(analyzer=PRESETS["search_as_you_type"])
+
+            class Meta:
+                name = "sift_conformance_bulbs"
+
+        search = loaded.ensure(
+            backend,
+            Bulbs,
+            [
+                {"id": "1", "code": "Bulb 40 W", "name": "Desk lamp"},
+                {"id": "2", "code": "40 cm W", "name": "Lamp desk"},
+            ],
+        )
+        codes = (Bulbs.code.boosted(1),)
+        names = (Bulbs.name.boosted(1),)
+        assert ids(search.query(Match("40W", codes, operator=Operator.AND))) == ["1"]
+        assert ids(search.query(Phrase("desk lamp", names))) == ["1"]
+        assert sorted(ids(search.query(Autocomplete("desk la", names)))) == ["1", "2"]
+        relaxed = Match("desk lamp blue", names, operator=Operator.AND, relax=True)
+        assert sorted(ids(search.query(relaxed))) == ["1", "2"]
+
+    def test_hosted_search_keeps_reading_the_original_field_before_rebuild(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        if backend.family not in {"meilisearch", "typesense"}:
+            pytest.skip("Hosted token filters only")
+
+        class Before(Index):
+            name = TextField()
+
+            class Meta:
+                name = "sift_conformance_pending_analyzer"
+
+        class After(Index):
+            name = TextField(analyzer=PRESETS["names"])
+
+            class Meta:
+                name = "sift_conformance_pending_analyzer"
+
+        loaded.ensure(backend, Before, TYPED)
+        search = After.search().using(backend.alias)
+        assert ids(search.query("lamp")) == ["lamp"]
 
     def test_highlights_mark_the_matched_words(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

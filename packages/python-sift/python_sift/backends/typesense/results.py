@@ -23,7 +23,12 @@ def checked(response: Any) -> list[Json]:
     results: list[Json] = list(response["results"])
     for result in results:
         if "error" in result:
-            raise BackendError(f"Typesense: {result['error']}")
+            message = f"Typesense: {result['error']}"
+            if "sift_tokens_" in message:
+                message += (
+                    " Rebuild the index (sift rebuild) after adding a custom analyzer."
+                )
+            raise BackendError(message)
     return results
 
 

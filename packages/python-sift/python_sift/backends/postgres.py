@@ -30,8 +30,9 @@ runs on a Django database instead.
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import batched
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
@@ -43,6 +44,7 @@ from sqlalchemy.types import UserDefinedType
 from python_sift.backends.base.compiler import handles
 from python_sift.backends.base.features import Feature, Features
 from python_sift.backends.base.vectors import find_nearest
+from python_sift.backends.sql import postgres_analysis as analysis
 from python_sift.backends.sql.base import (
     NUMERIC,
     Condition,
@@ -67,11 +69,14 @@ from python_sift.query.nodes import (
     Operator,
     Phrase,
     Similarity,
+    TextNode,
 )
 from python_sift.query.ranking import Boost
+from python_sift.results import Results
 from python_sift.schema.fields import Field, ListField, VectorField
 from python_sift.schema.index import Document
 from python_sift.text import languages
+from python_sift.text.pipeline import tokens
 from python_sift.text.words import WORD, words
 
 if TYPE_CHECKING:
@@ -87,8 +92,13 @@ _HEADLINE_OPTIONS = (
 )
 _TYPO_SHARE = 0.5
 """What a word with typos counts for against one spelled right."""
+_BY_LENGTH = 1 | 2 | 8 | 16
+"""The normalization flags that look at the whole vector, not only at the
+lexemes asked for."""
 _LEXEME_WEIGHT = 0.1
 """What PostgreSQL's ranking functions count an unlabelled lexeme (D) for."""
+_OWN_WEIGHTS = f"{{{_LEXEME_WEIGHT}, 0, 0, 0}}"
+"""For fields with an analyzer: repeats that it removes are labelled C."""
 # pgvector operator and the score (higher is closer) it becomes.
 _VECTOR_OPERATORS = {
     Similarity.COSINE: ("<=>", lambda d: 1 - d / 2),
@@ -148,13 +158,38 @@ def _joined(vectors: Sequence[Expr]) -> Expr:
     return joined
 
 
+def _paired(parts: Iterable[Expr], operator: str) -> Expr:
+    """``parts`` joined two by two: one after the other, a search of hundreds
+    of words nests deeper than SQLAlchemy can compile."""
+    left = list(parts)
+    while len(left) > 1:
+        left = [
+            pair[0].op(operator)(pair[1]).self_group() if len(pair) == 2 else pair[0]
+            for pair in batched(left, 2)
+        ]
+    return left[0]
+
+
 def _any(queries: Iterable[Expr]) -> Expr:
-    """``queries`` joined by or (``||``)."""
-    parts = list(queries)
-    query = parts[0]
-    for part in parts[1:]:
-        query = query.op("||")(part)
-    return sa.cast(query.self_group(), pg.TSQUERY)
+    return sa.cast(_paired(queries, "||"), pg.TSQUERY)
+
+
+def _all(queries: Iterable[Expr]) -> Expr:
+    return sa.cast(_paired(queries, "&&"), pg.TSQUERY)
+
+
+def _tsquery(text: str) -> Expr:
+    return sa.cast(sa.literal(text, sa.Text()), pg.TSQUERY)
+
+
+def _word_query(config: Expr, word: str, typing: bool = False) -> Expr:
+    """``word`` as a lexeme and, while still ``typing`` it, as a prefix
+    (``'trai':*``). The lexeme also matches the prefix, so a whole word ranks
+    first. Words are letters, digits and marks (``WORD``): quoting is safe."""
+    lexeme = sa.func.plainto_tsquery(config, word)
+    if not typing:
+        return lexeme
+    return _any([lexeme, sa.func.to_tsquery(config, f"'{word}':*")])
 
 
 def _matches(vector: Expr, query: Expr) -> Condition:
@@ -176,6 +211,9 @@ class Headlines:
     queries: tuple[Callable[[Expr], Expr], ...]
 
     def __call__(self, name: str) -> Expr:
+        if name in self.compiler.analyses:
+            # Marked in Python, from the original text (``_execute``).
+            return sa.cast(sa.null(), sa.Text())
         config = self.compiler.config(name)
         return sa.func.ts_headline(
             config,
@@ -191,57 +229,138 @@ class Headlines:
 class TextCompiler(SqlTextCompiler["PostgresBackend"]):
     """Text nodes as a ``tsvector`` match, a rank and a headline query."""
 
+    def __init__(
+        self, backend: "PostgresBackend", index: type["Index"], candidates: Condition
+    ) -> None:
+        super().__init__(backend, index, candidates)
+        self.analyses = analysis.for_index(index)
+        """The fields with an analyzer: their queries come from ``Typed``."""
+
     def config(self, name: str | None = None) -> Expr:
         """A field's text search configuration: its language's, else the
         backend's ``config``."""
         return _regconfig(self.backend.config_for(self.index, name))
 
     def _vector(self, name: str) -> Expr:
+        if name in self.analyses:
+            return self._own_tokens(self.analyses[name].tag)
         return sa.func.to_tsvector(
             self.config(name), sa.func.coalesce(self.backend.scalar(name), "")
+        )
+
+    def _own_tokens(self, tag: str) -> Expr:
+        """The stored vector with only the tokens that start with ``tag``:
+        the text can't be analysed again in SQL."""
+        table = self.backend.table
+        lexeme = (
+            sa.func.unnest(sa.func.tsvector_to_array(table.c.search))
+            .table_valued(sa.column("lexeme", sa.Text()))
+            .render_derived()
+        )
+        others = (
+            sa.select(lexeme.c.lexeme)
+            .select_from(lexeme)
+            .where(sa.func.left(lexeme.c.lexeme, len(tag)) != tag)
+            .correlate(table)
+        )
+        return sa.func.ts_delete(
+            table.c.search, sa.func.array(others.scalar_subquery()), type_=pg.TSVECTOR()
+        )
+
+    def _typed(self, node: TextNode, *, prefix_last: bool = False) -> analysis.Typed:
+        """The text as the searched fields with an analyzer read it."""
+        chosen = {
+            b.field: self.analyses[b.field]
+            for b in self.fields_of(node)
+            if b.field in self.analyses
+        }
+        return analysis.Typed(node.text, chosen, prefix_last=prefix_last)
+
+    def _configs(self, node: TextNode) -> list[str]:
+        """The text search configurations of the searched fields, without
+        those that have an analyzer."""
+        return sorted(
+            {
+                self.backend.config_for(self.index, b.field)
+                for b in self.fields_of(node)
+                if b.field not in self.analyses
+            }
         )
 
     def _text(
         self,
         node: Match | Phrase | Autocomplete | Fuzzy,
         query_in: Callable[[Expr], Expr],
+        own: Expr | None,
+        ranks: Mapping[str, analysis.Weighted],
     ) -> TextPart:
         """``query_in(config)`` builds the query in one configuration: each
-        field is matched with a query analysed as it was."""
-        fields = self.fields_of(node)
-        if not fields:
+        field is matched with a query analysed as it was. For the fields with
+        an analyzer, ``own`` finds and ``ranks`` has what ranks each."""
+        worded = WORD.search(node.text) is not None
+        queries = [
+            query_in(_regconfig(config)) for config in self._configs(node) if worded
+        ]
+        if own is not None:
+            queries.append(own)
+        if not queries:
             return self.empty()
-        configs = {self.backend.config_for(self.index, b.field) for b in fields}
-        combined = [query_in(_regconfig(config)) for config in sorted(configs)]
-        query = combined[0]
-        for part in combined[1:]:
-            query = sa.cast(query.op("||")(part).self_group(), pg.TSQUERY)
-        condition = self._found(query, node.fields)
-        rank = sum(
-            (
-                boost.boost
-                * getattr(sa.func, self.backend.rank)(
-                    self._vector(boost.field),
-                    query_in(self.config(boost.field)),
-                    self.backend.rank_normalization,
-                )
-                for boost in fields
-            ),
-            start=sa.literal(0.0),
+        rank = sa.literal(0.0)
+        for boost in self.fields_of(node):
+            if boost.field not in self.analyses:
+                if worded:
+                    rank += boost.boost * self._rank(
+                        self._vector(boost.field), query_in(self.config(boost.field))
+                    )
+            else:
+                rank += self._own_rank(boost, ranks[boost.field])
+        return TextPart(
+            self._found(_any(queries), node.fields),
+            rank,
+            Headlines(self, (query_in,)) if worded else None,
         )
-        return TextPart(condition, rank, Headlines(self, (query_in,)))
+
+    def _rank(self, vector: Expr, query: Expr) -> Expr:
+        rank = getattr(sa.func, self.backend.rank)
+        return rank(vector, query, self.backend.rank_normalization)
+
+    def _own_rank(self, boost: FieldBoost, ranks: analysis.Weighted) -> Expr:
+        """The rank of a field with an analyzer. Its tokens are its own, so
+        the stored vector will do, unless the field's length matters."""
+        vector = self.backend.table.c.search
+        if self.backend.rank_normalization & _BY_LENGTH:
+            vector = self._vector(boost.field)
+        rank = getattr(sa.func, self.backend.rank)
+        found = sa.literal(0.0)
+        for query, share in ranks:
+            found += share * rank(
+                sa.literal_column(f"CAST('{_OWN_WEIGHTS}' AS real[])"),
+                vector,
+                _tsquery(query),
+                self.backend.rank_normalization,
+            )
+        return boost.boost * found
+
+    def _searched(self, chosen: tuple[FieldBoost, ...]) -> Expr:
+        """The vector of the ``chosen`` fields; the stored one when there are
+        none, or when each has tokens of its own there."""
+        if all(b.field in self.analyses for b in chosen):
+            return self.backend.table.c.search
+        return _joined([self._vector(b.field) for b in chosen])
 
     def _found(self, query: Expr, chosen: tuple[FieldBoost, ...]) -> Condition:
         """Rows ``query`` matches, in the ``chosen`` fields if there are any."""
         # The stored vector holds every searchable field, each in its
         # configuration, and has the GIN index.
-        condition = _matches(self.backend.table.c.search, query)
-        if not chosen:
+        stored = self.backend.table.c.search
+        condition = _matches(stored, query)
+        vector = self._searched(chosen)
+        if vector is stored:
             return condition
         # Only the chosen fields count: their own vectors, joined like the
         # stored one, decide among the rows the index found. Fields outside
         # the stored vector can't use it.
-        narrowed = _matches(_joined([self._vector(b.field) for b in chosen]), query)
+        narrowed = _matches(vector, query)
         searchable = {b.field for b in self.default_fields}
         if all(b.field in searchable for b in chosen):
             return sa.and_(condition, narrowed)
@@ -250,79 +369,155 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
     @handles(Match)
     def match(self, node: Match) -> TextPart:
         words = WORD.findall(node.text)
-        if not words:
-            return self.empty()
+        every = node.operator is Operator.AND
 
         def query_in(config: Expr) -> Expr:
             if not node.prefix_last:
-                if node.operator is Operator.AND:
+                if every:
                     return sa.func.plainto_tsquery(config, node.text)
-                return _any(sa.func.plainto_tsquery(config, word) for word in words)
-            # The last word as a lexeme or a prefix ('trai':*); the lexeme
-            # also matches the prefix, so a whole word ranks first. Words
-            # are letters, digits and marks (WORD): quoting them is safe.
+                return _any(_word_query(config, word) for word in words)
             *complete, typing = words
-            last = _any(
-                [
-                    sa.func.plainto_tsquery(config, typing),
-                    sa.func.to_tsquery(config, f"'{typing}':*"),
-                ]
-            )
-            if node.operator is Operator.AND:
+            last = _word_query(config, typing, typing=True)
+            if every:
                 if not complete:
                     return last
                 before = sa.func.plainto_tsquery(config, " ".join(complete))
-                return sa.cast(before.op("&&")(last).self_group(), pg.TSQUERY)
-            return _any(
-                [*(sa.func.plainto_tsquery(config, word) for word in complete), last]
-            )
+                return _all([before, last])
+            return _any([*(_word_query(config, word) for word in complete), last])
 
-        part = self._text(node, query_in)
+        typed = self._typed(node, prefix_last=node.prefix_last)
+        own = (
+            self._every(node, typed)
+            if every
+            else self._own(map(typed.words, typed.analyses))
+        )
+        part = self._text(node, query_in, own, self._ranks(typed))
         if node.at_least is None or not node.strict:
             return part
         return replace(
-            part, condition=sa.and_(part.condition, self._enough_words(node, words))
+            part, condition=sa.and_(part.condition, self._enough_words(node, typed))
         )
 
-    def _enough_words(self, node: Match, words: list[str]) -> Condition:
-        """At least ``node.words_needed()`` of ``words`` in the searched
-        fields, each counted once whichever field or configuration has it."""
-        fields = self.fields_of(node)
-        configs = sorted({self.backend.config_for(self.index, b.field) for b in fields})
-        vector = (
-            _joined([self._vector(b.field) for b in fields])
-            if node.fields
-            else self.backend.table.c.search
-        )
+    def _anywhere(self, node: TextNode, typed: analysis.Typed, n: int) -> Expr:
+        """Word ``n`` of the search in any of its fields, as each reads it."""
+        unit = typed.units[n]
+        queries = []
+        if unit.word is not None:
+            queries = [
+                _word_query(_regconfig(config), unit.word, typed.is_typing(unit))
+                for config in self._configs(node)
+            ]
+        if own := typed.unit(n):
+            queries.append(_tsquery(own))
+        return _any(queries)
 
-        def word_query(word: str, typing: bool) -> Expr:
-            def one(config: Expr) -> list[Expr]:
-                found = [sa.func.plainto_tsquery(config, word)]
-                if typing:
-                    found.append(sa.func.to_tsquery(config, f"'{word}':*"))
-                return found
+    @staticmethod
+    def _own(queries: Iterable[str]) -> Expr | None:
+        """What any of ``queries`` finds; ``None`` if they are all empty."""
+        found = analysis.any_of(queries)
+        return _tsquery(found) if found else None
 
-            return _any(
-                query for config in configs for query in one(_regconfig(config))
-            )
+    @staticmethod
+    def _ranks(typed: analysis.Typed) -> dict[str, analysis.Weighted]:
+        return {name: typed.ranks(name) for name in typed.analyses}
 
-        last = len(words) - 1
-        found = sum(
-            (
-                sa.cast(
-                    _matches(vector, word_query(word, node.prefix_last and n == last)),
-                    sa.Integer(),
+    @staticmethod
+    def _of_these(typed: analysis.Typed, names: list[str]) -> Expr:
+        """Any word in one of the fields ``names``."""
+        return _tsquery(analysis.any_of(map(typed.words, names)))
+
+    def _every(self, node: TextNode, typed: analysis.Typed) -> Expr | None:
+        """All words, each in whichever field has it; ``None`` without fields
+        with an analyzer that read any.
+
+        Fields can leave out different words (stopwords). The words of one
+        field are enough where it has any of them: "the lamp" is found by
+        "lamp" in a field without "the", but not by another field's "lamp".
+        """
+        ways = [_tsquery(typed.at_once)] if typed.at_once else []
+        groups = typed.kept()
+        if not groups:
+            return _any(ways) if ways else None
+        for units, names in groups.items():
+            needed = [self._anywhere(node, typed, n) for n in units]
+            if len(units) < len(typed.units):
+                needed.append(self._of_these(typed, names))
+            ways.append(_all(needed))
+        words = [(n, unit.word) for n, unit in enumerate(typed.units) if unit.word]
+        for name in self._configs(node) if words else ():
+            config = _regconfig(name)
+            needed = []
+            for n, word in words:
+                lexeme = sa.func.plainto_tsquery(config, word)
+                # An empty query, a stopword's, adds nothing to the others.
+                needed.append(
+                    sa.case(
+                        (sa.func.numnode(lexeme) == 0, lexeme),
+                        else_=self._anywhere(node, typed, n),
+                    )
                 )
-                for n, word in enumerate(words)
-            ),
-            start=sa.literal(0),
-        )
-        return found >= node.words_needed(len(words))
+            own = (
+                _word_query(config, word, typed.is_typing(typed.units[n]))
+                for n, word in words
+            )
+            ways.append(_all([*needed, _any(own)]))
+        return _any(ways)
+
+    def _enough_words(self, node: Match, typed: analysis.Typed) -> Condition:
+        """At least ``node.words_needed()`` of the words in the searched
+        fields, each counted once whichever field or configuration has it.
+
+        As in ``_every()``, the words that one field reads are enough where it
+        has any of them: "the garden" is one word to a field without "the".
+        """
+        vector = self._searched(node.fields)
+
+        def has(n: int) -> Expr:
+            found = _matches(vector, self._anywhere(node, typed, n))
+            return sa.cast(found, sa.Integer())
+
+        ways = []
+        if typed.at_once:
+            ways.append(_matches(vector, _tsquery(typed.at_once)))
+        for units, names in typed.kept().items():
+            enough = _paired(map(has, units), "+") >= node.words_needed(len(units))
+            own = _matches(vector, self._of_these(typed, names))
+            ways.append(sa.and_(own, enough))
+        words = [(n, unit.word) for n, unit in enumerate(typed.units) if unit.word]
+        for name in self._configs(node) if words else ():
+            config = _regconfig(name)
+            read = [
+                sa.func.numnode(sa.func.plainto_tsquery(config, word)) > 0
+                for _, word in words
+            ]
+            kept = _paired((sa.cast(one, sa.Integer()) for one in read), "+")
+            found = _paired(
+                (
+                    sa.case((one, has(n)), else_=0)
+                    for one, (n, _) in zip(read, words, strict=True)
+                ),
+                "+",
+            )
+            needed = sa.case(
+                {n: node.words_needed(n) for n in range(1, len(words) + 1)},
+                value=kept,
+                else_=len(words) + 1,
+            )
+            own = _any(
+                _word_query(config, word, typed.is_typing(typed.units[n]))
+                for n, word in words
+            )
+            ways.append(sa.and_(_matches(vector, own), found >= needed))
+        return sa.or_(sa.false(), *ways)
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> TextPart:
+        typed = self._typed(node)
         return self._text(
-            node, lambda config: sa.func.phraseto_tsquery(config, node.text)
+            node,
+            lambda config: sa.func.phraseto_tsquery(config, node.text),
+            self._own(map(typed.phrase, typed.analyses)),
+            self._ranks(typed),
         )
 
     @handles(Autocomplete)
@@ -332,12 +527,13 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
         Words are letters, digits and marks (``WORD``), so quoting them can't
         inject tsquery syntax.
         """
-        words = WORD.findall(node.text)
-        if not words:
-            return self.empty()
-        terms = [f"'{word}'" for word in words[:-1]] + [f"'{words[-1]}':*"]
+        terms = " & ".join(f"'{word}'" for word in WORD.findall(node.text))
+        typed = self._typed(node, prefix_last=True)
         return self._text(
-            node, lambda config: sa.func.to_tsquery(config, " & ".join(terms))
+            node,
+            lambda config: sa.func.to_tsquery(config, f"{terms}:*"),
+            self._every(node, typed),
+            self._ranks(typed),
         )
 
     @handles(Fuzzy)
@@ -346,28 +542,68 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
 
     def _despite_typos(self, node: Fuzzy) -> TextPart:
         """The words as ``Match`` finds them, and the index's words within
-        their typos, which count half."""
-        fields = self.fields_of(node)
+        their typos, which count half. Fields with an analyzer compare their
+        own tokens."""
         rules = typos.for_search(self.index, node) or typos.AUTO
-        typed = dict(rules.per_word(node.text))
-        if not fields or not typed:
-            return self.empty()
+        words = dict(rules.per_word(node.text))
+        typed = self._typed(node)
+        tokens = {
+            field.tag + token: rules.edits(token)
+            for name, field in typed.analyses.items()
+            for term in typed.terms[name]
+            for token in term.tokens()
+        }
+        plain = words if self._configs(node) else {}
         near = self.backend.words.near(
-            self.index._meta.name, {word: n for word, n in typed.items() if n}
+            self.index._meta.name,
+            {word: n for word, n in {**plain, **tokens}.items() if n},
         )
-        found = sorted(set(typed).union(*near.values()))
+        found = sorted(set(words).union(*(near.get(word, ()) for word in plain)))
 
         def query_in(config: Expr) -> Expr:
             return _any_word(config, found)
 
-        part = self._text(node, query_in)
-        if len(found) == len(typed):
+        # Fields' tags can be as close to each other as words with a typo.
+        alike = {
+            name: {
+                token.removeprefix(field.tag): {
+                    other.removeprefix(field.tag)
+                    for other in near.get(token, ())
+                    if other.startswith(field.tag) and other not in tokens
+                }
+                for token in tokens
+                if token.startswith(field.tag)
+            }
+            for name, field in typed.analyses.items()
+        }
+        ranks = {
+            name: [*typed.ranks(name), *self._typos_rank(field, alike[name])]
+            for name, field in typed.analyses.items()
+        }
+        own = self._own(typed.words(name, alike[name]) for name in typed.analyses)
+        part = self._text(node, query_in, own, ranks)
+        if len(found) == len(words):
             return part
-        rank = sum(
-            (b.boost * self._typo_rank(b.field, typed, found) for b in fields),
-            start=sa.literal(0.0),
-        )
+        rank = sa.literal(0.0)
+        for boost in self.fields_of(node):
+            if boost.field not in self.analyses:
+                rank += boost.boost * self._typo_rank(boost.field, words, found)
+            else:
+                rank += self._own_rank(boost, ranks[boost.field])
         return replace(part, rank=rank)
+
+    def _typos_rank(
+        self, field: analysis.FieldAnalysis, alike: Mapping[str, set[str]]
+    ) -> analysis.Weighted:
+        """What ranks the stored tokens that are ``alike`` the typed ones."""
+        found = sorted(set().union(*alike.values()))
+        if not found:
+            return []
+        share = _TYPO_SHARE
+        if self.backend.rank == "ts_rank":
+            # As in _typo_rank(): only the typed tokens divide the rank.
+            share *= len(found) / len(alike)
+        return [(field.ranking(found), share)]
 
     def _typo_rank(self, name: str, typed: Iterable[str], found: list[str]) -> Expr:
         """The rank of ``found`` in a field, with those not ``typed`` counting
@@ -401,16 +637,35 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
         A word that a field's configuration leaves out (a stopword) finds
         nothing, but isn't misspelled either: it counts as in every document.
         """
+        own = {name: self.analyses[name] for name in names if name in self.analyses}
+        # What the fields with an analyzer make of each word: an empty query
+        # where one of them leaves it out.
+        queries_of_own = []
+        for one in asked if own else ():
+            typed = analysis.Typed(one, own)
+            found = [typed.words(name) for name in own]
+            queries_of_own.append(analysis.any_of(found) if all(found) else "")
+        columns = [asked, *([queries_of_own] if own else [])]
         word = (
-            sa.func.unnest(sa.literal(asked, pg.ARRAY(sa.Text())))
-            .table_valued(sa.column("word", sa.Text()))
+            sa.func.unnest(*(sa.literal(c, pg.ARRAY(sa.Text())) for c in columns))
+            .table_valued(
+                *(sa.column(c, sa.Text()) for c in ("word", "own")[: len(columns)])
+            )
             .render_derived()
         )
-        configs = sorted({self.backend.config_for(self.index, name) for name in names})
-        queries = [
+        configs = sorted(
+            {
+                self.backend.config_for(self.index, name)
+                for name in names
+                if name not in own
+            }
+        )
+        queries: list[Expr] = [
             sa.func.plainto_tsquery(_regconfig(config), word.c.word)
             for config in configs
         ]
+        if own:
+            queries.append(sa.cast(word.c.own, pg.TSQUERY))
         searchable = {b.field for b in self.default_fields}
         chosen = () if set(names) == searchable else tuple(map(FieldBoost, names))
         table = self.backend.table
@@ -534,6 +789,7 @@ class PostgresBackend(SqlBackend):
         emulated=frozenset(
             {
                 Feature.FACET_SEARCH,
+                Feature.TEXT_ANALYZERS,
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_SUGGEST,
                 Feature.TEXT_TYPO_RULES,
@@ -685,6 +941,42 @@ class PostgresBackend(SqlBackend):
         self, index: type["Index"], node: Node, candidates: Condition
     ) -> tuple[TextPart, sa.FromClause]:
         return TextCompiler(self, index, candidates).compile(node), self.table
+
+    def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> Results[I]:
+        results = super()._execute(index, spec)
+        analyses = analysis.for_index(index) if spec.query is not None else {}
+        if analyses.keys().isdisjoint(spec.highlight):
+            return results
+        assert spec.query is not None
+
+        def forgiven(node: Fuzzy) -> typos.Typos | None:
+            # pg_trgm counts no typos to mark by.
+            if self.fuzzy:
+                return None
+            return typos.for_search(index, node) or typos.AUTO
+
+        markers = {
+            name: analysis.Marker(analyses[name], spec.query, forgiven)
+            for name in spec.highlight
+            if name in analyses
+        }
+        words = highlight.Typed.of(spec.query)
+        hits = []
+        for hit in results.hits:
+            marked = {
+                name: tuple(
+                    fragment
+                    for text in marker.mark(hit.doc._data.get(name))
+                    for fragment in highlight.fragments(text, spec.snippets, words)
+                )
+                for name, marker in markers.items()
+            }
+            found = {**hit.highlights, **marked}
+            highlights = {
+                name: found[name] for name in spec.highlight if found.get(name)
+            }
+            hits.append(replace(hit, highlights=highlights))
+        return replace(results, hits=tuple(hits))
 
     def before_search(self, spec: "SearchSpec") -> None:
         # HNSW scans stop after ef_search candidates, so a filtered search
@@ -860,6 +1152,8 @@ class PostgresBackend(SqlBackend):
     def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
         table = self.table
         searchable = [boost.field for boost in index.searchable_fields()]
+        analyses = analysis.for_index(index)
+        configured = [field for field in searchable if field not in analyses]
         # One vector per field, each in its language's configuration, kept
         # apart in the stored one (see _FIELD_GAP).
         vectors = [
@@ -867,13 +1161,19 @@ class PostgresBackend(SqlBackend):
                 _regconfig(self.config_for(index, field)),
                 sa.bindparam(f"text_{n}", type_=sa.Text()),
             )
-            for n, field in enumerate(searchable)
+            for n, field in enumerate(configured)
         ] or [sa.func.to_tsvector(_regconfig(self.config), "")]
+        search = _joined(vectors)
+        if analyses:
+            # Their tokens are tagged, so they need no gap.
+            search = search.op("||", return_type=pg.TSVECTOR())(
+                sa.cast(sa.bindparam("tokens", type_=sa.Text()), pg.TSVECTOR)
+            )
         statement = pg.insert(table).values(
             index_name=sa.bindparam("index_name", type_=sa.Text()),
             doc_id=sa.bindparam("doc_id", type_=sa.Text()),
             data=sa.cast(sa.bindparam("data", type_=sa.Text()), pg.JSONB()),
-            search=_joined(vectors),
+            search=search,
         )
         statement = statement.on_conflict_do_update(
             index_elements=[table.c.index_name, table.c.doc_id],
@@ -886,23 +1186,33 @@ class PostgresBackend(SqlBackend):
                 "data": json.dumps(index.to_json(doc.data)),
                 **{
                     f"text_{n}": self._text(doc.data.get(field))
-                    for n, field in enumerate(searchable)
+                    for n, field in enumerate(configured)
                 },
             }
             for doc in docs
         ]
+        if analyses:
+            for row, doc in zip(rows, docs, strict=True):
+                row["tokens"] = " ".join(
+                    field.vector(doc.data.get(key)) for key, field in analyses.items()
+                )
         with self.connection.atomic():
             if not self.fuzzy:
-                self.words.add(
-                    name,
-                    (
-                        word
-                        for row in rows
-                        for n in range(len(searchable))
-                        for word in words(row[f"text_{n}"])
-                    ),
-                )
+                self.words.add(name, self._vocabulary(docs, searchable, analyses))
             return self.connection.executemany(statement, rows)
+
+    def _vocabulary(
+        self,
+        docs: list[Document],
+        searchable: list[str],
+        analyses: Mapping[str, analysis.FieldAnalysis],
+    ) -> Iterator[str]:
+        """The words of ``docs`` that typed ones may be a typo of."""
+        for doc in docs:
+            for field in searchable:
+                yield from words(self._text(doc.data.get(field)))
+            for key, field in analyses.items():
+                yield from field.vocabulary(doc.data.get(key))
 
     def remove(self, name: str, ids: list[str]) -> int:
         table = self.table
@@ -937,7 +1247,10 @@ class PostgresBackend(SqlBackend):
 
     def _analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
         """The lexemes ``field``'s configuration makes of ``text``, in order
-        (``ts_debug``)."""
+        (``ts_debug``), or its analyzer's tokens."""
+        analyzer = index.get_field(field).element.analyzer
+        if analyzer is not None:
+            return list(tokens(analyzer, text, searching=False))
         rows = self.run(
             sa.text(
                 "SELECT lexeme FROM ts_debug(CAST(:config AS regconfig), :text), "
@@ -957,10 +1270,31 @@ class PostgresBackend(SqlBackend):
         asked = sorted(set(words).union(*near.values()))
         compiler = TextCompiler(self, index, sa.true())
         documents = dict(self.run(compiler.documents_with(asked, fields)))
+        analyzed = [name for name in fields if name in compiler.analyses]
+        for word in words if analyzed else ():
+            # An analyzer can tell apart what these lowercase words don't
+            # ("Lamp", "AB-12"): one that a field has is spelled right anyway.
+            if word in near[word] and not documents[word]:
+                documents[word] = int(self._has_word(index, word, analyzed))
         return {
             word: {found: documents[found] for found in (word, *near[word])}
             for word in words
         }
+
+    def _has_word(self, index: type["Index"], word: str, fields: list[str]) -> bool:
+        """Whether a document has ``word`` in one of ``fields`` as written,
+        whatever its case. Reads the documents, so ask it of few words."""
+        pattern = rf"\m{re.escape(word)}\M"
+        written = sa.exists().where(
+            self.table.c.index_name == index._meta.name,
+            sa.or_(
+                *(
+                    self.scalar(name).op("~*", is_comparison=True)(pattern)
+                    for name in fields
+                )
+            ),
+        )
+        return self.run(sa.select(written))[0][0]
 
     def _alike_words(
         self, index: type["Index"], words: list[str], fields: list[str]

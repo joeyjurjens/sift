@@ -42,7 +42,7 @@ from sqlalchemy.sql.selectable import TableValuedAlias
 from python_sift.backends.base import vectors
 from python_sift.backends.base.compiler import handles
 from python_sift.backends.base.features import Feature, Features
-from python_sift.backends.sql import sqlite_stems
+from python_sift.backends.sql import sqlite_analysis, sqlite_stems
 from python_sift.backends.sql.base import (
     NUMERIC,
     Condition,
@@ -71,6 +71,7 @@ from python_sift.query.ranking import Boost
 from python_sift.schema.fields import Field, VectorField
 from python_sift.schema.index import Document
 from python_sift.text import stemming
+from python_sift.text.analysis import Analyzer
 from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
@@ -136,6 +137,12 @@ def register_functions(dbapi_connection: Any) -> None:
     dbapi_connection.create_function(
         "sift_restore_marks", 3, sqlite_stems.restore, deterministic=True
     )
+    dbapi_connection.create_function(
+        "sift_analyzed_marks", 3, sqlite_analysis.restore, deterministic=True
+    )
+    dbapi_connection.create_function(
+        "sift_has_phrase", 3, sqlite_analysis.has_phrase, deterministic=True
+    )
 
 
 def _path(name: str) -> str:
@@ -144,16 +151,25 @@ def _path(name: str) -> str:
 
 
 type Expressions = dict[str | None, str]
-"""FTS5 expressions: the original words (None), plus each field's stems.
-Keep the originals for FTS5's own folding and indexes awaiting a rebuild."""
+"""FTS5 expressions: the original words (None), plus each field's stems or
+analyzer tokens. Fields with an analyzer match only their own tokens."""
 
 
-def _any(terms: Sequence[Expressions]) -> Expressions:
+def _any(
+    terms: Sequence[Expressions], analyzers: Mapping[str, Analyzer] | None = None
+) -> Expressions:
     by_field = defaultdict(list)
     for term in terms:
         for field, expression in term.items():
             by_field[field].append(expression)
-    return {name: " OR ".join(parts) for name, parts in by_field.items()}
+    # A single analyzer token may cover several words in another field.
+    # Count it only once in the score.
+    return {
+        name: " OR ".join(
+            dict.fromkeys(parts) if analyzers and name in analyzers else parts
+        )
+        for name, parts in by_field.items()
+    }
 
 
 @dataclass(frozen=True)
@@ -162,8 +178,24 @@ class Marks:
 
     backend: "SQLiteBackend"
     expressions: Expressions
+    analyzers: dict[str, Analyzer]
+    phrase: str | None = None
 
     def __call__(self, name: str) -> Expr:
+        if analyzer := self.analyzers.get(name):
+            if name not in self.expressions:
+                return sa.null()
+            marks = sa.func.sift_analyzed_marks(
+                self._marked(sqlite_analysis.field(name), self.expressions[name]),
+                sa.func.json_quote(self.backend.scalar(name)),
+                sqlite_analysis.recipe(analyzer),
+            )
+            if self.phrase is not None and sqlite_analysis.needs_positions(analyzer):
+                matches = self.backend.has_phrase(name, analyzer, self.phrase)
+                return sa.case((matches, marks))
+            return marks
+        if None not in self.expressions:
+            return sa.null()
         original = self._marked(name, self.expressions[None])
         if name not in self.expressions:
             return original
@@ -190,7 +222,9 @@ class Marks:
         )
 
     def __or__(self, other: "Marks") -> "Marks":
-        return Marks(self.backend, _any([self.expressions, other.expressions]))
+        return replace(
+            self, expressions=_any([self.expressions, other.expressions]), phrase=None
+        )
 
 
 class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
@@ -212,12 +246,14 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         self.stemmers = stemming.for_index(
             index, backend.features, native=backend.native_language
         )
+        self.analyzers = sqlite_analysis.for_index(index, backend.features)
 
     def _words(self, text: str) -> Expressions:
         # A caller can ask for highlights in a field the search didn't read.
         found: Expressions = {None: f'"{text}"'}
         for name, stem in self.stemmers.items():
-            found[name] = f'"{sqlite_stems.forms(text, stem)}"'
+            if name not in self.analyzers:
+                found[name] = f'"{sqlite_stems.forms(text, stem)}"'
         return found
 
     def _matching(
@@ -227,7 +263,12 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         by_expression = defaultdict(list)
         for field in fields:
             name = field.field
-            by_expression[expressions[None]].append(name)
+            if name in self.analyzers:
+                if name in expressions:
+                    by_expression[expressions[name]].append(sqlite_analysis.field(name))
+                continue
+            if None in expressions:
+                by_expression[expressions[None]].append(name)
             if name in expressions:
                 by_expression[expressions[name]].append(sqlite_stems.field(name))
         return [
@@ -249,17 +290,23 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         expressions: Expressions,
         *,
         within: Sequence[sa.Select[Any] | sa.CompoundSelect[Any]] = (),
+        phrase: str | None = None,
     ) -> TextPart:
         """A joined subquery scoring the documents the expressions match,
         kept to the documents each of ``within`` finds."""
-        if not fields:
+        if not fields or not expressions:
             return self.empty()
         fts = self.backend.fts
-        weights = {boost.field: boost.boost for boost in fields}
+        weights = {
+            sqlite_analysis.field(boost.field)
+            if boost.field in self.analyzers
+            else boost.field: boost.boost
+            for boost in fields
+        }
         forms = {
             sqlite_stems.field(boost.field): boost.boost
             for boost in fields
-            if boost.field in expressions
+            if boost.field in expressions and boost.field not in self.analyzers
         }
         boosts = sa.case(weights | forms, value=fts.c.field, else_=0)
         # FTS5's rank column is BM25 (lower is better); unlike bm25() it may
@@ -269,6 +316,24 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
             *self._matching(fts, fields, expressions),
             *(fts.c.doc_id.in_(found) for found in within),
         ]
+        if phrase is not None:
+            table = self.backend.table
+            for boost in fields:
+                name = boost.field
+                analyzer = self.analyzers.get(name)
+                if analyzer is None or not sqlite_analysis.needs_positions(analyzer):
+                    continue
+                verified = (
+                    sa.select(self.backend.has_phrase(name, analyzer, phrase))
+                    .where(
+                        table.c.index_name == fts.c.index_name,
+                        table.c.doc_id == fts.c.doc_id,
+                    )
+                    .scalar_subquery()
+                )
+                matching.append(
+                    sa.or_(fts.c.field != sqlite_analysis.field(name), verified)
+                )
         if forms:
             # The original and its stems have opposite rowids. Count only
             # the better score for a field that matched through both rows.
@@ -292,11 +357,14 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         return TextPart(
             subquery.c.doc_id.is_not(None),
             sa.func.coalesce(subquery.c.score, 0),
-            Marks(self.backend, expressions),
+            Marks(self.backend, expressions, self.analyzers),
         )
 
     def _every_term(
-        self, fields: tuple[FieldBoost, ...], terms: list[Expressions]
+        self,
+        fields: tuple[FieldBoost, ...],
+        terms: list[Expressions],
+        across: tuple[FieldBoost, ...],
     ) -> TextPart:
         """Documents with every term, each in any of ``fields``.
 
@@ -310,32 +378,89 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         for term in terms:
             fts = self.backend.fts.alias()
             lookups.append(
-                sa.select(fts.c.doc_id).where(*self._matching(fts, fields, term))
+                sa.select(fts.c.doc_id).where(*self._matching(fts, across, term))
             )
         within = [
             sa.intersect(*lookups[start : start + _COMPOUND_SELECTS])
             for start in range(0, len(lookups), _COMPOUND_SELECTS)
         ]
-        return self._subquery(fields, _any(terms), within=within)
+        return self._subquery(fields, _any(terms, self.analyzers), within=within)
 
-    @handles(Match)
-    def match(self, node: Match) -> TextPart:
-        words = WORD.findall(node.text)
-        fields = self.fields_of(node)
-        if not words or not fields:
-            return self.empty()
-        terms = [self._words(word) for word in words]
-        if node.prefix_last:
+    def _ordinary(self, node: Match | Autocomplete | Phrase) -> dict[int, Expressions]:
+        words = {m.start(): m.group() for m in WORD.finditer(node.text)}
+        if not words:
+            return {}
+        if isinstance(node, Phrase):
+            return {0: self._words(" ".join(words.values()))}
+        ordinary = {start: self._words(word) for start, word in words.items()}
+        last = next(reversed(words))
+        if isinstance(node, Autocomplete):
+            ordinary[last] = {None: f'"{words[last]}"*'}
+        elif node.prefix_last:
             # The whole word scores as well as the prefix, so it ranks first.
-            terms[-1] = _any([terms[-1], {None: f'"{words[-1]}"*'}])
-        if node.operator is Operator.AND:
-            return self._every_term(fields, terms)
-        if node.at_least is not None:
-            return self._enough_terms(fields, terms, node.words_needed(len(terms)))
-        return self._subquery(fields, _any(terms))
+            ordinary[last] = _any([ordinary[last], {None: f'"{words[last]}"*'}])
+        return ordinary
+
+    @handles(Match, Autocomplete, Phrase)
+    def match(self, node: Match | Autocomplete | Phrase) -> TextPart:
+        fields = self.fields_of(node)
+        by_position = self._ordinary(node)
+        ordinary = tuple(by_position)
+        tokenizers = {
+            analyzer.tokenizer.kind
+            if (analyzer := self.analyzers.get(field.field))
+            else "standard"
+            for field in fields
+        }
+        positions = {}
+        for name, analyzer in self.analyzers.items():
+            expressions = sqlite_analysis.expressions(
+                analyzer, node, mixed=len(tokenizers) > 1
+            )
+            positions[name] = tuple(expressions)
+            for position, expression in expressions.items():
+                by_position.setdefault(position, {})[name] = expression
+
+        # A field that drops a stopword only has to match the remaining
+        # words, but those may still be found across all searched fields.
+        selected = defaultdict(list)
+        for field in fields:
+            if kept := positions.get(field.field, ordinary):
+                selected[kept].append(field)
+        if not selected:
+            return self.empty()
+        parts = []
+        for kept, read in selected.items():
+            terms = [by_position[pos] for pos in kept]
+            if isinstance(node, Autocomplete) or (
+                isinstance(node, Match) and node.operator is Operator.AND
+            ):
+                part = self._every_term(tuple(read), terms, fields)
+            elif isinstance(node, Match) and node.at_least is not None:
+                part = self._enough_terms(
+                    tuple(read), terms, fields, node.words_needed(len(terms))
+                )
+            elif isinstance(node, Phrase):
+                part = self._subquery(tuple(read), terms[0], phrase=node.text)
+            else:
+                part = self._subquery(tuple(read), _any(terms, self.analyzers))
+            parts.append(part)
+        result = parts[0] if len(parts) == 1 else self.combine(parts, sa.or_)
+        if self.analyzers:
+            result.highlight = Marks(
+                self.backend,
+                _any(list(by_position.values()), self.analyzers),
+                self.analyzers,
+                node.text if isinstance(node, Phrase) else None,
+            )
+        return result
 
     def _enough_terms(
-        self, fields: tuple[FieldBoost, ...], terms: list[Expressions], needed: int
+        self,
+        fields: tuple[FieldBoost, ...],
+        terms: list[Expressions],
+        across: tuple[FieldBoost, ...],
+        needed: int,
     ) -> TextPart:
         """Documents with at least ``needed`` of the terms, each in any of
         ``fields``: a lookup per term, counted per document."""
@@ -344,7 +469,7 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
             fts = self.backend.fts.alias()
             lookups.append(
                 sa.select(fts.c.doc_id, sa.literal(position).label("term")).where(
-                    *self._matching(fts, fields, term)
+                    *self._matching(fts, across, term)
                 )
             )
         found = sa.union(*lookups).subquery()
@@ -353,7 +478,7 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
             .group_by(found.c.doc_id)
             .having(sa.func.count(sa.distinct(found.c.term)) >= needed)
         )
-        return self._subquery(fields, _any(terms), within=[enough])
+        return self._subquery(fields, _any(terms, self.analyzers), within=[enough])
 
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> TextPart:
@@ -408,24 +533,6 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
             subquery.c.doc_id.is_not(None), sa.func.coalesce(subquery.c.score, 0)
         )
 
-    @handles(Autocomplete)
-    def autocomplete(self, node: Autocomplete) -> TextPart:
-        words = WORD.findall(node.text)
-        fields = self.fields_of(node)
-        if not words or not fields:
-            return self.empty()
-        terms = [self._words(word) for word in words[:-1]]
-        terms.append({None: f'"{words[-1]}"*'})
-        return self._every_term(fields, terms)
-
-    @handles(Phrase)
-    def phrase(self, node: Phrase) -> TextPart:
-        words = WORD.findall(node.text)
-        if not words:
-            return self.empty()
-        fields = self.fields_of(node)
-        return self._subquery(fields, self._words(" ".join(words)))
-
     @handles(Nearest)
     def nearest(self, node: Nearest) -> TextPart:
         """The k closest among the filtered documents, scored in Python.
@@ -479,6 +586,7 @@ class SQLiteBackend(SqlBackend):
         emulated=frozenset(
             {
                 Feature.FACET_SEARCH,
+                Feature.TEXT_ANALYZERS,
                 Feature.TEXT_LANGUAGE,
                 Feature.TEXT_STEMMING,
                 Feature.TEXT_FUZZY,
@@ -533,6 +641,13 @@ class SQLiteBackend(SqlBackend):
 
     def scalar(self, name: str) -> Expr:
         return sa.func.json_extract(self.table.c.data, _path(name))
+
+    def has_phrase(self, name: str, analyzer: Analyzer, phrase: str) -> Condition:
+        return sa.func.sift_has_phrase(
+            sa.func.json_quote(self.scalar(name)),
+            sqlite_analysis.recipe(analyzer),
+            phrase,
+        )
 
     def list_values(self, name: str) -> TableValuedAlias:
         return sa.func.json_each(self.table.c.data, _path(name)).table_valued("value")
@@ -629,6 +744,7 @@ class SQLiteBackend(SqlBackend):
     def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
         searchable = [boost.field for boost in index.searchable_fields()]
         stemmers = stemming.for_index(index, self.features, native=self.native_language)
+        analyzers = sqlite_analysis.for_index(index, self.features)
         if len(searchable) > _FIELDS:
             raise ConfigurationError(
                 f"{index._meta.name} has more than {_FIELDS} searchable fields."
@@ -667,17 +783,24 @@ class SQLiteBackend(SqlBackend):
                         "content": text,
                     }
                     rows.append(row)
-                    if stem := stemmers.get(field):
-                        # Negative rowids mirror the original rows, keeping the
-                        # full 64 fields available even if all need stemming.
-                        rows.append(
-                            {
-                                **row,
-                                "rowid": -row_id_fts,
-                                "field": sqlite_stems.field(field),
-                                "content": sqlite_stems.forms(text, stem),
-                            }
-                        )
+                    if analyzer := analyzers.get(field):
+                        extra = sqlite_analysis.field(field)
+                        content = sqlite_analysis.content(analyzer, doc.data[field])
+                    elif stem := stemmers.get(field):
+                        extra = sqlite_stems.field(field)
+                        content = sqlite_stems.forms(text, stem)
+                    else:
+                        continue
+                    # Negative rowids mirror the original rows, keeping the
+                    # full 64 fields available even if all need analysis.
+                    rows.append(
+                        {
+                            **row,
+                            "rowid": -row_id_fts,
+                            "field": extra,
+                            "content": content,
+                        }
+                    )
                 self.connection.executemany(text_rows, rows)
         return len(docs)
 

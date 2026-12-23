@@ -30,7 +30,7 @@ def explaining(settings):
 
 
 def test_the_page_lists_analyzers_and_names_engines_that_ignore_them(
-    explaining, admin_client: Client
+    explaining, without_analyzers, admin_client: Client
 ):
     prefixes()
     FieldConfig.objects.create(
@@ -72,7 +72,9 @@ def test_the_try_out_compares_two_built_in_analyzers_until_others_are_picked(
     assert page.count('class="sift-trial"') == 2
 
 
-def test_without_an_analyzing_engine_analyzers_arent_offered(admin_client: Client):
+def test_without_an_analyzing_engine_analyzers_arent_offered(
+    without_analyzers, admin_client: Client
+):
     home = admin_client.get("/admin/django_sift/searchindex/").content.decode()
     assert f'href="{BASE}"' not in home, "no Analyzers in the sidebar"
     for page in (BASE, BASE + "new/"):

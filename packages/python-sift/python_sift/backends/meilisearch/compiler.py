@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.compiler import Compiler, handles
+from python_sift.backends.hosted import analysis
 from python_sift.backends.hosted.numbers import NUMERIC_SHADOW, number
 from python_sift.backends.hosted.text import plain_text, profile_parts
 from python_sift.backends.meilisearch.schema import embedder
@@ -156,6 +157,13 @@ class FilterCompiler(Compiler[str]):
         return (
             f"({count_attribute(node.path)} > {position} "
             f"AND ({element.compile(node.child)}))"
+        )
+
+    @handles(analysis.Token)
+    def token(self, node: analysis.Token) -> str:
+        op = "STARTS WITH" if node.prefix else "="
+        return (
+            f"{analysis.attribute(node.field)} {op} {literal(analysis.key(node.value))}"
         )
 
     @handles(Compare)

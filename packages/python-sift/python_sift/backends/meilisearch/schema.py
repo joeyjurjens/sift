@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from python_sift.backends.hosted import analysis
 from python_sift.backends.hosted.numbers import NUMBER_PREFIX, NUMERIC_SHADOW, numbers
 from python_sift.backends.meilisearch.values import (
     COUNT_PREFIX,
@@ -166,6 +167,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
         if declared.sortable:
             sortable.add(attribute(index, name))
     filterable |= match_attributes(index)
+    filterable.update(map(analysis.attribute, analysis.fields(index)))
     geo = geo_field(index)
     if geo is not None and fields[geo].filterable:
         filterable.add(GEO_FIELD)
@@ -221,6 +223,7 @@ def typo_tolerance(rules: Typos | None) -> Json:
 def to_meili(index: type["Index"], doc: Document) -> Json:
     body = {
         **index.to_json(doc.data),
+        **analysis.attributes(index, doc),
         ID_FIELD: doc.id,
         KEY_FIELD: document_key(doc.id),
     }

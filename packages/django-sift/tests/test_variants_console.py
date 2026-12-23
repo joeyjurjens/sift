@@ -105,7 +105,9 @@ def test_only_recipes_the_engines_can_do_are_offered(analyzing, admin_client):
     assert not FieldConfig.objects.exists()
 
 
-def test_without_analyzers_recipes_that_need_them_arent_offered(admin_client):
+def test_without_analyzers_recipes_that_need_them_arent_offered(
+    without_analyzers, admin_client
+):
     page = admin_client.get(FIELDS + "title/").content.decode()
     assert 'value="exact"' in page
     assert 'name="recipe" value="language"' in page
