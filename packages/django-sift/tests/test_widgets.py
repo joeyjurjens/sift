@@ -14,6 +14,7 @@ from django_sift.configuration import changes
 from django_sift.forms import FacetField, QueryField, SearchForm
 from django_sift.forms.managed import forms_for
 from python_sift.backends.base.handler import backends
+from python_sift.interpret import QueryFilters
 
 pytestmark = pytest.mark.django_db
 
@@ -59,6 +60,29 @@ def run(data=None) -> ShopForm:
     assert form.is_valid()
     form.update_from(form.apply_to(ShopIndex.search()).execute())
     return form
+
+
+def test_query_field_extracts_a_filter_before_matching_a_prefix():
+    class Typed(SearchForm):
+        q = QueryField(
+            extract=QueryFilters({"available": ShopIndex.in_stock == True}),  # noqa: E712
+            min_prefix_length=3,
+        )
+
+        class Meta:
+            index = ShopIndex
+
+    for text, expected in (
+        ("available ket", ["1"]),
+        ("available ke", []),
+        ("available lamp", []),
+    ):
+        form = Typed({"q": text})
+        assert form.is_valid()
+        assert form["q"].value() == text
+        assert [
+            hit.id for hit in form.apply_to(ShopIndex.search()).execute()
+        ] == expected
 
 
 def test_yes_no_facets_are_one_checkbox_named_by_the_field():

@@ -18,6 +18,7 @@ from django_sift import widgets as sift_widgets
 from python_sift import params
 from python_sift.display.looks import ValueLabels
 from python_sift.exceptions import FieldError, ParamError
+from python_sift.interpret import QueryFilters
 from python_sift.query.nodes import FieldBoost
 from python_sift.query.search import Search
 from python_sift.query.sorting import Sort
@@ -64,6 +65,8 @@ class QueryField(SearchInput, forms.CharField):
         syntax: bool = False,
         profile: str | None = None,
         prefix_last: bool = True,
+        min_prefix_length: int = 1,
+        extract: QueryFilters | None = None,
         param: params.Query | None = None,
         **kwargs: Any,
     ) -> None:
@@ -73,6 +76,8 @@ class QueryField(SearchInput, forms.CharField):
             syntax=syntax,
             profile=profile,
             prefix_last=prefix_last,
+            min_prefix_length=min_prefix_length,
+            extract=extract,
         )
         kwargs.setdefault("required", False)
         kwargs.setdefault("max_length", self.param.max_length)

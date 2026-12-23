@@ -250,6 +250,37 @@ Only an exact zero triggers the next attempt. `spelling=True` tries a correction
 
 Choose on page one without a snapshot. Use `chosen.search.page(2).execute()` or `chosen.search.after(results.next_cursor).execute()` to keep paging the same query. In async code, await `afirst_match()` from the same module.
 
+## Turning phrases into filters
+
+When visitors type "quiet apartments under 200", you can search for "quiet" and use the other words as filters. `QueryFilters` only recognizes phrases you declare. The same rules work on every backend.
+
+```python
+from python_sift.interpret import Bound, QueryFilters
+
+rules = QueryFilters(
+    {
+        "apartments": PlaceIndex.kind == "apartment",
+        "with wifi": PlaceIndex.amenities == "wifi",
+        "under": Bound(PlaceIndex.price, "lt"),
+        "at most": Bound(PlaceIndex.price, "lte"),
+        "since": Bound(PlaceIndex.listed, "gte"),
+    }
+)
+
+parsed = rules.parse("quiet apartments under 200")
+parsed.text  # "quiet"
+[item.phrase for item in parsed.matches]  # ["apartments", "under 200"]
+search = parsed.apply(PlaceIndex.search())
+```
+
+`apply()` sets the remaining text and adds every extracted condition to the search's existing filters. If all the words became filters, the search needs no text. Use `parsed.matches` to show visitors which filters you applied. Each item has the original `phrase` and its filter `condition`.
+
+Matching goes from left to right, ignoring case and choosing the longest matching phrase at each position. Phrases consist of whitespace-separated tokens, so "red" won't match "redwood" or "red-hot". Quoted text and `-exclusions` stay text. A standalone `or` outside quotes leaves the entire query alone, since extracting one alternative could change its meaning.
+
+`Bound` reads the next token as the field's number or date. Use `lt`, `lte`, `gt` or `gte` for less than, at most, greater than or at least. Invalid values such as "under many" stay text.
+
+For [search parameters](../reference/search-params.md), declare `q = Query(extract=rules)`. A Django search form takes `q = QueryField(extract=rules)`. Both keep the original input and apply the configured profile, prefix matching or syntax to the remaining text.
+
 ## Filtering
 
 Filters narrow the results without changing their relevance. You write them as expressions on the index's fields:

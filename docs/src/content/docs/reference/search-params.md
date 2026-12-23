@@ -92,7 +92,7 @@ Every parameter takes `name=` and `help=`, except `Page` and `Cursor`, which tak
 
 ### `Query`
 
-`Query(*, fields=None, max_length=200, syntax=False, profile=None, prefix_last=True, min_prefix_length=1, name="", help="")`
+`Query(*, fields=None, max_length=200, syntax=False, profile=None, prefix_last=True, min_prefix_length=1, extract=None, name="", help="")`
 
 Free text, applied with `search.query()`. It reads the key `name`.
 
@@ -104,6 +104,7 @@ Free text, applied with `search.query()`. It reads the key `name`.
 | `profile` | `None` | The [search profile](../guides/relevance.md#search-profiles) to read the text with. Can't be combined with `fields`. Ignored with `syntax=True`. |
 | `prefix_last` | `True` | Also match the last word as the start of a word, so "trai" finds "train". Whole words rank first. `False` matches whole words only. See [Words that are still being typed](../guides/searching.md#words-that-are-still-being-typed). |
 | `min_prefix_length` | `1` | Minimum length of the last word before using prefix matching. Shorter words still match whole. |
+| `extract` | `None` | A [QueryFilters dictionary](../guides/searching.md#turning-phrases-into-filters) for applying filters from the typed text. |
 
 Error codes: `max_length`.
 

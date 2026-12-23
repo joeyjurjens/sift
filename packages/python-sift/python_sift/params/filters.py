@@ -19,6 +19,7 @@ from python_sift.schema.fields import Field, Filterable, ListField, Ordered
 if TYPE_CHECKING:
     from typing_extensions import TypeIs
 
+    from python_sift.interpret import QueryFilters
     from python_sift.query.search import Search
     from python_sift.results import Results
 
@@ -60,6 +61,7 @@ class Query(Param[str]):
         profile: str | None = None,
         prefix_last: bool = True,
         min_prefix_length: int = 1,
+        extract: "QueryFilters | None" = None,
         name: str = "",
         help: str = "",
     ) -> None:
@@ -73,6 +75,7 @@ class Query(Param[str]):
         if type(min_prefix_length) is not int or min_prefix_length < 1:
             raise ConfigurationError("min_prefix_length must be a positive integer.")
         self.min_prefix_length = min_prefix_length
+        self.extract = extract
         self.name = name
         self.help = help or "Text to search for."
 
@@ -89,6 +92,12 @@ class Query(Param[str]):
     def apply(self, search: "Search[Any]", value: str | None) -> "Search[Any]":
         if not value:
             return search
+        if self.extract is not None:
+            parsed = self.extract.parse(value)
+            search = search.filter(*(match.condition for match in parsed.matches))
+            value = parsed.text
+            if not value:
+                return search.query(None)
         if self.syntax:
             # Quotes, -exclusions and "or", as typed; see sift.query.syntax.
             boosts = tuple(
