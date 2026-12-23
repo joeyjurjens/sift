@@ -88,7 +88,7 @@ A visitor who types "Wagoo" means the brand "WAGO". There are two ways to find i
 
 A synonym works on every engine. Under **Ranking and synonyms**, **Synonyms**, click **Only one way?** and enter "wagoo" as the search and "wago" as what it also finds. In code, it is the rule `wagoo => wago`. See [Synonyms](../guides/relevance.md#synonyms).
 
-Matching despite typos finds misspellings nobody listed. Search the brand's words, a text variant such as `brand_words` above (**Match its words** in the console), and set its matching to **Despite typos** (`sift.Matching.FUZZY`). This needs an engine that forgives typos: Elasticsearch, OpenSearch, Solr, Meilisearch, Typesense, or PostgreSQL with its `fuzzy` option. A keyword field always matches its whole value, so typos in codes are not forgiven.
+Matching despite typos finds misspellings nobody listed. Search the brand's words, a text variant such as `brand_words` above (**Match its words** in the console), and set its matching to **Despite typos** (`sift.Matching.FUZZY`). This works on every backend. A keyword field always matches its whole value, so typos in codes are not forgiven.
 
 ## Codes with a prefix
 

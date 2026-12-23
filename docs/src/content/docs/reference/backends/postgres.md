@@ -42,7 +42,7 @@ sift.search_backends.configure(
 | `config` | `"english"` | The [text search configuration](https://www.postgresql.org/docs/current/textsearch-configuration.html) for fields without a `language`, such as `"dutch"` or `"german"`. `"simple"` doesn't stem. |
 | `rank` | `"ts_rank"` | The ranking function. `"ts_rank"` ranks by how often the words occur. `"ts_rank_cd"` also considers how close together they are. |
 | `rank_normalization` | `0` | PostgreSQL's [normalization flags](https://www.postgresql.org/docs/current/textsearch-controls.html#TEXTSEARCH-RANKING), summed, from 0 to 63. `0` ignores the document's length. |
-| `fuzzy` | `False` | Enables `Fuzzy` queries and "did you mean", using the `pg_trgm` extension. |
+| `fuzzy` | `False` | Uses `pg_trgm` for `Fuzzy` queries and "did you mean" instead of checking the vocabulary in sift. |
 | `vectors` | `False` | Enables vector search, using the `pgvector` extension. |
 | `vector_index` | `{}` | HNSW index tuning. `m` and `ef_construction` apply when the index is built, so changing them needs a rebuild. `ef_search` applies to each search. |
 
@@ -88,6 +88,7 @@ PostgreSQL's `text` and `jsonb` types can't hold the NUL character (`\x00`). A d
 | `Match`, all words | `plainto_tsquery(text)` |
 | `Phrase` | `phraseto_tsquery` |
 | `Autocomplete` | `to_tsquery`, with the last word as a prefix (`'pol':*`) |
+| `Fuzzy`, by default | sift counts typos against the words in the index |
 | `Fuzzy`, with `fuzzy` enabled | `pg_trgm` word similarity (`<%`), ranked by `word_similarity` |
 
 ### Languages
@@ -101,6 +102,8 @@ Stemmers differ between engines. For example, PostgreSQL's Dutch stemmer keeps "
 A document's score is the sum, over the searched fields, of the field's boost times `rank(field, query)`. sift doesn't use the `tsvector` weight classes A to D, so a boost can be any number.
 
 ### Typo tolerance
+
+By default, sift keeps the original words (up to 255 characters) in a separate `<table>_words` table. Rebuild existing indexes to fill it. Checking typos costs more as the vocabulary grows. Words from deleted documents can stay in the vocabulary until you clear or rebuild the index.
 
 With `fuzzy` enabled, a word matches when its similarity is above `pg_trgm.word_similarity_threshold`, which is 0.6 by default. To change the threshold, run `ALTER DATABASE ... SET pg_trgm.word_similarity_threshold = 0.5`. Trigram similarity counts no typos, so [typo rules](../../guides/searching.md#typo-rules) are approximated: a word that may have no typos (too short, kept exact, or with digits) must match as typed, and the others match by similarity.
 
@@ -127,7 +130,8 @@ The backend performs well into the hundreds of thousands of documents.
 | State | Features |
 |---|---|
 | Emulated | Synonyms (added to the query), stopwords (removed from the query, in addition to `config`'s own), search box syntax (parsed by sift), more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
-| Needs an option | `Fuzzy` and "did you mean" need `fuzzy`. Vector search needs `vectors`. |
+| Emulated by default | `Fuzzy` and "did you mean". Set `fuzzy` to use `pg_trgm` instead. |
+| Needs an option | Vector search needs `vectors`. |
 | Unsupported | Snapshots, custom analyzers |
 | Native | Everything else |
 

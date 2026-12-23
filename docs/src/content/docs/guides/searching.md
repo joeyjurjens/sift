@@ -87,7 +87,7 @@ ArticleIndex.search(sift.Autocomplete("climate pol"))
 
 Text queries can be combined with `&`, `|` and `~`, for example `sift.Phrase("climate policy") | sift.Fuzzy("klimate")`. Meilisearch and Typesense take a single query string per search, so they refuse combined queries.
 
-Meilisearch and Typesense also tolerate typos in plain text queries. PostgreSQL needs its `fuzzy` option for `Fuzzy`. SQLite has no typo tolerance of its own, so sift finds the indexed words within a typo or two of each typed word.
+Meilisearch and Typesense also tolerate typos in plain text queries. On SQLite and on PostgreSQL by default, sift finds the indexed words within a typo or two of each typed word.
 
 ### Typo rules
 
@@ -121,12 +121,12 @@ The rules apply to `Fuzzy` queries and to profile fields that match with `sift.M
 | Engine | Index rules | Rules for one search | `exact` |
 |---|---|---|---|
 | Elasticsearch, OpenSearch, Solr, memory | Yes | Yes | Yes |
-| SQLite | Yes, by sift | Yes, by sift | Yes |
+| SQLite, PostgreSQL by default | Yes, by sift | Yes, by sift | Yes |
 | Typesense | Yes | Yes | Refused |
 | Meilisearch | Yes, stored in the index | Refused | Yes |
 | PostgreSQL with `fuzzy` | Approximated | Approximated | Yes |
 
-Meilisearch keeps typo rules per index and forgives typos in every search, so its rules apply to plain text too. A search that asks for other rules raises `UnsupportedFeature`. When the rules change, `backend.set_typos(index, rules)` stores them without a rebuild. Typesense can't keep chosen words exact. PostgreSQL compares words by trigram similarity, which doesn't count typos: words that may have none must match as typed, and the others match when they look alike enough.
+Meilisearch keeps typo rules per index and forgives typos in every search, so its rules apply to plain text too. A search that asks for other rules raises `UnsupportedFeature`. When the rules change, `backend.set_typos(index, rules)` stores them without a rebuild. Typesense can't keep chosen words exact. With `fuzzy` enabled, PostgreSQL compares words by trigram similarity, which doesn't count typos: words that may have none must match as typed, and the others match when they look alike enough.
 
 SQLite counts typos against FTS5's list of indexed words. With a stemming tokenizer such as `porter`, that list holds stems, which typed words are compared with as typed: "lamps" is one letter from the stem "lamp".
 

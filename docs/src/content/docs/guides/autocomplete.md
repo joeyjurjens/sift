@@ -71,7 +71,7 @@ The backends find candidate words in different places:
 | Elasticsearch, OpenSearch | The term suggester |
 | Solr | The terms component. Only words with the same first letter are considered. |
 | SQLite | FTS5's vocabulary table. Only words with the same first letter are considered. |
-| PostgreSQL | Trigram similarity. This needs the `fuzzy` option. It reads documents, so only use it for searches that found little. |
+| PostgreSQL | sift checks the vocabulary by default. With `fuzzy` enabled, PostgreSQL uses trigram similarity. |
 | Meilisearch, Typesense | Emulated with a typo-tolerant search per word, which shows which words matched |
 | Memory | The documents |
 

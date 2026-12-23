@@ -83,7 +83,7 @@ When a search is refused because of the imitated engine, the error says so:
 
 The exception's `like` attribute holds the imitated backend's name, here `"MeilisearchBackend"`. sift never connects to that engine. It only reads what the engine supports.
 
-Some options change what an engine can do. PostgreSQL's `fuzzy` option is an example. Pass those options as well, in the same shape as a backend's configuration:
+Some options change how an engine handles a feature. For example, PostgreSQL's `fuzzy` option uses trigram similarity for typos. Pass those options as well, in the same shape as a backend's configuration:
 
 ```python
 "OPTIONS": {

@@ -11,7 +11,7 @@ This page lists which features each backend supports. Each feature is in one of 
 | E | Emulated | The engine has no such feature, so sift does the work itself. This usually costs extra queries. sift only emulates a feature when it can give correct results. |
 | – | Unsupported | A search that uses the feature raises `UnsupportedFeature` before anything is sent to the engine. |
 
-Notes after a mark describe limits, such as "one geo field". "with `fuzzy`" means the feature needs that backend option.
+Notes after a mark describe limits, such as "one geo field". PostgreSQL's `fuzzy` option switches to trigram similarity.
 
 ## Text
 
@@ -20,7 +20,7 @@ Notes after a mark describe limits, such as "one geo field". "with `fuzzy`" mean
 | Match, phrase, autocomplete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Combined text queries (`a \| b`) | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
 | Keyword fields matched by whole value or its start ([codes](../../django/searching-codes.md)) | ✓ | ✓ | ✓ | ✓ | ✓ | read as words | read as words | ✓ |
-| Typo tolerance (`Fuzzy`) | – | with `fuzzy` | – | ✓ | ✓ | ✓ always on | ✓ always on | ✓ |
+| Typo tolerance (`Fuzzy`) | ✓ | E or ✓ with `fuzzy` | E | ✓ | ✓ | ✓ always on | ✓ always on | ✓ |
 | Search box syntax (`UserQuery`) | E | E | E | E | E | ✓ (no `or`) | ✓ (no `or`) | ✓ |
 | Per-field `language` | – | ✓ | – | ✓ | ✓ | ✓ word splitting | ✓ | ✓ |
 | Stemming in that language | – | ✓ | – | ✓ | ✓ | – | ✓ | ✓ |
@@ -29,7 +29,7 @@ Notes after a mark describe limits, such as "one geo field". "with `fuzzy`" mean
 | Synonyms | E | E | E | E | E | ✓ | ✓ | ✓ |
 | Stopwords | E | E | E | E | E | ✓ | ✓ | ✓ |
 | A number or share of the words (`at_least`) | ✓ | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
-| "Did you mean" (`suggest()`) | ✓ | with `fuzzy` | ✓ | ✓ | ✓ | E | E | ✓ |
+| "Did you mean" (`suggest()`) | ✓ | E or ✓ with `fuzzy` | ✓ | ✓ | ✓ | E | E | ✓ |
 | More like this (`similar_to()`) | E | E | E | ✓ | ✓ | E | E | E |
 
 ## Filters and sorting
@@ -93,6 +93,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 | A number or share of the words | Meilisearch, Typesense | Searches each typed word separately (up to 1,000 hits per word), counts the matching ids and keeps the top 1,000 that qualify. Totals and facets cover only those. | One or more requests per word |
 | Search box syntax | All but Meilisearch, Typesense, Solr | Parses quotes, `-` and `or` into `Match` and `Phrase` queries | None |
 | "Did you mean" | Meilisearch, Typesense | A typo-tolerant search per typed word, all in one multi-search request, reading which words the top 25 hits matched | One request |
+| Typo tolerance and "did you mean" | PostgreSQL by default | Compares the typed words with the vocabulary | More work with more distinct words |
 | More like this | All but Elasticsearch, OpenSearch | Reads the given documents, takes their most frequent words (`terms=`, default 12), and searches for those | One extra request. `terms=` and `fields=` are per search. |
 | Pinned results | OpenSearch, Solr | Each pinned id as a clause with a constant score above any relevance score | None |
 | Pinned results | Meilisearch | Fetches the pinned documents first, then searches without them | One extra request |

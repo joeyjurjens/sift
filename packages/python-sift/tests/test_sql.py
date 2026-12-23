@@ -267,7 +267,8 @@ def test_postgres_replaces_indexes_of_changed_fields(
 
 
 class TestPostgresAsyncEngine(BackendConformance):
-    """The shared suite again, with aexecute() on an async engine (psycopg)."""
+    """The shared suite again, with aexecute() on an async engine (psycopg)
+    and typos counted instead of compared by pg_trgm."""
 
     @pytest.fixture
     def alias(
@@ -279,9 +280,8 @@ class TestPostgresAsyncEngine(BackendConformance):
             "OPTIONS": {
                 "url": url,
                 "async_url": url,
-                "fuzzy": True,
                 "vectors": True,
-                "table": "sift_engine",
+                "table": "sift_engine_async",
             },
         }
         backends.close_all()

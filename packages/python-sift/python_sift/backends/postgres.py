@@ -17,6 +17,7 @@ engine creates its index, so they never need migrations.
                 "url": "postgresql+psycopg://localhost/app",  # or "engine": engine
                 "config": "english",   # text search configuration
                 "fuzzy": False,        # True: typo tolerance via pg_trgm
+                                       # instead of counted typos
                 "vectors": False,      # True: vector search via pgvector
             },
         },
@@ -50,12 +51,14 @@ from python_sift.backends.sql.base import (
     SqlTextCompiler,
     TextPart,
 )
+from python_sift.backends.sql.postgres_words import IndexedWords
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, DocumentError
-from python_sift.query import typos
+from python_sift.query import spelling, typos
 from python_sift.query.facets import CalendarInterval, HistogramFacet
 from python_sift.query.nodes import (
     Autocomplete,
+    FieldBoost,
     Fuzzy,
     Match,
     Nearest,
@@ -68,7 +71,7 @@ from python_sift.query.ranking import Boost
 from python_sift.schema.fields import Field, ListField, VectorField
 from python_sift.schema.index import Document
 from python_sift.text import languages
-from python_sift.text.words import WORD
+from python_sift.text.words import WORD, words
 
 if TYPE_CHECKING:
     from python_sift.query.search import SearchSpec
@@ -81,6 +84,10 @@ _RANGED = NUMERIC | {"date", "datetime"}
 _HEADLINE_OPTIONS = (
     f"StartSel={highlight.START}, StopSel={highlight.END}, HighlightAll=true"
 )
+_TYPO_SHARE = 0.5
+"""What a word with typos counts for against one spelled right."""
+_LEXEME_WEIGHT = 0.1
+"""What PostgreSQL's ranking functions count an unlabelled lexeme (D) for."""
 # pgvector operator and the score (higher is closer) it becomes.
 _VECTOR_OPERATORS = {
     Similarity.COSINE: ("<=>", lambda d: 1 - d / 2),
@@ -153,6 +160,12 @@ def _matches(vector: Expr, query: Expr) -> Condition:
     return vector.op("@@", is_comparison=True)(query)
 
 
+def _any_word(config: Expr, found: Iterable[str]) -> Expr:
+    """A query for any of ``found``, as one value however many there are.
+    They are letters, digits and marks (``WORD``): quoting them is safe."""
+    return sa.func.to_tsquery(config, " | ".join(f"'{word}'" for word in found))
+
+
 @dataclass(frozen=True)
 class Headlines:
     """Highlights of what any of ``queries`` (a tsquery per text search
@@ -189,7 +202,7 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
 
     def _text(
         self,
-        node: Match | Phrase | Autocomplete,
+        node: Match | Phrase | Autocomplete | Fuzzy,
         query_in: Callable[[Expr], Expr],
     ) -> TextPart:
         """``query_in(config)`` builds the query in one configuration: each
@@ -202,20 +215,7 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
         query = combined[0]
         for part in combined[1:]:
             query = sa.cast(query.op("||")(part).self_group(), pg.TSQUERY)
-        # The stored vector holds every searchable field, each in its
-        # configuration, and has the GIN index.
-        condition = _matches(self.backend.table.c.search, query)
-        if node.fields:
-            # Only the chosen fields count: their own vectors, joined like
-            # the stored one, decide among the rows the index found. Fields
-            # outside the stored vector can't use it.
-            chosen = _matches(_joined([self._vector(b.field) for b in fields]), query)
-            searchable = {b.field for b in self.default_fields}
-            condition = (
-                sa.and_(condition, chosen)
-                if all(b.field in searchable for b in fields)
-                else chosen
-            )
+        condition = self._found(query, node.fields)
         rank = sum(
             (
                 boost.boost
@@ -229,6 +229,22 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
             start=sa.literal(0.0),
         )
         return TextPart(condition, rank, Headlines(self, (query_in,)))
+
+    def _found(self, query: Expr, chosen: tuple[FieldBoost, ...]) -> Condition:
+        """Rows ``query`` matches, in the ``chosen`` fields if there are any."""
+        # The stored vector holds every searchable field, each in its
+        # configuration, and has the GIN index.
+        condition = _matches(self.backend.table.c.search, query)
+        if not chosen:
+            return condition
+        # Only the chosen fields count: their own vectors, joined like the
+        # stored one, decide among the rows the index found. Fields outside
+        # the stored vector can't use it.
+        narrowed = _matches(_joined([self._vector(b.field) for b in chosen]), query)
+        searchable = {b.field for b in self.default_fields}
+        if all(b.field in searchable for b in chosen):
+            return sa.and_(condition, narrowed)
+        return narrowed
 
     @handles(Match)
     def match(self, node: Match) -> TextPart:
@@ -325,6 +341,96 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
 
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> TextPart:
+        return self._alike(node) if self.backend.fuzzy else self._despite_typos(node)
+
+    def _despite_typos(self, node: Fuzzy) -> TextPart:
+        """The words as ``Match`` finds them, and the index's words within
+        their typos, which count half."""
+        fields = self.fields_of(node)
+        rules = typos.for_search(self.index, node) or typos.AUTO
+        typed = dict(rules.per_word(node.text))
+        if not fields or not typed:
+            return self.empty()
+        near = self.backend.words.near(
+            self.index._meta.name, {word: n for word, n in typed.items() if n}
+        )
+        found = sorted(set(typed).union(*near.values()))
+
+        def query_in(config: Expr) -> Expr:
+            return _any_word(config, found)
+
+        part = self._text(node, query_in)
+        if len(found) == len(typed):
+            return part
+        rank = sum(
+            (b.boost * self._typo_rank(b.field, typed, found) for b in fields),
+            start=sa.literal(0.0),
+        )
+        return replace(part, rank=rank)
+
+    def _typo_rank(self, name: str, typed: Iterable[str], found: list[str]) -> Expr:
+        """The rank of ``found`` in a field, with those not ``typed`` counting
+        for ``_TYPO_SHARE``: the lexemes spelled right are labelled A."""
+        config = self.config(name)
+        right = sa.func.to_tsvector(config, " ".join(typed))
+        labelled = sa.func.setweight(
+            self._vector(name),
+            sa.literal_column("'A'"),
+            sa.func.tsvector_to_array(right),
+        )
+        weights = f"{{{_TYPO_SHARE * _LEXEME_WEIGHT}, 0, 0, {_LEXEME_WEIGHT}}}"
+        rank = getattr(sa.func, self.backend.rank)(
+            sa.literal_column(f"CAST('{weights}' AS real[])"),
+            labelled,
+            _any_word(config, found),
+            self.backend.rank_normalization,
+        )
+        if self.backend.rank != "ts_rank":
+            return rank
+        # ts_rank divides by the number of lexemes asked for. Only the typed
+        # ones should count, so that a word's score doesn't drop with every
+        # word that happens to look like it.
+        asked = sa.func.length(sa.func.to_tsvector(config, " ".join(found)))
+        return rank * asked / sa.func.greatest(sa.func.length(right), 1)
+
+    def documents_with(self, asked: list[str], names: list[str]) -> sa.Select[str, int]:
+        """Each of the ``asked`` words with how many documents a search for
+        it finds in the fields ``names``.
+
+        A word that a field's configuration leaves out (a stopword) finds
+        nothing, but isn't misspelled either: it counts as in every document.
+        """
+        word = (
+            sa.func.unnest(sa.literal(asked, pg.ARRAY(sa.Text())))
+            .table_valued(sa.column("word", sa.Text()))
+            .render_derived()
+        )
+        configs = sorted({self.backend.config_for(self.index, name) for name in names})
+        queries = [
+            sa.func.plainto_tsquery(_regconfig(config), word.c.word)
+            for config in configs
+        ]
+        searchable = {b.field for b in self.default_fields}
+        chosen = () if set(names) == searchable else tuple(map(FieldBoost, names))
+        table = self.backend.table
+        documents = (
+            sa.select(sa.func.count())
+            .select_from(table)
+            .where(table.c.index_name == self.index._meta.name)
+        )
+        matching = documents.where(self._found(_any(queries), chosen))
+        return sa.select(
+            word.c.word,
+            sa.case(
+                (
+                    sa.or_(*(sa.func.numnode(query) == 0 for query in queries)),
+                    documents.scalar_subquery(),
+                ),
+                else_=matching.correlate(word).scalar_subquery(),
+            ),
+        )
+
+    def _alike(self, node: Fuzzy) -> TextPart:
         """Trigram word similarity (pg_trgm), so misspellings still match.
 
         Uses pg_trgm's ``word_similarity_threshold`` (0.6 by default), which
@@ -413,7 +519,17 @@ class PostgresBackend(SqlBackend):
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
             }
         ),
-        emulated=frozenset({Feature.FACET_SEARCH}),
+        # Typos are counted by sift, among the words of the index.
+        emulated=frozenset(
+            {
+                Feature.FACET_SEARCH,
+                Feature.TEXT_FUZZY,
+                Feature.TEXT_SUGGEST,
+                Feature.TEXT_TYPO_RULES,
+                Feature.TEXT_TYPO_PER_SEARCH,
+                Feature.TEXT_TYPO_EXACT_WORDS,
+            }
+        ),
     )
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
@@ -446,29 +562,21 @@ class PostgresBackend(SqlBackend):
             int(vector_index["ef_search"]) if "ef_search" in vector_index else None
         )
         self.fuzzy: bool = self.options.get("fuzzy", False)
+        self.words = IndexedWords(self.metadata, f"{self.table_name}_words", self.run)
         # pg_trgm compares how alike words look; it counts no typos.
         self.approximate_typos = self.fuzzy
         self.vectors: bool = self.options.get("vectors", False)
         self._iterative: bool | None = None
-        # Fuzzy matching and spelling suggestions both need pg_trgm.
+        # pg_trgm does these itself; the typo rules stay sift's.
         extra = {Feature.TEXT_FUZZY, Feature.TEXT_SUGGEST} if self.fuzzy else set()
         if self.vectors:
             extra.add(Feature.VECTOR_NEAREST)
-        emulated = (
-            {
-                Feature.TEXT_TYPO_RULES,
-                Feature.TEXT_TYPO_PER_SEARCH,
-                Feature.TEXT_TYPO_EXACT_WORDS,
-            }
-            if self.fuzzy
-            else set()
-        )
         if extra:
-            # Trigram similarity counts no typos: sift approximates the rules.
+            features = type(self).features
             self.features = replace(
-                type(self).features,
-                supported=type(self).features.supported | extra,
-                emulated=type(self).features.emulated | emulated,
+                features,
+                supported=features.supported | extra,
+                emulated=features.emulated - extra,
             )
 
     def build_table(self, metadata: sa.MetaData) -> sa.Table:
@@ -613,6 +721,8 @@ class PostgresBackend(SqlBackend):
             self.run(CreateTable(self.table, if_not_exists=True))
             for table_index in self.table.indexes:
                 self.run(CreateIndex(table_index, if_not_exists=True))
+            if not self.fuzzy:
+                self.words.setup()
             expected = self.field_indexes(index)
             # A changed field (type, sortability, vector options) gets an
             # index under a new name; the old one would only cost writes.
@@ -770,6 +880,16 @@ class PostgresBackend(SqlBackend):
             for doc in docs
         ]
         with self.connection.atomic():
+            if not self.fuzzy:
+                self.words.add(
+                    name,
+                    (
+                        word
+                        for row in rows
+                        for n in range(len(searchable))
+                        for word in words(row[f"text_{n}"])
+                    ),
+                )
             return self.connection.executemany(statement, rows)
 
     def remove(self, name: str, ids: list[str]) -> int:
@@ -784,9 +904,12 @@ class PostgresBackend(SqlBackend):
 
     def remove_all(self, name: str) -> int:
         table = self.table
-        return self.connection.execute(
-            sa.delete(table).where(table.c.index_name == name)
-        ).rowcount
+        with self.connection.atomic():
+            if not self.fuzzy:
+                self.words.clear(name)
+            return self.connection.execute(
+                sa.delete(table).where(table.c.index_name == name)
+            ).rowcount
 
     def replace(self, name: str, staging: str) -> None:
         table = self.table
@@ -797,6 +920,8 @@ class PostgresBackend(SqlBackend):
                 .where(table.c.index_name == staging)
                 .values(index_name=name)
             )
+            if not self.fuzzy:
+                self.words.replace(name, staging)
 
     def _analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
         """The lexemes ``field``'s configuration makes of ``text``, in order
@@ -810,6 +935,22 @@ class PostgresBackend(SqlBackend):
         return [row[0] for row in rows]
 
     def _spelling_candidates(
+        self, index: type["Index"], words: list[str], fields: list[str]
+    ) -> dict[str, dict[str, int]]:
+        if self.fuzzy:
+            return self._alike_words(index, words, fields)
+        near = self.words.near(
+            index._meta.name, {word: spelling.max_distance(word) for word in words}
+        )
+        asked = sorted(set(words).union(*near.values()))
+        compiler = TextCompiler(self, index, sa.true())
+        documents = dict(self.run(compiler.documents_with(asked, fields)))
+        return {
+            word: {found: documents[found] for found in (word, *near[word])}
+            for word in words
+        }
+
+    def _alike_words(
         self, index: type["Index"], words: list[str], fields: list[str]
     ) -> dict[str, dict[str, int]]:
         """Indexed words similar to each typed one, by trigram similarity (pg_trgm).

@@ -20,7 +20,7 @@ A good default is to start with the database you already have and move to a sear
 
 | Backend | Good at | Watch out for |
 |---|---|---|
-| PostgreSQL | No extra service. Writes join your transactions. Stemming for many languages. | Ranking is simpler than BM25. Facets and geo filters are SQL scans, which are fine up to hundreds of thousands of documents. Typo tolerance needs `pg_trgm`. |
+| PostgreSQL | No extra service. Writes join your transactions. Stemming for many languages. | Ranking is simpler than BM25. Facets and geo filters are SQL scans. Without `pg_trgm`, typo tolerance checks the vocabulary. |
 | SQLite | Real full-text search (FTS5) in a file | No typo tolerance. Filters scan rows. |
 | Elasticsearch, OpenSearch | Scale, analyzers per field, every feature native | You run a cluster. Writes become visible after a refresh, about a second later. |
 | Meilisearch | Fast and typo-tolerant with little tuning | One query string per search, so there are no `a \| b` text queries and no `boost()`. Paging stops at 1,000 hits by default. Writes are asynchronous tasks. |

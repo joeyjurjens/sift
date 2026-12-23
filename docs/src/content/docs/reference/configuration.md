@@ -78,7 +78,7 @@ See [PostgreSQL](backends/postgres.md#options) for details.
 | `config` | `"english"` | The text search configuration for fields without a `language`. |
 | `rank` | `"ts_rank"` | The ranking function: `"ts_rank"` or `"ts_rank_cd"`. |
 | `rank_normalization` | `0` | PostgreSQL's rank normalization flags, summed (0 to 63). |
-| `fuzzy` | `False` | Enables typo tolerance and "did you mean" through `pg_trgm`. |
+| `fuzzy` | `False` | Uses `pg_trgm` for typo tolerance and "did you mean" instead of checking the vocabulary in sift. |
 | `vectors` | `False` | Enables vector search through `pgvector`. |
 | `vector_index` | `{}` | HNSW tuning: `m`, `ef_construction` and `ef_search`. |
 

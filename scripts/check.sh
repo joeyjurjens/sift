@@ -52,7 +52,7 @@ step "django-sift-wagtail" in_dir packages/django-sift-wagtail uv run pytest -q
 if ! $fast; then
     export CI=1
     core=packages/python-sift
-    step "postgres" in_dir "$core" uv run pytest -q -m containers tests/test_sql.py tests/test_services.py
+    step "postgres" in_dir "$core" uv run pytest -q -m containers tests/test_sql.py tests/test_postgres_typos.py tests/test_services.py
     step "django postgres" in_dir packages/django-sift uv run pytest -q -m containers tests/test_postgres.py
     step "elasticsearch" in_dir "$core" uv run pytest -q -m containers tests/test_esfamily.py -k elasticsearch
     step "opensearch" in_dir "$core" uv run pytest -q -m containers tests/test_esfamily.py -k opensearch
