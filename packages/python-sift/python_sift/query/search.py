@@ -36,11 +36,11 @@ from python_sift.query.nodes import (
 )
 from python_sift.query.profiles import MAIN, Profile
 from python_sift.query.ranking import (
-    MAX_FACTOR,
-    MIN_FACTOR,
     AnyBoost,
     Boost,
     ConditionalBoost,
+    ExactBoost,
+    checked_factor,
 )
 from python_sift.query.rewrite import arewrite, rewrite
 from python_sift.query.sorting import SCORE, Sort, by_score
@@ -300,12 +300,21 @@ class Search[I: "Index"]:
             for n in node.walk()
         ):
             raise TypeError("boost_if() takes a filter; put text in query().")
-        if isinstance(factor, bool) or not MIN_FACTOR <= factor <= MAX_FACTOR:
-            raise ValueError(
-                f"factor is between {MIN_FACTOR:g} and {MAX_FACTOR:g}: above 1 "
-                "promotes, below 1 demotes. To leave documents out, use exclude()."
+        boost = ConditionalBoost(node, checked_factor(factor))
+        return self._with(boosts=(*self.spec.boosts, boost))
+
+    def boost_exact(self, field: Field[Any], *, factor: float = 2.0) -> Self:
+        """Multiply scores where a whole keyword equals the typed query.
+
+        Uses the field's normalizer. Without a single input text there's
+        nothing to compare and the order stays the same.
+        """
+        self._require_flag(field.name, "filterable")
+        if self.index.get_field(field.name).element.type_name != "keyword":
+            raise FieldError(
+                f"boost_exact() needs a keyword field, not {field.name!r}."
             )
-        boost = ConditionalBoost(node, float(factor))
+        boost = ExactBoost(field.name, checked_factor(factor))
         return self._with(boosts=(*self.spec.boosts, boost))
 
     def only(self, *fields: Field[Any] | type[Object] | str) -> Self:

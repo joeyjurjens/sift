@@ -22,7 +22,18 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from python_sift.query.nodes import And, Everything, Node, Not, Or, Pinned
+from python_sift.query.nodes import (
+    And,
+    Compare,
+    Comparison,
+    Everything,
+    Hybrid,
+    Node,
+    Not,
+    Or,
+    Pinned,
+    typed_text,
+)
 
 MIN_FACTOR = 0.001
 MAX_FACTOR = 1000.0
@@ -65,7 +76,41 @@ class ConditionalBoost:
     factor: float
 
 
-type AnyBoost = Boost | ConditionalBoost
+@dataclass(frozen=True)
+class ExactBoost:
+    field: str
+    factor: float
+
+
+type AnyBoost = Boost | ConditionalBoost | ExactBoost
+
+
+def checked_factor(factor: float) -> float:
+    if isinstance(factor, bool) or not MIN_FACTOR <= factor <= MAX_FACTOR:
+        raise ValueError(
+            f"factor is between {MIN_FACTOR:g} and {MAX_FACTOR:g}: above 1 "
+            "promotes, below 1 demotes. To leave documents out, use exclude()."
+        )
+    return float(factor)
+
+
+def resolve_exact(
+    boosts: tuple[AnyBoost, ...], query: Node | None
+) -> tuple[AnyBoost, ...]:
+    """Bind the final input before synonyms and other rules expand it.
+
+    Keeping the field rather than a captured comparison on the builder lets
+    a spelling correction or fallback replace the query without stale boosts.
+    """
+    _, organic = without_pins(query)
+    text = typed_text(organic.text if isinstance(organic, Hybrid) else organic)
+    return tuple(
+        ConditionalBoost(Compare(boost.field, Comparison.EQ, text), boost.factor)
+        if isinstance(boost, ExactBoost)
+        else boost
+        for boost in boosts
+        if not isinstance(boost, ExactBoost) or (text and text.strip())
+    )
 
 
 def by_value(boosts: Iterable[AnyBoost]) -> tuple[Boost, ...]:

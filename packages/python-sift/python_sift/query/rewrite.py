@@ -145,7 +145,10 @@ class RuleSource[R]:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
-    from python_sift.query import keywords, localize, relax, spacing
+    from python_sift.query import keywords, localize, ranking, relax, spacing
+
+    if any(isinstance(b, ranking.ExactBoost) for b in spec.boosts):
+        spec = replace(spec, boosts=ranking.resolve_exact(spec.boosts, spec.query))
 
     # Always: translated fields are read in the search's language, and
     # normalized fields compared with normalized values.

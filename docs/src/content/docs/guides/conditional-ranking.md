@@ -34,6 +34,25 @@ A factor above 1 promotes the matching documents, and a factor below 1 demotes t
 
 To leave documents out, use [`exclude()`](searching.md#filtering) instead.
 
+## Reward an exact title
+
+Store a filterable keyword [variant](fields.md) alongside the searchable title. Add these fields to the index and rebuild it:
+
+```python
+title = sift.TextField(searchable=True)
+exact_title = sift.KeywordField(
+    variant_of="title", filterable=True, normalizer=sift.Normalizer("lowercase")
+)
+```
+
+```python
+search = ProductIndex.search("tent").boost_exact(ProductIndex.exact_title, factor=3)
+```
+
+“Tent” gets three times its usual score. “Family tent” keeps its usual score. Without `factor`, the multiplier is 2. A list of keywords qualifies if any entry matches, but the boost applies only once.
+
+The comparison uses the input before synonym expansion, with the keyword field's normalizer. It follows changes to the query, including spelling corrections. With no text or several different input texts, the boost does nothing.
+
 ## Conditions
 
 A condition is anything `filter()` takes. Combine filters with `&`, `|` and `~`:

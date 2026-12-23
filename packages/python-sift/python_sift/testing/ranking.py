@@ -9,14 +9,49 @@ from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.query.nodes import Everything, Match, Pinned
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, aids, ids, requires
+from python_sift.schema.fields import KeywordField, TextField
+from python_sift.schema.index import Index
+from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
 from python_sift.testing.documents import (
     ConformancePlaceIndex,
     ConformanceProductIndex,
 )
+from python_sift.text.normalizers import Normalizer
 
 
 class RankingConformance(ConformanceBase):
+    def test_exact_boost_follows_the_query_and_normalizes_the_title(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.TEXT_MATCH)
+
+        class Goods(Index):
+            title = TextField(searchable=True)
+            exact = KeywordField(
+                variant_of="title", filterable=True, normalizer=Normalizer("lowercase")
+            )
+
+            class Meta:
+                name = "sift_exact_titles"
+
+        search = loaded.ensure(
+            backend,
+            Goods,
+            [
+                {"id": 1, "title": "Desk lamp"},
+                {"id": 2, "title": "Lamp"},
+                {"id": 3, "title": "Desk"},
+            ],
+        )
+        ranked = (
+            search.query("lamp").boost_exact(Goods.exact, factor=10).only(Goods.title)
+        )
+        assert ids(ranked) == ["2", "1"]
+        assert asyncio.run(aids(ranked.query("desk"))) == ["3", "1"]
+        assert ids(ranked.query(None)) == ids(search)
+        demoted = search.boost_exact(Goods.exact, factor=0.01).query("lamp")
+        assert ids(demoted) == ["1", "2"]
+
     def test_pinned_documents_lead_even_without_matching(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
