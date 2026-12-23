@@ -85,7 +85,7 @@ def _spellings(
 
 def needs_positions(analyzer: Analyzer) -> bool:
     return any(
-        step.kind in {"prefixes", "word_parts", "stop", "length", "unique"}
+        step.kind in {"prefixes", "infixes", "word_parts", "stop", "length", "unique"}
         for step in analyzer.filters
     )
 

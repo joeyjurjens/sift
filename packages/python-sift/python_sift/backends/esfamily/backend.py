@@ -313,6 +313,17 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         found = analysis_for(index, self.family)
         if found:
             settings["analysis"] = merge(found, settings.get("analysis", {}))
+            for spec in found.get("filter", {}).values():
+                if (
+                    isinstance(spec, dict)
+                    and spec.get("type") == "ngram"
+                    and "max_gram" in spec
+                    and "min_gram" in spec
+                ):
+                    settings["max_ngram_diff"] = max(
+                        int(settings.get("max_ngram_diff", 1)),
+                        int(spec["max_gram"]) - int(spec["min_gram"]),
+                    )
         return settings
 
     def alias_indices(self, alias: str) -> list[str]:
@@ -432,6 +443,11 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         return [token["token"] for token in self.json(response)["tokens"]]
 
     def _explain(self, analyzer: Analyzer, text: str, searching: bool) -> list[Stage]:
+        if not searching and any(step.kind == "infixes" for step in analyzer.filters):
+            # An indexless _analyze request can't raise max_ngram_diff.
+            from python_sift.text.pipeline import stages
+
+            return list(stages(analyzer, text[:MAX_ANALYZE_TEXT], searching))
         request = analysis.explain_request(
             analyzer, text[:MAX_ANALYZE_TEXT], searching=searching
         )

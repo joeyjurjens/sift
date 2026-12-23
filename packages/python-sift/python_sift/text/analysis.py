@@ -129,6 +129,18 @@ FILTERS: dict[str, Kind] = {
             index_only=True,
         ),
         Kind(
+            "infixes",
+            "Match inside words",
+            "Stores pieces from anywhere in each word, including compound words. "
+            "Makes the index much bigger. Searches still use whole typed words.",
+            "bookcase → boo · ook · okc · kca · cas · ase · book · …",
+            (
+                Option("min", "Shortest piece", "integer", 3),
+                Option("max", "Longest piece", "integer", 8),
+            ),
+            index_only=True,
+        ),
+        Kind(
             "word_parts",
             "Split and join word parts",
             "Splits words at case changes, digits and hyphens, and also keeps them "
@@ -185,6 +197,15 @@ class Analyzer:
         for step in self.filters:
             if step.kind not in FILTERS:
                 raise ConfigurationError(f"Unknown analysis step {step.kind!r}.")
+            if step.kind == "infixes":
+                if not 1 <= int(step.option("min")) <= int(step.option("max")) <= 32:
+                    raise ConfigurationError(
+                        "Infix lengths must satisfy 1 ≤ min ≤ max ≤ 32."
+                    )
+                if sum(s.kind in ("prefixes", "infixes") for s in self.filters) > 1:
+                    raise ConfigurationError(
+                        "Use infixes on a separate field from other n-grams."
+                    )
 
     @property
     def search_filters(self) -> tuple[Step, ...]:

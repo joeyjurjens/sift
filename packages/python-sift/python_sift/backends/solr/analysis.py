@@ -50,6 +50,15 @@ def token_filters(step: Step, *, indexing: bool) -> list[Json]:
                 languages.get(step.option("language")) or languages.LANGUAGES["en"]
             )
             return [{"name": "snowballPorter", "language": language.name}]
+        case "infixes":
+            return [
+                {
+                    "name": "nGram",
+                    "minGramSize": str(step.option("min")),
+                    "maxGramSize": str(step.option("max")),
+                    "preserveOriginal": "true",
+                }
+            ]
         case "prefixes":
             return [
                 {

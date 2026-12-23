@@ -6,7 +6,7 @@ from django.test import Client
 import pytest
 
 from django_sift import configuration
-from django_sift.configuration import drift
+from django_sift.configuration import changes, drift
 from django_sift.models import Analyzer, AnalyzerStep, FieldConfig
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
@@ -16,6 +16,16 @@ from tests.test_field_configuration import FIELDS, field_data, reload
 from tests.testapp.sift import ArticleIndex
 
 pytestmark = pytest.mark.django_db
+
+
+def test_infix_lengths_are_saved_and_checked_before_replacing_a_recipe():
+    saved = changes.save_analyzer(
+        "inside", steps=[{"kind": "infixes", "min": 4, "max": 7}]
+    )
+    assert saved.to_spec().filters[0].options == {"min": 4, "max": 7}
+    with pytest.raises(changes.ChangeError, match="Infix lengths"):
+        changes.save_analyzer("inside", steps=[{"kind": "infixes", "min": 8, "max": 2}])
+    assert saved.to_spec().filters[0].options == {"min": 4, "max": 7}
 
 
 class ExplainingBackend(MemoryBackend):

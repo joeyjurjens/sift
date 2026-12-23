@@ -124,6 +124,25 @@ Elasticsearch, OpenSearch and Solr run the recipe themselves. On the other backe
 
 On Meilisearch and Typesense, sift stores tokens separately from the original text. `Match`, `Autocomplete` and `Phrase` use them. Each analyzed field matches separately, so a requirement for several words must be met within that field. sift first asks for all words together. If fewer words are enough, it also searches each word. A phrase checks the order in the original text. Each search and the combined results cover at most 1,000 hits, including for totals and facets. Matches outside those windows can be missed. Token filters don't provide highlights. `Fuzzy` and native search box syntax use the engine's analysis of the original text.
 
+### Match inside words
+
+For compound words, store pieces of each word on a variant. This lets "kast" find "boekenkast" and "fiets" find "bakfiets". The original field can still give whole words more weight.
+
+```python
+from python_sift.text.analysis import Analyzer, Step
+
+class ProductIndex(sift.Index):
+    name = sift.TextField(boost=3)
+    parts = sift.TextField(
+        variant_of="name",
+        analyzer=Analyzer("inside", filters=(Step("lowercase"), Step("infixes"))),
+    )
+```
+
+`infixes` stores every substring from 3 to 8 characters long and keeps the original word. It doesn't split the search text into substrings. Set the range with `Step("infixes", {"min": 4, "max": 10})` (1 to 32). Use a separate variant for `prefixes`.
+
+This is off by default. A ten-letter word adds 33 pieces at the default sizes, increasing indexing time and storage. Prefer short fields, and rebuild after changing the recipe. Elasticsearch, OpenSearch and Solr use native n-gram filters. Other backends generate the pieces in Python.
+
 ## Keyword fields
 
 A keyword field matches whole values exactly, so "Copper Kettle" doesn't match "copper kettle". A normalizer makes matching ignore differences in case, accents or spacing:

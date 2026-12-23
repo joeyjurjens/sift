@@ -78,10 +78,16 @@ def _apply(step: Step, tokens: tuple[str, ...]) -> Iterator[str]:
             yield from snowballstemmer.stemmer(language.name.lower()).stemWords(
                 list(tokens)
             )
-        case "prefixes" | "length":
+        case "prefixes" | "length" | "infixes":
             low, high = int(step.option("min")), int(step.option("max"))
             for word in tokens:
-                if step.kind == "prefixes":
+                if step.kind == "infixes":
+                    for start in range(len(word) - low + 1):
+                        for n in range(low, min(high, len(word) - start) + 1):
+                            yield word[start : start + n]
+                    if not low <= len(word) <= high:
+                        yield word
+                elif step.kind == "prefixes":
                     for n in range(max(low, 1), min(high, len(word)) + 1):
                         yield word[:n]
                 elif low <= len(word) <= high:

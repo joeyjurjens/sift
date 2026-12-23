@@ -41,6 +41,34 @@ from python_sift.text.analysis import PRESETS, Analyzer, Step
 
 
 class TextConformance(ConformanceBase):
+    def test_infixes_find_compound_parts_and_keep_whole_words(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.TEXT_ANALYZERS)
+
+        class Compounds(Index):
+            name = TextField(
+                analyzer=Analyzer(
+                    "inside", filters=(Step("lowercase"), Step("infixes"))
+                )
+            )
+
+            class Meta:
+                name = "sift_conformance_compounds"
+
+        search = loaded.ensure(
+            backend,
+            Compounds,
+            [
+                {"id": "1", "name": "Boekenkast"},
+                {"id": "2", "name": "Fietsenrek"},
+            ],
+        )
+        assert ids(search.query("kast")) == ["1"]
+        assert ids(search.query("ietse")) == ["2"]
+        assert ids(search.query("boekenkast")) == ["1"]
+        assert not ids(search.query("as"))
+
     @pytest.fixture
     def synonym_rules(self, backend: BaseBackend) -> Iterator[None]:
         """ "flat" a synonym of "apartment", "quiet" a stopword; then the

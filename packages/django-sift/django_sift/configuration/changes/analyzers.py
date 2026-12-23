@@ -7,6 +7,7 @@ from django.db import transaction
 
 from django_sift.configuration.changes.base import ChangeError
 from django_sift.models import Analyzer, AnalyzerStep
+from python_sift.exceptions import ConfigurationError
 from python_sift.text.analysis import FILTERS, TOKENIZERS, Step
 from python_sift.text.analysis import Analyzer as Spec
 
@@ -33,6 +34,10 @@ def analyzer_steps(steps: list[dict[str, Any]]) -> list[AnalyzerStep]:
         except ValidationError as exc:
             raise ChangeError(f"Step {position}: {'; '.join(exc.messages)}") from exc
         built.append(row)
+    try:
+        Spec("trial", filters=tuple(row.to_step() for row in built))
+    except ConfigurationError as exc:
+        raise ChangeError(str(exc)) from exc
     return built
 
 

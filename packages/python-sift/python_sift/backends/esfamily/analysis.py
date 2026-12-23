@@ -35,6 +35,13 @@ def token_filter(step: Step) -> str | Json:
             }
         case "stemmer":
             return {"type": "stemmer", "language": _language(step.option("language"))}
+        case "infixes":
+            return {
+                "type": "ngram",
+                "min_gram": int(step.option("min")),
+                "max_gram": int(step.option("max")),
+                "preserve_original": True,
+            }
         case "prefixes":
             return {
                 "type": "edge_ngram",

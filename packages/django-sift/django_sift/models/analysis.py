@@ -140,7 +140,7 @@ class AnalyzerStep(models.Model):
         options: dict[str, Any] = {}
         if self.kind in ("stop", "stemmer") and self.language:
             options["language"] = self.language
-        if self.kind in ("prefixes", "length"):
+        if self.kind in ("prefixes", "infixes", "length"):
             if self.minimum is not None:
                 options["min"] = self.minimum
             if self.maximum is not None:

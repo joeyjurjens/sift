@@ -248,6 +248,8 @@ Word handling decides which searches find which text: whether "running" finds "r
 
 Open **Word handling** in the sidebar to try a recipe. Elasticsearch, OpenSearch and Solr apply it themselves. On the other built-in backends sift applies it in Python. See [Text fields](../guides/fields.md#text-fields) for the costs and limits.
 
+**Match inside words** finds parts of compounds: "kast" finds "boekenkast". It stores every piece from 3 to 8 letters long by default, plus the whole word. A ten-letter word can add 33 pieces. Use this on short fields such as names or codes, and rebuild after changing it. Unlike **Prefixes**, it can match anywhere in a word. Use separate variants if you need both.
+
 The page starts with **Try it**. Type some text and a search for it, and pick up to three to compare. For each one the page says whether the search finds the text, and shows the words the text is stored as and the words the search looks for. **Step by step** shows the words after every step. The try-out runs on a real engine, and starts with an example until you type your own.
 
 **Built in** lists the ready-made ones: standard, names, language, search as you type, and exact value. Each says what it's good for, with an example search, and the fields that use it. **How it works** lists its steps.
