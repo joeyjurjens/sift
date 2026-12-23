@@ -373,6 +373,8 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         else index.searchable_fields()
     )
     params: Json = {"q": plain_text(node.text), **_weighted(fields)}
+    if isinstance(node, Match) and node.split_join:
+        params["split_join_tokens"] = "always"
     if isinstance(node, UserQuery):
         parsed = syntax.parse(node.text)
         # Typesense reads quotes and -exclusions itself; "or" it can't, so
@@ -452,6 +454,11 @@ def _profile_params(node: Node) -> Json | None:
         return None
     return {
         "q": plain_text(parts[0].text),
+        **(
+            {"split_join_tokens": "always"}
+            if any(isinstance(p, Match) and p.split_join for p in parts)
+            else {}
+        ),
         **_weighted(tuple(fields)),
         "prefix": ",".join(prefix),
         "forgiving": forgiving,

@@ -168,6 +168,12 @@ When `at_least` and `relax=True` are combined on these engines, sift searches ag
 
 A search profile sets both for the text searches that use it. See [Search profiles](relevance.md#search-profiles).
 
+### Missing or extra spaces
+
+`sift.Match("icecream", split_join=True)` also looks for "ice cream". In the other direction, `sift.Match("milk shake", operator=sift.Operator.AND, split_join=True)` also looks for "milkshake".
+
+Meilisearch already tries changes of spacing. Typesense uses `split_join_tokens=always`. These engine rules apply to ordinary text, not separately filtered analyzer tokens or whole keyword values. With `at_least`, sift also checks up to 12 joined pairs on these engines. On the other backends sift adds up to 12 alternatives to the same query. Each changes one boundary: joining neighboring words or splitting a word of 4–24 letters into a phrase with at least two letters on each side. Split phrases use complete words even with `prefix_last`. An alternative still needs enough of the other words to meet `at_least` or `AND`. This costs more at search time but needs no rebuild.
+
 ### Words that are still being typed
 
 Plain text matches whole words, so "trai" finds nothing. On a page that searches while someone types, the last word is often unfinished. Pass `prefix_last=True` to also match the last word as the start of a word:

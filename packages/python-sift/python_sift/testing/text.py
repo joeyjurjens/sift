@@ -57,6 +57,44 @@ class TextConformance(ConformanceBase):
             rewrite.rewriters[:] = registered
             backend.setup(ConformancePlaceIndex)
 
+    def test_split_join_finds_a_missing_or_extra_space(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.TEXT_SPLIT_JOIN)
+
+        class Dessert(Index):
+            name = TextField()
+
+            class Meta:
+                name = "sift_conformance_dessert"
+
+        search = loaded.ensure(
+            backend,
+            Dessert,
+            [
+                {"id": "1", "name": "ice cream"},
+                {"id": "2", "name": "milkshake"},
+                {"id": "3", "name": "cream"},
+            ],
+        )
+        assert ids(search.query(Match("icecream", split_join=True))) == ["1"]
+        spaced = Match("milk shake", operator=Operator.AND, split_join=True)
+        assert ids(search.query(spaced)) == ["2"]
+        assert ids(search.query(Match("milk shake", at_least=2, split_join=True))) == [
+            "2"
+        ]
+        if backend.features.support(Feature.TEXT_SPLIT_JOIN) is Support.EMULATED:
+            relaxed = Match(
+                "icecream vanilla", operator=Operator.AND, split_join=True, relax=True
+            )
+            assert ids(search.query(relaxed)) == ["1"]
+            assert not ids(search.query("icecream"))
+            assert not ids(
+                search.query(
+                    Match("icecream vanilla", operator=Operator.AND, split_join=True)
+                )
+            )
+
     def test_text_match_uses_field_boosts(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

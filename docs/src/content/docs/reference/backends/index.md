@@ -29,6 +29,7 @@ Notes after a mark describe limits, such as "one geo field". PostgreSQL's `fuzzy
 | Synonyms | E | E | E | E | E | ✓ | ✓ | ✓ |
 | Stopwords | E | E | E | E | E | ✓ | ✓ | ✓ |
 | A number or share of the words (`at_least`) | ✓ | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
+| [Missing or extra spaces](../../guides/searching.md#missing-or-extra-spaces) | E | E | E | E | E | ✓ | ✓ | E |
 | "Did you mean" (`suggest()`) | ✓ | E or ✓ with `fuzzy` | ✓ | ✓ | ✓ | E | E | ✓ |
 | More like this (`similar_to()`) | E | E | E | ✓ | ✓ | E | E | E |
 

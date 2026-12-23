@@ -95,6 +95,7 @@ class TypesenseBackend(BaseBackend):
             {
                 Feature.TEXT_MATCH,
                 Feature.TEXT_RELAX,
+                Feature.TEXT_SPLIT_JOIN,
                 Feature.TEXT_PHRASE,
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_TYPO_RULES,

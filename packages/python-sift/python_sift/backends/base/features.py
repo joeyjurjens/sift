@@ -12,6 +12,7 @@ class Feature(StrEnum):
     """
 
     TEXT_MATCH = "text.match"
+    TEXT_SPLIT_JOIN = "text.split_join"
     TEXT_PHRASE = "text.phrase"
     TEXT_FUZZY = "text.fuzzy"
     TEXT_TYPO_RULES = "text.typo_rules"
@@ -140,6 +141,7 @@ class Limits:
 _BY_SIFT_WITH_TEXT = frozenset(
     {
         Feature.TEXT_SYNONYMS,
+        Feature.TEXT_SPLIT_JOIN,
         Feature.TEXT_STOPWORDS,
         Feature.TEXT_USER_SYNTAX,
         Feature.TEXT_MORE_LIKE_THIS,

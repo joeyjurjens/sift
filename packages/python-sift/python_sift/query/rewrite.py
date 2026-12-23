@@ -11,9 +11,11 @@ rewritten search, so changing a rule changes which entries are used.
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from python_sift.backends.base.features import Feature, Support
+from python_sift.query.nodes import Match, transform
 
 if TYPE_CHECKING:
     from python_sift.backends.base.base import BaseBackend
@@ -143,7 +145,7 @@ class RuleSource[R]:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
-    from python_sift.query import keywords, localize
+    from python_sift.query import keywords, localize, relax, spacing
 
     # Always: translated fields are read in the search's language, and
     # normalized fields compared with normalized values.
@@ -155,7 +157,15 @@ def rewrite(
         for rewriter in rewriters:
             spec = rewriter(index, spec, backend)
     # Last, so rules (synonyms, curations) still see the text as typed.
-    return keywords.whole_values(index, spec, backend)
+    spec = keywords.whole_values(index, spec, backend)
+    if (
+        spec.query is not None
+        and backend.features.support(Feature.TEXT_SPLIT_JOIN) is Support.EMULATED
+        and any(isinstance(n, Match) and n.split_join for n in spec.query.walk())
+        and not relax.relaxing(spec)
+    ):
+        spec = replace(spec, query=transform(spec.query, spacing.expand))
+    return spec
 
 
 def resolve(

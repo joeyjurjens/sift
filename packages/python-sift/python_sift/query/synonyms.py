@@ -116,6 +116,15 @@ def _expanded(node: Node, synonyms: Synonyms) -> Node:
     groups = _groups(tokens, synonyms)
     if all(alternatives == (term,) for term, alternatives in groups):
         return node
+    if node.split_join:
+        from python_sift.query import spacing
+
+        # A synonym isn't a neighbor of the word it replaces.
+        original = _expanded(replace(node, split_join=False), synonyms)
+        spaced = spacing.expand(node)
+        return (
+            Or((original, *spaced.children[1:])) if isinstance(spaced, Or) else original
+        )
     if node.operator is Operator.OR:
         # Any word may match: one query with every alternative's words. A
         # last word matched as a prefix stays last, unless a one-way rule

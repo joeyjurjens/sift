@@ -16,6 +16,7 @@ in step.
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from python_sift.query import spacing
 from python_sift.query.nodes import Match, Node, transform
 from python_sift.text.words import WORD
 
@@ -65,7 +66,11 @@ def settled(spec: "SearchSpec") -> "SearchSpec":
     assert spec.query is not None
 
     def off(node: Node) -> Node:
-        return replace(node, relax=False) if isinstance(node, Match) else node
+        return (
+            spacing.expand(replace(node, relax=False))
+            if isinstance(node, Match)
+            else node
+        )
 
     return replace(spec, query=transform(spec.query, off))
 

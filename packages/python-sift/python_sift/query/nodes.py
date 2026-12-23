@@ -217,6 +217,8 @@ class Match(TextNode):
     from the end until something does: "blue linen shirt xl" still finds
     the blue linen shirts. Meilisearch and Typesense do this themselves
     for ``Operator.AND``; elsewhere sift searches again with fewer words."""
+    split_join: bool = False
+    """Also try a missing or extra space, as in "icecream" and "ice cream"."""
 
     def __post_init__(self) -> None:
         if self.at_least is None:

@@ -9,7 +9,7 @@ their own filtered hits to the same ranking, and so do fields with an
 analyzer, whose tokens are filtered on (``python_sift.backends.hosted.analysis``).
 """
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import replace
 from itertools import groupby
 from typing import TYPE_CHECKING
@@ -302,9 +302,24 @@ def _count[I: "Index"](
             )
             continue
         searches, required = _queries(part)
-        counts: Counter[str] = Counter()
+        matched: defaultdict[str, set[int]] = defaultdict(set)
         ranks: defaultdict[str, float] = defaultdict(float)
-        for node in searches:
+        attempts: list[tuple[Node, tuple[int, ...]]] = [
+            (node, (i,)) for i, node in enumerate(searches)
+        ]
+        if isinstance(part, Match) and part.split_join and part.at_least is not None:
+            words = WORD.findall(part.text)
+            for i in range(min(12, len(words) - 1)):
+                joined = replace(
+                    part,
+                    text=words[i] + words[i + 1],
+                    at_least=None,
+                    relax=False,
+                    split_join=False,
+                    prefix_last=part.prefix_last and i + 2 == len(words),
+                )
+                attempts.append((joined, (i, i + 1)))
+        for node, positions in attempts:
             if isinstance(node, Match) and node in probes:
                 found = probes[node]
             else:
@@ -315,7 +330,7 @@ def _count[I: "Index"](
                     probes[node] = found
             exact &= found.total_is_exact
             for hit, rank in fusion.ranked(found.hits):
-                counts[hit.id] += 1
+                matched[hit.id].update(positions)
                 ranks[hit.id] += rank
                 _remember(hits, hit, spec)
         weight = (
@@ -323,7 +338,8 @@ def _count[I: "Index"](
             if isinstance(part, TextNode)
             else 1.0
         )
-        for key, count in counts.items():
+        for key, covered in matched.items():
+            count = len(covered)
             if count >= required:
                 # One text search scores just below its weight: at equal
                 # boosts an exact code beats a loose match on the words.
