@@ -156,20 +156,39 @@ analyzer tokens. Fields with an analyzer match only their own tokens."""
 
 
 def _any(
-    terms: Sequence[Expressions], analyzers: Mapping[str, Analyzer] | None = None
+    terms: Sequence[Expressions],
+    analyzers: Mapping[str, Analyzer] | None = None,
+    *,
+    near: bool = False,
 ) -> Expressions:
     by_field = defaultdict(list)
     for term in terms:
         for field, expression in term.items():
             by_field[field].append(expression)
-    # A single analyzer token may cover several words in another field.
-    # Count it only once in the score.
-    return {
-        name: " OR ".join(
-            dict.fromkeys(parts) if analyzers and name in analyzers else parts
-        )
-        for name, parts in by_field.items()
-    }
+    expressions = {}
+    for name, parts in by_field.items():
+        # A single analyzer token may cover several words in another field.
+        # Count it only once in the score.
+        if analyzers and name in analyzers:
+            parts = list(dict.fromkeys(parts))
+        if near and len(parts) > 1:
+            parts.extend(_proximity(parts))
+        expressions[name] = " OR ".join(parts)
+    return expressions
+
+
+def _proximity(parts: list[str]) -> list[str]:
+    # NEAR takes phrases, not OR groups. Use one spelling per word (the
+    # prefix when offered), without multiplying out analyzer alternatives.
+    words = dict.fromkeys(part.rpartition(" OR ")[2] for part in parts)
+    if len(words) < 2:
+        return []
+    # BM25 counts each matching phrase again. Both windows are subsets of
+    # the ordinary OR, so they can add score but never add a hit. FTS5 counts
+    # the intervening query words too, even when the words are consecutive.
+    between = len(words) - 2
+    phrases = " ".join(words)
+    return [f"NEAR({phrases}, {between + gap})" for gap in (0, 3)]
 
 
 @dataclass(frozen=True)
@@ -357,34 +376,31 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
         return TextPart(
             subquery.c.doc_id.is_not(None),
             sa.func.coalesce(subquery.c.score, 0),
-            Marks(self.backend, expressions, self.analyzers),
         )
 
     def _every_term(
         self,
-        fields: tuple[FieldBoost, ...],
         terms: list[Expressions],
         across: tuple[FieldBoost, ...],
-    ) -> TextPart:
-        """Documents with every term, each in any of ``fields``.
+    ) -> list[sa.CompoundSelect[Any]]:
+        """Documents with every term, each in any of the searched fields.
 
         One joined subquery scores the terms together, kept to the documents
         found by an INTERSECT of a lookup per term: a joined subquery per term
         would stop at SQLite's 64 tables in a join.
         """
         if len(terms) == 1:
-            return self._subquery(fields, terms[0])
+            return []
         lookups = []
         for term in terms:
             fts = self.backend.fts.alias()
             lookups.append(
                 sa.select(fts.c.doc_id).where(*self._matching(fts, across, term))
             )
-        within = [
+        return [
             sa.intersect(*lookups[start : start + _COMPOUND_SELECTS])
             for start in range(0, len(lookups), _COMPOUND_SELECTS)
         ]
-        return self._subquery(fields, _any(terms, self.analyzers), within=within)
 
     def _ordinary(self, node: Match | Autocomplete | Phrase) -> dict[int, Expressions]:
         words = {m.start(): m.group() for m in WORD.finditer(node.text)}
@@ -429,41 +445,44 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
                 selected[kept].append(field)
         if not selected:
             return self.empty()
+        phrase = node.text if isinstance(node, Phrase) else None
         parts = []
         for kept, read in selected.items():
             terms = [by_position[pos] for pos in kept]
+            within: Sequence[sa.Select[Any] | sa.CompoundSelect[Any]] = ()
             if isinstance(node, Autocomplete) or (
                 isinstance(node, Match) and node.operator is Operator.AND
             ):
-                part = self._every_term(tuple(read), terms, fields)
+                within = self._every_term(terms, fields)
             elif isinstance(node, Match) and node.at_least is not None:
-                part = self._enough_terms(
-                    tuple(read), terms, fields, node.words_needed(len(terms))
+                within = [
+                    self._enough_terms(terms, fields, node.words_needed(len(terms)))
+                ]
+            parts.append(
+                self._subquery(
+                    tuple(read),
+                    _any(terms, self.analyzers, near=isinstance(node, Match)),
+                    within=within,
+                    phrase=phrase,
                 )
-            elif isinstance(node, Phrase):
-                part = self._subquery(tuple(read), terms[0], phrase=node.text)
-            else:
-                part = self._subquery(tuple(read), _any(terms, self.analyzers))
-            parts.append(part)
-        result = parts[0] if len(parts) == 1 else self.combine(parts, sa.or_)
-        if self.analyzers:
-            result.highlight = Marks(
-                self.backend,
-                _any(list(by_position.values()), self.analyzers),
-                self.analyzers,
-                node.text if isinstance(node, Phrase) else None,
             )
+        result = parts[0] if len(parts) == 1 else self.combine(parts, sa.or_)
+        result.highlight = Marks(
+            self.backend,
+            _any(list(by_position.values()), self.analyzers),
+            self.analyzers,
+            phrase,
+        )
         return result
 
     def _enough_terms(
         self,
-        fields: tuple[FieldBoost, ...],
         terms: list[Expressions],
         across: tuple[FieldBoost, ...],
         needed: int,
-    ) -> TextPart:
+    ) -> sa.Select[Any]:
         """Documents with at least ``needed`` of the terms, each in any of
-        ``fields``: a lookup per term, counted per document."""
+        the searched fields: a lookup per term, counted per document."""
         lookups = []
         for position, term in enumerate(terms):
             fts = self.backend.fts.alias()
@@ -473,12 +492,11 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
                 )
             )
         found = sa.union(*lookups).subquery()
-        enough = (
+        return (
             sa.select(found.c.doc_id)
             .group_by(found.c.doc_id)
             .having(sa.func.count(sa.distinct(found.c.term)) >= needed)
         )
-        return self._subquery(fields, _any(terms, self.analyzers), within=[enough])
 
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> TextPart:
