@@ -15,6 +15,30 @@ class TestTypesenseBackend(BackendConformance):
     def alias(self, typesense_backend: str) -> str:
         return typesense_backend
 
+    def test_prefixes_expand_beyond_four_candidates(self, backend, loaded):
+        class Codes(sift.Index):
+            code = sift.KeywordField(searchable=True, filterable=True)
+            title = sift.TextField()
+
+            class Meta:
+                name = "sift_prefix_candidates"
+
+        rows = [
+            {"id": i, "code": f"prefix{i}", "title": f"prefix{i}"} for i in range(301)
+        ]
+        search = loaded.ensure(backend, Codes, rows)
+        for field in (Codes.code, Codes.title):
+            found = search.query(
+                sift.Autocomplete("prefix", fields=(field.boosted(1),))
+            ).execute()
+            assert found.total_is_exact and found.total == len(rows)
+        codes = search.query(
+            sift.Autocomplete("prefix", fields=(Codes.code.boosted(1),))
+        )
+        assert {hit.id for hit in codes.snapshot().scan(size=100)} == {
+            str(i) for i in range(301)
+        }
+
     def test_boosts_rank_across_engine_pages(self, backend, loaded):
         class Popularity(sift.Index):
             sales = sift.IntegerField(filterable=True, sortable=True)

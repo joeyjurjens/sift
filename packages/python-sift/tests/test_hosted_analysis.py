@@ -13,7 +13,8 @@ from python_sift.backends.hosted import analysis
 from python_sift.backends.meilisearch import compiler as meilisearch
 from python_sift.backends.memory import MemoryBackend
 from python_sift.backends.typesense import compiler as typesense
-from python_sift.query import fusion
+from python_sift.exceptions import UnsupportedFeature
+from python_sift.query import minimum
 from python_sift.query.nodes import DocumentIds, Node, transform
 from python_sift.testing.base import aids, ids
 from python_sift.text.analysis import PRESETS, Analyzer, Step
@@ -170,19 +171,24 @@ def test_filters_find_what_memory_finds(tools, query, expected):
         every("rare common", about),
         sift.Autocomplete("rare comm", (about.boosted(1),)),
         sift.Phrase("rare common", (about.boosted(1),)),
-        sift.Match("rare common", (about.boosted(1),)),
         sift.Match("rare common absent", (about.boosted(1),), at_least=2),
     ],
 )
-def test_the_best_match_is_found_beyond_what_each_word_returns(
+def test_words_are_filtered_together_when_each_has_too_many_matches(
     search_backends, monkeypatch, query
 ):
-    monkeypatch.setattr(fusion, "MAX_WINDOW", 2)
+    monkeypatch.setattr(minimum, "MAX_HITS", 3)
     rows = [
         tool(f"{word}{n}", about=word) for word in ("rare", "common") for n in "123"
     ]
     search = load(search_backends, [*rows, tool("both", about="rare common")])
-    assert ids(search.query(query))[0] == "both"
+    assert ids(search.query(query)) == ["both"]
+    # Any of the words would do here, and each has more matches than fit.
+    either = search.query(sift.Match("rare common", (about.boosted(1),)))
+    with pytest.raises(UnsupportedFeature, match="over 3 matches"):
+        either.execute()
+    with pytest.raises(UnsupportedFeature, match="over 3 matches"):
+        asyncio.run(either.aexecute())
 
 
 def test_every_word_is_one_request(tools):

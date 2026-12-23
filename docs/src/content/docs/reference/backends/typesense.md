@@ -86,12 +86,12 @@ def popular_first(params):
 | "Did you mean" | Emulated | Reads which words typo-tolerant searches matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
-| Custom analyzers | Emulated | Stores tokens in a `sift_tokens_<field>` string array. [Rebuild when adding an analyzer](../../guides/fields.md#text-fields). | Filter searches per field and sometimes per word, up to 1,000 combined hits |
+| Custom analyzers | Emulated | Stores tokens in a `sift_tokens_<field>` string array. [Rebuild when adding an analyzer](../../guides/fields.md#text-fields). | Filter searches per field and sometimes per word, each fetching up to 10,000 hits in batches of 250. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). |
 | Snapshots | Emulated | Keeps ordered hits in the backend instance | Fetches up to 10,000 hits up front in pages of 250 |
-| Keyword fields in text searches | Emulated | Checks the stored values against the normalized text and combines them with the word matches. Totals and facets cover up to 1,000 results. | A separate filter search per keyword field, up to 1,000 hits each |
+| Keyword fields in text searches | Emulated | Checks the stored values against the normalized text and combines them with the word matches | A separate filter search per keyword field, up to 10,000 hits each in batches of 250. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). |
 | Ranking boosts | Emulated | Ranks all matches by boosted score | Up to 10,000 hits fetched in batches of 250 |
 | Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
-| A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each typed word separately (up to 1,000 hits per word, or fewer if the engine allows fewer), counts the matching ids and keeps the top 1,000 that qualify. Totals and facets cover only those. | One or more requests per word |
+| A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each typed word separately and combines every match. Refuses the search when too many matches qualify on common words alone. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | Up to 10,000 hits per word in batches of 250, plus searches per 1,000 results for facets or field sorting |
 | Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |
 
 These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), facet value search (`facet_query`), vector search (cosine or inner product), and everything not listed as emulated or unsupported.

@@ -107,7 +107,7 @@ main = sift.Profile(
 | `ALL_BUT_ONE` | Every word but one |
 | `MOST` | Three in four of the words, rounded down |
 
-`ALL_BUT_ONE` and `MOST` work on every engine. Where the engine can't count words, as on Meilisearch and Typesense, sift counts them itself, over at most the top 1,000 hits. See [How many of the words a result needs](searching.md#how-many-of-the-words-a-result-needs).
+`ALL_BUT_ONE` and `MOST` work on every engine. Where the engine can't count words, as on Meilisearch and Typesense, sift counts them itself, and refuses a search with too many matches to count. See [How many of the words a result needs](searching.md#how-many-of-the-words-a-result-needs).
 
 Search boxes use `main`. To use another profile, pass `profile` to `python_sift.params.Query`.
 

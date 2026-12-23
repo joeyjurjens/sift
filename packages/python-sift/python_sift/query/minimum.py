@@ -7,24 +7,42 @@ single-word synonyms and prefixes. Repeated occurrences in a hit count only once
 Keyword fields need the whole search text, not its words. They contribute
 their own filtered hits to the same ranking, and so do fields with an
 analyzer, whose tokens are filtered on (``python_sift.backends.hosted.analysis``).
+
+A count or a ranking over part of the matches would be wrong without
+saying so, so every match of each search is fetched, in batches. When one
+has more than ``MAX_HITS`` or the engine's own cap, or a total the engine
+only estimates, its hits are looked up among those of the other words. Where
+a result could have only such words, ``UnsupportedFeature`` is raised.
 """
 
-from collections import defaultdict
-from dataclasses import replace
-from itertools import groupby
-from typing import TYPE_CHECKING
+import math
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass, replace
+from itertools import batched, groupby
+from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, run
 from python_sift.backends.hosted import analysis
-from python_sift.exceptions import BackendError
+from python_sift.exceptions import BackendError, UnsupportedFeature
 from python_sift.query import fusion, relax
+from python_sift.query.evaluate import comparable
+from python_sift.query.facets import (
+    FACET_SCAN,
+    Facet,
+    HistogramFacet,
+    TermsFacet,
+    selection_filters,
+)
 from python_sift.query.nodes import (
     Compare,
     Comparison,
     DocumentIds,
     Hybrid,
     Match,
+    Nearest,
+    NearestText,
     Node,
     Or,
     Pinned,
@@ -32,14 +50,25 @@ from python_sift.query.nodes import (
     TextNode,
     ValueMatch,
 )
-from python_sift.query.sorting import SCORE
-from python_sift.results import Hit, Results
+from python_sift.query.sorting import SCORE, Sort
+from python_sift.results import Bucket, FacetResult, FacetResults, Hit, Results, Stats
 from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
     from python_sift.backends.base.base import BaseBackend
     from python_sift.query.search import SearchSpec
     from python_sift.schema.index import Index
+
+MAX_HITS = 10_000
+"""Matches fetched at most for one word, code or analyzed field."""
+BATCH = 1000
+"""Hits asked for at a time, where the engine allows pages that large."""
+MAX_IDS = 1000
+"""Document ids sent in one filter at most."""
+_ORDERED_ALIKE = frozenset(
+    {"integer", "float", "decimal", "boolean", "date", "datetime"}
+)
+"""Field types Python sorts as the engines do. Text depends on their collation."""
 
 
 def needed(backend: "BaseBackend", spec: "SearchSpec") -> bool:
@@ -67,38 +96,208 @@ def _combines(backend: "BaseBackend", node: Node) -> bool:
     )
 
 
-def _window[I: "Index"](
-    backend: "BaseBackend", index: type[I], spec: "SearchSpec", limit: int
+def _reach(backend: "BaseBackend") -> int:
+    return min(MAX_HITS, backend.features.limits.max_total_hits or MAX_HITS)
+
+
+def _ids_at_once(backend: "BaseBackend") -> int:
+    # A total that reaches the engine's cap may be a larger one, cut off.
+    return max(1, min(MAX_IDS, _reach(backend) - 1))
+
+
+def _refuse(backend: "BaseBackend") -> UnsupportedFeature:
+    limit = _reach(backend)
+    hint = (
+        "This engine can't combine words, codes and analyzed fields in one "
+        "search, so sift needs every match of each. Narrow the search with "
+        "filters or more specific text."
+    )
+    if limit < MAX_HITS:
+        hint += f" The backend's max_total_hits ({limit}) also limits this."
+    return UnsupportedFeature(
+        f"combining searches over {limit} matches or with an inexact total",
+        backend=backend.alias,
+        hint=hint,
+    )
+
+
+def _changing(backend: "BaseBackend") -> UnsupportedFeature:
+    return UnsupportedFeature(
+        "combining searches while the matches change",
+        backend=backend.alias,
+        hint="The index was written to between two requests for the matches. "
+        "Search again, or narrow the search.",
+    )
+
+
+@dataclass(frozen=True)
+class _Found[I: "Index", W: Collection[Any]]:
+    result: Results[I]
+    words: W
+    """The typed words its hits have."""
+    ranked: bool = True
+    """Whether the hits' positions rank them among all of the word's
+    matches. Looked up a few ids at a time, they only say which ids were
+    asked for together."""
+
+
+def _execute[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> Steps[Results[I]]:
-    size = min(limit, backend.features.limits.max_page_size or limit)
-    hits: list[Hit[I]] = []
-    page = replace(spec, page=1, page_size=size)
-    while True:
-        found: Results[I] = yield Call(
-            lambda: backend.execute(index, page),
-            lambda: backend.aexecute(index, page),
+    return (
+        yield Call(
+            lambda: backend.execute(index, spec), lambda: backend.aexecute(index, spec)
         )
-        if page.page == 1:
-            first = found
+    )
+
+
+def _batches[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+) -> Steps[Results[I] | None]:
+    """Every match, or the first batch with an inexact total when they can't
+    all be fetched; ``None`` when a write between two batches left a hit out
+    or repeated one."""
+    limits = backend.features.limits
+    limit = _reach(backend)
+    size = limits.page_size(min(limit, BATCH))
+    if limits.max_total_hits is not None:
+        # Spread the hits over whole batches with at most a few left over.
+        size = limit // -(-limit // size)
+    page = replace(spec, page=1, page_size=size)
+    first: Results[I] = yield from _execute(backend, index, page)
+    if not first.total_is_exact or first.total > limit:
+        return replace(first, total_is_exact=False)
+    hits = list(first.hits)
+    # The facets are counted once; what's selected in them still filters.
+    page = replace(
+        page, facets=(), filters=(*page.filters, *selection_filters(page.facets))
+    )
+    found = first
+    while len(hits) < first.total and len(found.hits) == page.page_size:
+        if len(hits) + page.page_size > limit:
+            # A page ending beyond the engine's cap is refused, also when
+            # the last hit is within it.
+            page = replace(page, page_size=math.gcd(len(hits), limit - len(hits)))
+        page = replace(page, page=len(hits) // page.page_size + 1)
+        found = yield from _execute(backend, index, page)
+        if not found.total_is_exact:
+            return replace(first, total_is_exact=False)
+        if found.total != first.total:
+            return None
         hits.extend(found.hits)
-        if len(found.hits) < size or len(hits) >= min(limit, found.total):
-            return replace(
-                first,
-                hits=tuple(hits[:limit]),
-                total_is_exact=first.total_is_exact and first.total <= limit,
-            )
-        page = replace(page, page=page.page + 1)
+    if len({hit.id for hit in hits}) != len(hits):
+        return None
+    if len(hits) != first.total and not _by_nearness(spec):
+        return None
+    return replace(first, hits=tuple(hits))
+
+
+def _by_nearness(spec: "SearchSpec") -> bool:
+    """Whether vectors decide what matches. Engines then count candidates
+    in the total that they don't return as hits."""
+    return spec.query is not None and any(
+        isinstance(node, Nearest | NearestText) for node in spec.query.walk()
+    )
+
+
+def _window[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+) -> Steps[Results[I]]:
+    """Every match, or part of them with ``total_is_exact=False``."""
+    # Batches cached at different moments would disagree every time.
+    for attempt in (spec, replace(spec, cache=False)):
+        found = yield from _batches(backend, index, attempt)
+        if found is not None:
+            return found
+    raise _changing(backend)
+
+
+def _complete[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+) -> Steps[Results[I]]:
+    found = yield from _window(backend, index, spec)
+    if not found.total_is_exact:
+        raise _refuse(backend)
+    return found
+
+
+def _every[I: "Index", W: Collection[Any]](
+    backend: "BaseBackend",
+    index: type[I],
+    searches: Iterable[tuple["SearchSpec", W]],
+    required: int,
+    probes: dict[Match, Results[I]],
+) -> Steps[list[_Found[I, W]]]:
+    """What each of ``searches`` finds, both with the typed words its hits
+    have: complete for every document with ``required`` of the words."""
+    found: list[_Found[I, W]] = []
+    broad: list[tuple[SearchSpec, W, Results[I]]] = []
+    loose: set[Any] = set()
+    for spec, words in searches:
+        node = spec.query
+        if isinstance(node, Match) and node in probes:
+            result = probes[node]
+        else:
+            result = yield from _window(backend, index, spec)
+            if isinstance(node, Match):
+                probes[node] = result
+        if result.total_is_exact:
+            found.append(_Found(result, words))
+            continue
+        loose.update(words)
+        if not words or len(loose) >= required:
+            raise _refuse(backend)
+        broad.append((spec, words, result))
+    if not broad:
+        return found
+    # These words together aren't enough for a result, so every result was
+    # found by another word. Only ask which of those hits have them too.
+    having: defaultdict[str, set[Any]] = defaultdict(set)
+    for one in found:
+        for hit in one.result.hits:
+            having[hit.id].update(one.words)
+    candidates = [
+        key for key, words in having.items() if len(words | loose) >= required
+    ]
+    for spec, words, first in broad:
+        # Typesense only forgives typos when nothing has the word as typed.
+        # Asking for a hit that has it keeps the other candidates to that.
+        typed = tuple(hit.id for hit in first.hits[:1])
+        for chunk in batched(candidates, max(1, _ids_at_once(backend) - 1)):
+            ids = DocumentIds(tuple(dict.fromkeys((*typed, *chunk))))
+            narrowed = replace(spec, filters=(*spec.filters, ids))
+            result = yield from _complete(backend, index, narrowed)
+            wanted = set(chunk)
+            hits = tuple(hit for hit in result.hits if hit.id in wanted)
+            found.append(_Found(replace(result, hits=hits), words, ranked=False))
+    return found
 
 
 def for_facets(
     backend: "BaseBackend", index: type["Index"], spec: "SearchSpec"
 ) -> "SearchSpec":
     """Narrow a native facet-value search to the same qualifying documents."""
-    limit = min(
-        fusion.MAX_WINDOW, backend.features.limits.max_total_hits or fusion.MAX_WINDOW
+    query, pins = spec.query, ()
+    if isinstance(query, Pinned):
+        query, pins = query.query, query.ids
+    if isinstance(query, Hybrid):
+        # As in the search itself, facets count the text side.
+        query = query.text
+    probe = replace(
+        spec,
+        query=Pinned(pins, query) if pins and query is not None else query,
+        collapse=None,
+        fields=(),
+        boosts=(),
     )
-    probe = replace(spec, collapse=None, fields=(), boosts=())
-    found = run(search(backend, index, replace(probe, page_size=limit)))
+    found = run(search(backend, index, replace(probe, page_size=_reach(backend))))
+    limit = _ids_at_once(backend)
+    if found.total > limit:
+        raise UnsupportedFeature(
+            f"searching facet values over {limit} combined matches",
+            backend=backend.alias,
+            hint="Narrow the search with filters before looking up values.",
+        )
     ids = DocumentIds(tuple(hit.id for hit in found.hits))
     return replace(probe, query=None, filters=(*probe.filters, ids))
 
@@ -137,14 +336,13 @@ def _values[I: "Index"](
     index: type[I],
     probe: "SearchSpec",
     part: ValueMatch,
-    limit: int,
     hits: dict[str, Hit[I]],
     scores: dict[str, float],
-) -> Steps[bool]:
+) -> Steps[None]:
     if not part.value.strip() or (
         backend.family == "typesense" and not part.value.strip("` \t\r\n")
     ):
-        return True
+        return
     condition = (
         StartsWith(part.field, part.value)
         if part.prefix
@@ -160,17 +358,8 @@ def _values[I: "Index"](
         fields=fields,
         highlight=(),
     )
-    found = yield from _window(backend, index, filtered, limit)
-    candidates = {hit.id: hit for hit in found}
-    if part.prefix and (not found.total_is_exact or len(found.hits) == limit):
-        # A filter doesn't rank equal values ahead of longer ones. An
-        # exact code may be beyond the prefix window.
-        equal = Compare(part.field, Comparison.EQ, part.value)
-        matches = yield from _window(
-            backend, index, replace(filtered, filters=(*probe.filters, equal)), limit
-        )
-        candidates.update((hit.id, hit) for hit in matches)
-    for hit in candidates.values():
+    found = yield from _complete(backend, index, filtered)
+    for hit in found.hits:
         # Engine filters can ignore case or match a prefix within a value.
         # Compare the actual stored value before admitting the hit.
         value = hit.doc._data.get(part.field)
@@ -184,7 +373,6 @@ def _values[I: "Index"](
         else:
             continue
         hits.setdefault(hit.id, hit)
-    return found.total_is_exact
 
 
 def _analyzed[I: "Index"](
@@ -192,10 +380,9 @@ def _analyzed[I: "Index"](
     index: type[I],
     probe: "SearchSpec",
     part: analysis.Analyzed,
-    limit: int,
     hits: dict[str, Hit[I]],
     scores: dict[str, float],
-) -> Steps[bool]:
+) -> Steps[None]:
     (field,) = part.fields
     analyzer = index.get_field(field.field).element.analyzer
     assert analyzer is not None
@@ -204,59 +391,65 @@ def _analyzed[I: "Index"](
     if search.from_text and fields is not None and field.field not in fields:
         fields = (*fields, field.field)
     matched: dict[str, dict[str, float]] = {}
-    exact = True
-    for condition, words in search.probes().items():
-        filtered = replace(
-            probe,
-            query=None,
-            filters=(*probe.filters, condition),
-            fields=fields,
-            highlight=(),
+    probed = search.probes()
+    filtered = replace(probe, query=None, fields=fields, highlight=())
+    searches = [
+        (replace(filtered, filters=(*probe.filters, condition)), words)
+        for condition, words in probed.items()
+    ]
+    try:
+        found = yield from _every(
+            backend, index, searches, max(1, search.needed), probes={}
         )
-        try:
-            found = yield from _window(backend, index, filtered, limit)
-        except BackendError as error:
-            # While a new analyzer is waiting for its first rebuild the
-            # live index can still search the original text.
-            message = str(error)
-            if analysis.attribute(field.field) not in message or not (
-                "not filterable" in message
-                or "Could not find a filter field" in message
-            ):
-                raise
-            original = replace(part.source, fields=part.fields)
-            live = yield from _window(
-                backend, index, replace(probe, query=original), limit
-            )
-            for hit, rank in fusion.ranked(live.hits):
-                _remember(hits, hit, probe)
-                scores[hit.id] += field.boost * (1 + rank - 1 / fusion.K)
-            return live.total_is_exact
-        exact &= found.total_is_exact
-        for hit in found.hits:
+    except BackendError as error:
+        # While a new analyzer is waiting for its first rebuild the
+        # live index can still search the original text.
+        message = str(error)
+        if analysis.attribute(field.field) not in message or not (
+            "not filterable" in message or "Could not find a filter field" in message
+        ):
+            raise
+        original = replace(part.source, fields=part.fields)
+        live = yield from _complete(backend, index, replace(probe, query=original))
+        for hit, rank in fusion.ranked(live.hits):
+            _remember(hits, hit, probe)
+            scores[hit.id] += field.boost * (1 + rank - 1 / fusion.K)
+        return
+    for one in found:
+        for hit in one.result.hits:
             if search.from_text:
                 if hit.id not in matched:
                     value = hit.doc._data.get(field.field)
                     matched[hit.id] = search.found(value)
             else:
-                analysis.merge(matched.setdefault(hit.id, {}), words)
+                analysis.merge(matched.setdefault(hit.id, {}), one.words)
             hits.setdefault(hit.id, hit)
     for rank, (key, words) in enumerate(matched.items(), start=1):
         if share := search.share(words):
             # Below an equal keyword value, as other text searches are.
             scores[key] += field.boost * (share + 1 / (fusion.K + rank) - 1 / fusion.K)
-    return exact
 
 
 def search[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> Steps[Results[I]]:
+    # A search cached before a write would disagree with later ones every time.
+    for attempt in (spec, replace(spec, cache=False)):
+        found = yield from _relaxed(backend, index, attempt)
+        if found is not None:
+            return found
+    raise _changing(backend)
+
+
+def _relaxed[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+) -> Steps[Results[I] | None]:
     # Dropping the last word changes the threshold, but only a new
     # prefix needs another word search. Keep the probes for this call.
     probes: dict[Match, Results[I]] = {}
     while True:
         found = yield from _count(backend, index, spec, probes)
-        if found.total or not relax.relaxing(spec):
+        if found is None or found.total or not relax.relaxing(spec):
             return found
         fewer = relax.without_last_word(spec)
         if fewer is None:
@@ -264,20 +457,115 @@ def search[I: "Index"](
         spec = fewer
 
 
+def _sorted[I: "Index"](
+    index: type[I], hits: dict[str, Hit[I]], keys: list[str], sort: Sequence[Sort]
+) -> list[str]:
+    """``keys`` in the order of ``sort``: missing values last, ties by id."""
+    ordered = sorted(keys)
+    for item in reversed(sort):
+        values = {
+            key: comparable(hits[key].doc._data.get(item.field)) for key in ordered
+        }
+        present = [key for key in ordered if values[key] is not None]
+        present.sort(key=values.__getitem__, reverse=item.descending)
+        ordered = [*present, *(key for key in ordered if values[key] is None)]
+    return ordered
+
+
+def _merged(facet: Facet, parts: list[FacetResult]) -> FacetResult:
+    """One facet counted over parts of the results."""
+    counts: Counter[Any] = Counter()
+    chosen: set[Any] = set()
+    for bucket in (bucket for part in parts for bucket in part.buckets):
+        counts[bucket.value] += bucket.count
+        if bucket.selected:
+            chosen.add(bucket.value)
+    values = list(counts)
+    if isinstance(facet, TermsFacet):
+        values.sort(key=lambda value: (-counts[value], str(value)))
+        rarer = [value for value in values[facet.size :] if value in chosen]
+        values = [*values[: facet.size], *rarer]
+    elif isinstance(facet, HistogramFacet):
+        values.sort()
+    bounds = [part.stats for part in parts if part.stats is not None]
+    lows = [stats.min for stats in bounds if stats.min is not None]
+    highs = [stats.max for stats in bounds if stats.max is not None]
+    return FacetResult(
+        facet.field,
+        tuple(Bucket(value, counts[value], value in chosen) for value in values),
+        Stats(min(lows, default=None), max(highs, default=None)) if bounds else None,
+    )
+
+
+def _narrowed[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec", keys: list[str]
+) -> Steps[tuple[Results[I], list[Hit[I]] | None] | None]:
+    """The results among ``keys``, facets counted, and the hits left by the
+    facets' selections in ``spec``'s order, or ``None`` for those when
+    that's all of them. ``None`` altogether when a write since ``keys`` were
+    found would leave the counts short of them.
+
+    The engine applies the selections, counts and sorts, over a limited
+    number of ids at a time.
+    """
+    chunks = list(batched(keys, _ids_at_once(backend))) or [()]
+    facets = spec.facets
+    most = min(FACET_SCAN, backend.max_values_per_facet or FACET_SCAN)
+    if len(chunks) > 1:
+        # A value rare in one chunk can be common in all of them together.
+        spec = replace(
+            spec,
+            facets=tuple(
+                replace(facet, size=most) if isinstance(facet, TermsFacet) else facet
+                for facet in facets
+            ),
+        )
+    selecting = bool(spec.sort or selection_filters(facets))
+    parts: list[Results[I]] = []
+    for chunk in chunks:
+        part = replace(spec, filters=(*spec.filters, DocumentIds(chunk)))
+        if selecting:
+            parts.append((yield from _complete(backend, index, part)))
+        else:
+            part = replace(part, page=1, page_size=1, fields=())
+            counted = yield from _execute(backend, index, part)
+            if not counted.total_is_exact:
+                raise _refuse(backend)
+            if counted.total != len(chunk):
+                return None
+            parts.append(counted)
+    first = parts[0]
+    if len(chunks) > 1:
+        for facet in facets:
+            if isinstance(facet, TermsFacet) and any(
+                len(part.facets[facet.field].buckets) >= most for part in parts
+            ):
+                raise UnsupportedFeature(
+                    f"counting {most} or more values of {facet.field!r} over "
+                    f"{len(chunks[0])} combined matches",
+                    backend=backend.alias,
+                    hint="Narrow the search with filters, or leave out this facet.",
+                )
+        merged = {
+            facet.field: _merged(facet, [part.facets[facet.field] for part in parts])
+            for facet in facets
+        }
+        first = replace(first, facets=FacetResults(merged))
+    return first, [hit for part in parts for hit in part.hits] if selecting else None
+
+
 def _count[I: "Index"](
     backend: "BaseBackend",
     index: type[I],
     spec: "SearchSpec",
     probes: dict[Match, Results[I]],
-) -> Steps[Results[I]]:
+) -> Steps[Results[I] | None]:
+    """The results, or ``None`` when they changed before they were counted."""
     query = spec.query
     assert query is not None
     pins = ()
     if isinstance(query, Pinned):
         pins, query = query.ids, query.query
-    limit = min(
-        fusion.MAX_WINDOW, backend.features.limits.max_total_hits or fusion.MAX_WINDOW
-    )
     stored = spec.fields
     fields = tuple(item for item in spec.sort if item.field != SCORE)
     if stored is not None:
@@ -288,18 +576,13 @@ def _count[I: "Index"](
     probe = replace(spec, facets=(), sort=(), collapse=None, boosts=(), fields=stored)
     hits: dict[str, Hit[I]] = {}
     scores: defaultdict[str, float] = defaultdict(float)
-    exact = True
     # A mixed profile matches if any one of its field groups matches.
     for part in query.children if isinstance(query, Or) else (query,):
         if isinstance(part, ValueMatch):
-            exact &= yield from _values(
-                backend, index, probe, part, limit, hits, scores
-            )
+            yield from _values(backend, index, probe, part, hits, scores)
             continue
         if isinstance(part, analysis.Analyzed):
-            exact &= yield from _analyzed(
-                backend, index, probe, part, limit, hits, scores
-            )
+            yield from _analyzed(backend, index, probe, part, hits, scores)
             continue
         searches, required = _queries(part)
         matched: defaultdict[str, set[int]] = defaultdict(set)
@@ -319,19 +602,18 @@ def _count[I: "Index"](
                     prefix_last=part.prefix_last and i + 2 == len(words),
                 )
                 attempts.append((joined, (i, i + 1)))
-        for node, positions in attempts:
-            if isinstance(node, Match) and node in probes:
-                found = probes[node]
-            else:
-                found = yield from _window(
-                    backend, index, replace(probe, query=node), limit
-                )
-                if isinstance(node, Match):
-                    probes[node] = found
-            exact &= found.total_is_exact
-            for hit, rank in fusion.ranked(found.hits):
-                matched[hit.id].update(positions)
-                ranks[hit.id] += rank
+        found = yield from _every(
+            backend,
+            index,
+            [(replace(probe, query=node), positions) for node, positions in attempts],
+            required,
+            probes,
+        )
+        for one in found:
+            for hit, rank in fusion.ranked(one.result.hits):
+                matched[hit.id].update(one.words)
+                if one.ranked:
+                    ranks[hit.id] += rank
                 _remember(hits, hit, spec)
         weight = (
             max((field.boost for field in part.fields), default=1.0)
@@ -347,32 +629,54 @@ def _count[I: "Index"](
                     count + ranks[key] / len(searches) - 1 / fusion.K
                 )
 
+    missing = [key for key in dict.fromkeys(pins) if key not in hits]
+    for chunk in batched(missing, _ids_at_once(backend)):
+        lookup = replace(
+            probe,
+            query=None,
+            filters=(*probe.filters, DocumentIds(chunk)),
+            highlight=(),
+        )
+        found = yield from _complete(backend, index, lookup)
+        hits.update((hit.id, hit) for hit in found.hits)
+    shown = (key for key in pins if key in hits)
     ordered = list(
-        dict.fromkeys((*pins, *sorted(scores, key=scores.__getitem__, reverse=True)))
+        dict.fromkeys((*shown, *sorted(scores, key=scores.__getitem__, reverse=True)))
     )
-    exact &= len(ordered) <= limit
-    ordered = ordered[:limit]
     result = Results(index=index, spec=spec, hits=(), total=len(ordered))
-    if spec.facets or fields or pins:
+    in_engine = len(ordered) <= _ids_at_once(backend)
+    if not in_engine and not all(
+        item.origin is None and index.get_field(item.field).type_name in _ORDERED_ALIKE
+        for item in fields
+    ):
+        raise UnsupportedFeature(
+            f"sorting over {_ids_at_once(backend)} combined matches by text or distance",
+            backend=backend.alias,
+            hint="Narrow the search with filters, or sort by a number or date.",
+        )
+    if spec.facets or (fields and in_engine):
         # Let the engine apply selections, count facets and compare sort
         # values only after the minimum has been met.
         selected = replace(
-            spec,
+            probe,
             query=None,
-            filters=(*spec.filters, DocumentIds(tuple(ordered))),
-            sort=fields,
-            fields=stored,
-            collapse=None,
+            facets=spec.facets,
+            sort=fields if in_engine else (),
             highlight=(),
-            boosts=(),
         )
-        result = yield from _window(backend, index, selected, limit)
-        present = {hit.id: hit for hit in result.hits}
-        hits = {key: hits.get(key, hit) for key, hit in present.items()}
-        ordered = (
-            list(present) if fields else [key for key in ordered if key in present]
-        )
-        exact &= result.total_is_exact
+        narrowed = yield from _narrowed(backend, index, selected, ordered)
+        if narrowed is None:
+            return None
+        result, left = narrowed
+        if left is not None:
+            present = {hit.id for hit in left}
+            ordered = (
+                [hit.id for hit in left]
+                if fields and in_engine
+                else [key for key in ordered if key in present]
+            )
+    if fields and not in_engine:
+        ordered = _sorted(index, hits, ordered, fields)
     for position, item in enumerate(spec.sort):
         if item.field == SCORE:
             # Keep the engine's order outside ties, and as the tie-break
@@ -404,6 +708,4 @@ def _count[I: "Index"](
         replace(hits[key], score=None if key in pins else scores[key])
         for key in ordered[start : start + spec.page_size]
     )
-    return replace(
-        result, spec=spec, hits=page, total=len(ordered), total_is_exact=exact
-    )
+    return replace(result, spec=spec, hits=page, total=len(ordered))

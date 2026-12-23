@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 
 import pytest
@@ -5,7 +6,8 @@ import pytest
 import python_sift as sift
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
-from python_sift.query import fusion
+from python_sift.exceptions import UnsupportedFeature
+from python_sift.query import minimum
 from python_sift.testing.base import ids
 
 
@@ -19,7 +21,7 @@ class Products(sift.Index):
 
 
 @pytest.fixture
-def products(search_backends, monkeypatch):
+def products(search_backends):
     # Force the hosted ranking path with a deterministic order inside each probe.
     backend = backends["default"]
     feature = Feature.TEXT_KEYWORD_VALUES
@@ -28,7 +30,6 @@ def products(search_backends, monkeypatch):
         supported=backend.features.supported - {feature},
         emulated=backend.features.emulated | {feature},
     )
-    monkeypatch.setattr(fusion, "MAX_WINDOW", 2)
     backend.upsert(
         Products,
         Products.prepare_many(
@@ -43,12 +44,27 @@ def products(search_backends, monkeypatch):
 
 
 def test_equal_code_beats_words_unless_the_title_is_boosted(products):
-    assert ids(products.query("red")) == ["3", "1"]
+    assert ids(products.query("red")) == ["3", "1", "2"]
     fields = [Products.title.boosted(3), Products.code]
-    assert ids(products.query("red", fields=fields)) == ["1", "2"]
+    assert ids(products.query("red", fields=fields)) == ["1", "2", "3"]
 
 
-def test_equal_code_beyond_the_prefix_window_still_ranks_first(products):
+def test_equal_code_beyond_the_first_batch_of_prefixes_ranks_first(
+    products, monkeypatch
+):
+    monkeypatch.setattr(minimum, "BATCH", 2)
     result = products.query("red", profile=Products.typing).execute()
-    assert [hit.id for hit in result] == ["3", "1"]
-    assert not result.total_is_exact
+    assert [hit.id for hit in result] == ["3", "1", "2"]
+    assert result.total == 3 and result.total_is_exact
+
+
+def test_a_prefix_with_too_many_codes_is_refused(products, monkeypatch):
+    monkeypatch.setattr(minimum, "MAX_HITS", 2)
+    typed = products.query("red", profile=Products.typing)
+    with pytest.raises(UnsupportedFeature, match="over 2 matches"):
+        typed.execute()
+    with pytest.raises(UnsupportedFeature, match="over 2 matches"):
+        asyncio.run(typed.aexecute())
+    # A longer prefix narrows it.
+    longer = products.query("red2", profile=Products.typing)
+    assert ids(longer) == ["2"]

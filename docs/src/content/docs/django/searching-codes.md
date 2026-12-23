@@ -96,7 +96,7 @@ Some codes carry a word in front, such as "WAGO 221/413". Its whole value starts
 
 ## Engines
 
-Every backend compares keyword fields by their whole value in ordinary searches. On Meilisearch and Typesense, sift searches the codes separately from the words and combines up to 1,000 hits from each search. Totals and facets cover the top 1,000 combined results at most. If the prefix results fill the window, sift also asks for exact matches. Search boxes with `syntax=True` send the query directly to these two engines, which read codes as words.
+Every backend compares keyword fields by their whole value in ordinary searches. On Meilisearch and Typesense, sift searches the codes separately from the words and combines every match of both. Each search can have up to 10,000 matches, or fewer than `max_total_hits` on Meilisearch, which is 1,000 by default. Beyond that sift raises `UnsupportedFeature`, for example when very many codes start with a short prefix. See [How many of the words a result needs](../guides/searching.md#how-many-of-the-words-a-result-needs) for the limits. Search boxes with `syntax=True` send the query directly to these two engines, which read codes as words.
 
 ## See also
 

@@ -162,7 +162,9 @@ sift.Match("blue linen shirt xl", operator=sift.Operator.AND, relax=True)
 
 On Meilisearch and Typesense, sift searches each word separately and counts how many searches found each document. More matched words rank first unless you choose another order. This takes one or more requests per word. Synonym rules that need several words together don't apply.
 
-sift checks up to 1,000 hits per word and keeps up to 1,000 qualifying documents, or fewer if the engine's limit is lower. Totals and facet counts cover only those documents.
+sift fetches every match of each word, up to 10,000 per word or the engine's smaller limit. On Meilisearch a word must have fewer matches than `max_total_hits`, so 999 at most by default. A more common word is looked up among the matches of the other words. It counts toward the required number of words but doesn't break ranking ties. For example, "the red linen dress" with `at_least=3` works when "the" and "red" are very common. If the common words are enough by themselves, sift raises `UnsupportedFeature` instead of leaving out matches. Narrow the search with filters, ask for more of the words, or raise `max_total_hits` on Meilisearch. If counts change between requests, sift retries once without caching.
+
+Facets, selections and sorting cover all the results. The ids of the results go to the engine at most 1,000 at a time (999 with the default `max_total_hits` on Meilisearch), so a search with more results takes more requests. Three things raise `UnsupportedFeature` when there are more results than that: sorting by text or distance, [searching facet values](facets.md#searching-within-a-facets-values), and a terms facet that has 1,000 or more values (or the backend's `max_values_per_facet`) among 1,000 of the results.
 
 When `at_least` and `relax=True` are combined on these engines, sift searches again without the last word only when nothing qualifies. Without `at_least`, Meilisearch and Typesense relax natively. They then also fill the page with results for fewer words, where sift's own relaxing stops at the first search that finds something.
 

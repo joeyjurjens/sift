@@ -24,7 +24,7 @@ from python_sift.exceptions import (
     DocumentError,
     UnsupportedFeature,
 )
-from python_sift.query import cursor
+from python_sift.query import cursor, minimum
 from python_sift.testing import (
     PLACES,
     BackendConformance,
@@ -539,13 +539,17 @@ class TestMeilisearchBackend(BackendConformance):
         with pytest.raises(UnsupportedFeature):
             search.query("sea").order_by(sift.score.desc(), index.price.asc()).execute()
 
-    def test_minimum_match_reports_a_truncated_window(self, search, monkeypatch):
-        from python_sift.query import fusion
-
-        monkeypatch.setattr(fusion, "MAX_WINDOW", 2)
-        results = search.query(sift.Match("sea forest", at_least=1)).execute()
-        assert results.total == len(results.hits) == 2
-        assert not results.total_is_exact
+    def test_minimum_match_refuses_words_with_too_many_matches(
+        self, search, monkeypatch
+    ):
+        monkeypatch.setattr(minimum, "MAX_HITS", 2)
+        # Three places have "sea", which is enough for a result by itself.
+        with pytest.raises(UnsupportedFeature, match="over 2 matches"):
+            search.query(sift.Match("sea forest", at_least=1)).execute()
+        # Only the cottage has both, found by its "seaside".
+        both = search.query(sift.Match("sea seaside", at_least=2)).execute()
+        assert [hit.id for hit in both] == ["1"]
+        assert both.total_is_exact
 
     def test_boosts_refuse_an_inexact_total(self, search, backend, monkeypatch):
         monkeypatch.setattr(backend, "max_total_hits", 4)

@@ -91,18 +91,18 @@ This table describes how sift emulates each feature, and what it costs. You can'
 |---|---|---|---|
 | Synonyms | Memory, PostgreSQL, SQLite, Elasticsearch, OpenSearch | Expands `Match` text with the synonyms before sending it | None: a longer query |
 | Stopwords | Memory, PostgreSQL, SQLite, Elasticsearch, OpenSearch | Removes them from the query text | None |
-| A number or share of the words | Meilisearch, Typesense | Searches each typed word separately (up to 1,000 hits per word), counts the matching ids and keeps the top 1,000 that qualify. Totals and facets cover only those. | One or more requests per word |
+| A number or share of the words | Meilisearch, Typesense | Searches each typed word separately and combines every match. Refuses searches with too many matches. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | One or more requests per word, plus searches per 1,000 results for facets or field sorting |
 | Search box syntax | All but Meilisearch, Typesense, Solr | Parses quotes, `-` and `or` into `Match` and `Phrase` queries | None |
 | "Did you mean" | Meilisearch, Typesense | A typo-tolerant search per typed word, all in one multi-search request, reading which words the top 25 hits matched | One request |
 | Typo tolerance and "did you mean" | PostgreSQL by default | Compares the typed words with the vocabulary | More work with more distinct words |
 | Word forms | Memory, SQLite | Snowball stems the words of fields with a language at indexing and search time | Extra stored stems and more work per query |
-| [Custom analyzers](../../guides/fields.md#text-fields) | Memory, SQLite, PostgreSQL, Meilisearch, Typesense | Runs the recipe in Python at indexing and search time | Extra stored tokens. On Meilisearch and Typesense, filter searches per field and sometimes per word, up to 1,000 combined hits. |
+| [Custom analyzers](../../guides/fields.md#text-fields) | Memory, SQLite, PostgreSQL, Meilisearch, Typesense | Runs the recipe in Python at indexing and search time | Extra stored tokens. On Meilisearch and Typesense, filter searches per field and sometimes per word, each fetching every match. |
 | More like this | All but Elasticsearch, OpenSearch | Reads the given documents, takes their most frequent words (`terms=`, default 12), and searches for those | One extra request. `terms=` and `fields=` are per search. |
 | Pinned results | OpenSearch, Solr | Each pinned id as a clause with a constant score above any relevance score | None |
 | Pinned results | Meilisearch | Fetches the pinned documents first, then searches without them | One extra request |
 | [Snapshots](../../guides/searching.md#snapshots) | All but Elasticsearch and OpenSearch | Keeps ordered hits in the backend instance | Fetches all hits up front. Up to 32 snapshots of at most 10,000 hits each. |
 | Nested `match()` | Meilisearch | Stores filterable values by position and checks all conditions at the same position | A larger index and one extra request to find the longest list |
-| Keyword fields in text searches | Meilisearch, Typesense | Checks normalized values and combines their matches with text hits, except for native search syntax | One filter search per keyword field, plus an exact lookup for a full prefix window. Up to 1,000 combined hits for ranking, totals and facets. |
+| Keyword fields in text searches | Meilisearch, Typesense | Checks normalized values and combines their matches with text hits, except for native search syntax | One filter search per keyword field, fetching every match. Refuses searches with too many matches. |
 | Multi-select facets | Meilisearch, Typesense | One extra query per selected facet, so its own counts ignore its selection | Extra queries, in the same multi-search request |
 | Ranges, stats | Meilisearch, Typesense | Stats from the engine's facet stats; one count query per range | Extra queries, in the same multi-search request |
 | Histograms | Meilisearch, Typesense | The field's bounds with the search, then a count per bucket | A second request; at most 100 buckets |

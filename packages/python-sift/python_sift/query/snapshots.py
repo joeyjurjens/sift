@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.steps import Call, Offload, Steps
 from python_sift.exceptions import InvalidCursor, UnsupportedFeature
-from python_sift.query import hybrid, picking, positions, rerank
+from python_sift.query import hybrid, minimum, picking, positions, rerank
 
 if TYPE_CHECKING:
     from python_sift.backends.base.base import BaseBackend
@@ -86,6 +86,11 @@ class Store:
             first = yield Call(
                 lambda: rerank.execute(backend, index, ranked),
                 lambda: rerank.aexecute(backend, index, ranked),
+            )
+        elif minimum.needed(backend, plain):
+            backend.validate(plain, index)
+            first = yield from minimum.search(
+                backend, index, replace(plain, page_size=limit)
             )
         else:
             first = yield from backend._search_steps(index, plain)

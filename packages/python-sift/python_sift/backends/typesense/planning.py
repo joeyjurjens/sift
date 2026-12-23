@@ -69,6 +69,12 @@ def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) 
     chosen = facets.selections(spec, filters.compile)
     narrowed = joined([*base, *chosen.values()])
     common: Json = {"collection": collection, **text}
+    # Typesense otherwise expands only a handful of matching terms, even
+    # for a filter whose total it reports as exact.
+    if any("*" in clause for clause in base):
+        common["max_filter_by_candidates"] = MAX_FACET_VALUES
+    if "true" in text.get("prefix", ""):
+        common["max_candidates"] = MAX_FACET_VALUES
     if text.get("q", "*") != "*":
         common["stopwords"] = f"{collection}-stopwords"
     main: Json = {**common, "page": spec.page, "per_page": spec.page_size}
