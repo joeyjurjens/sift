@@ -59,6 +59,7 @@ class Query(Param[str]):
         syntax: bool = False,
         profile: str | None = None,
         prefix_last: bool = True,
+        min_prefix_length: int = 1,
         name: str = "",
         help: str = "",
     ) -> None:
@@ -69,6 +70,9 @@ class Query(Param[str]):
         self.max_length = max_length
         self.syntax = syntax
         self.prefix_last = prefix_last
+        if type(min_prefix_length) is not int or min_prefix_length < 1:
+            raise ConfigurationError("min_prefix_length must be a positive integer.")
+        self.min_prefix_length = min_prefix_length
         self.name = name
         self.help = help or "Text to search for."
 
@@ -92,13 +96,16 @@ class Query(Param[str]):
                 for item in self.fields or ()
             )
             return search.query(
-                UserQuery(value, fields=boosts, prefix_last=self.prefix_last)
+                UserQuery(value, fields=boosts, prefix_last=self.prefix_last),
+                min_prefix_length=self.min_prefix_length,
             )
-        if self.profile is not None:
-            return search.query(
-                value, profile=self.profile, prefix_last=self.prefix_last
-            )
-        return search.query(value, fields=self.fields, prefix_last=self.prefix_last)
+        return search.query(
+            value,
+            fields=self.fields,
+            profile=self.profile,
+            prefix_last=self.prefix_last,
+            min_prefix_length=self.min_prefix_length,
+        )
 
     def openapi(self) -> list[dict[str, Any]]:
         return [

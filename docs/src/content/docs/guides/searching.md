@@ -195,6 +195,8 @@ The rest of the search works as it does for plain text. The text is read with th
 
 `UserQuery(text, prefix_last=True)` does the same for [search box syntax](#search-box-syntax), when the text ends in a plain word. A last word in quotes, or one excluded with `-`, is matched whole.
 
+To avoid expanding very short prefixes, use `search.query(text, prefix_last=True, min_prefix_length=3)` or `Query(min_prefix_length=3)` on a search form. `"go"` can still match the word "go", but won't expand to "golf". The minimum applies to the last word, including for `search.query(sift.Autocomplete(text), min_prefix_length=3)`. Autocomplete still requires every word.
+
 On fields with a language, the engines compare the start of a word with the stored words, and PostgreSQL, Elasticsearch, OpenSearch and Solr store stems. A partly typed word that is longer than its stem may then find nothing until it's complete: "runni" doesn't find "running", which is stored as "run".
 
 Search parameters (`sift.params.Query`) and Django's `QueryField` turn `prefix_last` on by default, because their text comes from a search box. See [Search APIs](apis.md#declaring-parameters).

@@ -93,6 +93,20 @@ def test_text_from_a_search_box_matches_its_last_word_as_a_prefix():
     assert ids(WholeWords.parse({"q": "cott"})) == []
 
 
+@pytest.mark.parametrize("syntax", [False, True])
+def test_search_box_waits_for_a_long_enough_prefix(syntax):
+    class Typed(sift.SearchParams):
+        q = Query(min_prefix_length=3, syntax=syntax)
+
+        class Meta:
+            index = PlaceIndex
+
+    assert ids(Typed.parse({"q": "co"})) == []
+    assert ids(Typed.parse({"q": "cot"})) == ["1"]
+    with pytest.raises(ConfigurationError, match="min_prefix_length"):
+        Query(min_prefix_length=0)
+
+
 def test_plain_dicts_work_too():
     parsed = PlaceSearch.parse(
         {"listed_max": "2026-02-15", "sort": "cheapest", "size": "3"}

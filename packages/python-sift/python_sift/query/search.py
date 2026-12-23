@@ -24,9 +24,11 @@ from python_sift.query.nodes import (
     NearestText,
     Node,
     Not,
+    Operator,
     Pinned,
     SimilarTo,
     TextNode,
+    UserQuery,
     transform,
     typed_text,
 )
@@ -129,6 +131,7 @@ class Search[I: "Index"]:
         fields: Sequence[Field[Any] | FieldBoost] | None = None,
         profile: "Profile | str | None" = None,
         prefix_last: bool = False,
+        min_prefix_length: int = 1,
     ) -> Self:
         """Search for ``query``: text, or a query node. Text is read as a
         profile says (``python_sift.query.profiles``): ``profile``, else the index's
@@ -136,7 +139,10 @@ class Search[I: "Index"]:
 
         ``prefix_last=True`` matches the last word as the start of a word
         too, for text that is still being typed (``Match.prefix_last``).
+        Shorter words than ``min_prefix_length`` still match whole.
         """
+        if type(min_prefix_length) is not int or min_prefix_length < 1:
+            raise ValueError("min_prefix_length must be a positive integer.")
         if query is None or query == "":
             return self._with(query=None)
         if isinstance(query, str):
@@ -156,7 +162,7 @@ class Search[I: "Index"]:
                 "query nodes their own, e.g. "
                 "Match(text, fields=(Index.title.boosted(2),), prefix_last=True)."
             )
-        query = self._resolve_autocomplete(query)
+        query = self._resolve_autocomplete(query, min_prefix_length)
         self._check_nodes((query,))
         return self._checked(query=query)
 
@@ -612,12 +618,22 @@ class Search[I: "Index"]:
         # profile of its own, the backend searches those itself.
         return profiles.declared(self.index, MAIN)
 
-    def _resolve_autocomplete(self, node: Node) -> Node:
-        """Give ``Autocomplete`` nodes without fields the index's autocomplete fields."""
+    def _resolve_autocomplete(self, node: Node, minimum: int) -> Node:
+        from unicodedata import normalize
+
+        from python_sift.text.words import WORD
 
         def resolved(found: Node) -> Node:
             if isinstance(found, Autocomplete) and not found.fields:
-                return replace(found, fields=self.index.autocomplete_fields())
+                found = replace(found, fields=self.index.autocomplete_fields())
+            if minimum > 1 and isinstance(found, Autocomplete | Match | UserQuery):
+                words = WORD.findall(normalize("NFC", found.text))
+                if not words or len(words[-1]) < minimum:
+                    if isinstance(found, Autocomplete):
+                        return Match(
+                            found.text, fields=found.fields, operator=Operator.AND
+                        )
+                    return replace(found, prefix_last=False)
             return found
 
         return transform(node, resolved)

@@ -28,7 +28,7 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 
 | Method | Does |
 |---|---|
-| `query(query, *, fields=None, profile=None, prefix_last=False)` | Set the text or query node. `profile` names a [search profile](../guides/relevance.md#search-profiles). `prefix_last=True` also matches the last word of text as the start of a word ([words that are still being typed](../guides/searching.md#words-that-are-still-being-typed)). |
+| `query(query, *, fields=None, profile=None, prefix_last=False, min_prefix_length=1)` | Set the text or query node. `profile` names a [search profile](../guides/relevance.md#search-profiles). `prefix_last=True` also matches the last word as a prefix once it reaches `min_prefix_length` ([words that are still being typed](../guides/searching.md#words-that-are-still-being-typed)). |
 | `hybrid(text, vector, *, semantic_ratio=0.5)` | Text and vector relevance together |
 | `filter(*nodes, **lookups)` | Add filters. All of them must hold. |
 | `exclude(*nodes, **lookups)` | Leave out what matches |

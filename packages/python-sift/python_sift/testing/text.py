@@ -312,6 +312,16 @@ class TextConformance(ConformanceBase):
         assert ids(search.query(Match("fore", prefix_last=True))) == ["3"]
         assert ids(search.query("seasi", prefix_last=True)) == ["1"]
 
+    def test_minimum_prefix_length_keeps_short_whole_words(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.TEXT_AUTOCOMPLETE)
+        assert ids(search.query("co", prefix_last=True, min_prefix_length=3)) == []
+        assert ids(search.query("cot", prefix_last=True, min_prefix_length=3)) == ["1"]
+        assert ids(search.query(Autocomplete("forest ca"), min_prefix_length=3)) == []
+        whole = search.query(Autocomplete("city loft"), min_prefix_length=5)
+        assert asyncio.run(aids(whole)) == ["2"]
+
     def test_only_the_last_word_matches_as_a_prefix(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
