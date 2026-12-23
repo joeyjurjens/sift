@@ -241,7 +241,13 @@ class NestedField[O: Object](Composite[O]):
     nested: ClassVar[bool] = True
 
     def __init__(self, schema: type[O], *, source: str | None = None) -> None:
+        from python_sift.schema.hierarchy import HierarchyField
+
         super().__init__(schema, null=False, source=source)
+        if any(isinstance(item, HierarchyField) for item in self.fields.values()):
+            raise ConfigurationError(
+                "Declare HierarchyField on the index, outside NestedField."
+            )
         self.stored = ElementsField(self)
         self.summaries: dict[str, Field[Any]] = {}
         """Per sortable number or date sub-field, its smallest and largest

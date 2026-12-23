@@ -102,6 +102,7 @@ from python_sift.schema.fields import (
     TextField,
     VectorField,
 )
+from python_sift.schema.hierarchy import HierarchyField
 from python_sift.schema.index import Document, Index
 from python_sift.schema.objects import NestedField, Object, ObjectField
 from python_sift.schema.partitions import Partitions
@@ -149,6 +150,7 @@ __all__ = [
     "GeoPoint",
     "GeoPointField",
     "GeoPolygon",
+    "HierarchyField",
     "Highlights",
     "HistogramFacet",
     "Hit",

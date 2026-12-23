@@ -10,12 +10,55 @@ from python_sift.query.nodes import Everything, Pinned
 from python_sift.query.search import Search
 from python_sift.results import Stats
 from python_sift.schema.fields import KeywordField, ListField
+from python_sift.schema.hierarchy import HierarchyField
 from python_sift.schema.index import Index
 from python_sift.testing.base import ConformanceBase, Loaded, requires
 from python_sift.testing.documents import ConformancePlaceIndex
 
 
 class FacetConformance(ConformanceBase):
+    def test_hierarchy_counts_each_document_once_per_ancestor(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.FACET_TERMS)
+
+        class Catalogue(Index):
+            categories = HierarchyField()
+
+            class Meta:
+                name = "sift_category_tree"
+
+        category = Catalogue.categories
+        search = loaded.ensure(
+            backend,
+            Catalogue,
+            [
+                {
+                    "id": 1,
+                    "categories": ["Home/Light/Lamps", "Home/Light/Bulbs", "Sale"],
+                },
+                {"id": 2, "categories": "Home/Light/Lamps"},
+                {"id": 3, "categories": "Home"},
+                {"id": 4, "categories": "Garden/Light"},
+            ],
+        )
+        selected = search.facet(category.hierarchy("Home/Light"))
+        results = selected.execute()
+        assert sorted(hit.id for hit in results) == ["1", "2"]
+        roots = category.tree(results)
+        assert [(node.label, node.count) for node in roots] == [
+            ("Home", 3),
+            ("Garden", 1),
+            ("Sale", 1),
+        ]
+        (light,) = roots[0].children
+        assert light.selected and light.count == 2
+        assert [(child.label, child.count) for child in light.children] == [
+            ("Lamps", 2),
+            ("Bulbs", 1),
+        ]
+        assert category.tree(asyncio.run(selected.aexecute())) == roots
+
     def test_facet_search_reaches_rare_values_beyond_a_thousand(
         self, backend: BaseBackend, loaded: Loaded
     ) -> None:

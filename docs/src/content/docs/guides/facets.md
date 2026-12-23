@@ -151,9 +151,35 @@ The counts are over the search's matches. The field's own selection is ignored, 
 
 `size` sets how many values are returned. It defaults to 10 and can be at most 100.
 
-Elasticsearch and OpenSearch use a prefix pattern for ASCII text. For other prefixes, uncertain shard counts or too few matches after checking word boundaries, sift pages through all distinct values in batches of 1,000. Meilisearch and Typesense use their native facet search. Memory filters the counts before choosing the most common matches. SQLite and PostgreSQL stream one ordered set of counts. Solr reads pages of 1,000 values until enough match or it reaches the end. If a fallback can't read past a full page, sift raises `UnsupportedFeature` rather than treating an incomplete list as exhaustive.
+Elasticsearch and OpenSearch use a prefix pattern. If it can't express the prefix, shard counts remain uncertain or too few matches survive word-boundary checks, sift reads up to ten pages of 1,000 distinct values. Meilisearch and Typesense use their native facet search. Memory filters the counts before choosing the most common matches. SQLite and PostgreSQL stream one ordered set of counts. Solr reads pages of 1,000 values until enough match or it reaches the end. If a fallback can't read past a full page, sift raises `UnsupportedFeature` rather than treating an incomplete list as exhaustive.
 
 To show matching values as JSON, pass them to a facet parameter's [`describe_buckets()`](apis.md#generating-parameters-and-documentation).
+
+## Hierarchical facets
+
+Use `sift.HierarchyField()` for categories with parents. Supply a path like `"Home/Lighting/Lamps"` or a list of paths per document. When indexing, sift stores each path and every parent once. A lamp filed under two lighting categories counts once under Lighting. A document can also belong directly to Home.
+
+```python
+class ProductIndex(sift.Index):
+    categories = sift.HierarchyField()
+
+    class Meta:
+        name = "products"
+
+
+categories = ProductIndex.categories
+results = ProductIndex.search().facet(categories.hierarchy("Home/Lighting")).execute()
+for branch in categories.tree(results):
+    print(branch.label, branch.count)
+    for child in branch.children:
+        print(child.path, child.count, child.selected)
+```
+
+`hierarchy()` without arguments shows all branches. Give one or more paths to find documents in any of them, including their descendants. Counts still show other branches. Use `.filter(categories == "Home")` to restrict the counts as well. Each branch has `path`, `label`, `count`, `selected` and `children`. Siblings appear by descending count, then path.
+
+Paths are case-sensitive. `/` separates levels, spaces around it are trimmed and no level may be empty. A path can have up to 64 levels. Rebuild after adding the field.
+
+`hierarchy(size=1000)` asks for one extra bucket to detect missing paths. The size counts parents too. `tree()` raises `UnsupportedFeature` if there are more paths, or if the counts reach the engine's own limit, such as Meilisearch's `max_values_per_facet`. Raise the limit or narrow the search rather than displaying a partial tree.
 
 ## Value groups
 
