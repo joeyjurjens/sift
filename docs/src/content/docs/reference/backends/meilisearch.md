@@ -97,7 +97,7 @@ sift maps its ranking onto these rules:
 - `exactness` comes before `wordPosition`, so a whole word ranks above words it only starts, wherever it stands in the field. Meilisearch's default ranks by word position first, so "Training runs" would come before "The night train" for "train". Servers with a single `attribute` rule instead of `attributeRank` and `wordPosition` keep their default order.
 - Typo tolerance is always on. To tune or disable it, set `typoTolerance` in `index_settings`.
 
-Meilisearch has no boosts per query, so sift re-ranks the top matches for `boost()` (see [Ranking boosts](../../guides/relevance.md#ranking-boosts)). To rank every match by a sortable field such as popularity, add a ranking rule instead:
+Meilisearch has no boosts per query, so sift ranks all matches for `boost()` (see [Ranking boosts](../../guides/relevance.md#ranking-boosts)). To rank by a sortable field such as popularity on the engine, add a ranking rule instead:
 
 ```python
 "OPTIONS": {
@@ -123,7 +123,7 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | Custom analyzers | Emulated | Stores tokens in a filterable `sift_tokens_<field>` attribute. [Rebuild when adding an analyzer](../../guides/fields.md#text-fields). | Filter searches per field and sometimes per word, up to 1,000 combined hits |
 | Keyword fields in text searches | Emulated | Filters by normalized value, checking the results in Python | One search per keyword field, plus an exact lookup when the prefix window fills |
 | Snapshots | Emulated | Keeps ordered hits in the backend instance | Fetches all hits up front, below `max_total_hits` and at most 10,000 hits |
-| Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Up to 1,000 hits fetched |
+| Ranking boosts | Emulated | Ranks all matches by boosted score | Fetches up to 10,000 hits. Requires fewer than `max_total_hits` matches (999 or fewer by default). |
 | Cursors over relevance | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each word separately and keeps up to 1,000 qualifying hits. The lower of 1,000 and `max_total_hits` limits each word and the final results. Totals and facets cover only those results. | One request per word, plus a search for facets, field sorting or pins |
 | Hybrid search | Native or emulated | Native (`hybrid.semanticRatio`) for text plus a vector, without `order_by()` or a cursor. Otherwise sift fuses two searches. | When fused, two searches |

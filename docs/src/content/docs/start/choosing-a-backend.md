@@ -23,8 +23,8 @@ A good default is to start with the database you already have and move to a sear
 | PostgreSQL | No extra service. Writes join your transactions. Stemming for many languages. | Ranking is simpler than BM25. Facets and geo filters are SQL scans. Without `pg_trgm`, typo tolerance checks the vocabulary. |
 | SQLite | Real full-text search (FTS5) in a file | No typo tolerance. Filters scan rows. |
 | Elasticsearch, OpenSearch | Scale, analyzers per field, every feature native | You run a cluster. Writes become visible after a refresh, about a second later. |
-| Meilisearch | Fast and typo-tolerant with little tuning | One query string per search, so there are no `a \| b` text queries and no `boost()`. Paging stops at 1,000 hits by default. Writes are asynchronous tasks. |
-| Typesense | Like Meilisearch, with native pinning and grouping | No cursors. At most 250 hits per page. No `boost()`. |
+| Meilisearch | Fast and typo-tolerant with little tuning | One query string per search, so there are no `a \| b` text queries. Paging stops at 1,000 hits by default. Boosts fetch every match. Writes are asynchronous tasks. |
+| Typesense | Like Meilisearch, with native pinning and grouping | Position cursors. At most 250 hits per page. Boosts fetch every match. |
 | Solr | Mature, with native multi-select facets, boosts and vectors | Needs SolrCloud. Writes become visible after a commit, 1 second by default. |
 | Memory | Predictable, no setup | Works in one process only and keeps nothing after it exits. |
 

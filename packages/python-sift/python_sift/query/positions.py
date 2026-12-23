@@ -91,11 +91,7 @@ def execute[I: "Index"](
 ) -> "Results[I]":
     plain, start, skip = _plan(spec)
     first = backend.execute(index, plain)
-    more = (
-        backend.execute(index, replace(plain, page=plain.page + 1, facets=()))
-        if skip
-        else None
-    )
+    more = backend.execute(index, replace(plain, page=plain.page + 1)) if skip else None
     return numbered(_cut(spec, first, more, skip), start)
 
 
@@ -105,7 +101,7 @@ async def aexecute[I: "Index"](
     plain, start, skip = _plan(spec)
     first = await backend.aexecute(index, plain)
     more = (
-        await backend.aexecute(index, replace(plain, page=plain.page + 1, facets=()))
+        await backend.aexecute(index, replace(plain, page=plain.page + 1))
         if skip
         else None
     )

@@ -78,7 +78,7 @@ The test backend then only offers features that both backends offer. A feature t
 When a search is refused because of the imitated engine, the error says so:
 
 ```text
-'ranking.boost' is not supported by MeilisearchBackend, which search backend 'default' stands in for (OPTIONS['behave_like']): the backend itself could, but refuses what MeilisearchBackend can't do.
+'text.typo_per_search' is not supported by MeilisearchBackend, which search backend 'default' stands in for (OPTIONS['behave_like']): the backend itself could, but refuses what MeilisearchBackend can't do.
 ```
 
 The exception's `like` attribute holds the imitated backend's name, here `"MeilisearchBackend"`. sift never connects to that engine. It only reads what the engine supports.

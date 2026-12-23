@@ -15,6 +15,20 @@ class TestTypesenseBackend(BackendConformance):
     def alias(self, typesense_backend: str) -> str:
         return typesense_backend
 
+    def test_boosts_rank_across_engine_pages(self, backend, loaded):
+        class Popularity(sift.Index):
+            sales = sift.IntegerField(filterable=True, sortable=True)
+
+            class Meta:
+                name = "sift_popularity"
+
+        search = loaded.ensure(
+            backend, Popularity, [{"id": str(i), "sales": i} for i in range(501, 0, -1)]
+        ).boost(Popularity.sales)
+        assert [hit.id for hit in search.scan(size=200)] == [
+            str(i) for i in range(501, 0, -1)
+        ]
+
     def test_native_hook_receives_the_query_parameters(self, search) -> None:
         def only_cabins(params):
             return {**params, "filter_by": "kind:=cabin"}

@@ -139,7 +139,7 @@ def test_scan_without_a_snapshot_backend_still_walks_everything():
     assert [hit.id for hit in hits] == ["2", "4", "1", "3"]
 
 
-def test_snapshot_ranks_once_across_engine_pages(monkeypatch):
+def test_snapshot_ranks_once_across_engine_pages():
     backend = backends["default"]
     features = backend.features
     backend.features = replace(
@@ -148,11 +148,12 @@ def test_snapshot_ranks_once_across_engine_pages(monkeypatch):
         emulated=features.emulated | {Feature.RANKING_BOOST},
         limits=Limits(max_page_size=2),
     )
-    from python_sift.query import rerank
-
-    monkeypatch.setattr(rerank, "WINDOW", 2)
     walk = PlaceIndex.search().boost(PlaceIndex.price).snapshot()
-    assert [hit.id for hit in walk.scan(size=2)] == ["2", "4", "1", "3"]
+    assert [hit.id for hit in walk.scan(size=1)] == ["2", "4", "1", "3"]
+    first = walk.page(1, size=2).execute()
+    backend.delete(PlaceIndex, ["1"]).wait()
+    second = walk.page(1, size=2).after(first.next_cursor).execute()
+    assert [hit.id for hit in second] == ["1", "3"]
 
 
 def test_inexact_totals_release_the_reserved_snapshot(monkeypatch):

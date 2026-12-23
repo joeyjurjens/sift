@@ -108,6 +108,25 @@ class SortingPagingConformance(ConformanceBase):
         counts = {b.value: b.count for b in second.facets[index.kind].buckets}
         assert counts == {"apartment": 2, "cabin": 1, "cottage": 1}
 
+    def test_boosted_cursor_keeps_selections_across_page_sizes(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(
+            backend,
+            Feature.PAGINATION_CURSOR_BY_RELEVANCE,
+            Feature.RANKING_BOOST,
+            Feature.FACET_TERMS,
+        )
+        index = ConformancePlaceIndex
+        chosen = search.facet(index.kind.terms().select("apartment", "cabin")).boost(
+            index.price
+        )
+        first = chosen.page(1, size=1).execute()
+        assert [hit.id for hit in first] == ["2"]
+        more = chosen.page(1, size=2).after(first.next_cursor)
+        assert [hit.id for hit in more.execute()] == ["4", "3"]
+        assert [hit.id for hit in asyncio.run(more.aexecute())] == ["4", "3"]
+
     def test_cursors_must_match_the_sort(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

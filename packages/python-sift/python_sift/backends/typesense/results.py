@@ -71,6 +71,7 @@ def parse_results[I: "Index"](
         spec=spec,
         hits=tuple(hit(index, spec, raw) for raw in raws),
         total=main.get("found", 0),
+        total_is_exact=not main.get("search_cutoff", False),
         facets=FacetResults(found),
         raw=list(responses) if len(responses) > 1 else main,
     )

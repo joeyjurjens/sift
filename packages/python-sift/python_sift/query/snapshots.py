@@ -78,10 +78,9 @@ class Store:
         self, backend: "BaseBackend", index: type[I], plain: "SearchSpec", limit: int
     ) -> Steps["Results[I]"]:
         size = plain.page_size
-        # Re-ranking growing windows separately can repeat a hit on later
-        # pages. Rank once, letting the re-ranker fetch its own batches.
+        # The re-ranker fetches every match for any page, in its own batches:
+        # ask for all hits as one page.
         if rerank.reranking(backend, plain):
-            limit = min(limit, rerank.MAX_WINDOW)
             ranked = replace(plain, page_size=limit)
             first = yield Call(
                 lambda: rerank.execute(backend, index, ranked),

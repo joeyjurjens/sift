@@ -70,7 +70,7 @@ Typo tolerance is on by default, with `num_typos: 2`. This also applies to `Matc
 
 Typesense keeps a pinned position for an id even when it doesn't return the document. sift therefore first looks up which pinned documents exist and pass the filters, and pins only those. This takes one extra request.
 
-Typesense can't adjust scores by a number per query, so sift re-ranks the top matches for `boost()` (see [Ranking boosts](../../guides/relevance.md#ranking-boosts)). Typesense's own approach is to sort by text match in buckets and then by a field. You can do this with `native()`:
+Typesense can't adjust scores by a number per query, so sift ranks all matches for `boost()` (see [Ranking boosts](../../guides/relevance.md#ranking-boosts)). Typesense's own approach is to sort by text match in buckets and then by a field. You can do this with `native()`:
 
 ```python
 def popular_first(params):
@@ -89,7 +89,7 @@ def popular_first(params):
 | Custom analyzers | Emulated | Stores tokens in a `sift_tokens_<field>` string array. [Rebuild when adding an analyzer](../../guides/fields.md#text-fields). | Filter searches per field and sometimes per word, up to 1,000 combined hits |
 | Snapshots | Emulated | Keeps ordered hits in the backend instance | Fetches up to 10,000 hits up front in pages of 250 |
 | Keyword fields in text searches | Emulated | Checks the stored values against the normalized text and combines them with the word matches. Totals and facets cover up to 1,000 results. | A separate filter search per keyword field, up to 1,000 hits each |
-| Ranking boosts | Emulated | Re-ranks the first 200 matches (up to 1,000) by the boosted score | Extra pages of up to 250 hits |
+| Ranking boosts | Emulated | Ranks all matches by boosted score | Up to 10,000 hits fetched in batches of 250 |
 | Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each typed word separately (up to 1,000 hits per word, or fewer if the engine allows fewer), counts the matching ids and keeps the top 1,000 that qualify. Totals and facets cover only those. | One or more requests per word |
 | Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |

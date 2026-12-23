@@ -547,6 +547,11 @@ class TestMeilisearchBackend(BackendConformance):
         assert results.total == len(results.hits) == 2
         assert not results.total_is_exact
 
+    def test_boosts_refuse_an_inexact_total(self, search, backend, monkeypatch):
+        monkeypatch.setattr(backend, "max_total_hits", 4)
+        with pytest.raises(UnsupportedFeature, match="inexact total"):
+            search.boost(ConformancePlaceIndex.price).execute()
+
     def test_pinned_documents_lead_the_first_page_only(self, search) -> None:
         pinned = search.query(sift.Pinned(("3", "2"), sift.Match("sea")))
         first = [hit.id for hit in pinned.page(1, size=3).execute()]

@@ -324,6 +324,8 @@ Deep pages get slow, because the engine has to find and skip every earlier hit. 
 | Meilisearch | 1,000 (the `max_total_hits` option) |
 | Others | No limit |
 
+Searches with [`boost()`](relevance.md#ranking-boosts) have a limit of their own on Meilisearch and Typesense. sift ranks every match there itself, so that each page comes from the same order. It does this for up to 10,000 matches, or the engine's smaller limit. A search with more matches, or with an inexact total, raises `UnsupportedFeature` on every page. Meilisearch's total is only exact below `max_total_hits`, so by default a boosted search there can have at most 999 matches. Narrow the search with filters, or sort by a field instead.
+
 ### Cursors
 
 A cursor continues a search after the last hit of the previous page. Fetching a page by cursor costs the same at any depth, so use cursors for "load more" buttons, infinite scroll and exports.
@@ -361,7 +363,7 @@ The cursor holds the snapshot's ID, so later pages only need `after(cursor)`. Ea
 Elasticsearch and OpenSearch open a point in time in the engine. Other built-in backends fetch the ordered hits on the first request and keep them in memory. This has a few limits:
 
 - Later pages need the **same backend instance** and the same search. A different worker or a restart loses the snapshot. An expired or missing snapshot raises `InvalidCursor`.
-- Each backend instance holds up to 32 open snapshots, each with up to 10,000 hits or the engine's smaller limit. Emulated boosts limit this to 1,000 hits. Larger searches, inexact totals, `native()` hooks, hybrid searches and collapsed results raise `UnsupportedFeature`. Narrow the search or use plain cursors instead.
+- Each backend instance holds up to 32 open snapshots, each with up to 10,000 hits or the engine's smaller limit. Larger searches, inexact totals, `native()` hooks, hybrid searches and collapsed results raise `UnsupportedFeature`. Narrow the search or use plain cursors instead.
 - When the engine limits the page size, the initial fetch can take several requests. Writes during that fetch may affect the snapshot.
 
 Close a snapshot early with `backend.close_snapshot(results.spec.snapshot)`. Avoid opening one for every visitor.
@@ -374,6 +376,8 @@ Close a snapshot early with `backend.close_snapshot(results.spec.snapshot)`. Avo
 for hit in ArticleIndex.search().filter(ArticleIndex.section == "news").scan(size=500):
     export(hit.doc)
 ```
+
+With `boost()` on Meilisearch and Typesense, every page of a scan ranks all matches again. Scan a snapshot there, which ranks them once.
 
 In async code, use `async for hit in search.ascan()`. Scanning leaves out facets and highlights. It works on every backend that supports cursors.
 
