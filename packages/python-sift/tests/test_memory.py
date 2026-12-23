@@ -52,7 +52,8 @@ class TestMemoryBackend(BackendConformance):
     def test_features_read_as_plain_data(self, backend):
         features = backend.features.as_dict()
         assert features["text"]["fuzzy"] is sift.Support.NATIVE
-        assert features["text"]["stemming"] is None
+        assert features["text"]["language"] is sift.Support.EMULATED
+        assert features["text"]["stemming"] is sift.Support.EMULATED
         assert features["facet"]["disjunctive"] is sift.Support.NATIVE
 
 

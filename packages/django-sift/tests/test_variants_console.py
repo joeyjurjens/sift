@@ -108,7 +108,8 @@ def test_only_recipes_the_engines_can_do_are_offered(analyzing, admin_client):
 def test_without_analyzers_recipes_that_need_them_arent_offered(admin_client):
     page = admin_client.get(FIELDS + "title/").content.decode()
     assert 'value="exact"' in page
-    for needing in ("typing", "names", "language"):
+    assert 'name="recipe" value="language"' in page
+    for needing in ("typing", "names"):
         assert f'name="recipe" value="{needing}"' not in page
 
 

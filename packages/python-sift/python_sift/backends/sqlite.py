@@ -2,9 +2,9 @@
 (``pip install python-sift[sql]``).
 
 A documents table holds each prepared document as JSON; an FTS5 table holds
-one row per searchable field of each document, so text can be matched per
-field and ranked with BM25 times that field's boost. Filters, facets and
-sorting read the JSON with SQLite's JSON functions.
+the searchable fields and their word forms, so text can be matched per field
+and ranked with BM25 times that field's boost. Filters, facets and sorting
+read the JSON with SQLite's JSON functions.
 
 The backend creates its tables in ``setup()``, so indexes never need
 migrations. Geo distance, histogram bucketing and vector scoring use small
@@ -28,8 +28,9 @@ a Django database instead.
 import datetime as dt
 import json
 import math
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import batched
 from typing import TYPE_CHECKING, Any
 
@@ -41,6 +42,7 @@ from sqlalchemy.sql.selectable import TableValuedAlias
 from python_sift.backends.base import vectors
 from python_sift.backends.base.compiler import handles
 from python_sift.backends.base.features import Feature, Features
+from python_sift.backends.sql import sqlite_stems
 from python_sift.backends.sql.base import (
     NUMERIC,
     Condition,
@@ -68,6 +70,7 @@ from python_sift.query.nodes import (
 from python_sift.query.ranking import Boost
 from python_sift.schema.fields import Field, VectorField
 from python_sift.schema.index import Document
+from python_sift.text import stemming
 from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
@@ -130,6 +133,9 @@ def register_functions(dbapi_connection: Any) -> None:
     dbapi_connection.create_function(
         "sift_typos", 3, spelling.distance, deterministic=True
     )
+    dbapi_connection.create_function(
+        "sift_restore_marks", 3, sqlite_stems.restore, deterministic=True
+    )
 
 
 def _path(name: str) -> str:
@@ -137,14 +143,37 @@ def _path(name: str) -> str:
     return f'$."{name}"'
 
 
+type Expressions = dict[str | None, str]
+"""FTS5 expressions: the original words (None), plus each field's stems.
+Keep the originals for FTS5's own folding and indexes awaiting a rebuild."""
+
+
+def _any(terms: Sequence[Expressions]) -> Expressions:
+    by_field = defaultdict(list)
+    for term in terms:
+        for field, expression in term.items():
+            by_field[field].append(expression)
+    return {name: " OR ".join(parts) for name, parts in by_field.items()}
+
+
 @dataclass(frozen=True)
 class Marks:
-    """Highlights of what the FTS5 ``expression`` matches."""
+    """Highlights of what the FTS5 expressions match."""
 
     backend: "SQLiteBackend"
-    expression: str
+    expressions: Expressions
 
     def __call__(self, name: str) -> Expr:
+        original = self._marked(name, self.expressions[None])
+        if name not in self.expressions:
+            return original
+        return sa.func.sift_restore_marks(
+            self._marked(sqlite_stems.field(name), self.expressions[name]),
+            original,
+            sa.func.json_quote(self.backend.scalar(name)),
+        )
+
+    def _marked(self, name: str, expression: str) -> Expr:
         fts, table = self.backend.fts, self.backend.table
         marked = sa.func.highlight(
             sa.literal_column(self.backend.fts_name), 3, highlight.START, highlight.END
@@ -152,7 +181,7 @@ class Marks:
         return (
             sa.select(marked)
             .where(
-                fts.c.content.op("MATCH", is_comparison=True)(self.expression),
+                fts.c.content.op("MATCH", is_comparison=True)(expression),
                 fts.c.index_name == table.c.index_name,
                 fts.c.doc_id == table.c.doc_id,
                 fts.c.field == name,
@@ -161,7 +190,7 @@ class Marks:
         )
 
     def __or__(self, other: "Marks") -> "Marks":
-        return Marks(self.backend, f"({self.expression}) OR ({other.expression})")
+        return Marks(self.backend, _any([self.expressions, other.expressions]))
 
 
 class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
@@ -171,9 +200,8 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
     LEFT JOINs; boolean logic then works on whether a document has a row in
     each subquery, and the rank is the sum of their scores.
 
-    The FTS table holds one row per field, so an FTS expression only sees
-    one field: words that must all match get a subquery each, so they may
-    be found in different fields.
+    Each FTS row has just one field: words that must all match get a
+    subquery each, so they may be found in different fields.
     """
 
     def __init__(
@@ -181,51 +209,95 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
     ) -> None:
         super().__init__(backend, index, candidates)
         self.joins: list[sa.Subquery] = []
+        self.stemmers = stemming.for_index(
+            index, backend.features, native=backend.native_language
+        )
+
+    def _words(self, text: str) -> Expressions:
+        # A caller can ask for highlights in a field the search didn't read.
+        found: Expressions = {None: f'"{text}"'}
+        for name, stem in self.stemmers.items():
+            found[name] = f'"{sqlite_stems.forms(text, stem)}"'
+        return found
 
     def _matching(
-        self, fts: Any, fields: tuple[FieldBoost, ...], expression: str
+        self, fts: Any, fields: tuple[FieldBoost, ...], expressions: Expressions
     ) -> list[Condition]:
-        """FTS rows of the index's ``fields`` matching ``expression``."""
+        # One FTS lookup per distinct expression, not one per field.
+        by_expression = defaultdict(list)
+        for field in fields:
+            name = field.field
+            by_expression[expressions[None]].append(name)
+            if name in expressions:
+                by_expression[expressions[name]].append(sqlite_stems.field(name))
         return [
-            fts.c.content.op("MATCH", is_comparison=True)(expression),
+            sa.or_(
+                *(
+                    sa.and_(
+                        fts.c.content.op("MATCH", is_comparison=True)(expression),
+                        fts.c.field.in_(names),
+                    )
+                    for expression, names in by_expression.items()
+                )
+            ),
             fts.c.index_name == self.index._meta.name,
-            fts.c.field.in_([boost.field for boost in fields]),
         ]
 
     def _subquery(
         self,
         fields: tuple[FieldBoost, ...],
-        expression: str,
+        expressions: Expressions,
         *,
         within: Sequence[sa.Select[Any] | sa.CompoundSelect[Any]] = (),
     ) -> TextPart:
-        """A joined subquery scoring the documents ``expression`` matches,
+        """A joined subquery scoring the documents the expressions match,
         kept to the documents each of ``within`` finds."""
         if not fields:
             return self.empty()
         fts = self.backend.fts
-        boosts = sa.case(
-            {boost.field: boost.boost for boost in fields}, value=fts.c.field, else_=0
-        )
+        weights = {boost.field: boost.boost for boost in fields}
+        forms = {
+            sqlite_stems.field(boost.field): boost.boost
+            for boost in fields
+            if boost.field in expressions
+        }
+        boosts = sa.case(weights | forms, value=fts.c.field, else_=0)
         # FTS5's rank column is BM25 (lower is better); unlike bm25() it may
         # be aggregated.
-        subquery = (
-            sa.select(fts.c.doc_id, sa.func.sum(-fts.c.rank * boosts).label("score"))
-            .where(
-                *self._matching(fts, fields, expression),
-                *(fts.c.doc_id.in_(found) for found in within),
+        score = -fts.c.rank * boosts
+        matching = [
+            *self._matching(fts, fields, expressions),
+            *(fts.c.doc_id.in_(found) for found in within),
+        ]
+        if forms:
+            # The original and its stems have opposite rowids. Count only
+            # the better score for a field that matched through both rows.
+            best = (
+                sa.select(fts.c.doc_id, sa.func.max(score).label("score"))
+                .where(*matching)
+                .group_by(fts.c.doc_id, sa.func.abs(fts.c.rowid))
+                .subquery()
             )
-            .group_by(fts.c.doc_id)
-            .subquery(f"t{len(self.joins)}")
-        )
+            scored = sa.select(
+                best.c.doc_id, sa.func.sum(best.c.score).label("score")
+            ).group_by(best.c.doc_id)
+        else:
+            scored = (
+                sa.select(fts.c.doc_id, sa.func.sum(score).label("score"))
+                .where(*matching)
+                .group_by(fts.c.doc_id)
+            )
+        subquery = scored.subquery(f"t{len(self.joins)}")
         self.joins.append(subquery)
         return TextPart(
             subquery.c.doc_id.is_not(None),
             sa.func.coalesce(subquery.c.score, 0),
-            Marks(self.backend, expression),
+            Marks(self.backend, expressions),
         )
 
-    def _every_term(self, fields: tuple[FieldBoost, ...], terms: list[str]) -> TextPart:
+    def _every_term(
+        self, fields: tuple[FieldBoost, ...], terms: list[Expressions]
+    ) -> TextPart:
         """Documents with every term, each in any of ``fields``.
 
         One joined subquery scores the terms together, kept to the documents
@@ -244,27 +316,26 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
             sa.intersect(*lookups[start : start + _COMPOUND_SELECTS])
             for start in range(0, len(lookups), _COMPOUND_SELECTS)
         ]
-        return self._subquery(fields, " OR ".join(terms), within=within)
+        return self._subquery(fields, _any(terms), within=within)
 
     @handles(Match)
     def match(self, node: Match) -> TextPart:
         words = WORD.findall(node.text)
-        if not words:
+        fields = self.fields_of(node)
+        if not words or not fields:
             return self.empty()
-        terms = [f'"{word}"' for word in words]
+        terms = [self._words(word) for word in words]
         if node.prefix_last:
             # The whole word scores as well as the prefix, so it ranks first.
-            terms[-1] = f"({terms[-1]} OR {terms[-1]}*)"
+            terms[-1] = _any([terms[-1], {None: f'"{words[-1]}"*'}])
         if node.operator is Operator.AND:
-            return self._every_term(self.fields_of(node), terms)
+            return self._every_term(fields, terms)
         if node.at_least is not None:
-            return self._enough_terms(
-                self.fields_of(node), terms, node.words_needed(len(terms))
-            )
-        return self._subquery(self.fields_of(node), " OR ".join(terms))
+            return self._enough_terms(fields, terms, node.words_needed(len(terms)))
+        return self._subquery(fields, _any(terms))
 
     def _enough_terms(
-        self, fields: tuple[FieldBoost, ...], terms: list[str], needed: int
+        self, fields: tuple[FieldBoost, ...], terms: list[Expressions], needed: int
     ) -> TextPart:
         """Documents with at least ``needed`` of the terms, each in any of
         ``fields``: a lookup per term, counted per document."""
@@ -282,7 +353,7 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
             .group_by(found.c.doc_id)
             .having(sa.func.count(sa.distinct(found.c.term)) >= needed)
         )
-        return self._subquery(fields, " OR ".join(terms), within=[enough])
+        return self._subquery(fields, _any(terms), within=[enough])
 
     @handles(Fuzzy)
     def fuzzy(self, node: Fuzzy) -> TextPart:
@@ -340,17 +411,20 @@ class TextCompiler(SqlTextCompiler["SQLiteBackend"]):
     @handles(Autocomplete)
     def autocomplete(self, node: Autocomplete) -> TextPart:
         words = WORD.findall(node.text)
-        if not words:
+        fields = self.fields_of(node)
+        if not words or not fields:
             return self.empty()
-        terms = [f'"{word}"' for word in words[:-1]] + [f'"{words[-1]}"*']
-        return self._every_term(self.fields_of(node), terms)
+        terms = [self._words(word) for word in words[:-1]]
+        terms.append({None: f'"{words[-1]}"*'})
+        return self._every_term(fields, terms)
 
     @handles(Phrase)
     def phrase(self, node: Phrase) -> TextPart:
         words = WORD.findall(node.text)
         if not words:
             return self.empty()
-        return self._subquery(self.fields_of(node), '"' + " ".join(words) + '"')
+        fields = self.fields_of(node)
+        return self._subquery(fields, self._words(" ".join(words)))
 
     @handles(Nearest)
     def nearest(self, node: Nearest) -> TextPart:
@@ -405,6 +479,8 @@ class SQLiteBackend(SqlBackend):
         emulated=frozenset(
             {
                 Feature.FACET_SEARCH,
+                Feature.TEXT_LANGUAGE,
+                Feature.TEXT_STEMMING,
                 Feature.TEXT_FUZZY,
                 Feature.TEXT_TYPO_RULES,
                 Feature.TEXT_TYPO_PER_SEARCH,
@@ -420,6 +496,14 @@ class SQLiteBackend(SqlBackend):
         )
         if "'" in self.tokenize:
             raise ConfigurationError("The FTS5 tokenize option can't contain quotes.")
+        self.native_language = None
+        if self.tokenize.lower().split()[:1] == ["porter"]:
+            self.native_language = "en"
+            self.features = replace(
+                self.features,
+                supported=self.features.supported | {Feature.TEXT_STEMMING},
+                emulated=self.features.emulated - {Feature.TEXT_STEMMING},
+            )
         self.fts_name = f"{self.table_name}_fts"
         # A virtual table: described for queries, created by setup().
         self.fts = sa.table(
@@ -503,6 +587,12 @@ class SQLiteBackend(SqlBackend):
         return part, source
 
     def setup(self, index: type["Index"]) -> None:
+        tokenize = self.tokenize
+        if self.native_language and not self.features.has(Feature.TEXT_STEMMING):
+            # A stand-in for an engine without stemming needs the tokenizer
+            # underneath Porter, whose default is unicode61.
+            parts = tokenize.split(maxsplit=1)
+            tokenize = parts[1] if len(parts) > 1 else "unicode61"
         with self.connection.atomic():
             self.run(CreateTable(self.table, if_not_exists=True))
             try:
@@ -511,7 +601,7 @@ class SQLiteBackend(SqlBackend):
                     sa.text(
                         f'CREATE VIRTUAL TABLE IF NOT EXISTS "{self.fts_name}" USING '
                         "fts5(index_name UNINDEXED, doc_id UNINDEXED, field UNINDEXED, "
-                        f"content, tokenize = '{self.tokenize}')"
+                        f"content, tokenize = '{tokenize}')"
                     )
                 )
                 # Every indexed word, for spelling suggestions.
@@ -536,14 +626,9 @@ class SQLiteBackend(SqlBackend):
                     ) from exc
                 raise
 
-    @staticmethod
-    def _text(value: Any) -> str:
-        if isinstance(value, list | tuple):
-            return "\n".join(str(item) for item in value if item is not None)
-        return "" if value is None else str(value)
-
     def write(self, name: str, index: type["Index"], docs: list[Document]) -> int:
         searchable = [boost.field for boost in index.searchable_fields()]
+        stemmers = stemming.for_index(index, self.features, native=self.native_language)
         if len(searchable) > _FIELDS:
             raise ConfigurationError(
                 f"{index._meta.name} has more than {_FIELDS} searchable fields."
@@ -569,29 +654,43 @@ class SQLiteBackend(SqlBackend):
                 ).returning(table.c.id)
                 row_id = self.connection.execute(upsert).rows[0][0]
                 self._delete_text([row_id])
-                self.connection.executemany(
-                    text_rows,
-                    [
-                        {
-                            "rowid": row_id * _FIELDS + position,
-                            "index_name": name,
-                            "doc_id": doc.id,
-                            "field": field_name,
-                            "content": text,
-                        }
-                        for position, field_name in enumerate(searchable)
-                        if (text := self._text(doc.data.get(field_name)))
-                    ],
-                )
+                rows = []
+                for position, field in enumerate(searchable):
+                    if not (text := sqlite_stems.text(doc.data.get(field))):
+                        continue
+                    row_id_fts = row_id * _FIELDS + position
+                    row = {
+                        "rowid": row_id_fts,
+                        "index_name": name,
+                        "doc_id": doc.id,
+                        "field": field,
+                        "content": text,
+                    }
+                    rows.append(row)
+                    if stem := stemmers.get(field):
+                        # Negative rowids mirror the original rows, keeping the
+                        # full 64 fields available even if all need stemming.
+                        rows.append(
+                            {
+                                **row,
+                                "rowid": -row_id_fts,
+                                "field": sqlite_stems.field(field),
+                                "content": sqlite_stems.forms(text, stem),
+                            }
+                        )
+                self.connection.executemany(text_rows, rows)
         return len(docs)
 
     def _delete_text(self, row_ids: list[int]) -> None:
         fts = self.fts
         for row_id in row_ids:
+            first = row_id * _FIELDS
+            last = first + _FIELDS - 1
             self.run(
                 sa.delete(fts).where(
-                    fts.c.rowid.between(
-                        row_id * _FIELDS, row_id * _FIELDS + _FIELDS - 1
+                    sa.or_(
+                        fts.c.rowid.between(first, last),
+                        fts.c.rowid.between(-last, -first),
                     )
                 )
             )

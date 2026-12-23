@@ -23,7 +23,11 @@ Each configured alias has its own documents. The documents are lost when the pro
 
 ## Text matching and ranking
 
-A word is a run of letters, digits, underscores and combining marks, as defined by `python_sift.text.words.WORD`. Words are compared without regard to case. There is no stemming, and no stopwords are removed.
+A word is a run of letters, digits, underscores and combining marks, as defined by `python_sift.text.words.WORD`. Words are compared without regard to case.
+
+Set `TextField(language="nl")` to match Dutch word forms: "katten" finds "kat". For each [supported language](../../guides/fields.md#text-fields), sift uses Snowball in Python. It keeps stems alongside the original words, so indexing takes more memory. Rebuild after changing a field's language. Fields without a known language match words as written. A language doesn't add a stopword list.
+
+`Match`, `Phrase` and the complete words in `Autocomplete` use stems. Prefixes, `Fuzzy` and spelling suggestions use the original words. `Match(prefix_last=True)` tries the last word both ways. Highlights show the original text.
 
 A document's score is the number of times the query's words occur in each searched field, multiplied by the field's boost. The score is predictable, which helps in tests. It isn't a model of any engine's relevance, so tests should assert which documents match and in what order, not scores.
 
@@ -31,8 +35,8 @@ A document's score is the number of times the query's words occur in each search
 
 | State | Features |
 |---|---|
-| Emulated | Synonyms and stopwords (applied to the query), search box syntax, more like this, facet value search, hybrid search |
-| Unsupported | Per-field `language`, custom analyzers, `analyze()`, snapshots, `native()` hooks |
+| Emulated | Per-field `language` and stemming, synonyms and stopwords (applied to the query), search box syntax, more like this, facet value search, hybrid search |
+| Unsupported | Custom analyzers, `analyze()`, snapshots, `native()` hooks |
 | Native | Everything else, including `Fuzzy` with [typo rules](../../guides/searching.md#typo-rules) (typos counted exactly) and vector search. Vector search is exact: every candidate is scored. |
 
 The memory backend has no engine request for a `native()` hook to edit. A search with a hook raises `UnsupportedFeature` rather than run without it. This also holds with `behave_like`, because the memory backend can't run the other engine's hook.

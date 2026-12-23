@@ -378,7 +378,15 @@ def test_engine_options_are_checked_and_saved(analyzing, admin_client: Client):
 
 def test_engines_that_read_no_field_settings_get_no_controls_for_them(
     admin_client: Client,
+    monkeypatch,
 ):
+    from python_sift.backends.base.features import Feature, Features
+
+    backend = backends["default"]
+    supported = frozenset(Feature) - {Feature.TEXT_LANGUAGE, Feature.TEXT_STEMMING}
+    monkeypatch.setattr(
+        backend, "features", backend.features.within(Features(supported=supported))
+    )
     FieldConfig.objects.create(
         index_name="testapp.article",
         name="title",

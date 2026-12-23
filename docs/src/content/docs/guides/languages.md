@@ -16,7 +16,7 @@ sift can store translations in two ways:
 | Content that isn't translated yet | Found and shown in the default language | Missing unless you fill it in |
 | Synonyms and stopwords | For every language, or for one | For every language, or for one |
 | How often words occur, for ranking | Counted over all languages | Counted per language |
-| Engines | Those with a language per field: Elasticsearch, OpenSearch, Solr, Meilisearch, Typesense, PostgreSQL | Any |
+| Engines | Any | Any |
 
 Use translated fields for a few languages over one shared catalogue. Most shops and sites fit this case. Prices and facets are the same in every language, and a product that isn't translated yet should still be found.
 

@@ -46,13 +46,13 @@ In Django, the backend runs on Django's own connection, the same way as the [Pos
 
 ## How your index is stored
 
-`sift setup` creates three tables:
+`sift setup` creates four tables:
 
 | Table | Holds |
 |---|---|
 | The documents table | One row per document, with `index_name`, `doc_id` and `data` (the document as JSON). |
-| An FTS5 table | One row per searchable field of each document, so matches can be ranked per field. |
-| An `fts5vocab` table over the FTS5 table | The indexed words, for "did you mean". |
+| An FTS5 table | One row per searchable field of each document, plus one row of stems per field where sift matches word forms. |
+| Two `fts5vocab` tables over the FTS5 table | Every occurrence of each word, for "did you mean", and each distinct word, for typo matching. |
 
 ## Text matching and ranking
 
@@ -64,11 +64,15 @@ In Django, the backend runs on Django's own connection, the same way as the [Pos
 | `Autocomplete` | All the words, with the last as a prefix (`"pol"*`), combined like `Operator.AND` |
 | `Fuzzy` | The indexed words within each typed word's typos, found in FTS5's vocabulary (`fts5vocab`) and counted by a Python function on the connection. A word spelled right counts fully, one with typos half. Follows the [typo rules](../../guides/searching.md#typo-rules). |
 
-Ranking uses FTS5's BM25 with its default parameters. Each field's score is multiplied by the field's boost, and the scores are summed. The BM25 parameters can't be configured.
+Ranking uses FTS5's BM25 with its default parameters. If a field matches through both the original words and their stems, sift keeps the better score. Each field's score is multiplied by the field's boost, and the scores are summed. The BM25 parameters can't be configured.
 
-Language analysis comes from the `tokenize` option, and applies to the whole backend.
+Set `TextField(language="nl")` to match Dutch word forms: "katten" finds "kat". For each [supported language](../../guides/fields.md#text-fields), sift uses Snowball in Python when indexing and searching. This costs an extra FTS5 row per field with a language. Rebuild after changing the language. A language doesn't add a stopword list.
 
-Highlighting uses FTS5's `highlight()` function. sift cuts the snippets itself.
+`Match`, `Phrase` and the complete words in `Autocomplete` search both the original words and their stems. This keeps accent-insensitive matching and lets you search existing documents before you rebuild to add word forms. Prefixes, `Fuzzy` and spelling suggestions use the original words.
+
+The `tokenize` option applies to every row, including fields without a known language. With `porter unicode61`, SQLite stems English itself, even for prefixes and spelling suggestions. Use the default tokenizer for mixed languages, so English stemming doesn't apply to other languages. When `behave_like` names an engine without stemming, sift leaves `porter` out when creating the table. SQLite can't change the tokenizer of an existing FTS5 table.
+
+Highlighting uses FTS5's `highlight()` function. sift puts the marks on the original words and cuts the snippets itself.
 
 ## Filters, facets and sorting
 
@@ -81,9 +85,9 @@ Highlighting uses FTS5's `highlight()` function. sift cuts the snippets itself.
 
 | State | Features |
 |---|---|
-| Emulated | `Fuzzy` and typo rules (through FTS5's vocabulary), synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
+| Emulated | Per-field `language` and stemming (except English with `porter`), `Fuzzy` and typo rules (through FTS5's vocabulary), synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
 | Limited | "Did you mean" only suggests words with the same first letter. Vector search is exact: it scans the rows that pass the filters. |
-| Unsupported | Per-field `language`, custom analyzers, `analyze()`, snapshots |
+| Unsupported | Custom analyzers, `analyze()`, snapshots |
 | Native | Everything else |
 
 ## Engine features

@@ -79,6 +79,6 @@ def test_wagtails_console_offers_only_what_the_engine_can_do(admin_client):
     assert (answer.status_code, answer["Location"]) == (302, "/admin/sift/")
     page = admin_client.get("/admin/sift/wagtailcore.page/fields/title/")
     shown = page.content.decode()
-    assert 'name="language"' not in shown and 'name="analyzer"' not in shown
+    assert 'name="language"' in shown and 'name="analyzer"' not in shown
     assert 'name="recipe" value="exact"' in shown
     assert 'name="recipe" value="typing"' not in shown, "needs analyzers"

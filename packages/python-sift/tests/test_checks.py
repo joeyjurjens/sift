@@ -100,8 +100,17 @@ def test_checks_find_searches_the_engine_would_refuse():
     assert all("checks_titled" in issue.message for issue in errors)
 
 
-def test_checks_report_field_settings_a_backend_ignores():
-    found = checks.check([Titled], handler().__getitem__)
+def test_checks_report_a_language_only_where_the_backend_ignores_it():
+    backend = handler()["dev"]
+    found = checks.check([Titled], {"dev": backend}.__getitem__)
+    assert not any(issue.id == "sift.W102" for issue in found)
+    backend.features = backend.features.within(
+        Features(
+            supported=frozenset(Feature)
+            - {Feature.TEXT_LANGUAGE, Feature.TEXT_STEMMING}
+        )
+    )
+    found = checks.check([Titled], {"dev": backend}.__getitem__)
     assert any(
         issue.id == "sift.W102" and "checks_titled.body" in issue.message
         for issue in found

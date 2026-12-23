@@ -26,6 +26,8 @@ class ExplainingBackend(MemoryBackend):
     features = dataclasses.replace(
         MemoryBackend.features,
         supported=MemoryBackend.features.supported | {Feature.TEXT_ANALYZERS},
+        emulated=MemoryBackend.features.emulated
+        - {Feature.TEXT_LANGUAGE, Feature.TEXT_STEMMING},
     )
 
     def _explain(self, analyzer, text, searching):

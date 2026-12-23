@@ -8,7 +8,7 @@ from django.test import Client
 import pytest
 
 from django_sift.console import capabilities
-from python_sift.backends.base.features import Feature
+from python_sift.backends.base.features import Feature, Features
 from python_sift.backends.base.handler import backends
 from python_sift.backends.memory import MemoryBackend
 from tests.testapp.sift import ArticleIndex
@@ -21,10 +21,8 @@ INDEX = "/admin/django_sift/searchindex/testapp.article/"
 class ForgivingBackend(MemoryBackend):
     """Stands in for an engine that matches despite typos and reads text by language."""
 
-    features = dataclasses.replace(
-        MemoryBackend.features,
-        supported=MemoryBackend.features.supported
-        | {Feature.TEXT_FUZZY, Feature.TEXT_LANGUAGE},
+    features = MemoryBackend.features.within(
+        Features(supported=frozenset(Feature) - {Feature.TEXT_STEMMING})
     )
 
 
@@ -67,7 +65,7 @@ def forgiving(settings):
 
 def test_what_any_of_an_index_s_backends_can_do_counts():
     can = capabilities.of_index(ArticleIndex)
-    assert not can.analyzers and not can.languages and can.fuzzy
+    assert not can.analyzers and can.languages and can.stemming and can.fuzzy
     assert can.can(Feature.RANKING_PINNED)
     assert can.engine_names == "the memory backend"
 
@@ -94,7 +92,7 @@ def test_engines_read_as_a_sentence():
 def test_a_section_the_engines_cant_do_leaves_the_sidebar(
     admin_client: Client, monkeypatch
 ):
-    monkeypatch.setitem(capabilities.SECTIONS, "relevance", Feature.TEXT_STEMMING)
+    monkeypatch.setitem(capabilities.SECTIONS, "relevance", Feature.REQUEST_HOOKS)
     overview = admin_client.get(INDEX).content.decode()
     assert f'href="{INDEX}relevance/"' not in overview
     answer = admin_client.get(INDEX + "relevance/", follow=True)

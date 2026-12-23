@@ -90,7 +90,7 @@ title = sift.TextField(boost=3, autocomplete=True, language="nl")
 |---|---|---|
 | `boost` | `1.0` | How much a match in this field counts, relative to other fields |
 | `autocomplete` | `False` | Search-as-you-type queries read this field. See [Autocomplete](autocomplete.md). |
-| `language` | the backend's | The language to analyse the text in. This controls stemming and stopwords, so that "fietsen" finds "fiets". |
+| `language` | the backend's | The language to analyse the text in. Depending on the engine, it controls word splitting, stemming (so "katten" finds "kat") and stopwords. |
 | `analyzer` | `None` | A custom analyzer, on Elasticsearch, OpenSearch and Solr |
 
 Languages are two-letter codes. sift supports `ar`, `da`, `de`, `en`, `es`, `fi`, `fr`, `hu`, `it`, `nl`, `no`, `pt`, `ro`, `ru`, `sv` and `tr`, which are listed in `python_sift.text.languages.LANGUAGES`. Changing a field's language requires a rebuild.
@@ -104,7 +104,7 @@ Each engine applies `language` in its own way:
 | Typesense | `locale` and `stem` |
 | PostgreSQL | The language's text search configuration, per field |
 | Meilisearch | Tokenization only, through `localizedAttributes`. Meilisearch doesn't stem. |
-| SQLite, memory | Not available |
+| SQLite, memory | sift uses Snowball to match word forms in the field's language |
 
 ### Analyzers
 
