@@ -320,10 +320,17 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
                     and "max_gram" in spec
                     and "min_gram" in spec
                 ):
+                    nested = dict(settings.get("index", {}))
                     settings["max_ngram_diff"] = max(
                         int(settings.get("max_ngram_diff", 1)),
+                        int(settings.pop("index.max_ngram_diff", 1)),
+                        int(nested.pop("max_ngram_diff", 1)),
                         int(spec["max_gram"]) - int(spec["min_gram"]),
                     )
+                    if nested:
+                        settings["index"] = nested
+                    else:
+                        settings.pop("index", None)
         return settings
 
     def alias_indices(self, alias: str) -> list[str]:

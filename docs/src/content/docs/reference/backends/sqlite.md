@@ -66,7 +66,7 @@ In Django, the backend runs on Django's own connection, the same way as the [Pos
 
 Ranking uses FTS5's BM25 with its default parameters. If a field matches through both the original words and their stems, sift keeps the better score. Each field's score is multiplied by the field's boost, and the scores are summed. The BM25 parameters can't be configured.
 
-For a multiword `Match`, FTS5's `NEAR` gives a field extra score when all the search words occur in any order with at most three other tokens between them. Consecutive words get a second bonus. For example, a search for "blue jacket" ranks "Blue jacket, size medium" above "Jacket, size medium, blue", all else equal. Words farther apart or in different fields still match as usual. On fields with custom analyzers, distance is measured in indexed tokens.
+For a multiword `Match`, FTS5's `NEAR` gives a field extra score when all the search words occur in any order with at most three other tokens between them. Consecutive words get a second bonus. For example, a search for "blue jacket" ranks "Blue jacket, size medium" above "Jacket, size medium, blue", all else equal. Words farther apart or in different fields still match as usual. Distance is measured in indexed tokens. With custom analyzers or the `trigram` tokenizer, even neighboring words can be too many tokens apart for the bonus.
 
 Set `TextField(language="nl")` to match Dutch word forms: "katten" finds "kat". For each [supported language](../../guides/fields.md#text-fields), sift uses Snowball in Python when indexing and searching. This costs an extra FTS5 row per field with a language. Rebuild after changing the language. A language doesn't add a stopword list.
 
