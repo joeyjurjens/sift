@@ -273,13 +273,17 @@ parsed.text  # "quiet"
 search = parsed.apply(PlaceIndex.search())
 ```
 
-`apply()` sets the remaining text and adds every extracted condition to the search's existing filters. If all the words became filters, the search needs no text. Use `parsed.matches` to show visitors which filters you applied. Each item has the original `phrase` and its filter `condition`.
+`apply()` sets the remaining text and adds every extracted condition to the search's existing filters. If all the words became filters, or only punctuation is left, the search needs no text. Use `parsed.matches` to show visitors which filters you applied. Each item has the original `phrase` and its filter `condition`.
 
 Matching goes from left to right, ignoring case and choosing the longest matching phrase at each position. Phrases consist of whitespace-separated tokens, so "red" won't match "redwood" or "red-hot". Quoted text and `-exclusions` stay text. A standalone `or` outside quotes leaves the entire query alone, since extracting one alternative could change its meaning.
 
 `Bound` reads the next token as the field's number or date. Use `lt`, `lte`, `gt` or `gte` for less than, at most, greater than or at least. Invalid values such as "under many" stay text.
 
-For [search parameters](../reference/search-params.md), declare `q = Query(extract=rules)`. A Django search form takes `q = QueryField(extract=rules)`. Both keep the original input and apply the configured profile, prefix matching or syntax to the remaining text.
+A rule must be a filter. `QueryFilters` raises `ConfigurationError` for text queries such as `Match` and for vector queries.
+
+For [search parameters](../reference/search-params.md), declare `q = Query(extract=rules)`. A Django search form takes `q = QueryField(extract=rules)`. Both keep the original input and apply the configured profile, prefix matching or syntax to the remaining text. If the input ends in a filter phrase, as in "quiet apartments", the visitor has finished typing "quiet", so it only matches as a whole word.
+
+Spelling suggestions cover the whole input. For "qiet apartments under 200", `results.suggest()` gives "quiet apartments under 200", so a "did you mean" link keeps the filters. sift reads the corrected input with your rules before suggesting it. If a corrected word completes another filter phrase, sift runs one more search to check that the input still finds something. It suggests nothing if the corrected input would lose a filter. Replacing the query yourself, with `search.query("other text")`, makes suggestions correct only that text.
 
 ## Filtering
 

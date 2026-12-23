@@ -50,6 +50,7 @@ from python_sift.schema.objects import Object
 
 if TYPE_CHECKING:
     from python_sift.backends.base.base import BaseBackend
+    from python_sift.interpret import Interpretation
     from python_sift.query.spelling import Suggestion
     from python_sift.results import Hit, Results
     from python_sift.schema.index import Index
@@ -131,6 +132,15 @@ class Search[I: "Index"]:
     index: type[I]
     spec: SearchSpec = SearchSpec()
     alias: str | None = None
+    _interpretation: "Interpretation | None" = field(
+        default=None, repr=False, compare=False
+    )
+    """How the typed input became this query and its filters, so that
+    ``results.suggest()`` can correct the whole input."""
+
+    def __getstate__(self) -> dict[str, Any]:
+        # It refers to every rule of the project's phrase dictionary.
+        return {**self.__dict__, "_interpretation": None}
 
     def query(
         self,
@@ -638,6 +648,10 @@ class Search[I: "Index"]:
         text = typed_text(query)
         # Kept here, on what the caller gets: cached results never hold it.
         search = corrections.remembered(self, results.index, alias) if text else None
+        typed = self._interpretation
+        if search is not None and typed is not None and typed.text != text:
+            # The query was replaced after the input was read.
+            search = replace(search, _interpretation=None)
         results = replace(results, alias=alias, query_text=text, _search=search)
         results = matching.annotate(self.spec, results)
         return trimmed(results, self.spec.fields)

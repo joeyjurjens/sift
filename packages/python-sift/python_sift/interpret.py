@@ -3,18 +3,46 @@
 import re
 import unicodedata
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from python_sift.backends.base.steps import Steps
 from python_sift.exceptions import ConfigurationError
-from python_sift.query.nodes import Compare, Comparison, Node
+from python_sift.query import corrections
+from python_sift.query.nodes import (
+    Compare,
+    Comparison,
+    Hybrid,
+    Match,
+    Nearest,
+    NearestText,
+    Node,
+    Pinned,
+    SimilarTo,
+    TextNode,
+    UserQuery,
+    ValueMatch,
+    transform,
+)
+from python_sift.query.spelling import Suggestion, correct
 from python_sift.schema.fields import Field, Ordered
+from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
     from python_sift.query.search import Search
     from python_sift.schema.index import Index
 
 _TOKEN = re.compile(r'-?"[^"]*"?|[^\s"]+')
+_RANKED = (
+    TextNode,
+    ValueMatch,
+    SimilarTo,
+    Nearest,
+    NearestText,
+    Hybrid,
+    Pinned,
+)
+"""Queries that rank documents, which a filter can't."""
 
 
 def _key(word: str) -> str:
@@ -53,12 +81,76 @@ class Extracted:
 @dataclass(frozen=True)
 class Interpretation:
     text: str
+    """What's left to search for; empty when only punctuation is."""
     matches: tuple[Extracted, ...]
+    source: str
+    """The input as typed."""
+    ends_in_match: bool
+    """Whether the last word became (part of) a filter. The text's own last
+    word is then complete, not still being typed."""
+    _kept: tuple[tuple[int, int], ...] = field(repr=False, compare=False)
+    """Where in ``source`` the tokens left as text are."""
+    _rules: "QueryFilters" = field(repr=False, compare=False)
 
     def apply[I: "Index"](self, search: "Search[I]") -> "Search[I]":
-        return search.filter(*(match.condition for match in self.matches)).query(
+        found = search.filter(*(match.condition for match in self.matches)).query(
             self.text
         )
+        return replace(found, _interpretation=self)
+
+    def corrected(self, suggestion: Suggestion) -> Suggestion | None:
+        """``suggestion``, a correction of ``text``, for the whole input:
+        filter phrases as typed, the other words corrected. ``None`` when
+        that input would lose one of the filters."""
+        found = self._corrected(suggestion)
+        return found[0] if found is not None else None
+
+    def verified(
+        self, search: "Search[Any]", suggestion: Suggestion
+    ) -> Steps[Suggestion | None]:
+        """``corrected()``, for a ``suggestion`` that ``search`` bears out.
+        A corrected word can complete a filter phrase; what the input then
+        finds takes another search to know."""
+        found = self._corrected(suggestion)
+        if found is None:
+            return None
+        whole, reading = found
+        if reading.text == suggestion.text and reading.matches == self.matches:
+            return whole
+        search = corrections.with_text(
+            search.filter(*(match.condition for match in reading.matches)),
+            reading.text,
+        )
+        query = search.spec.query
+        if not reading.text or query is None:
+            search = search.query(None)
+        elif reading.ends_in_match:
+            search = search.query(transform(query, _whole_words))
+        proven = Suggestion(reading.text, {})
+        return whole if (yield from corrections.borne_out(search, proven)) else None
+
+    def _corrected(
+        self, suggestion: Suggestion
+    ) -> tuple[Suggestion, "Interpretation"] | None:
+        parts: list[str] = []
+        at = 0
+        for start, end in self._kept:
+            token = self.source[start:end]
+            fixed = correct(token, suggestion.corrections)
+            parts += (self.source[at:start], fixed.text if fixed else token)
+            at = end
+        source = "".join((*parts, self.source[at:]))
+        reading = self._rules.parse(source)
+        conditions = [match.condition for match in reading.matches]
+        if any(match.condition not in conditions for match in self.matches):
+            return None
+        return replace(suggestion, text=source), reading
+
+
+def _whole_words(node: Node) -> Node:
+    if isinstance(node, Match | UserQuery) and node.prefix_last:
+        return replace(node, prefix_last=False)
+    return node
 
 
 @dataclass
@@ -76,6 +168,13 @@ class QueryFilters:
         for phrase, rule in rules.items():
             if not isinstance(rule, Node | Bound):
                 raise ConfigurationError(f"Expected a filter or Bound for {phrase!r}.")
+            if isinstance(rule, Node) and any(
+                isinstance(node, _RANKED) for node in rule.walk()
+            ):
+                raise ConfigurationError(
+                    f"The rule for {phrase!r} is a text or vector query. Give a "
+                    "filter, such as `Index.field == value`."
+                )
             words = _key(phrase).split()
             if (
                 not words
@@ -96,9 +195,10 @@ class QueryFilters:
         keys = [_key(token[0]) for token in tokens]
         # Extracting a single branch of an alternative would turn OR into AND.
         if "or" in keys:
-            return Interpretation(text, ())
+            return self._unchanged(text)
         matches: list[Extracted] = []
-        kept: list[str] = []
+        kept: list[re.Match[str]] = []
+        ends_in_match = False
         start = 0
         while start < len(tokens):
             branch = self._root
@@ -116,11 +216,34 @@ class QueryFilters:
                 if rule is not None:
                     best = (end, rule)
             if best is None:
-                kept.append(tokens[start][0])
+                kept.append(tokens[start])
+                if WORD.search(tokens[start][0]):
+                    ends_in_match = False
                 start += 1
             else:
                 end, condition = best
                 phrase = text[tokens[start].start() : tokens[end - 1].end()]
                 matches.append(Extracted(phrase, condition))
+                ends_in_match = True
                 start = end
-        return Interpretation(" ".join(kept) if matches else text, tuple(matches))
+        if not matches:
+            return self._unchanged(text)
+        left = " ".join(token[0] for token in kept)
+        return Interpretation(
+            left if WORD.search(left) else "",
+            tuple(matches),
+            source=text,
+            ends_in_match=ends_in_match,
+            _kept=tuple(token.span() for token in kept),
+            _rules=self,
+        )
+
+    def _unchanged(self, text: str) -> Interpretation:
+        return Interpretation(
+            text,
+            (),
+            source=text,
+            ends_in_match=False,
+            _kept=((0, len(text)),),
+            _rules=self,
+        )

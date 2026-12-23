@@ -207,9 +207,14 @@ class Results[I: "Index"]:
         (``python_sift.query.corrections``). ``verify=False`` skips that
         search and corrects from every searchable field.
 
+        When phrases of the input became filters (``python_sift.interpret``),
+        the suggestion is the whole input, with those phrases as typed.
+        There is none if the corrected input would lose one of the filters.
+
         None also when the backend has no suggestions (``Feature.TEXT_SUGGEST``),
         there was no text, or the results were pickled, which leaves out the
-        search to verify with. Each corrected word missing from the first
+        search to verify with (and, for ``verify=False``, the filter
+        phrases). Each corrected word missing from the first
         matching hit can take another lookup, so call it when the search
         found little, e.g. ``if not results.total``.
         """
@@ -221,7 +226,7 @@ class Results[I: "Index"]:
 
             return run(self._verified(self.query_text))
         fields = [boost.field for boost in self.index.searchable_fields()]
-        return backend.suggest(self.index, self.query_text, fields)
+        return self._as_typed(backend.suggest(self.index, self.query_text, fields))
 
     async def asuggest(self, *, verify: bool = True) -> "Suggestion | None":
         backend = self._suggesting_backend()
@@ -232,14 +237,26 @@ class Results[I: "Index"]:
 
             return await arun(self._verified(self.query_text))
         fields = [boost.field for boost in self.index.searchable_fields()]
-        return await backend.asuggest(self.index, self.query_text, fields)
+        return self._as_typed(
+            await backend.asuggest(self.index, self.query_text, fields)
+        )
+
+    def _as_typed(self, suggestion: "Suggestion | None") -> "Suggestion | None":
+        typed = self._search._interpretation if self._search is not None else None
+        if suggestion is None or typed is None:
+            return suggestion
+        return typed.corrected(suggestion)
 
     def _verified(self, text: str) -> "Steps[Suggestion | None]":
         from python_sift.query import corrections
 
         if self._search is None:
             return None
-        return (yield from corrections.verified(self._search, text))
+        suggestion = yield from corrections.verified(self._search, text)
+        typed = self._search._interpretation
+        if suggestion is None or typed is None:
+            return suggestion
+        return (yield from typed.verified(self._search, suggestion))
 
     def _suggesting_backend(self) -> Any:
         from python_sift.backends.base.features import Feature

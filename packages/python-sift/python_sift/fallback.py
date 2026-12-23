@@ -78,7 +78,11 @@ def _attempts[I: "Index"](
             if found.hits and (
                 yield from corrections.borne_out(corrected, suggestion, found)
             ):
-                return MatchResult(corrected, found, "spelling", suggestion)
+                typed = search._interpretation
+                if typed is not None and typed.text == original.query_text:
+                    suggestion = yield from typed.verified(search, suggestion)
+                if suggestion is not None:
+                    return MatchResult(corrected, found, "spelling", suggestion)
     for name, query in choices:
         other = search.query(query)
         found = yield Call(other.execute, other.aexecute)

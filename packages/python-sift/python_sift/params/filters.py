@@ -4,7 +4,7 @@ named ranges and date ranges."""
 import copy
 import datetime as dt
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, Self
 
@@ -50,6 +50,10 @@ class Query(Param[str]):
     because text from a search box may still be being typed: "trai" finds
     "train". Whole words rank first. ``prefix_last=False`` matches whole
     words only.
+
+    ``extract`` turns phrases into filters first
+    (``python_sift.interpret.QueryFilters``). When the text ends in such a
+    phrase, the word before it is complete and only matches whole.
     """
 
     def __init__(
@@ -92,12 +96,20 @@ class Query(Param[str]):
     def apply(self, search: "Search[Any]", value: str | None) -> "Search[Any]":
         if not value:
             return search
-        if self.extract is not None:
-            parsed = self.extract.parse(value)
+        parsed = self.extract.parse(value) if self.extract is not None else None
+        prefix_last = self.prefix_last
+        if parsed is not None:
             search = search.filter(*(match.condition for match in parsed.matches))
             value = parsed.text
-            if not value:
-                return search.query(None)
+            prefix_last = prefix_last and not parsed.ends_in_match
+        found = self._query(search, value, prefix_last)
+        return replace(found, _interpretation=parsed)
+
+    def _query(
+        self, search: "Search[Any]", value: str, prefix_last: bool
+    ) -> "Search[Any]":
+        if not value:
+            return search.query(None)
         if self.syntax:
             # Quotes, -exclusions and "or", as typed; see sift.query.syntax.
             boosts = tuple(
@@ -105,14 +117,14 @@ class Query(Param[str]):
                 for item in self.fields or ()
             )
             return search.query(
-                UserQuery(value, fields=boosts, prefix_last=self.prefix_last),
+                UserQuery(value, fields=boosts, prefix_last=prefix_last),
                 min_prefix_length=self.min_prefix_length,
             )
         return search.query(
             value,
             fields=self.fields,
             profile=self.profile,
-            prefix_last=self.prefix_last,
+            prefix_last=prefix_last,
             min_prefix_length=self.min_prefix_length,
         )
 
