@@ -54,7 +54,12 @@ from python_sift.backends.esfamily.mapping import (
     sources,
 )
 from python_sift.backends.esfamily.results import expired_snapshot, parse_response
-from python_sift.exceptions import ConfigurationError, DocumentError, UnsupportedFeature
+from python_sift.exceptions import (
+    BackendError,
+    ConfigurationError,
+    DocumentError,
+    UnsupportedFeature,
+)
 from python_sift.query import typos
 from python_sift.query.embedding import find_text
 from python_sift.query.facets import FACET_SCAN, TermsFacet
@@ -561,30 +566,38 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         wanted = min(FACET_SCAN, size * 4)
         scan = replace(spec, facets=(TermsFacet(field, size=wanted),))
         body = self.request(index, scan)
+        if not spec.native:
+            body.update(size=0, track_total_hits=False)
+            body.pop("collapse", None)
+            body.pop("sort", None)
         name = f"facet_{field}"
         terms = body["aggs"][name]["aggs"]["values"]["terms"]
         alias = self.alias_name(index)
 
         def fetch() -> Json:
             response = self.search(alias, body)
-            if response.get("timed_out") or response.get("_shards", {}).get("failed"):
-                raise UnsupportedFeature(
-                    "facet value search with an incomplete response", backend=self.alias
+            if response.get("timed_out"):
+                raise BackendError(f"{self.alias}: facet value search timed out.")
+            if failed := response.get("_shards", {}).get("failed"):
+                raise BackendError(
+                    f"{self.alias}: {failed} shards failed during facet value search."
                 )
             return response["aggregations"][name]
 
-        if prefix.isascii():
+        if all(len(c.lower()) == len(c.upper()) == 1 for c in prefix):
             terms["include"] = word_prefix_pattern(prefix)
-            values = fetch()["values"]
-            matching = [
-                Bucket(item["key"], item["doc_count"])
-                for item in values["buckets"]
-                if value_matches(item["key"], prefix)
-            ]
-            if not values.get("doc_count_error_upper_bound") and (
-                len(matching) >= size or not values.get("sum_other_doc_count")
-            ):
-                return matching[:size]
+            for count in (wanted, FACET_SCAN):
+                terms["size"] = count
+                values = fetch()["values"]
+                matching = [
+                    Bucket(item["key"], item["doc_count"])
+                    for item in values["buckets"]
+                    if value_matches(item["key"], prefix)
+                ]
+                if not values.get("doc_count_error_upper_bound") and (
+                    len(matching) >= size or not values.get("sum_other_doc_count")
+                ):
+                    return matching[:size]
 
         # Composite aggregations must be top-level. Facet selections are
         # already filters on the query for a value lookup.
@@ -594,7 +607,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         }
         body["aggs"][name] = {"composite": composite}
         best: list[Bucket] = []
-        while True:
+        for _ in range(10):
             values = fetch()
             best.extend(
                 Bucket(item["key"]["value"], item["doc_count"])
@@ -603,9 +616,14 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
             )
             best.sort(key=lambda item: (-item.count, item.value))
             del best[size:]
-            if not values["buckets"] or "after_key" not in values:
+            if len(values["buckets"]) < FACET_SCAN or "after_key" not in values:
                 return best
             composite["after"] = values["after_key"]
+        raise UnsupportedFeature(
+            "searching more than 10,000 facet values with uncertain counts",
+            backend=self.alias,
+            hint="Choose a longer prefix or narrow the search with filters.",
+        )
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         return run(self._searched(index, spec))
