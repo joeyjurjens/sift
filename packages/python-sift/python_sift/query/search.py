@@ -5,10 +5,11 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
 from python_sift.backends.base.features import Feature, Support
+from python_sift.backends.base.steps import arun, run
 from python_sift.display.highlight import Snippets
 from python_sift.exceptions import FieldError
+from python_sift.query import corrections, localize, matching, picking, profiles
 from python_sift.query import cursor as cursor_tokens
-from python_sift.query import localize, matching, picking, profiles
 from python_sift.query.facets import Facet, one_per_field
 from python_sift.query.hybrid import check_hybrid
 from python_sift.query.lookups import Q
@@ -436,21 +437,38 @@ class Search[I: "Index"]:
         return self._with(query=node)
 
     def suggest(
-        self, text: str, *, fields: Sequence[Field[Any]] | None = None
+        self,
+        text: str,
+        *,
+        fields: Sequence[Field[Any]] | None = None,
+        verify: bool = False,
     ) -> "Suggestion | None":
         """Spelling suggestion ("did you mean"): ``text`` corrected, or None.
 
         Each word not in the index becomes its closest indexed word (see
         ``python_sift.query.spelling``), looked up in ``fields`` (default: all
         searchable fields). Use it when a search finds little or nothing.
+
+        ``verify=True`` only gives a correction this search finds something
+        for, as ``query(text, fields=fields)`` with its filters and other
+        options; words are then looked up in the fields that query reads.
         """
+        if verify:
+            return run(corrections.verified(self.query(text, fields=fields), text))
         return self.get_backend().suggest(
             self.stored_index(), text, self._suggest_fields(fields)
         )
 
     async def asuggest(
-        self, text: str, *, fields: Sequence[Field[Any]] | None = None
+        self,
+        text: str,
+        *,
+        fields: Sequence[Field[Any]] | None = None,
+        verify: bool = False,
     ) -> "Suggestion | None":
+        if verify:
+            search = self.query(text, fields=fields)
+            return await arun(corrections.verified(search, text))
         return await self.get_backend().asuggest(
             self.stored_index(), text, self._suggest_fields(fields)
         )
@@ -571,14 +589,17 @@ class Search[I: "Index"]:
         )
 
     def _annotate(self, results: "Results[I]", alias: str) -> "Results[I]":
-        """Remember the backend and the typed text, for ``results.suggest()``;
-        name translated fields as declared; keep only the fields ``only()``
-        asked for."""
+        """Remember the backend, the typed text and the search it was typed
+        in, for ``results.suggest()``; name translated fields as declared;
+        keep only the fields ``only()`` asked for."""
         results = localize.delocalize(self.index, self.spec, results)
         query = self.spec.query
         while isinstance(query, Pinned):
             query = query.query
-        results = replace(results, alias=alias, query_text=typed_text(query))
+        text = typed_text(query)
+        # Kept here, on what the caller gets: cached results never hold it.
+        search = corrections.remembered(self, results.index, alias) if text else None
+        results = replace(results, alias=alias, query_text=text, _search=search)
         results = matching.annotate(self.spec, results)
         return trimmed(results, self.spec.fields)
 

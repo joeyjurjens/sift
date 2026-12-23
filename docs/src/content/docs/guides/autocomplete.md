@@ -52,17 +52,29 @@ if not results.total:
     # Suggestion(text="lemon tart", corrections={"tatr": "tart"})
 ```
 
-To get a suggestion without running the search first, call `suggest()` on a search:
+sift searches for the correction before suggesting it, and returns it only if that search has a hit. It uses the same fields, matching, filters, selected facet values, language, partition, backend, rewriters and native hooks as the original search. So a visitor who follows the suggestion doesn't end up on another empty page, unless the index changed in the meantime.
+
+Pass `verify=False` to skip that check. The words then come from every searchable field, and the correction may find nothing:
 
 ```python
-RecipeIndex.search().suggest("lemon tatr")
+results.suggest(verify=False)
 ```
 
-Each word that isn't in the index is replaced by the closest word that is. Words of up to four letters may be one typo away. Longer words may be two typos away. When several words are equally close, the one found in most documents wins.
+To get a suggestion without running the search first, call `suggest()` on a search. It doesn't check the correction unless you pass `verify=True`:
 
-`suggest()` returns `None` when nothing needs correcting, or when no indexed word is close enough.
+```python
+search = RecipeIndex.search()
+search.suggest("lemon tatr")
+search.suggest("lemon tatr", fields=[RecipeIndex.title], verify=True)
+```
 
-A suggestion costs one extra request, so only ask for one when a search found little. `sift.SearchParams.to_json()` adds a suggestion itself when a search finds nothing, and so do Django's search views.
+With `verify=True`, the correction is searched for as `search.query(text, fields=fields)` would, with the filters and options of `search`.
+
+Each word that isn't in the searched fields is replaced by the closest word that is. Words of up to four letters may be one typo away. Longer words may be two typos away. When several words are equally close, the one found in most documents wins.
+
+`suggest()` returns `None` when nothing needs correcting, when no indexed word is close enough, or when a checked correction finds nothing. `results.suggest()` also returns `None` for results that were pickled, for example in a cache of your own, because pickling leaves out the search to check with. `verify=False` still works on those.
+
+Looking up a suggestion is an extra request to the engine, and checking it is an extra search. Only ask for one when a search found little. `sift.SearchParams.to_json()` adds a suggestion itself when a search finds nothing, and so do Django's search views.
 
 The backends find candidate words in different places:
 

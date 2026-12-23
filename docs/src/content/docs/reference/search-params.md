@@ -83,7 +83,7 @@ Each generated parameter's `help` is the field's display label.
 | `hits` | Each hit's `id`, `score`, `highlights` and `document`, plus `matched` when the backend reports matched positions |
 | `facets` | Each facet parameter's values, each with `value`, `label`, `count` and `selected`, plus any looks such as `colour` or `image` |
 | `stats` | The minimum and maximum of fields that have them |
-| `suggestion` | A "did you mean" text when nothing was found, else `None`. Looking it up is an extra request to the engine. |
+| `suggestion` | A "did you mean" text when nothing was found, else `None`. sift requests a correction and searches again to check that it finds a hit. |
 | `errors` | Each invalid parameter's errors, each with `code` and `message` |
 
 ## Parameters

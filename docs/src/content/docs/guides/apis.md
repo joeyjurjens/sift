@@ -59,7 +59,7 @@ async def search(request: Request):
     return await parsed.ato_json(results, fields=["title", "section"])
 ```
 
-`to_json()` returns the hits, the total, paging, the facets with their labels, the errors, and a "did you mean" suggestion when nothing was found. The suggestion costs an extra request to the engine, so async code should use `ato_json()`, which awaits it. You must name the document fields to publish in `fields`. Nothing else from the documents is sent.
+`to_json()` returns the hits, the total, paging, the facets with their labels, the errors, and a "did you mean" suggestion when nothing was found. sift asks the engine for a correction, then checks that it finds a hit with the same filters. Async code should use `ato_json()`, which awaits both steps. You must name the document fields to publish in `fields`. Nothing else from the documents is sent.
 
 Backends open their connections on first use. `search_backends.aclose_all()` closes them, including the async clients of the running event loop. Call it when the application shuts down, as the lifespan above does.
 

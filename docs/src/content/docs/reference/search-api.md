@@ -57,7 +57,7 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 |---|---|
 | `execute()`, `aexecute()` | `Results` |
 | `scan(*, size=500)`, `ascan(*, size=500)` | An iterator over every hit, fetched `size` at a time by cursor |
-| `suggest(text, *, fields=None)`, `asuggest(...)` | A "did you mean" `Suggestion`, or `None` |
+| `suggest(text, *, fields=None, verify=False)`, `asuggest(...)` | A "did you mean" `Suggestion`, or `None`. `verify=True` returns only a correction that finds something with this search's filters and options. |
 | `facet_values(field, prefix, *, size=10)`, `afacet_values(...)` | `Bucket`s of a facet whose values have a word starting with `prefix` |
 | `rewritten()` | The `SearchSpec` the backend will receive |
 | `get_backend()` | The backend the search runs on |
@@ -77,7 +77,7 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 | `from_cache` | Whether the results came from the result cache |
 | `alias` | The backend that ran the search |
 | `objects()`, `aobjects()` | For Django model indexes, the model instances in hit order |
-| `suggest()`, `asuggest()` | A "did you mean" suggestion for the text that was searched |
+| `suggest(*, verify=True)`, `asuggest(...)` | A "did you mean" `Suggestion` for the text that was searched, or `None`. It's searched for first, and returned only if that has a hit. `verify=False` skips the check. See ["Did you mean"](../guides/autocomplete.md#did-you-mean). |
 | `to_json(fields=None)` | JSON-ready data. Pass `fields` so only those document fields are published. |
 
 ### `Hit`

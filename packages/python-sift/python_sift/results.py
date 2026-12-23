@@ -7,7 +7,8 @@ from python_sift.query.sorting import by_score
 from python_sift.schema.fields import Field
 
 if TYPE_CHECKING:
-    from python_sift.query.search import SearchSpec
+    from python_sift.backends.base.steps import Steps
+    from python_sift.query.search import Search, SearchSpec
     from python_sift.query.spelling import Suggestion
     from python_sift.schema.index import Index
 
@@ -145,6 +146,13 @@ class Results[I: "Index"]:
     """The backend that ran the search."""
     query_text: str | None = None
     """The text as typed (before synonyms and other rewrites), if any."""
+    _search: "Search[I] | None" = field(default=None, repr=False, compare=False)
+    """The search as built, before rewriters: what ``suggest()`` corrects."""
+
+    def __getstate__(self) -> dict[str, Any]:
+        # A cached result keeps what was found, not the search behind it,
+        # whose filters may hold what a resolver would have turned into ids.
+        return {**self.__dict__, "_search": None}
 
     def __iter__(self) -> Iterator[Hit[I]]:
         return iter(self.hits)
@@ -191,25 +199,46 @@ class Results[I: "Index"]:
     async def aobjects(self) -> list[Any]:
         return await self.index.aload_objects([hit.id for hit in self.hits])
 
-    def suggest(self) -> "Suggestion | None":
+    def suggest(self, *, verify: bool = True) -> "Suggestion | None":
         """Spelling suggestion ("did you mean"): the typed text, corrected, or None.
 
-        None also when the backend has no suggestions (``Feature.TEXT_SUGGEST``)
-        or there was no text. It's an extra request, so call it when the
-        search found little, e.g. ``if not results.total``.
+        The correction is searched for first, with this search's fields,
+        filters and other options, and only given if that finds something
+        (``python_sift.query.corrections``). ``verify=False`` skips that
+        search and corrects from every searchable field.
+
+        None also when the backend has no suggestions (``Feature.TEXT_SUGGEST``),
+        there was no text, or the results were pickled, which leaves out the
+        search to verify with. It takes one or two extra requests, so call it
+        when the search found little, e.g. ``if not results.total``.
         """
         backend = self._suggesting_backend()
         if backend is None or self.query_text is None:
             return None
+        if verify:
+            from python_sift.backends.base.steps import run
+
+            return run(self._verified(self.query_text))
         fields = [boost.field for boost in self.index.searchable_fields()]
         return backend.suggest(self.index, self.query_text, fields)
 
-    async def asuggest(self) -> "Suggestion | None":
+    async def asuggest(self, *, verify: bool = True) -> "Suggestion | None":
         backend = self._suggesting_backend()
         if backend is None or self.query_text is None:
             return None
+        if verify:
+            from python_sift.backends.base.steps import arun
+
+            return await arun(self._verified(self.query_text))
         fields = [boost.field for boost in self.index.searchable_fields()]
         return await backend.asuggest(self.index, self.query_text, fields)
+
+    def _verified(self, text: str) -> "Steps[Suggestion | None]":
+        from python_sift.query import corrections
+
+        if self._search is None:
+            return None
+        return (yield from corrections.verified(self._search, text))
 
     def _suggesting_backend(self) -> Any:
         from python_sift.backends.base.features import Feature
