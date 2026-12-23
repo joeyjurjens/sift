@@ -62,7 +62,7 @@ Notes after a mark describe limits, such as "one geo field". PostgreSQL's `fuzzy
 | `native()` hooks | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Cursors | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (not by relevance) | – | ✓ |
 | `scan()` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (needs `order_by()` with text) | – | ✓ |
-| Snapshots | – | – | – | ✓ | ✓ | – | – | – |
+| Snapshots | E | E | E | ✓ | ✓ | E | E | E |
 | Deepest result by page number | – | – | – | 10,000 | 10,000 | 1,000 | – | – |
 | Largest page | – | – | – | – | – | – | 250 | – |
 
@@ -98,6 +98,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 | More like this | All but Elasticsearch, OpenSearch | Reads the given documents, takes their most frequent words (`terms=`, default 12), and searches for those | One extra request. `terms=` and `fields=` are per search. |
 | Pinned results | OpenSearch, Solr | Each pinned id as a clause with a constant score above any relevance score | None |
 | Pinned results | Meilisearch | Fetches the pinned documents first, then searches without them | One extra request |
+| [Snapshots](../../guides/searching.md#snapshots) | All but Elasticsearch and OpenSearch | Keeps ordered hits in the backend instance | Fetches all hits up front. Up to 32 snapshots of at most 10,000 hits each. |
 | Nested `match()` | Meilisearch | Stores filterable values by position and checks all conditions at the same position | A larger index and one extra request to find the longest list |
 | Keyword fields in text searches | Meilisearch, Typesense | Checks normalized values and combines their matches with text hits, except for native search syntax | One filter search per keyword field, plus an exact lookup for a full prefix window. Up to 1,000 combined hits for ranking, totals and facets. |
 | Multi-select facets | Meilisearch, Typesense | One extra query per selected facet, so its own counts ignore its selection | Extra queries, in the same multi-search request |

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import secrets
 from dataclasses import replace
@@ -5,6 +6,7 @@ from dataclasses import replace
 import pytest
 
 from python_sift import indexing
+from python_sift.backends.base.features import Feature, Limits
 from python_sift.backends.base.handler import backends
 from python_sift.exceptions import InvalidCursor, UnsupportedFeature
 from python_sift.query import cursor, range_selection
@@ -94,14 +96,86 @@ def test_after_restores_the_snapshot():
     assert search.after(token).spec.snapshot == Snapshot(45, "pit-7")
 
 
-def test_snapshot_needs_a_backend_with_one():
-    with pytest.raises(UnsupportedFeature, match="snapshot"):
-        PlaceIndex.search().snapshot().execute()
+def test_snapshot_is_bound_to_the_search_and_can_be_closed():
+    search = PlaceIndex.search().page(1, size=1)
+    first = search.snapshot().execute()
+    token = first.next_cursor
+    with pytest.raises(InvalidCursor, match="another search"):
+        search.filter(PlaceIndex.kind == "cabin").after(token).execute()
+    following = asyncio.run(search.after(token).page(1, size=2).aexecute())
+    assert [hit.id for hit in following] == ["2", "3"]
+    assert following.spec.snapshot is not None
+    backends["default"].close_snapshot(following.spec.snapshot)
+    with pytest.raises(InvalidCursor, match="expired"):
+        search.after(token).execute()
+
+
+def test_snapshot_pages_extend_the_expiry(monkeypatch):
+    from python_sift.query import snapshots
+
+    now = 100
+    monkeypatch.setattr(snapshots.time, "monotonic", lambda: now)
+    walk = PlaceIndex.search().snapshot(keep_alive=5).page(1, size=1)
+    first = walk.execute()
+    now += 4
+    second = walk.after(first.next_cursor).execute()
+    now += 4
+    third = walk.after(second.next_cursor).execute()
+    now += 6
+    with pytest.raises(InvalidCursor, match="expired"):
+        walk.after(third.next_cursor).execute()
+
+
+def test_too_many_hits_are_refused_instead_of_truncated(monkeypatch):
+    from python_sift.query import snapshots
+
+    monkeypatch.setattr(snapshots, "MAX_HITS", 3)
+    with pytest.raises(UnsupportedFeature, match="over 3"):
+        PlaceIndex.search().snapshot().page(1, size=2).execute()
 
 
 def test_scan_without_a_snapshot_backend_still_walks_everything():
     hits = PlaceIndex.search().order_by(PlaceIndex.price.desc()).scan(size=1)
     assert [hit.id for hit in hits] == ["2", "4", "1", "3"]
+
+
+def test_snapshot_ranks_once_across_engine_pages(monkeypatch):
+    backend = backends["default"]
+    features = backend.features
+    backend.features = replace(
+        features,
+        supported=features.supported - {Feature.RANKING_BOOST},
+        emulated=features.emulated | {Feature.RANKING_BOOST},
+        limits=Limits(max_page_size=2),
+    )
+    from python_sift.query import rerank
+
+    monkeypatch.setattr(rerank, "WINDOW", 2)
+    walk = PlaceIndex.search().boost(PlaceIndex.price).snapshot()
+    assert [hit.id for hit in walk.scan(size=2)] == ["2", "4", "1", "3"]
+
+
+def test_inexact_totals_release_the_reserved_snapshot(monkeypatch):
+    from python_sift.query import snapshots
+
+    monkeypatch.setattr(snapshots, "MAX_OPEN", 1)
+    backend = backends["default"]
+    execute = backend._execute
+    walk = PlaceIndex.search().snapshot().page(1, size=1)
+    with monkeypatch.context() as patches:
+        patches.setattr(
+            backend,
+            "_execute",
+            lambda index, spec: replace(execute(index, spec), total_is_exact=False),
+        )
+        with pytest.raises(UnsupportedFeature, match="inexact"):
+            walk.execute()
+    first = walk.execute()
+    with pytest.raises(UnsupportedFeature, match="open snapshots"):
+        walk.execute()
+    assert first.spec.snapshot is not None
+    backend.close_snapshot(first.spec.snapshot)
+    assert len(list(walk.scan(size=2))) == 4
 
 
 def test_own_range_counts_neither_open_snapshots_nor_drop_the_pages_one():

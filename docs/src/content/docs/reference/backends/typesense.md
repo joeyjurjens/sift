@@ -106,7 +106,6 @@ The facets of a collapsed search are counted in separate queries. They count doc
 - Pinning ids that contain `,`, or that the id filter can't express.
 - Filtering by ids that are empty or `*`, contain a backtick, start or end with a space, or end with a backslash. Deleting such documents still works, with one request per id.
 - Filtering by a blank string.
-- Snapshots.
 - Custom analyzers.
 - Words kept exact in typo rules (`Typos(exact=...)`).
 

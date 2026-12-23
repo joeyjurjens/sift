@@ -133,7 +133,6 @@ These features are unsupported:
 - cursors over distance;
 - typo rules for one search (`Fuzzy(typos=...)`): Meilisearch keeps them per index;
 - pinning vector search results, and sorting vector searches;
-- snapshots;
 - custom analyzers.
 
 ## Engine features

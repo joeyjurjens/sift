@@ -144,8 +144,9 @@ class Cursor(Param[str]):
     (``python_sift.query.cursor.set_secret()``).
 
     ``snapshot=60`` pages over a point-in-time view kept open that many
-    seconds between pages (``Search.snapshot()``; Elasticsearch and
-    OpenSearch). Each first page opens one, so rate-limit the endpoint.
+    seconds between pages (``Search.snapshot()``). Outside Elasticsearch
+    and OpenSearch this keeps hits in the backend instance (32 snapshots
+    at most). Each first page can open one, so rate-limit the endpoint.
     """
 
     def __init__(

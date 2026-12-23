@@ -87,7 +87,8 @@ Highlighting uses FTS5's `highlight()` function. sift puts the marks on the orig
 |---|---|
 | Emulated | Per-field `language` and stemming (except English with `porter`), `Fuzzy` and typo rules (through FTS5's vocabulary), synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
 | Limited | "Did you mean" only suggests words with the same first letter. Vector search is exact: it scans the rows that pass the filters. |
-| Unsupported | Custom analyzers, `analyze()`, snapshots |
+| [Snapshots](../../guides/searching.md#snapshots) | Keeps up to 10,000 ordered hits in the backend instance |
+| Unsupported | Custom analyzers, `analyze()` |
 | Native | Everything else |
 
 ## Engine features

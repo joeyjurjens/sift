@@ -135,7 +135,7 @@ def test_checks_take_more_searches():
 def test_a_stand_in_names_itself_for_what_it_cant_do_on_its_own():
     like = handler(behave_like=MEILISEARCH)["dev"]
     with pytest.raises(UnsupportedFeature) as refused:
-        like.require(Feature.PAGINATION_SNAPSHOT)
+        like.require(Feature.REQUEST_HOOKS)
     assert refused.value.like == ""
     assert "search backend 'dev'" in str(refused.value)
 

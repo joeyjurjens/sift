@@ -116,7 +116,7 @@ Custom analyzers become field types. A field with an `analyzer` gets its own typ
 | Facet value search | Emulated | Filters the field's 1,000 most common values | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Hybrid search | Emulated | Runs two searches and fuses them | Two searches |
-| Snapshots | Unsupported | | |
+| Snapshots | Emulated | Stores ordered hits in the backend instance | Fetches up to 10,000 hits up front |
 
 Every other feature is native.
 

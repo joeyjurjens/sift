@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
-from python_sift.backends.base.features import Feature
+from python_sift.backends.base.features import Feature, Support
 from python_sift.display.highlight import Snippets
 from python_sift.exceptions import FieldError
 from python_sift.query import cursor as cursor_tokens
@@ -325,7 +325,8 @@ class Search[I: "Index"]:
         """Page over a point-in-time view of the index, so a walk through
         the results isn't disturbed by writes made meanwhile.
 
-        Native on Elasticsearch and OpenSearch (a point in time). Its id
+        Native on Elasticsearch and OpenSearch (a point in time). Other
+        backends retain up to 10,000 hits in the backend instance. Its id
         travels in ``results.next_cursor``; each page keeps it open another
         ``keep_alive`` seconds, after which it expires and the cursor is
         refused (``InvalidCursor``).
@@ -336,7 +337,7 @@ class Search[I: "Index"]:
         """Every hit, a page of ``size`` at a time, for exports and batch jobs.
 
         Pages with cursors (``Feature.PAGINATION_CURSOR``), over a snapshot
-        where the backend has one, which is closed at the end. Facets and
+        where the engine has one, which is closed at the end. Facets and
         highlights are left out.
         """
         backend = self.get_backend()
@@ -392,7 +393,7 @@ class Search[I: "Index"]:
                 hint="Order the search by fields to scan it on this backend.",
             )
         if (
-            backend.features.has(Feature.PAGINATION_SNAPSHOT)
+            backend.features.support(Feature.PAGINATION_SNAPSHOT) is Support.NATIVE
             and self.spec.snapshot is None
         ):
             search = search.snapshot()

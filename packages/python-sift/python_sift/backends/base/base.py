@@ -36,6 +36,7 @@ from python_sift.query import (
     relax,
     rerank,
     similar,
+    snapshots,
     spelling,
 )
 from python_sift.query.facets import FACET_SCAN, TermsFacet, selection_filters
@@ -94,6 +95,7 @@ class BaseBackend:
         once a subclass's ``__init__`` has settled its features."""
         self._rebuild_checks: dict[str, tuple[float, str | None]] = {}
         self._set_up: set[str] = set()
+        self._snapshots = snapshots.Store(alias)
 
     def behave_like(self, other: "BaseBackend") -> None:
         """Refuse what ``other`` can't do, as well as what this one can't:
@@ -253,6 +255,11 @@ class BaseBackend:
     ) -> Steps["Results[I]"]:
         """One search, from the spec to results: the logic both ``execute``
         and ``aexecute`` run, cheapest checks first."""
+        if (
+            spec.snapshot is not None
+            and self.features.support(Feature.PAGINATION_SNAPSHOT) is Support.EMULATED
+        ):
+            return (yield from self._snapshots.page(self, index, spec))
         if spec.after is not None and positions.position_of(spec.after) is not None:
             # A cursor holding a position: the pages that cover it.
             return (
@@ -583,6 +590,7 @@ class BaseBackend:
 
     def close_snapshot(self, snapshot: cursor.Snapshot) -> None:
         """Release a snapshot before it expires; ``scan()`` does this itself."""
+        self._snapshots.close(snapshot)
 
     def analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
         """The tokens ``field``'s text analysis makes of ``text`` (``Feature.TEXT_ANALYZE``).

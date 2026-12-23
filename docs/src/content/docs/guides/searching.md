@@ -342,7 +342,7 @@ A cursor continues from the index as it is now. Documents added or removed betwe
 
 ### Snapshots
 
-On Elasticsearch and OpenSearch, a snapshot lets you page over the index as it was when the first page ran:
+A snapshot keeps the results stable between pages, even if a document is added, changed or deleted:
 
 ```python
 walk = search.snapshot(keep_alive=60)
@@ -350,13 +350,19 @@ first = walk.page(1, size=100).execute()
 more = walk.page(1, size=100).after(first.next_cursor).execute()
 ```
 
-The snapshot is stored in the cursor, so later pages only need `after(cursor)`. Each page keeps the snapshot open for another `keep_alive` seconds, which can be 1 to 3600.
+The cursor holds the snapshot's ID, so later pages only need `after(cursor)`. Each page keeps the snapshot open for another `keep_alive` seconds, which can be 1 to 3600.
 
-Engines limit how many snapshots can be open at once. Don't open one for every visitor. Other backends raise `UnsupportedFeature` for snapshots.
+Elasticsearch and OpenSearch open a point in time in the engine. Other built-in backends fetch the ordered hits on the first request and keep them in memory. This has a few limits:
+
+- Later pages need the **same backend instance** and the same search. A different worker or a restart loses the snapshot. An expired or missing snapshot raises `InvalidCursor`.
+- Each backend instance holds up to 32 open snapshots, each with up to 10,000 hits or the engine's smaller limit. Emulated boosts limit this to 1,000 hits. Larger searches, inexact totals, `native()` hooks, hybrid searches and collapsed results raise `UnsupportedFeature`. Narrow the search or use plain cursors instead.
+- When the engine limits the page size, the initial fetch can take several requests. Writes during that fetch may affect the snapshot.
+
+Close a snapshot early with `backend.close_snapshot(results.spec.snapshot)`. Avoid opening one for every visitor.
 
 ### Every hit
 
-`scan()` iterates over every match, which is useful for exports and batch jobs. It fetches `size` hits at a time (500 by default) with cursors, over a snapshot where the backend supports one:
+`scan()` iterates over every match, which is useful for exports and batch jobs. It fetches `size` hits at a time (500 by default) with cursors. It opens a snapshot automatically on Elasticsearch and OpenSearch. Elsewhere, use `search.snapshot().scan()` to opt into storing the hits in memory:
 
 ```python
 for hit in ArticleIndex.search().filter(ArticleIndex.section == "news").scan(size=500):
