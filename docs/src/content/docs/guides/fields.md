@@ -36,6 +36,7 @@ class ProductIndex(sift.Index):
 | `GeoPointField` | `sift.GeoPoint(lat, lon)` | Locations, for radius filters and sorting by distance |
 | `VectorField` | a tuple of floats | Embeddings, for [vector search](vectors.md) |
 | `ListField(inner)` | a list | Several values of the inner type, such as tags. A filter matches when any element matches. |
+| `PhoneticField(variant_of=...)` | a list of keys | How another field's words sound. See [Matching by sound](#matching-by-sound). |
 | `ObjectField`, `NestedField` | structured values | See [Object and nested fields](nested-fields.md). |
 
 The [field types reference](../reference/field-types.md) lists the operations each type offers.
@@ -186,6 +187,35 @@ class ProductIndex(sift.Index):
 In this example, `title` is searched by whole words and `title_typed` as you type. `title_sorted` sorts from A to Z, ignoring case and accents.
 
 Elasticsearch, OpenSearch and Solr store text variants as sub-fields in the engine, so each document carries the title only once. On other backends, sift copies the value when indexing. A [search profile](relevance.md#search-profiles) decides which searches read which variant.
+
+### Matching by sound
+
+People often know how a name sounds, but not how it's spelled. A `PhoneticField` is a variant that stores how the words of another field sound. Its `sounds_like()` finds "John Smith" when someone types "Jon Smyth":
+
+```python
+import python_sift as sift
+
+
+class PersonIndex(sift.Index):
+    name = sift.TextField()
+    name_sounds = sift.PhoneticField(variant_of="name")
+
+    class Meta:
+        name = "people"
+
+
+PersonIndex.search().filter(PersonIndex.name_sounds.sounds_like("Jon Smyth"))
+```
+
+Every typed word must sound like a word in the field, in any order. With `sounds_like(text, operator=sift.Operator.OR)`, one word is enough. Text without words matches nothing. The field that `variant_of` names can hold one value or a list. For a list, the words may come from different values. For a [translated](languages.md) field, the search compares the sounds of its own language only.
+
+`sounds_like()` is a filter, so it works in `filter()` and `exclude()`, and combines with other filters. It doesn't rank results or highlight words, and a plain text search doesn't read the field. To rank results, add a text query or an order. A text query also narrows the results to documents that match it.
+
+sift turns words into keys in Python, both when indexing and when searching. That's why it works the same on every backend, without engine plugins. The rules are based on Metaphone and follow English pronunciation. Case and accents don't matter. Names from other languages in Latin script work too, but less precisely. Words in other scripts, and words with digits, match only as they are spelled, ignoring case.
+
+Matching by sound finds more than people mean, especially for short words: "Lee", "Leigh" and "Lou" share a key. Offer it as a separate option, or use it when a normal search finds nothing.
+
+Adding a `PhoneticField` to an existing index needs a rebuild. Its values are keys such as `SM0`, so don't show them to people.
 
 ## Fields added without code
 

@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from python_sift.exceptions import ConfigurationError
-from python_sift.schema import dimensions
+from python_sift.schema import dimensions, phonetics
 from python_sift.schema.fields import Field, TextField
 from python_sift.schema.paths import read_path
 
@@ -328,6 +328,7 @@ def expand(
         logical.translation = translation
         translated[name] = logical
         stored.update(language_fields(name, logical, translation))
+    phonetics.expand(stored, translated)
     language = _language_field(index, stored)
     if language is not None:
         stored[language.name] = language

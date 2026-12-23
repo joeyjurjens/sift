@@ -11,6 +11,7 @@ This page lists every field type with its options and operations. The type decid
 |---|---|---|---|---|
 | `TextField` | `str` | None. Filter on a `KeywordField` variant instead. | none | none |
 | `KeywordField` | `str` | `==`, `!=`, `any_of()`, `startswith()`, `exists()` | `terms()` | `asc()`, `desc()` |
+| [`PhoneticField`](../guides/fields.md#matching-by-sound) | `list[str]` from `variant_of` | `sounds_like()` | none | none |
 | `IntegerField`, `FloatField`, `DecimalField` | `int`, `float`, `Decimal` | `==`, `!=`, `<`, `<=`, `>`, `>=`, `range()`, `any_of()`, `exists()` | `terms()`, `ranges()`, `histogram(interval=)`, `stats()` | `asc()`, `desc()` |
 | `DateField`, `DateTimeField` | `date`, `datetime` | as numbers | `terms()`, `ranges()`, `histogram(interval=CalendarInterval.X)`, `stats()` | `asc()`, `desc()` |
 | `BooleanField` | `bool` | `==`, `!=`, `any_of()`, `exists()` | `terms()` | `asc()`, `desc()` |

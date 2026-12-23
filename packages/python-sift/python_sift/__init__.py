@@ -106,6 +106,7 @@ from python_sift.schema.index import Document, Index
 from python_sift.schema.objects import NestedField, Object, ObjectField
 from python_sift.schema.partitions import Partitions
 from python_sift.schema.periods import Period
+from python_sift.schema.phonetics import PhoneticField
 from python_sift.schema.translations import Translate, Translations
 from python_sift.text.normalizers import Normalizer, Remove
 
@@ -182,6 +183,7 @@ __all__ = [
     "ParamError",
     "Partitions",
     "Period",
+    "PhoneticField",
     "Phrase",
     "Pinned",
     "Profile",
