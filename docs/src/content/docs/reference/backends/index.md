@@ -99,7 +99,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 | Pinned results | OpenSearch, Solr | Each pinned id as a clause with a constant score above any relevance score | None |
 | Pinned results | Meilisearch | Fetches the pinned documents first, then searches without them | One extra request |
 | Nested `match()` | Meilisearch | Stores filterable values by position and checks all conditions at the same position | A larger index and one extra request to find the longest list |
-| Keyword fields in text searches | Meilisearch, Typesense | Checks normalized values and combines their matches with text hits | One filter search per keyword field. Up to 1,000 combined hits for ranking, totals and facets. |
+| Keyword fields in text searches | Meilisearch, Typesense | Checks normalized values and combines their matches with text hits, except for native search syntax | One filter search per keyword field, plus an exact lookup for a full prefix window. Up to 1,000 combined hits for ranking, totals and facets. |
 | Multi-select facets | Meilisearch, Typesense | One extra query per selected facet, so its own counts ignore its selection | Extra queries, in the same multi-search request |
 | Ranges, stats | Meilisearch, Typesense | Stats from the engine's facet stats; one count query per range | Extra queries, in the same multi-search request |
 | Histograms | Meilisearch, Typesense | The field's bounds with the search, then a count per bucket | A second request; at most 100 buckets |

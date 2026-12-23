@@ -26,6 +26,7 @@ from python_sift.query.nodes import (
     Or,
     Pinned,
     StartsWith,
+    TextNode,
     ValueMatch,
 )
 from python_sift.query.sorting import SCORE
@@ -135,7 +136,9 @@ def _values[I: "Index"](
     hits: dict[str, Hit[I]],
     scores: dict[str, float],
 ) -> Steps[bool]:
-    if not part.value:
+    if not part.value.strip() or (
+        backend.family == "typesense" and not part.value.strip("` \t\r\n")
+    ):
         return True
     condition = (
         StartsWith(part.field, part.value)
@@ -153,7 +156,16 @@ def _values[I: "Index"](
         highlight=(),
     )
     found = yield from _window(backend, index, filtered, limit)
-    for hit in found:
+    candidates = {hit.id: hit for hit in found}
+    if part.prefix and (not found.total_is_exact or len(found.hits) == limit):
+        # A filter doesn't rank equal values ahead of longer ones. An
+        # exact code may be beyond the prefix window.
+        equal = Compare(part.field, Comparison.EQ, part.value)
+        matches = yield from _window(
+            backend, index, replace(filtered, filters=(*probe.filters, equal)), limit
+        )
+        candidates.update((hit.id, hit) for hit in matches)
+    for hit in candidates.values():
         # Engine filters can ignore case or match a prefix within a value.
         # Compare the actual stored value before admitting the hit.
         value = hit.doc._data.get(part.field)
@@ -235,10 +247,18 @@ def _count[I: "Index"](
                 counts[hit.id] += 1
                 ranks[hit.id] += rank
                 _remember(hits, hit, spec)
+        weight = (
+            max((field.boost for field in part.fields), default=1.0)
+            if isinstance(part, TextNode)
+            else 1.0
+        )
         for key, count in counts.items():
             if count >= required:
-                # Break ties by reciprocal rank without outweighing another word.
-                scores[key] += count + ranks[key] / len(searches)
+                # One text search scores just below its weight: at equal
+                # boosts an exact code beats a loose match on the words.
+                scores[key] += weight * (
+                    count + ranks[key] / len(searches) - 1 / fusion.K
+                )
 
     ordered = list(
         dict.fromkeys((*pins, *sorted(scores, key=scores.__getitem__, reverse=True)))

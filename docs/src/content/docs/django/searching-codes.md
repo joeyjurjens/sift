@@ -96,7 +96,7 @@ Some codes carry a word in front, such as "WAGO 221/413". Its whole value starts
 
 ## Engines
 
-Every backend compares keyword fields by their whole value. On Meilisearch and Typesense, sift searches the codes separately from the words and combines up to 1,000 hits from each search. Totals and facets cover the top 1,000 combined results at most.
+Every backend compares keyword fields by their whole value in ordinary searches. On Meilisearch and Typesense, sift searches the codes separately from the words and combines up to 1,000 hits from each search. Totals and facets cover the top 1,000 combined results at most. If the prefix results fill the window, sift also asks for exact matches. Search boxes with `syntax=True` send the query directly to these two engines, which read codes as words.
 
 ## See also
 
