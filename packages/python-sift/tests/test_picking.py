@@ -176,15 +176,11 @@ def test_inconsistent_cached_pages_are_counted_again_without_the_cache():
     assert found.facets[ShirtIndex.variants.size].buckets[0] == Bucket("M", 2, True)
 
 
-def test_native_boosts_decide_which_nearest_product_counts():
+def test_boosts_do_not_change_which_nearest_product_counts():
     nearest = ShirtIndex.embedding.nearest((1, 0), k=1)
     search = shirts(3).query(nearest).boost(ShirtIndex.popularity)
     colors = search.execute().facets[ShirtIndex.variants.color].buckets
-    assert colors == (
-        Bucket("blue", 1),
-        Bucket("red", 0, True),
-        Bucket("green", 0, True),
-    )
+    assert colors == (Bucket("red", 1, True), Bucket("green", 0, True))
 
 
 def test_a_short_nearest_page_is_not_assumed_to_be_the_end(monkeypatch):

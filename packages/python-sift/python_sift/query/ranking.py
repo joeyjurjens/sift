@@ -1,20 +1,35 @@
-"""Ranking boosts: let a number or a date raise the relevance score.
+"""Ranking boosts: let a number, a date or a condition change the relevance
+score.
 
-A boost multiplies the score by ``1 + weight * f(value)``:
+A ``Boost`` multiplies the score by ``1 + weight * f(value)``:
 
 - numbers: ``f = ln(1 + value)`` (negative values count as 0), so
   popularity, sales or ratings lift matches with diminishing returns;
 - dates: ``f = 0.5 ** (age / half_life)``, so newer documents rank higher
   and the lift halves every ``half_life``.
 
-Documents without a value aren't lifted. Several boosts add up. Without
-text, the boosts alone order the results.
+Documents without a value aren't lifted, and several of these add up. A
+``ConditionalBoost`` then multiplies the score by its factor for the
+documents that match its condition; several of those multiply.
+
+Without text every match scores 1 before the boosts, which alone order the
+results. Pinned documents keep their places whatever the boosts are.
 """
 
 import datetime as dt
 import math
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from typing import Any
+
+from python_sift.query.nodes import And, Everything, Node, Not, Or, Pinned
+
+MIN_FACTOR = 0.001
+MAX_FACTOR = 1000.0
+"""The bounds of a conditional boost's factor."""
+MAX_MULTIPLIER = 1e24
+"""The most that conditional boosts multiply one score by together, so that
+stacked factors neither overflow Lucene's float32 scores nor outrank pins."""
 
 
 @dataclass(frozen=True)
@@ -41,7 +56,71 @@ class Boost:
         return self.weight * 0.5 ** (max(age, 0.0) / self.half_life)
 
 
+@dataclass(frozen=True)
+class ConditionalBoost:
+    """Multiplies the score by ``factor`` where ``condition``, a filter,
+    matches: above 1 promotes, below 1 demotes."""
+
+    condition: Node
+    factor: float
+
+
+type AnyBoost = Boost | ConditionalBoost
+
+
+def by_value(boosts: Iterable[AnyBoost]) -> tuple[Boost, ...]:
+    return tuple(boost for boost in boosts if isinstance(boost, Boost))
+
+
+def by_condition(boosts: Iterable[AnyBoost]) -> tuple[ConditionalBoost, ...]:
+    return tuple(boost for boost in boosts if isinstance(boost, ConditionalBoost))
+
+
+def conditions(boosts: Iterable[AnyBoost]) -> tuple[Node, ...]:
+    return tuple(boost.condition for boost in by_condition(boosts))
+
+
+def needs_cap(boosts: Iterable[AnyBoost]) -> bool:
+    """Whether the conditional boosts could pass ``MAX_MULTIPLIER``."""
+    factors = (max(boost.factor, 1.0) for boost in by_condition(boosts))
+    return math.prod(factors) > MAX_MULTIPLIER
+
+
+def map_conditions(
+    boosts: Iterable[AnyBoost], change: Callable[[Node], Node]
+) -> tuple[AnyBoost, ...]:
+    """``boosts`` with ``change`` applied to each condition, as a rewriter
+    or resolver applies it to the search's filters."""
+    return tuple(
+        replace(boost, condition=change(boost.condition))
+        if isinstance(boost, ConditionalBoost)
+        else boost
+        for boost in boosts
+    )
+
+
 def multiplier(
-    boosts: tuple[Boost, ...], data: Any, now: dt.datetime | None = None
+    boosts: Iterable[AnyBoost], data: Any, now: dt.datetime | None = None
 ) -> float:
-    return 1.0 + sum(boost.factor(data.get(boost.field), now) for boost in boosts)
+    """What the boosts by value multiply a score by; for the conditional
+    ones, see ``python_sift.query.evaluate.condition_factor``."""
+    return 1.0 + sum(
+        boost.factor(data.get(boost.field), now) for boost in by_value(boosts)
+    )
+
+
+def without_pins(query: Node | None) -> tuple[tuple[str, ...], Node | None]:
+    """The ids pinned on top of ``query``, which boosts leave alone, and the
+    query below them."""
+    if isinstance(query, Pinned):
+        return query.ids, query.query
+    return (), query
+
+
+def unscored(query: Node | None) -> bool:
+    """Whether every match of ``query`` is as relevant: it asks for no text,
+    or only leaves documents out. Engines score those differently (0, 1 or
+    nothing), so boosts start from 1."""
+    if isinstance(query, And | Or):
+        return all(unscored(child) for child in query.children)
+    return query is None or isinstance(query, Everything | Not)

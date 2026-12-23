@@ -53,6 +53,8 @@ title = sift.TextField(options={"typesense": {"locale": "nl", "stem": True}})
 
 ## Ranking
 
+[`boost_if()`](../../guides/conditional-ranking.md) promotes or demotes matches of a filter. Like `boost()`, it needs every match to rank the page.
+
 Typesense ranks documents by its text match score.
 
 | Query | Compiled to |

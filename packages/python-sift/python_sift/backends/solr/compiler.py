@@ -1,9 +1,10 @@
 """Query nodes as the JSON Query DSL, with edismax for text."""
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.compiler import Compiler, handles
-from python_sift.backends.base.pinning import PINNED_SCORE
+from python_sift.backends.base.pinning import pin_score
 from python_sift.backends.solr.schema import (
     NEST_PATH,
     POLYGON_PREFIX,
@@ -19,7 +20,7 @@ from python_sift.backends.solr.values import (
     solr_value,
 )
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query import syntax, typos
+from python_sift.query import ranking, syntax, typos
 from python_sift.query.nodes import (
     And,
     AnyOf,
@@ -36,6 +37,7 @@ from python_sift.query.nodes import (
     GeoPolygon,
     Match,
     Nearest,
+    Node,
     Not,
     Operator,
     Or,
@@ -235,11 +237,24 @@ class ElementFilterCompiler(FilterCompiler):
         return element_field(self.path, field.removeprefix(f"{self.path}."))
 
 
+@dataclass(frozen=True)
+class Boosted(Node):
+    """``query``, or everything, with its score multiplied by the function
+    query ``factor``: the search's boosts, below any pins so those keep
+    their scores."""
+
+    query: Node | None
+    factor: str
+
+
 class TextCompiler(Compiler[Any]):
     """Text nodes as edismax queries, combined with the JSON Query DSL."""
 
-    def __init__(self, index: type["Index"]) -> None:
+    def __init__(self, index: type["Index"], prefilter: str | None = None) -> None:
         self.index = index
+        self.prefilter = prefilter
+        """The request parameter holding the search's filters, for a vector
+        query inside another query."""
 
     def _qf(self, fields: tuple[FieldBoost, ...]) -> str:
         chosen = fields or self.index.searchable_fields()
@@ -356,13 +371,24 @@ class TextCompiler(Compiler[Any]):
     def everything(self, node: Everything) -> Json:
         return MATCH_ALL
 
+    @handles(Boosted)
+    def boosted(self, node: Boosted) -> Json:
+        query = self.compile(node.query) if node.query is not None else "*:*"
+        if isinstance(node.query, And | Or) and ranking.unscored(node.query):
+            # Clauses that only leave documents out would each add a score.
+            query = {"bool": {"must": [MATCH_ALL], "filter": [query]}}
+        return {"boost": {"query": query, "b": node.factor}}
+
     @handles(Pinned)
     def pinned(self, node: Pinned) -> Json:
-        organic = self.compile(node.query)
         # Each pinned id matches on its own with a constant score above any
-        # relevance score, decreasing in pin order.
+        # relevance score, decreasing in pin order. The clauses' scores add
+        # up, so the query leaves the pins out: what they score in it could
+        # swap two of them.
+        pinned = FilterCompiler(self.index).compile(DocumentIds(node.ids))
+        organic = {"bool": {"must": [self.compile(node.query)], "must_not": [pinned]}}
         pins = [
-            {"lucene": {"query": f"id:{quoted(doc_id)}^={PINNED_SCORE - n}"}}
+            {"lucene": {"query": f"id:{quoted(doc_id)}^={pin_score(n):.0f}"}}
             for n, doc_id in enumerate(node.ids)
         ]
         return {"bool": {"should": [organic, *pins]}}
@@ -371,5 +397,7 @@ class TextCompiler(Compiler[Any]):
     def nearest(self, node: Nearest) -> str:
         vector = ",".join(repr(x) for x in node.vector)
         # A plain string, so the knn parser is the main query: Solr then
-        # applies the filters before picking the k nearest.
-        return f"{{!knn f={solr_name(node.field)} topK={node.k}}}[{vector}]"
+        # applies the filters before picking the k nearest. Inside another
+        # query it only applies those it's given.
+        filtered = f" preFilter=${self.prefilter}" if self.prefilter else ""
+        return f"{{!knn f={solr_name(node.field)} topK={node.k}{filtered}}}[{vector}]"

@@ -16,6 +16,7 @@ from python_sift.query.lookups import Q
 from python_sift.query.nodes import (
     And,
     Autocomplete,
+    Everything,
     FieldBoost,
     FieldNode,
     Hybrid,
@@ -29,11 +30,18 @@ from python_sift.query.nodes import (
     SimilarTo,
     TextNode,
     UserQuery,
+    ValueMatch,
     transform,
     typed_text,
 )
 from python_sift.query.profiles import MAIN, Profile
-from python_sift.query.ranking import Boost
+from python_sift.query.ranking import (
+    MAX_FACTOR,
+    MIN_FACTOR,
+    AnyBoost,
+    Boost,
+    ConditionalBoost,
+)
 from python_sift.query.rewrite import arewrite, rewrite
 from python_sift.query.sorting import SCORE, Sort, by_score
 from python_sift.results import Bucket, trimmed
@@ -47,7 +55,7 @@ if TYPE_CHECKING:
     from python_sift.schema.index import Index
 
 
-def _stored_names(index: type["Index"], names: Sequence[str]) -> tuple[str, ...]:
+def stored_names(index: type["Index"], names: Sequence[str]) -> tuple[str, ...]:
     """The stored fields behind ``names``: an object stands for its
     sub-fields; a nested field, or one of its sub-fields, for its elements
     and all their sub-fields (which are derived from the elements)."""
@@ -82,7 +90,7 @@ class SearchSpec:
     facets: tuple[Facet, ...] = ()
     sort: tuple[Sort, ...] = ()
     highlight: tuple[str, ...] = ()
-    boosts: tuple[Boost, ...] = ()
+    boosts: tuple[AnyBoost, ...] = ()
     collapse: str | None = None
     snippets: Snippets | None = None
     page: int = 1
@@ -265,6 +273,31 @@ class Search[I: "Index"]:
         )
         return self._with(boosts=(*self.spec.boosts, boost))
 
+    def boost_if(self, condition: Node, *, factor: float) -> Self:
+        """Multiply the score of documents matching ``condition``, a filter,
+        by ``factor``: above 1 promotes them, below 1 demotes them. No
+        document is left out.
+
+        Factors of several matching conditions multiply, together with
+        ``boost()``. Without text every document scores 1 before that. See
+        ``python_sift.query.ranking``.
+        """
+        (node,) = self._as_nodes((condition,), {}, "boost_if")
+        if any(
+            isinstance(
+                n, TextNode | ValueMatch | SimilarTo | Hybrid | Pinned | Everything
+            )
+            for n in node.walk()
+        ):
+            raise TypeError("boost_if() takes a filter; put text in query().")
+        if isinstance(factor, bool) or not MIN_FACTOR <= factor <= MAX_FACTOR:
+            raise ValueError(
+                f"factor is between {MIN_FACTOR:g} and {MAX_FACTOR:g}: above 1 "
+                "promotes, below 1 demotes. To leave documents out, use exclude()."
+            )
+        boost = ConditionalBoost(node, float(factor))
+        return self._with(boosts=(*self.spec.boosts, boost))
+
     def only(self, *fields: Field[Any] | type[Object] | str) -> Self:
         """Return only these fields of each document, e.g. to leave a long
         ``body`` out of a result list. The others are ``None`` on the hits.
@@ -277,7 +310,7 @@ class Search[I: "Index"]:
         if not fields:
             raise ValueError("Name at least one field.")
         names = [self._path(item, "only") for item in fields]
-        return self._with(fields=_stored_names(self.index, names))
+        return self._with(fields=stored_names(self.index, names))
 
     def highlight(
         self,

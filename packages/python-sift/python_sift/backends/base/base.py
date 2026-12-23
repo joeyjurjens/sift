@@ -33,6 +33,7 @@ from python_sift.query import (
     minimum,
     positions,
     range_selection,
+    ranking,
     relax,
     rerank,
     similar,
@@ -45,6 +46,7 @@ from python_sift.results import Bucket
 from python_sift.schema import embedders
 
 if TYPE_CHECKING:
+    from python_sift.query.nodes import Node
     from python_sift.query.search import SearchSpec
     from python_sift.query.spelling import Suggestion
     from python_sift.query.synonyms import Synonyms
@@ -147,9 +149,9 @@ class BaseBackend:
                 ),
             )
 
-    def validate(self, spec: "SearchSpec", index: type["Index"] | None = None) -> None:
-        roots = [spec.query] if spec.query is not None else []
-        for root in [*roots, *spec.filters]:
+    def require_nodes(self, roots: Iterable["Node"]) -> None:
+        """Refuse nodes of another engine, or needing a missing feature."""
+        for root in roots:
             for node in root.walk():
                 if node.family is not None and not self.accepts(node.family):
                     raise UnsupportedFeature(
@@ -163,6 +165,10 @@ class BaseBackend:
                     )
                 for feature in node.features():
                     self.require(feature)
+
+    def validate(self, spec: "SearchSpec", index: type["Index"] | None = None) -> None:
+        roots = [spec.query] if spec.query is not None else []
+        self.require_nodes([*roots, *spec.filters, *ranking.conditions(spec.boosts)])
         for facet in spec.facets:
             self.require(facet.requires)
             if isinstance(facet, TermsFacet) and facet.multi:

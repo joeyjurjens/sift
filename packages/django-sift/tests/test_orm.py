@@ -113,5 +113,26 @@ def test_postgresql_casts_and_percent_signs_survive():
     compiled = as_text(node).compile(dialect=postgresql.psycopg.dialect())
     sql = str(compiled)
     assert '("id")::text' in sql
-    assert "%(sift_qs_0)s" in sql
-    assert compiled.params == {"sift_qs_0": "tv"}
+    ((name, value),) = compiled.params.items()
+    assert f"%({name})s" in sql
+    assert value == "tv"
+
+
+def test_each_queryset_keeps_its_own_values(search):
+    dev = sift.in_queryset(Article.objects.filter(category="dev"))
+    popular = sift.in_queryset(Article.objects.filter(views__gte=100))
+    assert titles(search.filter(dev, popular).execute()) == ["Django search"]
+    food = sift.in_queryset(Article.objects.filter(category="food"))
+    ranked = search.filter(popular).boost_if(food, factor=3).execute()
+    assert [hit.doc.title for hit in ranked] == ["Search for food", "Django search"]
+
+
+def test_search_engines_boost_by_the_querysets_ids(engine):
+    food = sift.in_queryset(Article.objects.filter(category="food"))
+    found = engine.query("search").boost_if(food, factor=3).execute()
+    assert found.hits[0].doc.title == "Search for food"
+    assert found.total == 3
+    Article.objects.filter(title="Search engines").update(category="food")
+    Article.objects.filter(title="Search for food").update(category="dev")
+    again = engine.query("search").boost_if(food, factor=3).execute()
+    assert again.hits[0].doc.title == "Search engines", "not served from a cache"

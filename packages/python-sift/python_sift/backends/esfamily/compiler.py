@@ -1,9 +1,11 @@
 """Query nodes and search specs as Elasticsearch-family request JSON."""
 
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.compiler import Compiler, handles
-from python_sift.backends.base.pinning import PINNED_SCORE
+from python_sift.backends.base.pinning import pin_score
 from python_sift.backends.esfamily.mapping import (
     ID_FIELD,
     Json,
@@ -12,6 +14,7 @@ from python_sift.backends.esfamily.mapping import (
 )
 from python_sift.display import highlight
 from python_sift.exceptions import UnsupportedFeature
+from python_sift.query import ranking
 from python_sift.query.facets import (
     CalendarInterval,
     Facet,
@@ -35,6 +38,7 @@ from python_sift.query.nodes import (
     GeoDistance,
     GeoPolygon,
     Match,
+    Node,
     Not,
     Operator,
     Or,
@@ -47,7 +51,7 @@ from python_sift.query.nodes import (
     ValueMatch,
     Within,
 )
-from python_sift.query.ranking import Boost
+from python_sift.query.ranking import AnyBoost, Boost
 from python_sift.query.sorting import SCORE, by_score
 from python_sift.query.typos import Typos
 from python_sift.text.words import WORD
@@ -189,6 +193,15 @@ class FilterCompiler(Compiler[Json]):
         raise TypeError("Text queries belong in search(), not filter().")
 
 
+@dataclass(frozen=True)
+class Boosted(Node):
+    """``query``, or everything, rescored by ``rescore``: the search's
+    boosts, below any pins so those keep their scores."""
+
+    query: Node | None
+    rescore: Callable[[Json], Json]
+
+
 class TextCompiler(Compiler[Json]):
     """Text and vector queries. Engines subclass it for what they do their
     own way: vector queries, pinning."""
@@ -217,11 +230,22 @@ class TextCompiler(Compiler[Json]):
     def everything(self, node: Everything) -> Json:
         return {"match_all": {}}
 
+    @handles(Boosted)
+    def boosted(self, node: Boosted) -> Json:
+        everything: Json = {"match_all": {}}
+        query = self.compile(node.query) if node.query is not None else everything
+        return node.rescore(query)
+
     @handles(Pinned)
     def pinned(self, node: Pinned) -> Json:
         # Each pinned id matches on its own with a score above any real
-        # relevance score, decreasing in pin order.
-        organic = self.compile(node.query)
+        # relevance score, decreasing in pin order. The clauses' scores add
+        # up, so the query leaves the pins out: what they score in it could
+        # swap two of them.
+        organic = bool_query(
+            must=[self.compile(node.query)],
+            must_not=[{"ids": {"values": list(node.ids)}}],
+        )
         return {
             "bool": {
                 "should": [
@@ -230,7 +254,7 @@ class TextCompiler(Compiler[Json]):
                         {
                             "constant_score": {
                                 "filter": {"ids": {"values": [doc_id]}},
-                                "boost": PINNED_SCORE - position,
+                                "boost": pin_score(position),
                             }
                         }
                         for position, doc_id in enumerate(node.ids)
@@ -454,23 +478,12 @@ def build_body(
 ) -> Json:
     """The search request body for a spec, before ``native()`` hooks."""
     body: Json = {
-        "query": compiler.query(spec),
+        "query": compiler.query(_with_boosts(spec, filters) if spec.boosts else spec),
         "from": (spec.page - 1) * spec.page_size,
         "size": spec.page_size,
         "track_total_hits": True,
-        "track_scores": spec.query is not None,
+        "track_scores": spec.query is not None or bool(spec.boosts),
     }
-    if spec.boosts:
-        # score x (1 + sum of boosts); without text, just 1 + sum of boosts.
-        body["query"] = {
-            "function_score": {
-                "query": body["query"],
-                "functions": [{"weight": 1}, *(_boost(boost) for boost in spec.boosts)],
-                "score_mode": "sum",
-                "boost_mode": "multiply" if spec.query is not None else "replace",
-            }
-        }
-        body["track_scores"] = True
     selections = {
         facet.field: filters.compile(AnyOf(facet.field, facet.selected))
         for facet in spec.facets
@@ -533,6 +546,42 @@ def build_body(
             },
         }
     return body
+
+
+def _with_boosts(spec: "SearchSpec", filters: FilterCompiler) -> "SearchSpec":
+    pins, query = ranking.without_pins(spec.query)
+    rescore = _rescoring(spec.boosts, filters, scored=not ranking.unscored(query))
+    boosted: Node = Boosted(query, rescore)
+    return replace(spec, query=Pinned(pins, boosted) if pins else boosted)
+
+
+def _rescoring(
+    boosts: Iterable[AnyBoost], filters: FilterCompiler, *, scored: bool
+) -> Callable[[Json], Json]:
+    """The score x (1 + the sum of the boosts by value) x the factor of each
+    condition that matches; without text the score counts as 1."""
+    steps: list[Json] = []
+    # A function without a filter always applies, so the first weight keeps
+    # the score of a document that no boost touches.
+    if values := [_boost(boost) for boost in ranking.by_value(boosts)]:
+        steps.append({"functions": [{"weight": 1}, *values], "score_mode": "sum"})
+    if conditions := [
+        {"filter": filters.compile(boost.condition), "weight": boost.factor}
+        for boost in ranking.by_condition(boosts)
+    ]:
+        step = {"functions": [{"weight": 1}, *conditions], "score_mode": "multiply"}
+        if ranking.needs_cap(boosts):
+            step["max_boost"] = ranking.MAX_MULTIPLIER
+        steps.append(step)
+
+    def rescore(query: Json) -> Json:
+        mode = "multiply" if scored else "replace"
+        for step in steps:
+            query = {"function_score": {"query": query, **step, "boost_mode": mode}}
+            mode = "multiply"
+        return query
+
+    return rescore
 
 
 def _boost(boost: Boost) -> Json:

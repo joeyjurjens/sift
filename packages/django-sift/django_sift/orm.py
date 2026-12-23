@@ -30,7 +30,7 @@ from django.db.models import QuerySet, TextField
 from django.db.models.functions import Cast
 
 from python_sift.exceptions import SiftError
-from python_sift.query import rewrite
+from python_sift.query import ranking, rewrite
 from python_sift.query.nodes import And, DocumentIds, Node, Not, Or
 
 FAMILY = "django-database"
@@ -83,7 +83,8 @@ def as_text(node: InQueryset) -> Any:
     # Django's %s placeholders into SQLAlchemy's named parameters.
     escaped = node.sql.replace(":", "\\:")
     return sa.text(_PLACEHOLDER.sub(replace, escaped)).bindparams(
-        *(sa.bindparam(name, value) for name, value in names.items())
+        # Unique, since one search can hold several querysets.
+        *(sa.bindparam(name, value, unique=True) for name, value in names.items())
     )
 
 
@@ -138,12 +139,15 @@ def resolve(index: Any, spec: Any, backend: Any) -> Any:
     from dataclasses import replace
 
     if backend.accepts(FAMILY) or not any(
-        isinstance(item, InQueryset) for node in spec.filters for item in node.walk()
+        isinstance(item, InQueryset)
+        for node in (*spec.filters, *ranking.conditions(spec.boosts))
+        for item in node.walk()
     ):
         return spec
     # Read from the database for each search: never served stale from the cache.
     return replace(
         spec,
         filters=tuple(_resolved(node) for node in spec.filters),
+        boosts=ranking.map_conditions(spec.boosts, _resolved),
         cache=False,
     )

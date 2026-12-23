@@ -40,6 +40,12 @@ class TestSolrBackend(BackendConformance):
         finally:
             backend.setup(index)
 
+    def test_pinned_nearest_filters_candidates_before_selecting_neighbors(self, search):
+        index = ConformancePlaceIndex
+        nearest = index.embedding.nearest((1, 0, 0), k=2)
+        found = search.query(sift.Pinned(("3",), nearest)).filter(index.price != 150)
+        assert [hit.id for hit in found.execute()] == ["3", "1", "2"]
+
     def test_native_hook_receives_the_request_body(self, search) -> None:
         def only_cabins(body):
             return {**body, "filter": [*body["filter"], "kind:cabin"]}

@@ -85,6 +85,8 @@ Meilisearch doesn't index empty strings as filter values. Filtering by an empty 
 
 ## Ranking
 
+[`boost_if()`](../../guides/conditional-ranking.md) promotes or demotes matches of a filter. Like `boost()`, it needs every match to rank the page.
+
 Meilisearch doesn't compute a score with a formula. It ranks with a list of ranking rules: words, typo, proximity, attribute, sort and exactness. Each rule breaks ties left by the rule before it.
 
 sift maps its ranking onto these rules:

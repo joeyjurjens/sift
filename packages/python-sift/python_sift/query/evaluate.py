@@ -8,7 +8,7 @@ of ``pick_within`` (``python_sift.query.picking``).
 
 import datetime as dt
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from python_sift.backends.base.compiler import Compiler, handles
@@ -30,6 +30,7 @@ from python_sift.query.nodes import (
     TextNode,
     Within,
 )
+from python_sift.query.ranking import MAX_MULTIPLIER, AnyBoost, by_condition
 
 type Data = Mapping[str, Any]
 type Predicate = Callable[[Data], bool]
@@ -84,6 +85,19 @@ def element_test(path: str, node: Node) -> Predicate:
     test = PredicateCompiler().compile(node)
     prefix = f"{path}."
     return lambda element: test({prefix + key: value for key, value in element.items()})
+
+
+def condition_factor(boosts: Iterable[AnyBoost]) -> Callable[[Data], float]:
+    """What the conditional boosts among ``boosts`` multiply a document's
+    score by: the factors of the conditions it matches, multiplied."""
+    compiler = PredicateCompiler()
+    tests = [
+        (compiler.compile(boost.condition), boost.factor)
+        for boost in by_condition(boosts)
+    ]
+    return lambda data: min(
+        math.prod(factor for test, factor in tests if test(data)), MAX_MULTIPLIER
+    )
 
 
 class PredicateCompiler(Compiler[Predicate]):

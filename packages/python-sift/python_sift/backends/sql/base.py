@@ -23,10 +23,12 @@ from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.compiler import Compiler, handles
 from python_sift.backends.base.facet_values import ValuePage, value_matches
 from python_sift.backends.base.health import Issue, unreachable
+from python_sift.backends.base.pinning import pin_score
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.sql.connection import EngineConnection, SqlConnection
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, InvalidCursor
+from python_sift.query import ranking
 from python_sift.query.facets import (
     Facet,
     HistogramFacet,
@@ -71,7 +73,6 @@ if TYPE_CHECKING:
 type Expr = ColumnElement[Any]
 type Condition = ColumnElement[bool]
 
-PINNED_SCORE = 1e9
 NUMERIC = frozenset({"integer", "float", "decimal"})
 _OPERATORS: dict[Comparison, Callable[[Expr, Expr], Condition]] = {
     Comparison.EQ: lambda a, b: a == b,
@@ -413,7 +414,7 @@ class SqlTextCompiler[B: "SqlBackend"](Compiler[TextPart]):
             return organic
         doc_id = self.backend.table.c.doc_id
         rank = sa.case(
-            {doc: PINNED_SCORE - position for position, doc in enumerate(node.ids)},
+            {doc: pin_score(position) for position, doc in enumerate(node.ids)},
             value=doc_id,
             else_=organic.rank,
         )
@@ -894,14 +895,44 @@ class SqlBackend(BaseBackend):
         """The relevance score, times any boosts; None without text or boosts."""
         if not spec.boosts:
             return text.rank if text is not None else None
-        factor = sa.literal(1.0) + sum(
-            (
-                sa.func.coalesce(self.boost_factor(index, boost), 0.0)
-                for boost in spec.boosts
-            ),
-            start=sa.literal(0.0),
+        pins, query = ranking.without_pins(spec.query)
+        score: Expr = (
+            sa.cast(sa.literal(1.0), sa.Float())
+            if text is None or ranking.unscored(query)
+            else text.rank
         )
-        return (text.rank if text is not None else sa.literal(1.0)) * factor
+        if values := ranking.by_value(spec.boosts):
+            score = score * (
+                sa.literal(1.0)
+                + sum(
+                    (
+                        sa.func.coalesce(self.boost_factor(index, boost), 0.0)
+                        for boost in values
+                    ),
+                    start=sa.literal(0.0),
+                )
+            )
+        filters = FilterCompiler(self, index)
+        factors: list[Expr] = [
+            sa.cast(
+                sa.case(
+                    (filters.compile(boost.condition), sa.literal(boost.factor)),
+                    else_=sa.literal(1.0),
+                ),
+                sa.Float(),
+            )
+            for boost in ranking.by_condition(spec.boosts)
+        ]
+        if factors:
+            factor = reduce(operator.mul, factors)
+            if ranking.needs_cap(spec.boosts):
+                most = sa.cast(sa.literal(ranking.MAX_MULTIPLIER), sa.Float())
+                factor = sa.case((factor > most, most), else_=factor)
+            score = score * factor
+        if text is None or not pins:
+            return score
+        pinned = self.table.c.doc_id.in_(pins)
+        return sa.case((pinned, text.rank), else_=score)
 
     def boost_factor(self, index: type["Index"], boost: Boost) -> Expr:
         """``weight * f(value)`` for one boost (see ``python_sift.query.ranking``)."""

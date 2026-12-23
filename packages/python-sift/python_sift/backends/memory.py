@@ -7,6 +7,7 @@ testable without pretending to be BM25.
 
 import datetime as dt
 import functools
+import heapq
 import math
 import re
 from collections import Counter
@@ -19,7 +20,7 @@ from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.compiler import Compiler, handles
 from python_sift.backends.base.facet_values import ValuePage, value_matches
 from python_sift.backends.base.features import Feature, Features
-from python_sift.backends.base.pinning import PINNED_SCORE
+from python_sift.backends.base.pinning import pin_score
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.display import highlight
 from python_sift.exceptions import InvalidCursor
@@ -30,6 +31,7 @@ from python_sift.query.evaluate import (
     Predicate,
     PredicateCompiler,
     comparable,
+    condition_factor,
     haversine_km,
     stored_values,
 )
@@ -321,7 +323,7 @@ class TextCompiler(Compiler[Scorer]):
         def score(data: Data) -> float:
             position = positions.get(data.get(ID_KEY))
             if position is not None:
-                return PINNED_SCORE - position
+                return pin_score(position)
             return organic(data)
 
         return score
@@ -477,16 +479,10 @@ class MemoryBackend(BaseBackend):
             for name, field in index.get_fields().items()
             if isinstance(field, VectorField)
         }
-        scorer = (
-            TextCompiler(
-                index.searchable_fields(),
-                readers,
-                similarities,
-                typos.for_index(index),
-            ).compile(spec.query)
-            if spec.query is not None
-            else None
+        compiler = TextCompiler(
+            index.searchable_fields(), readers, similarities, typos.for_index(index)
         )
+        scorer = compiler.compile(spec.query) if spec.query is not None else None
         predicates = [filters.compile(node) for node in spec.filters]
 
         matched: list[Row] = []
@@ -497,23 +493,35 @@ class MemoryBackend(BaseBackend):
                 continue
             if all(predicate(view) for predicate in predicates):
                 matched.append((doc_id, data, score))
+        pins, query = ranking.without_pins(spec.query)
+        nearest = vectors.find_nearest(spec.query)
+        if nearest is not None:
+            # Filters first, then the k closest by their vectors alone: pins
+            # come on top of those, and boosts only order them.
+            closeness = compiler.compile(nearest)
+            near = [
+                (-close, doc_id)
+                for doc_id, data, _ in matched
+                if (close := closeness(data)) > 0
+            ]
+            kept = {*pins, *(doc_id for _, doc_id in heapq.nsmallest(nearest.k, near))}
+            matched = [row for row in matched if row[0] in kept]
         if spec.boosts:
             now = dt.datetime.now(dt.UTC)
+            scored = not ranking.unscored(query)
+            conditional = condition_factor(spec.boosts)
             matched = [
-                (
+                (doc_id, data, score)
+                if doc_id in pins
+                else (
                     doc_id,
                     data,
-                    (1.0 if score is None else score)
-                    * ranking.multiplier(spec.boosts, data, now),
+                    (score if scored and score is not None else 1.0)
+                    * ranking.multiplier(spec.boosts, data, now)
+                    * conditional({**data, ID_KEY: doc_id}),
                 )
                 for doc_id, data, score in matched
             ]
-        nearest = vectors.find_nearest(spec.query)
-        if nearest is not None:
-            # Filters first, then the k closest (pinned documents come on top).
-            pins = spec.query.ids if isinstance(spec.query, Pinned) else ()
-            matched.sort(key=lambda row: -(row[2] or 0.0))
-            matched = matched[: nearest.k + len(pins)]
 
         selections = {
             facet.field: filters.compile(selection)

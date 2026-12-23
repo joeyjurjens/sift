@@ -18,6 +18,7 @@ This page lists every field type with its options and operations. The type decid
 | `GeoPointField` | `sift.GeoPoint(lat, lon)` | `within(point, km=)`, `within_box()`, `within_polygon()`, `exists()` | none | `by_distance(point)` |
 | `VectorField` | `tuple[float, ...]` | `exists()` | none | none. Search with `nearest()` or `nearest_text()`. |
 | `ListField(inner)` | `list` | The inner type's. A filter matches when any element does. | `terms()` | `min()`, `max()` on numbers and dates |
+| [`HierarchyField`](../guides/facets.md#hierarchical-facets) | `list[str]` of paths and their ancestors | `==`, `any_of()` | `hierarchy()`, `terms()` | none |
 | `ObjectField(Object)` | an `Object` | through its sub-fields | through its sub-fields | through its sub-fields |
 | `NestedField(Object)` | a list of `Object` | through its sub-fields, plus `match()` | through its sub-fields | sub-field `min()`, `max()` |
 
@@ -31,7 +32,7 @@ Every field takes these options. They are all keyword-only.
 |---|---|---|
 | `null` | `False` | Allow empty values. The type becomes `V \| None`. |
 | `searchable` | `False` (`True` for `TextField`) | Text queries |
-| `filterable` | `False` | `filter()`, `exclude()`, `boost()` |
+| `filterable` | `False` | `filter()`, `exclude()`, `boost()`, `boost_if()` |
 | `facetable` | `False` | `facet()`, `collapse()` |
 | `sortable` | `False` | `order_by()`, `boost()` |
 | `source` | the field's name | Dotted attribute path to read |

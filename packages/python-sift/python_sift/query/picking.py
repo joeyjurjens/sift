@@ -235,7 +235,8 @@ def plan(search: "Search[Any]") -> Plan | None:
     counting = replace(
         spec,
         sort=(),
-        # Native boosts can change which k nearest documents qualify.
+        # Keep the native order across counting pages without reranking all
+        # matches on every page for engines that emulate boosts.
         boosts=spec.boosts
         if features.support(Feature.RANKING_BOOST) is Support.NATIVE
         else (),

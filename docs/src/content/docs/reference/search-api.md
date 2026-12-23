@@ -36,6 +36,7 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 | `pick_within(*nested_fields)` | Facet selections on these nested fields hold within one element |
 | `order_by(*sorts)` | Sort. `sift.score.desc()` is relevance. |
 | `boost(field, *, weight=1.0, half_life=None)` | Raise scores by a number field, or by a date field with `half_life` |
+| `boost_if(condition, *, factor)` | [Multiply the score](../guides/conditional-ranking.md) of hits that match a filter. A factor below 1 demotes them. |
 | `collapse(field)` | Keep one hit per value of `field`. `None` turns it off. |
 | `highlight(*fields, snippets=False)` | Mark matches in these fields. `snippets=True` or `sift.Snippets(size=, count=)` cuts the text into fragments. |
 | `only(*fields)` | Return only these document fields |

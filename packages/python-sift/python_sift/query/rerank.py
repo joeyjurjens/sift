@@ -1,11 +1,12 @@
 """Ranking boosts on engines that can't multiply a score by a field's value
-(Meilisearch, Typesense): sift ranks the matches itself.
+or for a condition (Meilisearch, Typesense): sift ranks the matches itself.
 
 A boost can lift any match onto any page, so the search runs without its
 boosts for every match, in batches. Each hit's score is multiplied as
 ``python_sift.query.ranking`` says, and the page is cut from that order:
 every page comes from the same one. Pinned hits stay first, and collapsing
-waits for the boosts, which decide the best hit of a group.
+waits for the boosts, which decide the best hit of a group. Conditions are
+checked on the documents as stored (``python_sift.query.evaluate``).
 
 A search with more matches than ``MAX_HITS`` or the engine's own cap, or
 whose total the engine only estimates, raises ``UnsupportedFeature`` after
@@ -15,6 +16,7 @@ without a word.
 
 import datetime as dt
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -22,8 +24,10 @@ from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.exceptions import UnsupportedFeature
 from python_sift.query import minimum, ranking
+from python_sift.query.evaluate import ID_KEY, Data, condition_factor
 from python_sift.query.facets import selection_filters
-from python_sift.query.nodes import Everything, Hybrid, Nearest, NearestText, Pinned
+from python_sift.query.nodes import FieldNode, Hybrid, Nearest, NearestText, Within
+from python_sift.query.sorting import SCORE, Sort
 from python_sift.results import Hit, Results
 
 if TYPE_CHECKING:
@@ -43,7 +47,7 @@ def reranking(backend: "BaseBackend", spec: "SearchSpec") -> bool:
     score, and the engine can't boost."""
     return (
         bool(spec.boosts)
-        and not spec.sort
+        and (not spec.sort or any(item.field == SCORE for item in spec.sort))
         and spec.after is None
         and backend.features.support(Feature.RANKING_BOOST) is not Support.NATIVE
     )
@@ -57,7 +61,40 @@ class _Plan:
     """The matches the batches can reach."""
 
 
-def _plan(backend: "BaseBackend", spec: "SearchSpec") -> _Plan:
+def _fields_read(index: type["Index"], spec: "SearchSpec") -> tuple[str, ...]:
+    """The stored fields the boosts and the groups are read from."""
+    from python_sift.query.search import stored_names
+
+    names = [boost.field for boost in ranking.by_value(spec.boosts)]
+    for condition in ranking.conditions(spec.boosts):
+        for node in condition.walk():
+            if isinstance(node, FieldNode):
+                names.append(node.field)
+            elif isinstance(node, Within):
+                names.append(node.path)
+    if spec.collapse is not None:
+        names.append(spec.collapse)
+    return stored_names(index, names)
+
+
+def _factor(
+    backend: "BaseBackend", boosts: tuple[ranking.AnyBoost, ...]
+) -> Callable[[Data], float]:
+    """The conditions as sift checks them, refusing what the backend refuses
+    in filters and what only its engine could check."""
+    backend.require_nodes(ranking.conditions(boosts))
+    try:
+        return condition_factor(boosts)
+    except TypeError as error:
+        raise UnsupportedFeature(
+            "boost_if() with an engine's own filter",
+            backend=backend.alias,
+            hint="sift checks the condition itself here; build it from the "
+            "index's fields.",
+        ) from error
+
+
+def _plan(backend: "BaseBackend", index: type["Index"], spec: "SearchSpec") -> _Plan:
     limits = backend.features.limits
     limit = min(MAX_HITS, limits.max_total_hits or MAX_HITS)
     size = min(limit, BATCH, limits.max_page_size or BATCH)
@@ -66,13 +103,17 @@ def _plan(backend: "BaseBackend", spec: "SearchSpec") -> _Plan:
         size = limit // -(-limit // size)
     fields = spec.fields
     if fields is not None:
-        # The boosted values and the groups are read from the hits.
-        needed = [boost.field for boost in spec.boosts]
-        if spec.collapse is not None:
-            needed.append(spec.collapse)
-        fields = tuple(dict.fromkeys((*fields, *needed)))
+        fields = tuple(dict.fromkeys((*fields, *_fields_read(index, spec))))
+    # Relevance is the only sort that gets here, and engines refuse to be
+    # asked for it by name in some searches (Meilisearch: the nearest).
     batch = replace(
-        spec, boosts=(), collapse=None, page=1, page_size=size, fields=fields
+        spec,
+        boosts=(),
+        sort=(),
+        collapse=None,
+        page=1,
+        page_size=size,
+        fields=fields,
     )
     return _Plan(batch, limit)
 
@@ -80,7 +121,7 @@ def _plan(backend: "BaseBackend", spec: "SearchSpec") -> _Plan:
 def _refuse(backend: "BaseBackend", limit: int) -> UnsupportedFeature:
     hint = (
         "This engine can't boost, so sift has to rank every match. Narrow the "
-        "search with filters, or drop boost() and sort by a field."
+        "search with filters, or drop the boosts and sort by a field."
     )
     engine_limit = backend.features.limits.max_total_hits
     if engine_limit is not None and engine_limit < MAX_HITS:
@@ -151,15 +192,13 @@ def _batches[I: "Index"](
     return first, hits
 
 
-def _ranked[I: "Index"](spec: "SearchSpec", hits: list[Hit[I]]) -> list[Hit[I]]:
+def _ranked[I: "Index"](
+    spec: "SearchSpec", hits: list[Hit[I]], factor: Callable[[Data], float]
+) -> list[Hit[I]]:
     """``hits`` in the boosted order, one per group when collapsing."""
-    query = spec.query
-    pins: dict[str, int] = {}
-    if isinstance(query, Pinned):
-        pins = {doc_id: place for place, doc_id in enumerate(dict.fromkeys(query.ids))}
-        query = query.query
-    # Without text every match is as relevant, whatever score engines give it.
-    scored = query is not None and not isinstance(query, Everything)
+    pinned, query = ranking.without_pins(spec.query)
+    pins = {doc_id: place for place, doc_id in enumerate(pinned)}
+    scored = not ranking.unscored(query)
     # One moment for all hits, so equal dates are lifted equally.
     now = dt.datetime.now(dt.UTC)
 
@@ -167,7 +206,12 @@ def _ranked[I: "Index"](spec: "SearchSpec", hits: list[Hit[I]]) -> list[Hit[I]]:
         if hit.id in pins:
             return replace(hit, score=None, sort_key=None)
         base = hit.score if scored and hit.score is not None else 1.0
-        score = base * ranking.multiplier(spec.boosts, hit.doc._data, now)
+        data = hit.doc._data
+        score = (
+            base
+            * ranking.multiplier(spec.boosts, data, now)
+            * factor({**data, ID_KEY: hit.id})
+        )
         return replace(hit, score=score, sort_key=None)
 
     # Sorting is stable: equal scores keep the engine's order.
@@ -191,7 +235,14 @@ def _search[I: "Index"](
 ) -> Steps[Results[I]]:
     if spec.collapse is not None:
         backend.require(Feature.RESULTS_COLLAPSE)
-    plan = _plan(backend, spec)
+    if spec.sort and spec.sort != (Sort(SCORE, descending=True),):
+        raise UnsupportedFeature(
+            "boosts in an order that combines relevance with other sorts",
+            backend=backend.alias,
+            hint="Order by relevance alone, or by fields alone.",
+        )
+    factor = _factor(backend, spec.boosts)
+    plan = _plan(backend, index, spec)
     fetched = yield from _batches(backend, index, plan)
     if fetched is None:
         # Batches cached at different moments would disagree every time.
@@ -205,7 +256,7 @@ def _search[I: "Index"](
             "Search again, or narrow the search.",
         )
     first, hits = fetched
-    ordered = _ranked(spec, hits)
+    ordered = _ranked(spec, hits, factor)
     start = (spec.page - 1) * spec.page_size
     return Results(
         index=first.index,

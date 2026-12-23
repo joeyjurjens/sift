@@ -88,6 +88,7 @@ export default defineConfig({
             "guides/facets",
             "guides/autocomplete",
             "guides/relevance",
+            "guides/conditional-ranking",
             "guides/vectors",
             "guides/languages",
             "guides/multiple-indexes",

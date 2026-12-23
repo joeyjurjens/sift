@@ -123,6 +123,8 @@ On both engines, `PHRASE` entries are matched as words.
 
 ## Ranking boosts
 
+To promote or demote matches of a filter, use [`boost_if()`](conditional-ranking.md). For example, `.boost_if(ProductIndex.stock == 0, factor=0.2)` keeps sold-out products in the results at a fifth of their score.
+
 `boost()` lets a number or a date raise the relevance score. Use a number such as sales, rating or views for popularity, and a date for recency.
 
 ```python

@@ -3,9 +3,10 @@
 import datetime as dt
 from typing import TYPE_CHECKING, Any
 
+from python_sift.backends.base import vectors
 from python_sift.backends.base.facet_values import ValuePage
 from python_sift.backends.base.histograms import edge, numeric_buckets
-from python_sift.backends.solr.compiler import FilterCompiler, TextCompiler
+from python_sift.backends.solr.compiler import Boosted, FilterCompiler, TextCompiler
 from python_sift.backends.solr.schema import ROOTS, SOURCE_FIELD
 from python_sift.backends.solr.values import (
     Json,
@@ -16,6 +17,7 @@ from python_sift.backends.solr.values import (
 )
 from python_sift.display import highlight
 from python_sift.exceptions import UnsupportedFeature
+from python_sift.query import ranking
 from python_sift.query.facets import (
     CalendarInterval,
     Facet,
@@ -24,7 +26,7 @@ from python_sift.query.facets import (
     StatsFacet,
     TermsFacet,
 )
-from python_sift.query.nodes import AnyOf
+from python_sift.query.nodes import AnyOf, Pinned
 from python_sift.query.ranking import Boost
 from python_sift.query.sorting import SCORE, by_score
 
@@ -34,6 +36,10 @@ if TYPE_CHECKING:
 
 SELECTION_TAG = "sel_"
 COLLAPSE_TAG = "sift_collapse"
+CONDITION = "sift_condition_"
+"""Names the queries that conditional boosts test, with their position."""
+PREFILTER = "sift_prefilter"
+"""Names the query holding all filters, for a boosted vector query."""
 _CALENDAR_GAPS = {
     CalendarInterval.DAY: "+1DAY",
     CalendarInterval.WEEK: "+7DAYS",
@@ -48,21 +54,27 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
     if index.nested_fields():
         # Nested elements are child documents; searches find their parents.
         filter_list.append(ROOTS)
+    narrowing = list(filter_list)
     for facet in spec.facets:
         if isinstance(facet, TermsFacet) and facet.selected:
             selection = filters.compile(AnyOf(facet.field, facet.selected))
             filter_list.append({f"#{SELECTION_TAG}{facet.field}": selection})
+            narrowing.append(selection)
     if spec.collapse is not None:
         filter_list.append(
             {f"#{COLLAPSE_TAG}": f"{{!collapse field={solr_name(spec.collapse)}}}"}
         )
-    query: Any = (
-        TextCompiler(index).compile(spec.query) if spec.query is not None else "*:*"
-    )
-    if spec.boosts:
-        # The score times 1 + the boosts' factors (see sift.query.ranking).
-        factors = ",".join(boost_function(boost) for boost in spec.boosts)
-        query = {"boost": {"query": query, "b": f"sum(1,{factors})"}}
+    queries: Json = {}
+    query: Any = "*:*"
+    if spec.boosts or (
+        isinstance(spec.query, Pinned) and vectors.find_nearest(spec.query) is not None
+    ):
+        for n, condition in enumerate(ranking.conditions(spec.boosts)):
+            queries[f"{CONDITION}{n}"] = filters.compile(condition)
+        query, prefilter = _ranked(index, spec, narrowing)
+        queries |= prefilter
+    elif spec.query is not None:
+        query = TextCompiler(index).compile(spec.query)
     body: Json = {
         "query": query,
         "filter": filter_list,
@@ -71,6 +83,8 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
         "fields": ",".join(["id", SOURCE_FIELD, "score", *sort_fields(spec)]),
         "sort": ", ".join(sort_clauses(spec)),
     }
+    if queries:
+        body["queries"] = queries
     facets: Json = {}
     for facet in spec.facets:
         facets.update(facet_request(index, facet))
@@ -99,6 +113,37 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
     if params:
         body["params"] = params
     return body
+
+
+def _ranked(
+    index: type["Index"], spec: "SearchSpec", narrowing: list[Any]
+) -> tuple[Any, Json]:
+    """The spec's query with its boosts, and the query it needs besides."""
+    prefilter: Json = {}
+    if narrowing and vectors.find_nearest(spec.query) is not None:
+        prefilter[PREFILTER] = {"bool": {"must": narrowing}}
+    pins, query = ranking.without_pins(spec.query)
+    ranked = Boosted(query, _factor(spec)) if spec.boosts else query
+    assert ranked is not None
+    compiler = TextCompiler(index, PREFILTER if prefilter else None)
+    return compiler.compile(Pinned(pins, ranked) if pins else ranked), prefilter
+
+
+def _factor(spec: "SearchSpec") -> str:
+    """What the boosts multiply the score by, as a Solr function."""
+    parts = []
+    if values := [boost_function(boost) for boost in ranking.by_value(spec.boosts)]:
+        parts.append(f"sum(1,{','.join(values)})")
+    conditions = [
+        f"if(exists(query(${CONDITION}{n})),{boost.factor!r},1)"
+        for n, boost in enumerate(ranking.by_condition(spec.boosts))
+    ]
+    if ranking.needs_cap(spec.boosts):
+        # Written out: Solr reads digits without a point as a long.
+        most = f"{ranking.MAX_MULTIPLIER:.1f}"
+        conditions = [f"min(product({','.join(conditions)}),{most})"]
+    parts += conditions
+    return parts[0] if len(parts) == 1 else f"product({','.join(parts)})"
 
 
 def boost_function(boost: Boost) -> str:

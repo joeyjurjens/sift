@@ -1,6 +1,12 @@
-"""Pinning by score, for engines without a pinning query of their own."""
+"""Pinning by score, for backends without a pinning query of their own."""
 
-PINNED_SCORE = 1e6
-"""The score of the first pinned document; each next one gets one less, so
-they lead in their order. Small enough that float32 scores (Lucene's) still
-tell ``PINNED_SCORE - n`` apart, large enough that no relevance score beats it."""
+
+def pin_score(position: int) -> float:
+    """The score of the pinned document at ``position``, from 0.
+
+    Each is a millionth below the one before, which float32 scores
+    (Lucene's) still tell apart. All are far above any relevance score,
+    also one multiplied by ``python_sift.query.ranking.MAX_MULTIPLIER``.
+    Scaling by a power of two is exact.
+    """
+    return (1e6 - position) * 2.0**100

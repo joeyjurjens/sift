@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from python_sift.exceptions import InvalidSearch
 from python_sift.query.nodes import AnyOf, FieldBoost, Node, TextNode, transform
+from python_sift.query.ranking import map_conditions
 from python_sift.results import FacetResults
 from python_sift.schema import dimensions, translations
 from python_sift.schema.dimensions import keyed_name
@@ -184,7 +185,7 @@ def localize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
         filters=tuple(found.node(f) for f in spec.filters),
         facets=tuple(found.node(f) for f in spec.facets),
         sort=tuple(found.node(s) for s in spec.sort),
-        boosts=tuple(found.node(b) for b in spec.boosts),
+        boosts=map_conditions((found.node(b) for b in spec.boosts), found.node),
         highlight=tuple(found._name(name) for name in spec.highlight),
         collapse=found._name(spec.collapse) if spec.collapse else None,
         fields=_stored_fields(spec.fields, found),
@@ -306,6 +307,7 @@ def normalize(index: type["Index"], spec: "SearchSpec") -> "SearchSpec":
         query=transform(spec.query, normalized) if spec.query is not None else None,
         filters=tuple(transform(node, normalized) for node in spec.filters),
         facets=tuple(normalized(facet) for facet in spec.facets),
+        boosts=map_conditions(spec.boosts, lambda node: transform(node, normalized)),
     )
 
 

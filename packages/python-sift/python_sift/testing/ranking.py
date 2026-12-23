@@ -1,14 +1,19 @@
-"""Ranking: pinned documents and boosts."""
+"""Ranking: pinned documents, boosts and conditions."""
 
 import asyncio
 import datetime as dt
+
+import pytest
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.query.nodes import Everything, Match, Pinned
 from python_sift.query.search import Search
 from python_sift.testing.base import ConformanceBase, aids, ids, requires
-from python_sift.testing.documents import ConformancePlaceIndex
+from python_sift.testing.documents import (
+    ConformancePlaceIndex,
+    ConformanceProductIndex,
+)
 
 
 class RankingConformance(ConformanceBase):
@@ -81,3 +86,97 @@ class RankingConformance(ConformanceBase):
         ]
         hits = search.boost(index.price).execute().hits
         assert hits[0].score is not None and hits[0].score > (hits[-1].score or 0)
+
+    def test_conditions_promote_and_demote_without_leaving_out(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST)
+        index = ConformancePlaceIndex
+        cabins = search.boost_if(index.kind == "cabin", factor=2)
+        results = cabins.execute()
+        assert results.total == 4
+        assert [hit.score for hit in results.hits] == [2, 1, 1, 1]
+        assert results.hits[0].id == "3"
+        gardens = cabins.boost_if(index.amenities == "garden", factor=3)
+        assert ids(gardens)[:2] == ["3", "1"], "factors multiply: 6, 3, 1, 1"
+        assert ids(gardens.page(2, size=1)) == ["1"]
+        assert asyncio.run(aids(gardens.page(1, size=2))) == ["3", "1"]
+        demoted = search.boost_if(index.kind == "apartment", factor=0.5)
+        assert sorted(ids(demoted)[2:]) == ["2", "4"]
+        dear = search.boost_if(
+            (index.price > 100) & ~(index.kind == "cottage"), factor=2
+        )
+        assert sorted(ids(dear)[:2]) == ["2", "4"]
+        # With a boost by value, whose order alone is 2, 4, 1, 3.
+        both = search.boost(index.price).boost_if(index.price < 100, factor=10)
+        assert ids(both) == ["3", "2", "4", "1"]
+
+    def test_conditions_multiply_the_relevance(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.TEXT_MATCH)
+        index = ConformancePlaceIndex
+        plain = {hit.id: hit.score or 0 for hit in search.query("sea").execute()}
+        condition = index.listed >= dt.date(2026, 2, 1)
+        found = search.query("sea").boost_if(condition, factor=0.25).execute()
+        assert {hit.id for hit in found} == set(plain)
+        for hit in found:
+            factor = 1 if hit.id == "1" else 0.25
+            assert hit.score == pytest.approx(plain[hit.id] * factor, rel=1e-3)
+
+    def test_pinned_documents_keep_their_places_when_boosted(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.RANKING_PINNED)
+        index = ConformancePlaceIndex
+        for query in (Everything(), Match("sea")):
+            pinned = search.query(Pinned(("3", "2"), query))
+            boosted = pinned.boost(index.price).boost_if(
+                index.kind == "apartment", factor=500
+            )
+            assert ids(boosted) == ["3", "2", "4", "1"]
+            for _ in range(4):
+                boosted = boosted.boost_if(index.price == 150, factor=1000)
+            assert ids(boosted) == ["3", "2", "4", "1"], "whatever the factors are"
+            demoted = pinned.boost_if(index.kind == "cabin", factor=0.001)
+            assert ids(demoted)[:2] == ["3", "2"]
+
+    def test_conditions_order_the_nearest_within_the_filters(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.VECTOR_NEAREST)
+        index = ConformancePlaceIndex
+        nearest = search.query(index.embedding.nearest((1, 0, 0), k=2))
+        # 1 and 4 are nearest; 3 is boosted, but isn't one of them.
+        boosted = nearest.boost_if(index.price == 150, factor=5).boost_if(
+            index.kind == "cabin", factor=100
+        )
+        assert ids(boosted) == ["4", "1"]
+        assert ids(boosted.filter(index.price != 150)) == ["1", "2"]
+
+    def test_conditions_on_one_element_of_a_nested_field(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.FILTER_NESTED)
+        variants = ConformanceProductIndex.variants
+        red_and_medium = variants.match(
+            (variants.color == "red") & (variants.size == "M")
+        )
+        found = products.boost_if(~red_and_medium, factor=0.5).execute()
+        assert found.hits[0].id == "1"
+        assert found.total == 3
+
+    def test_cursors_walk_a_conditional_order(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.PAGINATION_CURSOR_BY_RELEVANCE)
+        index = ConformancePlaceIndex
+        for text in ("sea", None):
+            ranked = search.query(text).boost_if(index.kind == "apartment", factor=1.7)
+            walked, page = [], ranked.page(1, size=1).execute()
+            while page.hits:
+                walked += [hit.id for hit in page]
+                if page.next_cursor is None:
+                    break
+                page = ranked.page(1, size=1).after(page.next_cursor).execute()
+            assert walked == ids(ranked)
