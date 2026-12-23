@@ -319,6 +319,41 @@ class TestRegistry:
         assert heard == [PlaceIndex, OtherPlaceIndex]
 
 
+def test_hybrid_pages_use_both_ranks_and_keep_facet_selections():
+    indexing.update(PlaceIndex, PLACES)
+    mixed = PlaceIndex.search().hybrid(
+        "sea", PlaceIndex.embedding.nearest([0, 1, 0], k=4)
+    )
+    whole = mixed.execute()
+    pages = [mixed.page(i, size=1).execute() for i in range(1, 5)]
+    assert [page.hits[0].id for page in pages] == [hit.id for hit in whole]
+    assert all(page.total_is_exact and page.total == 4 for page in pages)
+    selected = mixed.facet(PlaceIndex.kind.terms().select("apartment"))
+    assert sorted(hit.id for hit in asyncio.run(selected.aexecute())) == ["2", "4"]
+    grouped = mixed.collapse(PlaceIndex.kind).only(PlaceIndex.title).execute()
+    assert grouped.total == 3
+    winners = {}
+    for hit in whole:
+        winners.setdefault(hit.doc.kind, hit.id)
+    assert [hit.id for hit in grouped] == list(winners.values())
+
+
+def test_hybrid_finds_the_vector_rank_of_a_late_text_match():
+    rows = [
+        {**PLACES[0], "id": str(i), "embedding": (1.0, 0.0, 0.0)} for i in range(1001)
+    ]
+    indexing.update(PlaceIndex, rows)
+    last = PlaceIndex.search("cottage").page(1, size=1001).execute().hits[-1].id
+    indexing.update(PlaceIndex, [{**rows[int(last)], "embedding": (0.0, 1.0, 0.0)}])
+    mixed = PlaceIndex.search().hybrid(
+        "cottage", PlaceIndex.embedding.nearest([0, 1, 0], k=1)
+    )
+    first = mixed.page(1, size=1).execute()
+    assert first.hits[0].id == last
+    assert first.total_is_exact and first.total == 1001
+    assert mixed.page(1001, size=1).execute().hits[0].id != last
+
+
 def test_async_hybrid_searches_run_both_sides_at_once():
     from python_sift.query import hybrid
 
@@ -328,6 +363,8 @@ def test_async_hybrid_searches_run_both_sides_at_once():
     started = 0
 
     class Waiting:
+        features = backend.features
+
         async def aexecute(self, index, spec):
             nonlocal started
             started += 1

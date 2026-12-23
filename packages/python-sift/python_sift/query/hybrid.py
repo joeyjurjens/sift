@@ -8,17 +8,21 @@ incomparable score scales don't matter. Hybrid searches rank by relevance
 and page by number: ``Search`` refuses ``order_by()`` and ``after()`` on
 them.
 
-Each side fetches enough hits to fill the requested page. Facets and
+Every vector hit can move up when its text rank becomes known. Read text
+until all those ranks are known and the page can be filled. Facets and
 highlights come from the text side; ``total`` counts the text matches plus
 vector hits the text didn't find.
 """
 
 import asyncio
+import math
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from python_sift.exceptions import InvalidSearch
+from python_sift.backends.base.steps import Call, Steps, arun, run
+from python_sift.exceptions import InvalidSearch, UnsupportedFeature
 from python_sift.query import fusion
+from python_sift.query.facets import selection_filters
 from python_sift.query.nodes import Hybrid, Pinned
 from python_sift.results import Hit, Results
 
@@ -55,18 +59,26 @@ def check_hybrid(spec: "SearchSpec") -> None:
         )
 
 
-def split(spec: "SearchSpec") -> tuple["SearchSpec", "SearchSpec"]:
+MAX_HITS = 10_000
+
+
+def split(spec: "SearchSpec", batch: int) -> tuple["SearchSpec", "SearchSpec"]:
     found = find_hybrid(spec)
     assert found is not None
     hybrid, pins = found
-    window = fusion.window(spec.page, spec.page_size)
+    if spec.collapse is not None:
+        fields = spec.fields
+        if fields is not None and spec.collapse not in fields:
+            fields = (*fields, spec.collapse)
+        spec = replace(spec, collapse=None, fields=fields)
     text_query = Pinned(pins, hybrid.text) if pins else hybrid.text
-    text = replace(spec, query=text_query, page=1, page_size=window)
+    text = replace(spec, query=text_query, page=1, page_size=batch)
     vector = replace(
         spec,
         query=hybrid.vector,
         page=1,
-        page_size=min(window, hybrid.vector.k),
+        page_size=min(batch, hybrid.vector.k),
+        filters=(*spec.filters, *selection_filters(spec.facets)),
         facets=(),
         highlight=(),
     )
@@ -88,11 +100,17 @@ def fuse[I: "Index"](
     for hit, score in fusion.ranked(vector.hits, ratio):
         scores[hit.id] = scores.get(hit.id, 0.0) + score
         hits.setdefault(hit.id, hit)
-    pinned = {doc_id: position for position, doc_id in enumerate(pins)}
+    pinned = {doc_id: position for position, doc_id in enumerate(dict.fromkeys(pins))}
     ordered = sorted(
         scores,
         key=lambda doc_id: (pinned.get(doc_id, len(pinned)), -scores[doc_id]),
     )
+    if spec.collapse is not None:
+        groups = {}
+        for key in ordered:
+            value = hits[key].doc._data.get(spec.collapse)
+            groups.setdefault((value, key if value is None else None), key)
+        ordered = list(groups.values())
     start = (spec.page - 1) * spec.page_size
     page = tuple(
         replace(hits[doc_id], score=scores[doc_id], sort_key=None)
@@ -105,8 +123,8 @@ def fuse[I: "Index"](
         index=text.index,
         spec=spec,
         hits=page,
-        total=text.total + extra,
-        total_is_exact=text.total_is_exact and text.total <= len(text.hits),
+        total=len(ordered) if spec.collapse is not None else text.total + extra,
+        total_is_exact=text.total_is_exact and vector.total_is_exact,
         facets=text.facets,
         raw=raw,
     )
@@ -115,15 +133,91 @@ def fuse[I: "Index"](
 def execute[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> "Results[I]":
-    text, vector = split(spec)
-    return fuse(spec, backend.execute(index, text), backend.execute(index, vector))
+    return run(_search(backend, index, spec))
 
 
 async def aexecute[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> "Results[I]":
-    text, vector = split(spec)
-    found = await asyncio.gather(
-        backend.aexecute(index, text), backend.aexecute(index, vector)
+    return await arun(_search(backend, index, spec))
+
+
+def _search[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+) -> Steps["Results[I]"]:
+    limits = backend.features.limits
+    limit = min(MAX_HITS, limits.max_total_hits or MAX_HITS)
+    batch = limits.page_size(min(250, limit))
+    batch = limit // -(-limit // batch)
+    text, vector = split(spec, batch)
+    hybrid = find_hybrid(spec)
+    assert hybrid is not None
+    k = hybrid[0].vector.k
+
+    async def both() -> tuple[Results[I], Results[I]]:
+        return await asyncio.gather(
+            backend.aexecute(index, text), backend.aexecute(index, vector)
+        )
+
+    words, near = yield Call(
+        lambda: (backend.execute(index, text), backend.execute(index, vector)), both
     )
-    return fuse(spec, *found)
+    near = yield from _collect(backend, index, vector, near, k, limit)
+    words = yield from _collect(
+        backend,
+        index,
+        text,
+        words,
+        limit + 1 if spec.collapse is not None else spec.page * spec.page_size,
+        limit,
+        overlap={hit.id for hit in near.hits},
+    )
+    return fuse(spec, words, near)
+
+
+def _collect[I: "Index"](
+    backend: "BaseBackend",
+    index: type[I],
+    page: "SearchSpec",
+    first: Results[I],
+    depth: int,
+    limit: int,
+    *,
+    overlap: set[str] | None = None,
+) -> Steps[Results[I]]:
+    hits: list[Hit[I]] = []
+    seen: set[str] = set()
+    found = first
+    while True:
+        hits.extend(found.hits)
+        seen.update(hit.id for hit in found)
+        if (
+            not found.total_is_exact
+            or found.total != first.total
+            or len(seen) != len(hits)
+        ):
+            break
+        if len(hits) == first.total or (
+            len(hits) >= depth and (overlap is None or overlap <= seen)
+        ):
+            return replace(first, hits=tuple(hits[:depth] if overlap is None else hits))
+        if len(found.hits) < page.page_size:
+            # Some engines count all eligible vectors but return only the
+            # nearest neighbours, which can be fewer than k.
+            if overlap is None:
+                return replace(first, hits=tuple(hits))
+            break
+        if len(hits) >= limit:
+            break
+        if len(hits) + page.page_size > limit:
+            page = replace(page, page_size=math.gcd(len(hits), limit - len(hits)))
+        page = replace(page, page=len(hits) // page.page_size + 1)
+        found = yield Call(
+            lambda: backend.execute(index, page),
+            lambda: backend.aexecute(index, page),
+        )
+    raise UnsupportedFeature(
+        f"hybrid ranking with incomplete or changing candidates, or requiring more than {limit} hits per side",
+        backend=backend.alias,
+        hint="Narrow the search with filters or reduce the number of neighbours.",
+    )

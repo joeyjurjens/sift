@@ -192,7 +192,9 @@ RentalIndex.search().hybrid(
 | OpenSearch | A native `hybrid` query, with scores normalised and weighted by the ratio. sift fuses the results itself for a ratio of exactly 0 or 1, and when the search uses sorting, cursors, collapsing or boosts. |
 | Others | sift runs the text search and the vector search with the same filters, then merges the two rankings with reciprocal rank fusion |
 
-When sift fuses the results itself, it runs two searches instead of one. Facets and highlights come from the text search. `total` counts the text matches plus the vector hits the text search didn't find.
+When sift fuses results, it reads the nearest `k` neighbours and follows the text ranking until it knows where each neighbour ranks or runs out of text matches. This keeps small pages in the same order as one large page. Both sides respect facet selections. Facet counts and highlights come from the text search. `total` counts the text matches plus the vector hits the text search didn't find.
+
+This can require several requests. If fusion needs more than 10,000 hits on either side, reaches a lower engine limit or gets an inexact total, sift raises `UnsupportedFeature`. Narrow the search with filters or reduce `k`.
 
 Scores and the exact order differ per engine, but the ratio means the same everywhere.
 
