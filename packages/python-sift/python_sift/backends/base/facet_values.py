@@ -1,10 +1,21 @@
 """Searching facet values (``Search.facet_values()``) where an engine
 can't, or not exactly as sift means it."""
 
+from dataclasses import dataclass
+
+from python_sift.query.facets import TermsFacet
 from python_sift.text.words import words
 
 TEXT_TYPES = frozenset({"text", "keyword"})
 """Field types engines can search facet values of natively."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ValuePage(TermsFacet):
+    """A page of buckets in count order, independent of the page of hits."""
+
+    offset: int
+    prefix: str
 
 
 def value_matches(value: object, prefix: str) -> bool:

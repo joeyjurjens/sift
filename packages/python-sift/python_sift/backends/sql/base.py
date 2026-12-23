@@ -21,6 +21,7 @@ from sqlalchemy.sql.selectable import TableValuedAlias
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.compiler import Compiler, handles
+from python_sift.backends.base.facet_values import ValuePage
 from python_sift.backends.base.health import Issue, unreachable
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.sql.connection import EngineConnection, SqlConnection
@@ -504,6 +505,7 @@ class SqlBackend(BaseBackend):
 
     request_kind = "sql"
     dialect_name: ClassVar[str] = ""
+    facet_offsets = True
     async_capable: ClassVar[bool] = False
     """Whether the dialect may run searches on an async engine
     (``async_url``/``async_engine``); else async work runs in a thread."""
@@ -1010,6 +1012,8 @@ class SqlBackend(BaseBackend):
             .group_by(values.c.v)
             .order_by(count.desc(), values.c.v)
         )
+        if isinstance(facet, ValuePage) and facet.offset:
+            terms = terms.offset(facet.offset)
         counts = {
             inner.from_json(value): n for value, n in self.run(terms.limit(facet.size))
         }

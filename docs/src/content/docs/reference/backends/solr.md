@@ -113,7 +113,7 @@ Custom analyzers become field types. A field with an `analyzer` gets its own typ
 |---|---|---|---|
 | Pinned results | Emulated | Gives each pinned id a constant score above any relevance score | None |
 | Histograms | Emulated | Gets the minimum and maximum, then uses a range facet | A second request. Numeric histograms have at most 100 buckets. |
-| Facet value search | Emulated | Filters the field's 1,000 most common values | One request |
+| Facet value search | Emulated | Filters pages of counts in descending frequency | One request per 1,000 values examined |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Hybrid search | Emulated | Runs two searches and fuses them | Two searches |
 | Snapshots | Emulated | Stores ordered hits in the backend instance | Fetches up to 10,000 hits up front |

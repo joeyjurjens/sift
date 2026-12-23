@@ -469,7 +469,7 @@ class Search[I: "Index"]:
         """Values of a facetable field with a word starting with ``prefix``,
         counted among this search's matches: for a search box over a long
         facet (brands, tags, authors). The field's own selection is ignored,
-        so values stay pickable. One request.
+        so values stay pickable. May read several pages of value counts.
         """
         self._require_flag(field.name, "facetable")
         return self.get_backend().facet_values(

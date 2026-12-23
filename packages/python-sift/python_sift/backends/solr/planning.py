@@ -3,6 +3,7 @@
 import datetime as dt
 from typing import TYPE_CHECKING, Any
 
+from python_sift.backends.base.facet_values import ValuePage
 from python_sift.backends.base.histograms import edge, numeric_buckets
 from python_sift.backends.solr.compiler import FilterCompiler, TextCompiler
 from python_sift.backends.solr.schema import ROOTS, SOURCE_FIELD
@@ -155,6 +156,8 @@ def facet_request(index: type["Index"], facet: Facet) -> Json:
                 "domain": domain,
             }
         }
+        if isinstance(facet, ValuePage):
+            requests[f"facet_{facet.field}"]["offset"] = facet.offset
         declared = index.get_field(facet.field)
         for n, value in enumerate(facet.selected):
             term = str(solr_value(declared, value))

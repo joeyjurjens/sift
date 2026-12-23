@@ -97,7 +97,7 @@ For `Phrase`, prefixes of a word share its position, and a stopword leaves a gap
 
 | State | Features |
 |---|---|
-| Emulated | Custom analyzers, per-field `language` and stemming (except English with `porter`), `Fuzzy` and typo rules (through FTS5's vocabulary), synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (from the 1,000 most common values), hybrid search (two searches, fused) |
+| Emulated | Custom analyzers, per-field `language` and stemming (except English with `porter`), `Fuzzy` and typo rules (through FTS5's vocabulary), synonyms and stopwords (applied to the query), search box syntax, more like this (one extra request), facet value search (pages of 1,000 values), hybrid search (two searches, fused) |
 | Limited | "Did you mean" only suggests words with the same first letter. Vector search is exact: it scans the rows that pass the filters. |
 | [Snapshots](../../guides/searching.md#snapshots) | Keeps up to 10,000 ordered hits in the backend instance |
 | Unsupported | `analyze()` |

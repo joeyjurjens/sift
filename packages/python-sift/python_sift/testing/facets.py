@@ -9,11 +9,40 @@ from python_sift.query.facets import CalendarInterval
 from python_sift.query.nodes import Everything, Pinned
 from python_sift.query.search import Search
 from python_sift.results import Stats
-from python_sift.testing.base import ConformanceBase, requires
+from python_sift.schema.fields import KeywordField, ListField
+from python_sift.schema.index import Index
+from python_sift.testing.base import ConformanceBase, Loaded, requires
 from python_sift.testing.documents import ConformancePlaceIndex
 
 
 class FacetConformance(ConformanceBase):
+    def test_facet_search_reaches_rare_values_beyond_a_thousand(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.FACET_SEARCH)
+
+        class Brands(Index):
+            names = ListField(KeywordField(), facetable=True)
+
+            class Meta:
+                name = "sift_conformance_rare_brands"
+
+        common = [f"brand{i}" for i in range(1001)]
+        search = loaded.ensure(
+            backend,
+            Brands,
+            [
+                {"id": "1", "names": [*common, "Zephyr", "Zenith"]},
+                {"id": "2", "names": [*common, "Zephyr"]},
+                {"id": "3", "names": ["Zephyr"]},
+            ],
+        )
+        found = search.facet_values(Brands.names, "ze", size=2)
+        assert [(bucket.value, bucket.count) for bucket in found] == [
+            ("Zephyr", 3),
+            ("Zenith", 1),
+        ]
+
     def test_terms_facets_count_values_most_first(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

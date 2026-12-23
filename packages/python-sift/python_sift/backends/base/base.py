@@ -5,7 +5,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from python_sift.backends.base.cache import ResultCache
-from python_sift.backends.base.facet_values import value_matches
+from python_sift.backends.base.facet_values import ValuePage, value_matches
 from python_sift.backends.base.features import (
     Feature,
     Features,
@@ -70,6 +70,7 @@ class BaseBackend:
     """
 
     family: ClassVar[str] = ""
+    facet_offsets: ClassVar[bool] = False
     node_families: ClassVar[frozenset[str]] = frozenset()
     """Node families accepted besides ``family``, e.g. ones shared with a sibling engine."""
     features: Features = Features()
@@ -528,6 +529,7 @@ class BaseBackend:
             return []
         narrowed = replace(
             spec,
+            boosts=(),
             filters=(
                 *spec.filters,
                 *selection_filters(spec.facets, leaving_out=field),
@@ -568,12 +570,23 @@ class BaseBackend:
         prefix: str,
         size: int,
     ) -> list[Bucket]:
-        """Emulated: the field's ``FACET_SCAN`` most common values among the
-        matches, filtered here. Exact unless the field has more values than
-        that among the matches; backends override it with a native search."""
-        scan = replace(spec, facets=(TermsFacet(field, size=FACET_SCAN),))
-        buckets = self.execute(index, scan).facets[field].buckets
-        return [b for b in buckets if value_matches(b.value, prefix)][:size]
+        """Stop once the most frequent matching values have been found."""
+        found: list[Bucket] = []
+        offset = 0
+        while True:
+            page = ValuePage(field, size=FACET_SCAN, prefix=prefix, offset=offset)
+            scan = replace(spec, facets=(page,))
+            buckets = self.execute(index, scan).facets[field].buckets
+            found.extend(b for b in buckets if value_matches(b.value, prefix))
+            if len(found) >= size or len(buckets) < page.size:
+                return found[:size]
+            if not self.facet_offsets:
+                raise UnsupportedFeature(
+                    "searching beyond the available facet values",
+                    backend=self.alias,
+                    hint="Narrow the search with filters before looking up values.",
+                )
+            offset += len(buckets)
 
     def explain(
         self, analyzer: "Analyzer", text: str, *, searching: bool = False

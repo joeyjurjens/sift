@@ -108,6 +108,7 @@ class SolrBackend(BaseBackend):
     """Apache Solr 9+, SolrCloud mode; see the package docs."""
 
     field_options = True
+    facet_offsets = True
     features = Features(
         supported=frozenset(
             {

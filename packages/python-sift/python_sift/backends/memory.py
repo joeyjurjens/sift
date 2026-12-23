@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from python_sift.backends.base import vectors
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.compiler import Compiler, handles
+from python_sift.backends.base.facet_values import ValuePage, value_matches
 from python_sift.backends.base.features import Feature, Features
 from python_sift.backends.base.pinning import PINNED_SCORE
 from python_sift.backends.base.writes import Rebuild, WriteResult
@@ -606,6 +607,10 @@ class MemoryBackend(BaseBackend):
             counts.update(set(values))
 
         if isinstance(facet, TermsFacet):
+            if isinstance(facet, ValuePage):
+                counts = Counter(
+                    {v: n for v, n in counts.items() if value_matches(v, facet.prefix)}
+                )
             ordered = sorted(counts.items(), key=lambda item: (-item[1], str(item[0])))
             ordered = ordered[: facet.size]
             selected = set(facet.selected)
