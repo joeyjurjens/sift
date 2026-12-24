@@ -25,7 +25,7 @@ from python_sift.query.nodes import (
     transform,
 )
 from python_sift.query.spelling import Suggestion, correct
-from python_sift.schema.fields import Field, Ordered
+from python_sift.schema.fields import Field, Numeric, Ordered
 from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
@@ -70,6 +70,23 @@ class Bound:
         except (ValueError, OverflowError):
             return None
         return Compare(self.field.name, Comparison(self.op), value)
+
+    def _sample(self, index: type["Index"]) -> Compare:
+        target = index.get_field(self.field.name).element
+        if target.type_name != self.field.type_name and not (
+            isinstance(target, Numeric) and isinstance(self.field, Numeric)
+        ):
+            raise FieldError(
+                f"{self.field.name!r} can't compare {target.type_name} values "
+                f"with a {self.field.type_name} bound."
+            )
+        token = {"date": "2000-01-01", "datetime": "2000-01-01T00:00:00Z"}.get(
+            self.field.type_name, "1"
+        )
+        sample = self.read(token)
+        if sample is None:
+            raise FieldError(f"{self.field.name!r} can't read the sample {token!r}.")
+        return sample
 
 
 @dataclass(frozen=True)
@@ -193,24 +210,26 @@ class QueryFilters:
 
     def validate(self, index: type["Index"]) -> None:
         """Check every rule against the index, including rarely typed phrases."""
-        search = index.search()
+        from python_sift.query.search import Search
+
+        self.sample_searches(Search(index))
+
+    def sample_searches[I: "Index"](
+        self, search: "Search[I]"
+    ) -> list[tuple[str, "Search[I]"]]:
+        """One search per phrase for backend checks, with a typed value for bounds."""
+        found = []
         for phrase, rule in self._entries:
             try:
-                if isinstance(rule, Bound):
-                    target = index.get_field(rule.field.name)
-                    if (
-                        not target.filterable
-                        or target.type_name != rule.field.type_name
-                    ):
-                        raise FieldError(
-                            f"{rule.field.name!r} must be a filterable {rule.field.type_name} field."
-                        )
-                else:
-                    search.filter(rule)
+                condition = (
+                    rule._sample(search.index) if isinstance(rule, Bound) else rule
+                )
+                found.append((phrase, search.filter(condition)))
             except FieldError as error:
                 raise ConfigurationError(
-                    f"Invalid filter phrase {phrase!r} on {index._meta.name}: {error}"
+                    f"Invalid filter phrase {phrase!r} on {search.index._meta.name}: {error}"
                 ) from error
+        return found
 
     def parse(self, text: str) -> Interpretation:
         tokens = list(_TOKEN.finditer(text))

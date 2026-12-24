@@ -49,15 +49,8 @@ class SearchParams:
             if isinstance(value, Param):
                 collected[name] = value
         cls.params = collected
-        index = getattr(getattr(cls, "Meta", None), "index", None)
         seen: dict[str, str] = {}
         for name, param in collected.items():
-            if (
-                isinstance(param, Query)
-                and param.extract is not None
-                and index is not None
-            ):
-                param.extract.validate(index)
             for key in param.keys():
                 if key in seen:
                     raise ConfigurationError(
@@ -71,6 +64,14 @@ class SearchParams:
         if index is None:
             raise ConfigurationError(f"{cls.__name__} needs Meta.index.")
         return index
+
+    @classmethod
+    def validate_extraction(cls) -> None:
+        """Check all query filter rules once the index's fields are configured."""
+        index = cls.index()
+        for param in cls.params.values():
+            if isinstance(param, Query) and param.extract is not None:
+                param.extract.validate(index)
 
     @classmethod
     def parse(

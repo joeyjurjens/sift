@@ -32,7 +32,7 @@ from python_sift import checks as sift_checks
 from python_sift.backends.base.handler import backends
 from python_sift.backends.base.health import Issue, Level
 from python_sift.checks import *  # noqa: F403
-from python_sift.exceptions import SiftError
+from python_sift.exceptions import ConfigurationError, SiftError
 from python_sift.query.search import Search
 from python_sift.registry import registry
 from python_sift.schema.index import Index
@@ -208,13 +208,22 @@ def search_forms(
 def form_searches(
     index: type[Index], views: Sequence[type[Any]] | None = None
 ) -> Named:
-    """Each search form's search, with nothing typed and with text."""
+    """Each form's search with nothing typed, with text and with each filter phrase."""
     found: Named = []
     for what, form_class in search_forms(index, views):
-        for field in form_class.base_fields.values():
+        empty = form_class(data={}).apply_to(index.search())
+        found.append((what, empty))
+        for name, field in form_class.base_fields.items():
             if isinstance(field, QueryField) and field.param.extract is not None:
-                field.param.extract.validate(index)
-        found.append((what, form_class(data={}).apply_to(index.search())))
+                where = f"{what}, {form_class.__name__}.{name}"
+                try:
+                    samples = field.param.extract.sample_searches(empty)
+                except ConfigurationError as exc:
+                    raise ConfigurationError(f"{where}: {exc}") from exc
+                found.extend(
+                    (f"{where}, filter phrase {phrase!r}", search)
+                    for phrase, search in samples
+                )
         if texts := _texts(form_class):
             typed = dict.fromkeys(texts, sift_checks.SAMPLE)
             found.append(

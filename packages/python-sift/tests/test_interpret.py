@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 import python_sift as sift
-from python_sift import indexing
+from python_sift import configuration, indexing
 from python_sift.backends.base.handler import backends
 from python_sift.fallback import afirst_match, first_match
 from python_sift.interpret import Bound, QueryFilters
@@ -48,14 +48,60 @@ def test_inherited_filter_rules_are_checked_against_the_target_index():
         class Meta:
             name = "other_places"
 
+    class OtherParams(Base):
+        class Meta:
+            index = Other
+
     with pytest.raises(sift.ConfigurationError, match="apartments.*kind.*filterable"):
-
-        class OtherParams(Base):
-            class Meta:
-                index = Other
-
+        OtherParams.validate_extraction()
     with pytest.raises(sift.ConfigurationError, match="under.*price"):
         QueryFilters({"under": Bound(Place.price, "lt")}).validate(Other)
+
+
+def test_extraction_validation_waits_for_configuration_without_calling_search(
+    monkeypatch,
+):
+    def needs_request():
+        pytest.fail("The index's search override needs a request.")
+
+    monkeypatch.setattr(Place, "search", needs_request)
+
+    class SeasonalParams(Params):
+        q = Query(extract=QueryFilters({"summer": sift.Q(season="summer")}))
+
+    with pytest.raises(sift.ConfigurationError, match="summer.*season"):
+        SeasonalParams.validate_extraction()
+    settings = configuration.IndexSettings(
+        added=(
+            configuration.AddedField(
+                "season", "keyword", "extras", "season", filterable=True
+            ),
+        )
+    )
+    previous = configuration.provider
+    try:
+        configuration.use(lambda index: settings if index is Place else None)
+        SeasonalParams.validate_extraction()
+    finally:
+        configuration.use(previous)
+
+
+@pytest.mark.parametrize("price_field", [sift.FloatField, sift.DecimalField])
+def test_bounds_allow_other_numeric_fields_but_keep_dates_distinct(price_field):
+    class Other(sift.Index):
+        price = price_field(filterable=True)
+        listed = sift.DateTimeField(filterable=True)
+
+        class Meta:
+            name = "other_prices"
+
+    rules = QueryFilters({"under": Bound(Place.price, "lt")})
+    rules.validate(Other)
+    assert rules.parse("under 10").apply(Other.search()).spec.filters == (
+        Other.price < 10,
+    )
+    with pytest.raises(sift.ConfigurationError, match="since.*listed.*datetime.*date"):
+        QueryFilters({"since": Bound(Place.listed, "gte")}).validate(Other)
 
 
 def ids(search) -> list[str]:

@@ -150,7 +150,85 @@ def test_checks_catch_invalid_query_filters_without_typing_the_phrase(monkeypatc
         django_checks, "search_forms", lambda index, views: [("invalid", Misconfigured)]
     )
     issues = django_checks.find_issues([_article_index()])
-    assert any(i.id == "sift.E104" and "apartments" in i.message for i in issues)
+    assert any(
+        i.id == "sift.E104"
+        and "Misconfigured.q" in i.message
+        and "apartments" in i.message
+        for i in issues
+    )
+
+
+def test_each_extraction_rule_reaches_the_backend_with_its_form_and_phrase(monkeypatch):
+    import datetime as dt
+    from decimal import Decimal
+
+    import python_sift as sift
+    from django_sift.forms import QueryField, SearchForm
+    from python_sift.exceptions import UnsupportedFeature
+    from python_sift.interpret import Bound, QueryFilters
+    from python_sift.query.nodes import Compare, Comparison
+
+    class EventIndex(sift.Index):
+        title = sift.TextField()
+        kind = sift.KeywordField(filterable=True)
+        price = sift.DecimalField(filterable=True)
+        day = sift.DateField(filterable=True)
+        start = sift.DateTimeField(filterable=True)
+
+        class Meta:
+            name = "checked_events"
+
+    class EventForm(SearchForm):
+        q = QueryField(
+            extract=QueryFilters(
+                {
+                    "concerts": EventIndex.kind == "concert",
+                    "under": Bound(EventIndex.price, "lt"),
+                    "since": Bound(EventIndex.day, "gte"),
+                    "after": Bound(EventIndex.start, "gt"),
+                }
+            )
+        )
+
+        class Meta:
+            index = EventIndex
+
+    class EventView:
+        form_class = EventForm
+
+    monkeypatch.setattr(django_checks, "url_views", lambda: [EventView])
+    handler = like_meilisearch()
+    backend = handler["default"]
+    validate = backend.validate
+    checked = []
+
+    def refuse_filters(spec, index):
+        validate(spec, index)
+        if spec.filters:
+            (condition,) = spec.filters
+            checked.append(condition)
+            raise UnsupportedFeature("event filters", backend=backend.alias)
+
+    monkeypatch.setattr(backend, "validate", refuse_filters)
+    issues = django_checks.find_issues([EventIndex], using=handler)
+    assert checked[0] == (EventIndex.kind == "concert")
+    assert [
+        (node.field, node.op, type(node.value))
+        for node in checked[1:]
+        if isinstance(node, Compare)
+    ] == [
+        ("price", Comparison.LT, Decimal),
+        ("day", Comparison.GTE, dt.date),
+        ("start", Comparison.GT, dt.datetime),
+    ]
+    for phrase in ("concerts", "under", "since", "after"):
+        assert any(
+            issue.id == "sift.E101"
+            and "EventForm.q" in issue.message
+            and repr(phrase) in issue.message
+            and "event filters" in issue.message
+            for issue in issues
+        )
 
 
 def test_the_command_fails_ci_when_a_search_would():
