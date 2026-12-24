@@ -230,7 +230,7 @@ def _ranked[I: "Index"](
         return ordered
     best: dict[tuple[str, object], Hit[I]] = {}
     for hit in ordered:
-        value = backend.facet_key(hit.doc._data.get(spec.collapse))
+        value = backend.bucket_identity(hit.doc._data.get(spec.collapse))
         # A document without a value is a group of its own.
         group = ("id", hit.id) if value is None else ("value", value)
         best.setdefault(group, hit)

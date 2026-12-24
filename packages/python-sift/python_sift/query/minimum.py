@@ -673,14 +673,14 @@ def _merged(
     counts: Counter[Any] = Counter()
     chosen: set[Any] = set()
     labels = (
-        {backend.facet_key(value): value for value in facet.selected}
+        {backend.bucket_identity(value): value for value in facet.selected}
         if isinstance(facet, TermsFacet)
         else {}
     )
     for bucket in (bucket for part in parts for bucket in part.buckets):
         value = bucket.value
         if isinstance(facet, TermsFacet):
-            value = labels.setdefault(backend.facet_key(value), value)
+            value = labels.setdefault(backend.bucket_identity(value), value)
         counts[value] += bucket.count
         if bucket.selected:
             chosen.add(value)
@@ -947,7 +947,7 @@ def _count[I: "Index"](
         # The engine's id-only search doesn't know the combined ranking.
         groups = {}
         for key in ordered:
-            value = backend.facet_key(hits[key].doc._data.get(spec.collapse))
+            value = backend.bucket_identity(hits[key].doc._data.get(spec.collapse))
             groups.setdefault((value, key if value is None else None), key)
         ordered = list(groups.values())
     start = (spec.page - 1) * spec.page_size

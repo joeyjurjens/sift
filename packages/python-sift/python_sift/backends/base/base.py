@@ -535,7 +535,7 @@ class BaseBackend:
         self._rebuild_checks.clear()
 
     @staticmethod
-    def facet_key(value: Any) -> Any:
+    def bucket_identity(value: Any) -> Any:
         """The identity used by the engine for facet counts and groups."""
         return value
 

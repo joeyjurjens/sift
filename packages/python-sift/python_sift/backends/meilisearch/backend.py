@@ -208,7 +208,7 @@ def _read[T](setting: Callable[[], T]) -> T:
 
 class MeilisearchBackend(BaseBackend):
     family = "meilisearch"
-    facet_key = staticmethod(facet_key)
+    bucket_identity = staticmethod(facet_key)
     field_options = True
     features = Features(
         supported=frozenset(

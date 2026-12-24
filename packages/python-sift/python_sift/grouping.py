@@ -135,7 +135,7 @@ class _Ranking[I: "Index"]:
         return hit.doc._data.get(self.field)
 
     def group(self, hit: Hit[I]) -> tuple[str, Any]:
-        value = self.backend.facet_key(self.value(hit))
+        value = self.backend.bucket_identity(self.value(hit))
         return ("id", hit.id) if value is None else ("value", value)
 
     def page(self) -> slice:

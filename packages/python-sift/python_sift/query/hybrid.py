@@ -120,7 +120,7 @@ def fuse[I: "Index"](
     if spec.collapse is not None:
         groups = {}
         for key in ordered:
-            value = backend.facet_key(hits[key].doc._data.get(spec.collapse))
+            value = backend.bucket_identity(hits[key].doc._data.get(spec.collapse))
             groups.setdefault((value, key if value is None else None), key)
         ordered = list(groups.values())
     start = (spec.page - 1) * spec.page_size

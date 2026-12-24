@@ -46,7 +46,7 @@ def count_values(
     for hit in found:
         keys = set()
         for value in stored_values(hit.doc._data.get(field)):
-            key = backend.facet_key(value)
+            key = backend.bucket_identity(value)
             keys.add(key)
             if not prefix or value_matches(value, prefix):
                 labels.setdefault(key, value)
