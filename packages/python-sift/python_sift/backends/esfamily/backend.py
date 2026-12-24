@@ -502,6 +502,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
             },
         }
         response = self.search(self.alias_name(index), body)
+        self._check_search(response)
         found: dict[str, dict[str, int]] = {word: {} for word in words}
         for entries in (response.get("suggest") or {}).values():
             for entry in entries:
@@ -576,12 +577,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
 
         def fetch() -> Json:
             response = self.search(alias, body)
-            if response.get("timed_out"):
-                raise BackendError(f"{self.alias}: facet value search timed out.")
-            if failed := response.get("_shards", {}).get("failed"):
-                raise BackendError(
-                    f"{self.alias}: {failed} shards failed during facet value search."
-                )
+            self._check_search(response)
             return response["aggregations"][name]
 
         # İ can account for two code points in a lowercased prefix.
@@ -626,6 +622,14 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
             hint="Choose a longer prefix or narrow the search with filters.",
         )
 
+    def _check_search(self, response: Json) -> None:
+        if response.get("timed_out"):
+            raise BackendError(f"{self.alias}: search timed out.")
+        if failed := response.get("_shards", {}).get("failed"):
+            raise BackendError(f"{self.alias}: {failed} shards failed during search.")
+        if response.get("terminated_early"):
+            raise BackendError(f"{self.alias}: search terminated early.")
+
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         return run(self._searched(index, spec))
 
@@ -649,6 +653,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         response = yield Call(
             lambda: self.search(alias, body), lambda: self.asearch(alias, body)
         )
+        self._check_search(response)
         return parse_response(index, spec, response)
 
     def _snapshot_searched[I: "Index"](
@@ -673,7 +678,15 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         if response.get("pit_id") and response["pit_id"] != pit:
             # The engine may hand out a new id; later pages must use it.
             spec = replace(spec, snapshot=replace(snapshot, id=response["pit_id"]))
-        results = parse_response(index, spec, response)
+        try:
+            self._check_search(response)
+            results = parse_response(index, spec, response)
+        except BackendError:
+            if snapshot.id is None:
+                # No cursor reaches the caller to close this new point in time.
+                opened = replace(snapshot, id=response.get("pit_id") or pit)
+                yield self.blocking(lambda: self.close_snapshot(opened))
+            raise
         # Elasticsearch appends an implicit _shard_doc tiebreaker to the sort
         # values; sift_id already makes the order exact, so cursors leave it.
         width = len(spec.sort or ((SCORE,) if by_score(spec) else ())) + 1

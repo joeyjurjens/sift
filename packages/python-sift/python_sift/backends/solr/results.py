@@ -103,6 +103,7 @@ def parse_response[I: "Index"](
         spec=spec,
         hits=tuple(hits),
         total=int(body["response"]["numFound"]),
+        total_is_exact=body["response"].get("numFoundExact", True),
         facets=FacetResults(
             {
                 facet.field: facet_result(index, facet, raw_facets)

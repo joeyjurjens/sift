@@ -428,7 +428,7 @@ class TypesenseBackend(BaseBackend):
                             "facet_strategy": "exhaustive",
                         }
                     ]
-                    if more.get("search_cutoff") or more["found"] != response["found"]:
+                    if more["found"] != response["found"]:
                         raise BackendError(
                             f"{self.alias}: incomplete selected facet counts."
                         )
@@ -499,8 +499,6 @@ class TypesenseBackend(BaseBackend):
         }
         for limit in (1000, 10_001):
             (result,) = self._multi([{**query, "max_facet_values": limit}])
-            if result.get("search_cutoff"):
-                raise BackendError(f"{self.alias}: facet value search timed out.")
             counts = next(
                 (
                     c["counts"]

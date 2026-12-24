@@ -29,6 +29,8 @@ def checked(response: Any) -> list[Json]:
                     " Rebuild the index (sift rebuild) after adding a custom analyzer."
                 )
             raise BackendError(message)
+        if result.get("search_cutoff"):
+            raise BackendError("Typesense timed out before completing the search.")
     return results
 
 
@@ -43,8 +45,6 @@ def parse_results[I: "Index"](
 ) -> "Results[I]":
     """``responses`` answer ``search_plan.queries()``."""
     main, *facet_responses = responses
-    if spec.collapse is not None and main.get("search_cutoff"):
-        raise BackendError("Typesense timed out before it could return all groups.")
     counts: dict[str, list[Json]] = {
         entry["field_name"]: entry["counts"] for entry in main.get("facet_counts", [])
     }
@@ -77,7 +77,7 @@ def parse_results[I: "Index"](
         total=main.get("found", 0),
         # Typesense estimates distinct group cardinality, even when every
         # returned group is complete.
-        total_is_exact=spec.collapse is None and not main.get("search_cutoff", False),
+        total_is_exact=spec.collapse is None,
         facets=FacetResults(found),
         raw=list(responses) if len(responses) > 1 else main,
     )

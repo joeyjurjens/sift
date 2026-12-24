@@ -216,6 +216,12 @@ class SolrBackend(BaseBackend):
             error = data.get("error", {})
             message = error.get("msg") if isinstance(error, dict) else str(error)
             raise BackendError(f"Solr: {message or response.text[:500]}")
+        if data.get("responseHeader", {}).get("partialResults") in (
+            True,
+            "true",
+            "omitted",
+        ):
+            raise BackendError("Solr returned partial results.")
         return data
 
     def _collections(self, **params: Any) -> Json:

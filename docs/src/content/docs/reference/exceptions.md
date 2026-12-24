@@ -79,7 +79,7 @@ One parameter has an invalid value. `str(error)` is a message you can show to us
 
 ### `BackendError`
 
-The engine refused a request, or failed to carry it out. The message includes what the engine reported.
+The engine refused a request, or failed to carry it out. The message includes what the engine reported. This includes partial search responses: failed shards, timeouts or early termination on Elasticsearch and OpenSearch, `partialResults` on Solr and `search_cutoff` on Typesense. A successful response with an estimated total is different: check `results.total_is_exact`.
 
 ### `RebuildRunning`
 
