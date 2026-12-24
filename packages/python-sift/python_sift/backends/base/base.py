@@ -535,8 +535,11 @@ class BaseBackend:
         prefix = prefix.strip()[:MAX_PREFIX]
         if not prefix or size < 1:
             return []
-        if hybrid.find_hybrid(spec) is not None and (
-            minimum.needed(self, spec) or not self.native_hybrid(index, spec)
+        grouped = picking.grouped_field(spec, field)
+        if (
+            not grouped
+            and hybrid.find_hybrid(spec) is not None
+            and (minimum.needed(self, spec) or not self.native_hybrid(index, spec))
         ):
             # Fusion adds vector-only hits but keeps the text search's facets.
             spec, _ = hybrid.split(spec, 1)
@@ -559,12 +562,10 @@ class BaseBackend:
         )
         self.validate(narrowed, index)
         size = min(size, MAX_FACET_VALUES)
-        if spec.pick_within:
-            picked = picking.facet_values(
+        if grouped:
+            return picking.facet_values(
                 self, index, spec, narrowed, field, prefix, size
             )
-            if picked is not None:
-                return picked
         if minimum.needed(self, narrowed):
             return minimum.facet_values(self, index, narrowed, field, prefix)[:size]
         return self._facet_values(index, narrowed, field, prefix, size)

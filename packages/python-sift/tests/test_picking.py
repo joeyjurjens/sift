@@ -209,6 +209,18 @@ def test_a_short_nearest_page_is_not_assumed_to_be_the_end(monkeypatch):
         search.execute()
 
 
+@pytest.mark.parametrize("with_size", [False, True])
+def test_hybrid_facet_lookup_includes_vector_only_candidates(with_size):
+    variants = ShirtIndex.variants
+    search = shirts(3).hybrid("shirt", ShirtIndex.embedding.nearest((1, 0), k=10))
+    if not with_size:
+        search = search.facet(variants.size.terms(multi=True))
+    shown = search.execute().facets[variants.color].buckets
+    expected = 4 if with_size else 5
+    assert Bucket("red", expected, True) in shown
+    assert search.facet_values(variants.color, "r") == [Bucket("red", expected)]
+
+
 def test_hybrid_counts_include_candidates_beyond_the_first_page(monkeypatch):
     monkeypatch.setattr(picking, "FACET_SCAN", 2)
     search = shirts(3).hybrid("shirt", ShirtIndex.embedding.nearest((1, 0), k=3))

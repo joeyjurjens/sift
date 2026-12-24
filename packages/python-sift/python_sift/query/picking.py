@@ -259,6 +259,11 @@ def _counting(backend: "BaseBackend", spec: "SearchSpec") -> "SearchSpec":
     )
 
 
+def grouped_field(spec: "SearchSpec", field: str) -> bool:
+    """Whether the field's counts come from elements of the full ranking."""
+    return field.partition(".")[0] in _grouped(spec)
+
+
 def facet_values(
     backend: "BaseBackend",
     index: type["Index"],
@@ -267,12 +272,10 @@ def facet_values(
     field: str,
     prefix: str,
     size: int,
-) -> list[Bucket] | None:
+) -> list[Bucket]:
     """Only matching elements contribute when another facet picks a variant."""
     path = field.partition(".")[0]
-    group = _grouped(spec).get(path)
-    if not group:
-        return None
+    group = _grouped(spec).get(path, [])
     facet = TermsFacet(field, size=size)
     page = replace(_counting(backend, narrowed), fields=(path,))
     count = Count(facet, facet, _within(path, group), page, prefix)
