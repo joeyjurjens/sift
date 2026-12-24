@@ -104,8 +104,12 @@ def test_relevance_compares_a_saved_ranking_after_the_index_changes(tmp_path):
     with pytest.raises(CommandError, match="regressed"):
         sift(*args, "--baseline-file", saved, "--save-report", after)
     assert "No case changed" in sift(*args, "--baseline-file", after)
+    out = StringIO()
     with pytest.raises(CommandError, match="exists"):
-        sift(*args, "--save-report", saved)
+        call_command(
+            "sift", *args, "--baseline-file", saved, "--save-report", saved, stdout=out
+        )
+    assert "WORSE title" in out.getvalue()
     with pytest.raises(CommandError, match="regressed"):
         sift(*args, "--baseline-file", saved)
 

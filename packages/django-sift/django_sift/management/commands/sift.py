@@ -180,21 +180,22 @@ class Command(BaseCommand):
                 )
                 previous = evaluate_relevance(baseline, cases)
             report = evaluate_relevance(configuration(alias, profile), cases)
-            if options["save_report"]:
-                report.save(options["save_report"])
+            failure = None
             if previous is not None:
                 comparison = RelevanceComparison(previous, report)
                 self.stdout.write(str(comparison))
                 if comparison.regressions:
-                    raise CommandError(
+                    failure = (
                         f"{len(comparison.regressions)} relevance cases regressed."
                     )
             else:
                 self.stdout.write(str(report))
                 if report.failures:
-                    raise CommandError(
-                        f"{len(report.failures)} relevance cases failed."
-                    )
+                    failure = f"{len(report.failures)} relevance cases failed."
+            if options["save_report"]:
+                report.save(options["save_report"])
+            if failure:
+                raise CommandError(failure)
         except (OSError, ValueError, SiftError) as error:
             message = "\n".join([str(error), *getattr(error, "__notes__", ())])
             raise CommandError(message) from error
