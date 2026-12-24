@@ -534,6 +534,11 @@ class BaseBackend:
         write, as another process would."""
         self._rebuild_checks.clear()
 
+    @staticmethod
+    def facet_key(value: Any) -> Any:
+        """The identity used by the engine for facet counts and groups."""
+        return value
+
     def facet_values(
         self,
         index: type["Index"],

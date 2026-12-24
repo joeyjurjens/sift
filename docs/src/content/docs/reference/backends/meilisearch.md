@@ -146,7 +146,7 @@ With `native()` the hook can change which documents match. In that case sift cou
 
 These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
 
-When you combine `collapse()` with pins, sift groups the merged ranking so a pinned document and another from the same group never occupy two slots. This needs every match, up to 10,000 and fewer than the live `max_total_hits`. Facets still count the uncollapsed search.
+When you combine `collapse()` with pins, sift groups the merged ranking so a pinned document and another from the same group never occupy two slots. This needs every match, up to 10,000 and fewer than the live `max_total_hits`. Facets still count the uncollapsed search. Grouping and facet lookups use the same [string comparisons](#string-filters) when sift combines several rankings or counts values from documents.
 
 For `nearest()` and `nearest_text()` with facets or `collapse()`, sift reads the top `k` hits before grouping. It counts facets using those IDs because Meilisearch's semantic facet counts include documents beyond `k`. Each selected multi-select facet needs a separate ranking without its own selection. These searches require the neighbours to fit within `max_total_hits` and 10,000 hits, and the ID filter within 500,000 bytes.
 

@@ -208,6 +208,7 @@ def _read[T](setting: Callable[[], T]) -> T:
 
 class MeilisearchBackend(BaseBackend):
     family = "meilisearch"
+    facet_key = staticmethod(facet_key)
     field_options = True
     features = Features(
         supported=frozenset(
@@ -928,7 +929,7 @@ class MeilisearchBackend(BaseBackend):
                 found.total_is_exact
                 and len({hit.id for hit in found}) == len(found) == found.total
             ):
-                return count_values(found, field, prefix)[:size]
+                return count_values(self, found, field, prefix)[:size]
         raise UnsupportedFeature(
             "searching a capped facet without all matching documents",
             backend=self.alias,

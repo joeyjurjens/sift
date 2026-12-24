@@ -129,12 +129,13 @@ class _Ranking[I: "Index"]:
     page asked for."""
     field: str
     """The stored field grouped by."""
+    backend: "BaseBackend"
 
     def value(self, hit: Hit[I]) -> Any:
         return hit.doc._data.get(self.field)
 
     def group(self, hit: Hit[I]) -> tuple[str, Any]:
-        value = self.value(hit)
+        value = self.backend.facet_key(self.value(hit))
         return ("id", hit.id) if value is None else ("value", value)
 
     def page(self) -> slice:
@@ -242,7 +243,7 @@ def _rank[I: "Index"](search: "Search[I]", by: "Field[Any]") -> Steps[_Ranking[I
     asked = replace(
         results.spec, page=spec.page, page_size=spec.page_size, fields=spec.fields
     )
-    return _Ranking(main, replace(results, spec=asked), field)
+    return _Ranking(main, replace(results, spec=asked), field, backend)
 
 
 def _check(spec: "SearchSpec") -> None:

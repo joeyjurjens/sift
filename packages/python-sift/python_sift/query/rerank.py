@@ -197,7 +197,10 @@ def _batches[I: "Index"](
 
 
 def _ranked[I: "Index"](
-    spec: "SearchSpec", hits: list[Hit[I]], factor: Callable[[Data], float]
+    backend: "BaseBackend",
+    spec: "SearchSpec",
+    hits: list[Hit[I]],
+    factor: Callable[[Data], float],
 ) -> list[Hit[I]]:
     """``hits`` in the boosted order, one per group when collapsing."""
     pinned, query = ranking.without_pins(spec.query)
@@ -227,7 +230,7 @@ def _ranked[I: "Index"](
         return ordered
     best: dict[tuple[str, object], Hit[I]] = {}
     for hit in ordered:
-        value = hit.doc._data.get(spec.collapse)
+        value = backend.facet_key(hit.doc._data.get(spec.collapse))
         # A document without a value is a group of its own.
         group = ("id", hit.id) if value is None else ("value", value)
         best.setdefault(group, hit)
@@ -260,7 +263,7 @@ def _search[I: "Index"](
             "Search again, or narrow the search.",
         )
     first, hits = fetched
-    ordered = _ranked(spec, hits, factor)
+    ordered = _ranked(backend, spec, hits, factor)
     start = (spec.page - 1) * spec.page_size
     return Results(
         index=first.index,

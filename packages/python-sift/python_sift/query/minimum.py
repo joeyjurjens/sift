@@ -33,7 +33,7 @@ from python_sift.backends.base.steps import Call, Steps, run
 from python_sift.backends.hosted import analysis
 from python_sift.exceptions import BackendError, UnsupportedFeature
 from python_sift.query import composed, fusion, relax
-from python_sift.query.evaluate import comparable, haversine_km, stored_values
+from python_sift.query.evaluate import comparable, haversine_km
 from python_sift.query.facets import (
     FACET_SCAN,
     Facet,
@@ -346,7 +346,7 @@ def facet_values(
             backend=backend.alias,
             hint="Narrow the search with filters before looking up values.",
         )
-    return count_values(found, field, prefix)
+    return count_values(backend, found, field, prefix)
 
 
 def _queries(part: Node) -> tuple[list[Node], int]:
@@ -666,14 +666,24 @@ def _sorted[I: "Index"](
     return ordered
 
 
-def _merged(facet: Facet, parts: list[FacetResult]) -> FacetResult:
+def _merged(
+    backend: "BaseBackend", facet: Facet, parts: list[FacetResult]
+) -> FacetResult:
     """One facet counted over parts of the results."""
     counts: Counter[Any] = Counter()
     chosen: set[Any] = set()
+    labels = (
+        {backend.facet_key(value): value for value in facet.selected}
+        if isinstance(facet, TermsFacet)
+        else {}
+    )
     for bucket in (bucket for part in parts for bucket in part.buckets):
-        counts[bucket.value] += bucket.count
+        value = bucket.value
+        if isinstance(facet, TermsFacet):
+            value = labels.setdefault(backend.facet_key(value), value)
+        counts[value] += bucket.count
         if bucket.selected:
-            chosen.add(bucket.value)
+            chosen.add(value)
     values = list(counts)
     if isinstance(facet, TermsFacet):
         values.sort(key=lambda value: (-counts[value], str(value)))
@@ -721,15 +731,8 @@ def _recount[I: "Index"](
         filters and found_ids != {h.id for h in selected}
     ):
         return None
-    counts: Counter[Any] = Counter()
-    for hit in found:
-        counts.update(set(stored_values(hit.doc._data.get(facet.field))))
-    for value in facet.selected:
-        counts.setdefault(value, 0)
-    chosen = set(facet.selected)
     return FacetResult(
-        facet.field,
-        tuple(Bucket(value, n, value in chosen) for value, n in counts.items()),
+        facet.field, tuple(count_values(backend, found, facet.field, ""))
     )
 
 
@@ -789,7 +792,7 @@ def _narrowed[I: "Index"](
                         return None
                     result = exact
                 results.append(result)
-            merged[facet.field] = _merged(facet, results)
+            merged[facet.field] = _merged(backend, facet, results)
         first = replace(first, facets=FacetResults(merged))
     return first, [hit for part in parts for hit in part.hits] if selecting else None
 
@@ -944,7 +947,7 @@ def _count[I: "Index"](
         # The engine's id-only search doesn't know the combined ranking.
         groups = {}
         for key in ordered:
-            value = hits[key].doc._data.get(spec.collapse)
+            value = backend.facet_key(hits[key].doc._data.get(spec.collapse))
             groups.setdefault((value, key if value is None else None), key)
         ordered = list(groups.values())
     start = (spec.page - 1) * spec.page_size

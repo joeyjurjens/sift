@@ -98,7 +98,7 @@ def split(spec: "SearchSpec", batch: int) -> tuple["SearchSpec", "SearchSpec"]:
 
 
 def fuse[I: "Index"](
-    spec: "SearchSpec", text: "Results[I]", vector: "Results[I]"
+    backend: "BaseBackend", spec: "SearchSpec", text: "Results[I]", vector: "Results[I]"
 ) -> "Results[I]":
     found = find_hybrid(spec)
     assert found is not None
@@ -120,7 +120,7 @@ def fuse[I: "Index"](
     if spec.collapse is not None:
         groups = {}
         for key in ordered:
-            value = hits[key].doc._data.get(spec.collapse)
+            value = backend.facet_key(hits[key].doc._data.get(spec.collapse))
             groups.setdefault((value, key if value is None else None), key)
         ordered = list(groups.values())
     start = (spec.page - 1) * spec.page_size
@@ -184,7 +184,7 @@ def _search[I: "Index"](
         limit,
         overlap={hit.id for hit in near.hits},
     )
-    return fuse(spec, words, near)
+    return fuse(backend, spec, words, near)
 
 
 def _collect[I: "Index"](

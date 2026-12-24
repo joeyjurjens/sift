@@ -9,6 +9,7 @@ from python_sift.query.facets import TermsFacet
 from python_sift.text.words import words
 
 if TYPE_CHECKING:
+    from python_sift.backends.base.base import BaseBackend
     from python_sift.results import Bucket, Results
 
 TEXT_TYPES = frozenset({"text", "keyword"})
@@ -33,14 +34,24 @@ def value_matches(value: object, prefix: str) -> bool:
     )
 
 
-def count_values(found: "Results[Any]", field: str, prefix: str) -> list["Bucket"]:
+def count_values(
+    backend: "BaseBackend", found: "Results[Any]", field: str, prefix: str
+) -> list["Bucket"]:
     """Count each matching value once per document before taking the top values."""
     from python_sift.query.evaluate import stored_values
     from python_sift.results import Bucket
 
     counts: Counter[Any] = Counter()
+    labels = {}
     for hit in found:
-        values = set(stored_values(hit.doc._data.get(field)))
-        counts.update(value for value in values if value_matches(value, prefix))
-    ranked = sorted(counts.items(), key=lambda pair: (-pair[1], str(pair[0])))
-    return [Bucket(value, count) for value, count in ranked]
+        keys = set()
+        for value in stored_values(hit.doc._data.get(field)):
+            key = backend.facet_key(value)
+            keys.add(key)
+            if not prefix or value_matches(value, prefix):
+                labels.setdefault(key, value)
+        counts.update(keys)
+    buckets = [Bucket(value, counts[key]) for key, value in labels.items()]
+    if prefix:
+        buckets.sort(key=lambda bucket: (-bucket.count, str(bucket.value)))
+    return buckets

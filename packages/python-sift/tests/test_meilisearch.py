@@ -1213,6 +1213,42 @@ class TestMeilisearchBackend(BackendConformance):
         with pytest.raises(UnsupportedFeature, match="all nearest"):
             selected.execute()
 
+    def test_combined_rankings_keep_native_facet_identity(
+        self, backend, loaded, monkeypatch
+    ):
+        from python_sift.grouping import group_hits
+
+        search = loaded.ensure(
+            backend,
+            ShirtIndex,
+            [
+                shirt(i, brand, [])
+                for i, brand in enumerate(("Acme", "Beta", "acme", " ACME "), 1)
+            ],
+        )
+        brand = ShirtIndex.brand
+        combined = search.query(sift.Match("linen shirt", at_least=2))
+        monkeypatch.setattr(minimum, "_ids_at_once", lambda backend: 2)
+        selected = combined.facet(brand.terms(multi=True).select("ACME")).execute()
+        assert selected.total == 3
+        assert selected.facets[brand].buckets == (
+            sift.Bucket("ACME", 3, True),
+            sift.Bucket("Beta", 1),
+        )
+        assert combined.collapse(brand).execute().total == 2
+        assert search.boost(ShirtIndex.rank).collapse(brand).execute().total == 2
+        assert sorted(group.total for group in group_hits(search, brand).groups) == [
+            1,
+            3,
+        ]
+        live = backend.client.index(backend.index_uid(ShirtIndex))
+        backend.wait(live.update_faceting_settings({"maxValuesPerFacet": 1}))
+        try:
+            for ranked in (search, combined):
+                assert [b.count for b in ranked.facet_values(brand, "ac")] == [3]
+        finally:
+            backend.setup(ShirtIndex)
+
     def test_blank_groups_keep_their_native_identity_with_pins(self, backend, loaded):
         search = loaded.ensure(
             backend,
