@@ -9,12 +9,14 @@ Only positions count, never scores: those aren't comparable between engines
 or between configurations.
 """
 
+import json
 import math
 import textwrap
 from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -475,6 +477,41 @@ async def acompare_relevance(
         await aevaluate_relevance(baseline, cases),
         await aevaluate_relevance(candidate, cases),
     )
+
+
+def load_relevance_cases(path: str | Path) -> tuple[RelevanceCase, ...]:
+    """Read and validate a JSON array of cases before sending any searches."""
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError("Duplicate key in relevance cases.")
+        return values
+
+    rows = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+    if not isinstance(rows, list):
+        raise ValueError("Give a JSON array of relevance cases.")
+    cases = []
+    for number, row in enumerate(rows, 1):
+        try:
+            if not isinstance(row, dict):
+                raise ValueError("Give a JSON object.")
+            if not isinstance(row.get("name"), str) or not row["name"].strip():
+                raise ValueError("Give a non-empty name.")
+            if not isinstance(row.get("query"), str):
+                raise ValueError("Give a query string.")
+            for key in ("expected", "forbidden"):
+                ids = row.get(key, [])
+                if not isinstance(ids, list):
+                    ids = [ids]
+                if any(type(value) not in (str, int) for value in ids):
+                    raise ValueError(f"Give string or integer ids for {key}.")
+            if not isinstance(row.get("grades", {}), dict):
+                raise ValueError("Give grades as a JSON object.")
+            cases.append(RelevanceCase(**row))
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"Case {number}: {error}") from error
+    return _checked(cases)
 
 
 def _checked(cases: Iterable[RelevanceCase]) -> tuple[RelevanceCase, ...]:

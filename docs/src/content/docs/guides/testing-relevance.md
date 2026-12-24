@@ -138,6 +138,24 @@ report = evaluate_relevance(ArticleIndex.search, CASES)
 assert report.pass_rate >= 0.9, str(report)
 ```
 
+## Keep cases in a JSON file
+
+`load_relevance_cases()` takes a path to a UTF-8 JSON array. Each object takes the same arguments as `RelevanceCase`. Use strings for UUIDs and for the keys of `grades`.
+
+```json
+[
+  {"name": "overview", "query": "climate", "expected": "policy-guide", "top": 3},
+  {"name": "ranking", "query": "policy", "grades": {"policy-guide": 3, "policy-faq": 1}}
+]
+```
+
+```python
+from python_sift.relevance import load_relevance_cases
+
+cases = load_relevance_cases("cases.json")
+evaluate_relevance(ArticleIndex.search, cases).assert_passed()
+```
+
 ## When some results are better than others
 
 Give documents grades when finding the right documents in the wrong order would still disappoint a visitor:

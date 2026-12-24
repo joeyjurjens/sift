@@ -31,6 +31,7 @@ from python_sift.relevance import (
     assert_relevant,
     compare_relevance,
     evaluate_relevance,
+    load_relevance_cases,
 )
 from python_sift.testing.configured import ConfiguredConformance
 from python_sift.testing.documents import (
@@ -128,6 +129,7 @@ __all__ = [
     "assert_relevant",
     "compare_relevance",
     "evaluate_relevance",
+    "load_relevance_cases",
 ]
 
 

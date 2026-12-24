@@ -17,6 +17,7 @@ from python_sift.testing import (
     assert_relevant,
     compare_relevance,
     evaluate_relevance,
+    load_relevance_cases,
 )
 
 
@@ -154,6 +155,37 @@ def test_a_report_covers_every_case(recipes: sift.Search[RecipeIndex]) -> None:
     )
     with pytest.raises(AssertionError, match="FAILED dish name"):
         report.assert_passed()
+
+
+def test_load_cases_for_a_search(tmp_path, recipes):
+    path = tmp_path / "cases.json"
+    path.write_text(
+        '[{"name":"entrée","query":"tomato","expected":["soup"],'
+        '"forbidden":42,"grades":{"soup":3,"stew":1},"top":2}]',
+        encoding="utf-8",
+    )
+    cases = load_relevance_cases(path)
+    assert cases[0].name == "entrée"
+    evaluate_relevance(lambda text: by_title(recipes, text), cases).assert_passed()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "{}",
+        "[]",
+        "[false]",
+        '[{"name":"a","query":"q","expected":true}]',
+        '[{"name":"a","query":"q","expected":1,"typo":1}]',
+        '[{"name":"a","query":"q","grades":{"1":1,"1":2}}]',
+        '[{"name":"a","query":"q","expected":1},{"name":"a","query":"x","expected":2}]',
+    ],
+)
+def test_invalid_case_files_are_refused(tmp_path, data):
+    path = tmp_path / "cases.json"
+    path.write_text(data)
+    with pytest.raises(ValueError):
+        load_relevance_cases(path)
 
 
 def test_graded_cases_weigh_early_hits_and_do_not_average_away_losses(recipes):
