@@ -340,7 +340,8 @@ def plan(
             "indexUid": uid,
             "q": "",
             "filter": all_of([narrowed, pinned_filter]),
-            "limit": len(text.pinned),
+            "page": 1,
+            "hitsPerPage": len(text.pinned),
             **chosen_fields,
         },
         matching={

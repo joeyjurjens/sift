@@ -1292,6 +1292,19 @@ class TestMeilisearchBackend(BackendConformance):
         assert first[:2] == ["3", "2"]
         assert len(first) + len(second.hits) == 4 and second.total == 4
 
+    def test_pins_cannot_be_reordered_from_a_clipped_lookup(self, backend, search):
+        index = ConformancePlaceIndex
+        live = backend.client.index(backend.index_uid(index))
+        backend.wait(live.update_pagination_settings({"maxTotalHits": 2}))
+        try:
+            ranked = search.query(sift.Pinned(("4", "3", "2"), sift.Everything()))
+            with pytest.raises(UnsupportedFeature, match="incomplete set of pinned"):
+                ranked.page(1, size=1).cache(False).execute()
+            narrowed = ranked.filter(index.price < 120).cache(False)
+            assert [hit.id for hit in narrowed.execute()] == ["3"]
+        finally:
+            backend.setup(index)
+
     def test_pinned_documents_lead_sorted_hits(self, search) -> None:
         index = ConformancePlaceIndex
         pinned = search.query(sift.Pinned(("2",), sift.Everything()))

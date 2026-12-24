@@ -820,7 +820,28 @@ class MeilisearchBackend(BaseBackend):
             pinned = yield self._round(
                 [search_plan.pinned.fetch, search_plan.pinned.matching]
             )
-            search_plan.after_pins(spec, len(pinned[0]["hits"]))
+            # A clipped lookup returns pins in engine order. Reordering
+            # those hits can't recover a missing pin from the front.
+            ids = search_plan.pinned.ids
+            fetched = pinned[0]["hits"]
+            shown = {str(raw[ID_FIELD]) for raw in fetched}
+            if (
+                len(shown) != len(fetched)
+                or not shown.issubset(ids)
+                or len(shown) != pinned[0]["totalHits"]
+                or pinned[1]["totalHits"] > len(shown)
+                or (
+                    len(shown) < len(ids)
+                    and len(shown)
+                    >= (yield self.blocking(lambda: self._hit_limit(index)))
+                )
+            ):
+                raise UnsupportedFeature(
+                    "ordering an incomplete set of pinned documents",
+                    backend=self.alias,
+                    hint="Pin fewer documents or increase max_total_hits and run sift setup.",
+                )
+            search_plan.after_pins(spec, len(shown))
         queries = search_plan.queries()
         hybrid_numeric = search_plan.hybrid_window is not None and bool(numeric.facets)
         by_id = hybrid_numeric and bool(spec.native)
