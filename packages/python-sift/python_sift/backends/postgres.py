@@ -746,7 +746,7 @@ class TextCompiler(SqlTextCompiler["PostgresBackend"]):
         distance = self.backend.vector(node.field, declared).op(
             operator, return_type=sa.Float()
         )(sa.cast(sa.literal(query, sa.Text()), Vector()))
-        present = self.backend.table.c.data.has_key(_key(node.field))
+        present = self.backend.has_value(node.field, False)
         return self.closest(node.k, present, distance, score(distance))
 
 
@@ -883,8 +883,8 @@ class PostgresBackend(SqlBackend):
         return element.op("->>", return_type=sa.Text())(_key(attr))
 
     def vector(self, name: str, declared: VectorField) -> Expr:
-        json_value = self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
-        return sa.cast(sa.cast(json_value, sa.Text()), Vector(declared.dims))
+        # ->> turns both absent keys and legacy JSON nulls into SQL NULL.
+        return sa.cast(self.scalar(name), Vector(declared.dims))
 
     def cast(self, expr: Expr, declared: Field[Any]) -> Expr:
         if declared.type_name in NUMERIC:
@@ -906,10 +906,10 @@ class PostgresBackend(SqlBackend):
         )
 
     def has_value(self, name: str, is_list: bool) -> Condition:
-        value = self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
         if is_list:
+            value = self.table.c.data.op("->", return_type=pg.JSONB())(_key(name))
             return sa.func.jsonb_array_length(value) > 0
-        return sa.func.jsonb_typeof(value) != "null"
+        return self.scalar(name).is_not(None)
 
     def starts_with(self, expr: Expr, prefix: str) -> Condition:
         return expr.startswith(prefix, autoescape=True)
@@ -1121,7 +1121,7 @@ class PostgresBackend(SqlBackend):
             postgresql_using="hnsw",
             postgresql_ops={"vector": _VECTOR_OPCLASSES[declared.similarity]},
             postgresql_with=self.hnsw_build,
-            postgresql_where=sa.and_(only_this, self.table.c.data.has_key(_key(name))),
+            postgresql_where=sa.and_(only_this, self.has_value(name, False)),
         )
 
     def config_for(self, index: type["Index"], name: str | None) -> str:

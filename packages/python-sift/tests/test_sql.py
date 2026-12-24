@@ -127,6 +127,22 @@ class TestPostgresEngine(BackendConformance):
         finally:
             engine.dispose()
 
+    def test_missing_vectors_match_negated_exists(self, backend, loaded):
+        class Images(Index):
+            embedding = VectorField(dims=3, null=True, filterable=True)
+
+            class Meta:
+                name = "sift_missing_embedding"
+
+        search = loaded.ensure(
+            backend,
+            Images,
+            [{"id": 1, "embedding": None}, {"id": 2, "embedding": (1, 0, 0)}],
+        )
+        assert [
+            hit.id for hit in search.filter(~Images.embedding.exists()).execute()
+        ] == ["1"]
+
     def test_ranking_and_vector_index_options(
         self, search_backends: dict[str, Any], postgres_url: str
     ) -> None:
