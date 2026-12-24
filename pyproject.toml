@@ -60,6 +60,9 @@ pass_env = ["SIFT_TEST_*", "SIFT_CONTAINER_RUNTIME", "DOCKER_HOST", "TESTCONTAIN
 deps = ["-e packages/python-sift[testing,sql]", "-e packages/django-sift"]
 commands = [
     ["pytest", { replace = "posargs", extend = true }],
+    # Each Playwright version runs its own browser build, and an environment's
+    # version isn't the one uv.lock pins.
+    ["playwright", "install", "chromium"],
     ["pytest", "-m", "browser", { replace = "posargs", extend = true }],
 ]
 

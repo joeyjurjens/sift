@@ -33,5 +33,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ hashFiles('uv.lock') }}
-      - run: uv run playwright install chromium --with-deps
+      # tox installs the browser itself; this adds the system's libraries for it.
+      - run: uv run playwright install-deps chromium
       - run: uv run tox -e ${{ matrix.tox-env }}
