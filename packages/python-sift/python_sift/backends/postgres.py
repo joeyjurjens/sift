@@ -1014,9 +1014,10 @@ class PostgresBackend(SqlBackend):
         # ones are stored in UTC), whatever the session's time zone.
         moment = sa.func.timezone("UTC", sa.cast(value, sa.DateTime()))
         age = sa.func.extract("epoch", sa.func.now()) - sa.func.extract("epoch", moment)
-        return boost.weight * sa.func.power(
-            0.5, sa.func.greatest(age, 0.0) / boost.half_life
-        )
+        # Guard before greatest(): PostgreSQL ignores NULL arguments there
+        # and raises on underflow for very old dates.
+        decay = sa.func.power(0.5, sa.func.greatest(age, 0.0) / boost.half_life)
+        return sa.case((age <= 1022 * boost.half_life, boost.weight * decay))
 
     def null_score(self) -> Expr:
         return sa.cast(sa.null(), sa.Float())

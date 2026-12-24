@@ -1,6 +1,6 @@
 """Query nodes and search specs as Elasticsearch-family request JSON."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -563,7 +563,7 @@ def _rescoring(
     steps: list[Json] = []
     # A function without a filter always applies, so the first weight keeps
     # the score of a document that no boost touches.
-    if values := [_boost(boost) for boost in ranking.by_value(boosts)]:
+    if values := [part for boost in ranking.by_value(boosts) for part in _boost(boost)]:
         steps.append({"functions": [{"weight": 1}, *values], "score_mode": "sum"})
     if conditions := [
         {"filter": filters.compile(boost.condition), "weight": boost.factor}
@@ -584,9 +584,9 @@ def _rescoring(
     return rescore
 
 
-def _boost(boost: ValueBoost) -> Json:
+def _boost(boost: ValueBoost) -> Iterator[Json]:
     if isinstance(boost, DistanceBoost):
-        return {
+        yield {
             # Decay functions give missing fields the maximum score.
             "filter": {"exists": {"field": boost.field}},
             "exp": {
@@ -598,8 +598,10 @@ def _boost(boost: ValueBoost) -> Json:
             },
             "weight": boost.weight,
         }
-    if boost.half_life is None:
-        return {
+    elif boost.half_life is None:
+        yield {
+            # ln1p rejects negative inputs on Lucene.
+            "filter": {"range": {boost.field: {"gt": 0}}},
             "field_value_factor": {
                 "field": boost.field,
                 "modifier": "ln1p",
@@ -607,16 +609,24 @@ def _boost(boost: ValueBoost) -> Json:
             },
             "weight": boost.weight,
         }
-    return {
-        "exp": {
-            boost.field: {
-                "origin": "now",
-                "scale": f"{max(1, round(boost.half_life))}s",
-                "decay": 0.5,
-            }
-        },
-        "weight": boost.weight,
-    }
+    else:
+        # Native decay uses absolute distance and gives missing dates full
+        # credit. Age is zero for future dates and undefined for missing ones.
+        yield {
+            "filter": {"range": {boost.field: {"gte": "now"}}},
+            "weight": boost.weight,
+        }
+        yield {
+            "filter": {"range": {boost.field: {"lt": "now"}}},
+            "exp": {
+                boost.field: {
+                    "origin": "now",
+                    "scale": f"{max(1, round(boost.half_life * 1000))}ms",
+                    "decay": 0.5,
+                }
+            },
+            "weight": boost.weight,
+        }
 
 
 def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Json:

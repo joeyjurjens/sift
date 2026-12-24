@@ -4,6 +4,7 @@ Backend behaviour lives in the shared conformance suite (see test_memory.py).
 """
 
 import asyncio
+import datetime as dt
 from dataclasses import dataclass
 
 import pytest
@@ -30,6 +31,20 @@ from python_sift.registry import Registry
 from python_sift.testing import PLACES, ConformancePlaceIndex
 
 PlaceIndex = ConformancePlaceIndex
+
+
+@pytest.mark.parametrize("weight", [0, -1, True, float("nan"), float("inf"), 1001])
+def test_number_boost_requires_a_bounded_positive_weight(weight):
+    with pytest.raises(ValueError, match="weight"):
+        PlaceIndex.search().boost(PlaceIndex.price, weight=weight)
+
+
+@pytest.mark.parametrize("seconds", [0, -1])
+def test_date_boost_requires_a_positive_half_life(seconds):
+    with pytest.raises(ValueError, match="half_life"):
+        PlaceIndex.search().boost(
+            PlaceIndex.listed, half_life=dt.timedelta(seconds=seconds)
+        )
 
 
 class NotedPlaceIndex(sift.Index):

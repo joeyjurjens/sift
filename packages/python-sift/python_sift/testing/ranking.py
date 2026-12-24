@@ -9,7 +9,13 @@ from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.query.nodes import Everything, Match, Pinned
 from python_sift.query.search import Search
-from python_sift.schema.fields import GeoPoint, KeywordField, TextField
+from python_sift.schema.fields import (
+    DateTimeField,
+    GeoPoint,
+    IntegerField,
+    KeywordField,
+    TextField,
+)
 from python_sift.schema.index import Index
 from python_sift.testing.base import (
     ConformanceBase,
@@ -27,6 +33,45 @@ from python_sift.text.normalizers import Normalizer
 
 
 class RankingConformance(ConformanceBase):
+    def test_value_boosts_handle_missing_negative_future_and_old_values(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST)
+
+        class Offers(Index):
+            title = TextField()
+            balance = IntegerField(filterable=True, null=True)
+            published = DateTimeField(filterable=True, null=True)
+
+            class Meta:
+                name = "sift_value_offers"
+
+        search = loaded.ensure(
+            backend,
+            Offers,
+            [
+                {"id": 1, "title": "missing", "balance": None, "published": None},
+                {
+                    "id": 2,
+                    "title": "old",
+                    "balance": -5,
+                    "published": dt.datetime(2000, 1, 1, tzinfo=dt.UTC),
+                },
+                {
+                    "id": 3,
+                    "title": "future",
+                    "balance": 0,
+                    "published": dt.datetime.now(dt.UTC) + dt.timedelta(days=2),
+                },
+            ],
+        )
+        ranked = search.boost(Offers.balance).boost(
+            Offers.published, half_life=dt.timedelta(seconds=1)
+        )
+        assert {hit.id: hit.score for hit in ranked.execute()} == pytest.approx(
+            {"1": 1, "2": 1, "3": 2}
+        )
+
     def test_proximity_boost_uses_the_tightest_span_before_paging(
         self, backend: BaseBackend, loaded: Loaded
     ) -> None:

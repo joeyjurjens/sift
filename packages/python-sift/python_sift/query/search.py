@@ -53,6 +53,7 @@ from python_sift.query.ranking import (
     ExactBoost,
     ProximityBoost,
     checked_factor,
+    checked_weight,
 )
 from python_sift.query.rewrite import arewrite, rewrite
 from python_sift.query.sorting import SCORE, Sort, by_score
@@ -288,9 +289,11 @@ class Search[I: "Index"]:
             raise ValueError(
                 "Date boosts need half_life=; number boosts don't take one."
             )
+        if half_life is not None and half_life <= dt.timedelta(0):
+            raise ValueError("half_life must be positive.")
         boost = Boost(
             field.name,
-            weight,
+            checked_weight(weight),
             half_life.total_seconds() if half_life is not None else None,
         )
         return self._with(boosts=(*self.spec.boosts, boost))
@@ -323,12 +326,14 @@ class Search[I: "Index"]:
         ):
             raise ValueError("Give a valid latitude and longitude for the origin.")
         origin = GeoPoint(float(origin.lat), float(origin.lon))
-        for name, value in (("half_life_km", half_life_km), ("weight", weight)):
-            if type(value) not in (int, float) or not 0 < value <= sys.float_info.max:
-                raise ValueError(f"{name} must be positive and finite.")
-        if weight > 1000:
-            raise ValueError("weight must be at most 1000.")
-        boost = DistanceBoost(field.name, origin, float(half_life_km), float(weight))
+        if (
+            type(half_life_km) not in (int, float)
+            or not 0 < half_life_km <= sys.float_info.max
+        ):
+            raise ValueError("half_life_km must be positive and finite.")
+        boost = DistanceBoost(
+            field.name, origin, float(half_life_km), checked_weight(weight)
+        )
         return self._with(boosts=(*self.spec.boosts, boost))
 
     def boost_if(self, condition: Node, *, factor: float) -> Self:
@@ -376,9 +381,7 @@ class Search[I: "Index"]:
             raise FieldError(
                 f"boost_proximity() needs a text field, not {field.name!r}."
             )
-        if isinstance(weight, bool) or not 0 < weight <= 1000:
-            raise ValueError("weight must be positive and at most 1000.")
-        boost = ProximityBoost(field.name, float(weight))
+        boost = ProximityBoost(field.name, checked_weight(weight))
         return self._with(boosts=(*self.spec.boosts, boost))
 
     def only(self, *fields: Field[Any] | type[Object] | str) -> Self:

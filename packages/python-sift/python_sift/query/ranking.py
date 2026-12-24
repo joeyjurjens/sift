@@ -190,6 +190,12 @@ def for_counts(
     return boosts
 
 
+def checked_weight(weight: float) -> float:
+    if type(weight) not in (int, float) or not 0 < weight <= 1000:
+        raise ValueError("weight must be positive and at most 1000.")
+    return float(weight)
+
+
 def checked_factor(factor: float) -> float:
     if isinstance(factor, bool) or not MIN_FACTOR <= factor <= MAX_FACTOR:
         raise ValueError(

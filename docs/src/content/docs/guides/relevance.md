@@ -196,7 +196,7 @@ The score is multiplied by a factor that depends on the value:
 | A number | `1 + weight × ln(1 + value)`. Each extra unit adds less than the one before. |
 | A date | `1 + weight × 0.5^(age / half_life)`. The lift halves every `half_life`. |
 
-Several boosts add up. Documents without a value aren't lifted. The field must be `filterable` or `sortable`.
+Several boosts add up. Missing values and negative numbers give no lift. Future dates have age zero. Give a positive `half_life` for dates and a positive `weight` of at most 1,000. Elasticsearch and OpenSearch round the half-life to milliseconds (at least one). The field must be `filterable` or `sortable`.
 
 Elasticsearch and OpenSearch use `function_score`, and Solr uses a function query. PostgreSQL, SQLite and the memory backend compute the same formula in SQL or Python.
 
