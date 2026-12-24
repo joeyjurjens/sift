@@ -15,6 +15,7 @@ from python_sift.backends.base.health import Issue, unreachable
 from python_sift.backends.base.loops import PerLoop
 from python_sift.backends.base.steps import Exchange, aconverse, converse
 from python_sift.backends.base.writes import Rebuild, WriteResult
+from python_sift.backends.hosted import apply_hooks
 from python_sift.backends.hosted.facets import NumericFacets
 from python_sift.backends.hosted.numbers import facet_value
 from python_sift.backends.hosted.text import matched_words
@@ -360,10 +361,12 @@ class TypesenseBackend(BaseBackend):
 
     def plan(self, index: type["Index"], spec: "SearchSpec") -> Plan:
         result = plan(index, spec, self.alias_name(index), self.alias)
-        for hook in spec.native:
-            changed = hook(result.main)
-            if changed is not None:
-                result.main = changed
+        result.main = apply_hooks(spec, result.main)
+        for field, query in result.facets.items():
+            result.facets[field] = apply_hooks(spec, query)
+        if spec.native and any(not isinstance(f, TermsFacet) for f in spec.facets):
+            result.common = apply_hooks(spec, result.counting())
+            result.narrowed = result.common.pop("filter_by", None)
         return result
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
@@ -478,10 +481,6 @@ class TypesenseBackend(BaseBackend):
         from python_sift.query.search import stored_names
 
         fields = stored_names(index, tuple(f.field for f in facets))
-        if spec.native:
-            raise UnsupportedFeature(
-                "nested range facets with native hooks", backend=self.alias
-            )
         query = {
             **search_plan.counting(),
             "include_fields": ",".join(("id", *fields)),
@@ -520,7 +519,7 @@ class TypesenseBackend(BaseBackend):
         """``spec`` pinning only the documents that exist and pass its
         filters. Typesense keeps a pinned place for an id it doesn't find,
         so the pins after it wouldn't lead; looking them up costs a request."""
-        narrowed = self.plan(index, spec).narrowed
+        narrowed = self.plan(index, spec).main.get("filter_by")
         filters = FilterCompiler(index, self.alias)
         chunks = [
             pinned.ids[start : start + MAX_PAGE_SIZE]

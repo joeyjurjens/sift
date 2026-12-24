@@ -24,6 +24,7 @@ from python_sift.backends.base.health import Issue, unreachable, without_credent
 from python_sift.backends.base.loops import PerLoop
 from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.backends.base.writes import Rebuild, WriteResult
+from python_sift.backends.hosted import apply_hooks
 from python_sift.backends.hosted.facets import NumericFacets
 from python_sift.backends.hosted.text import matched_words
 from python_sift.backends.meilisearch.compiler import FilterCompiler
@@ -32,6 +33,7 @@ from python_sift.backends.meilisearch.planning import (
     RangeCounting,
     check_covered,
     elements_queries,
+    keyset,
     matched_fields,
     most_elements,
     plan,
@@ -64,9 +66,9 @@ from python_sift.backends.meilisearch.values import (
     MAX_ATTRIBUTES,
     MAX_FILTER_BYTES,
     Json,
-    all_of,
     facet_key,
     keyable,
+    narrowed,
 )
 from python_sift.exceptions import (
     BackendError,
@@ -528,10 +530,34 @@ class MeilisearchBackend(BaseBackend):
             if self.native_hybrid(index, spec)
             else None,
         )
-        for hook in spec.native:
-            changed = hook(result.main)
-            if changed is not None:
-                result.main = changed
+        if spec.native:
+            if result.counts is not None:
+                result.counts = apply_hooks(spec, result.counts)
+            for field, query in result.facets.items():
+                result.facets[field] = apply_hooks(spec, query)
+            if spec.after is not None and result.cursor_keys:
+                main = apply_hooks(spec, {**result.main, "filter": result.narrowed})
+                result.main = narrowed(main, keyset(result.cursor_keys, spec.after))
+            elif result.pinned is None:
+                result.main = apply_hooks(spec, result.main)
+            else:
+                # Apply the id restrictions last: a hook replacing the filter
+                # must neither pin unrelated ids nor return the pins twice.
+                pins = result.pinned
+                clause = FilterCompiler(index, self.alias).compile(
+                    DocumentIds(pins.ids)
+                )
+
+                def restricted(query: Json, ids: str) -> Json:
+                    changed = apply_hooks(spec, {**query, "filter": result.narrowed})
+                    return narrowed(changed, ids)
+
+                result.main = restricted(result.main, f"NOT ({clause})")
+                result.pinned = replace(
+                    pins,
+                    fetch=restricted(pins.fetch, clause),
+                    matching=restricted(pins.matching, clause),
+                )
         return result
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
@@ -786,6 +812,8 @@ class MeilisearchBackend(BaseBackend):
         queries = search_plan.queries()
         hybrid_numeric = search_plan.hybrid_window is not None and bool(numeric.facets)
         by_id = hybrid_numeric and bool(spec.native)
+        if numeric.facets and not by_id and spec.native:
+            ranges.source = apply_hooks(spec, ranges.source)
         first_queries = [] if by_id else numeric.first()
         # Facets count documents before collapsing, not just group leaders.
         uncollapsed = (
@@ -902,7 +930,7 @@ class MeilisearchBackend(BaseBackend):
         ):
             filters = FilterCompiler(index, self.alias)
             clause = filters.compile(AnyOf(item.field, tuple(item.missing)))
-            probe["filter"] = all_of([source.get("filter"), clause])
+            probe = narrowed(probe, clause)
         limit = min(MAX_COUNTED_DOCUMENTS + 1, reachable)
         if "limit" in probe:
             probe.update(offset=0, limit=limit)

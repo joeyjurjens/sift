@@ -23,6 +23,7 @@ from python_sift.backends.meilisearch.values import (
     covered_attribute,
     geo_field,
     literal,
+    narrowed,
 )
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, UnsupportedFeature
@@ -457,12 +458,7 @@ class RangeCounting:
                 bounded = (
                     " AND ".join(parts) or f"{name} >= {literal(-sys.float_info.max)}"
                 )
-            queries.append(
-                {
-                    **self.source,
-                    "filter": all_of([self.source["filter"], bounded]),
-                }
-            )
+            queries.append(narrowed(self.source, bounded))
         return queries
 
     def counts(

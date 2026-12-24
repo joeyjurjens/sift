@@ -99,12 +99,31 @@ class TestTypesenseBackend(BackendConformance):
 
         assert [hit.id for hit in search.native(only_cabins).execute()] == ["3"]
 
-    def test_native_hooks_narrow_facet_value_searches_too(self, search) -> None:
+    def test_native_filters_apply_to_separate_counts_and_pins(self, search):
+        index = ConformancePlaceIndex
+
         def restrict(query):
-            query["filter_by"] = "kind:=cabin"
+            query["filter_by"] = " && ".join(
+                f"({part})" for part in (query.get("filter_by"), "price:<150") if part
+            )
 
-        assert [h.id for h in search.native(restrict).execute()] == ["3"]
+        limited = search.native(restrict)
+        found = limited.facet(
+            index.kind.terms(multi=True).select("cabin"),
+            index.price.ranges([(None, 100), (100, None)], stats=True),
+        ).execute()
+        assert [h.id for h in found] == ["3"]
+        assert {b.value for b in found.facets[index.kind].buckets} == {
+            "cottage",
+            "cabin",
+        }
+        assert found.facets[index.price].stats == sift.Stats(90, 90)
+        assert [b.count for b in found.facets[index.price].buckets] == [1, 0]
+        pinned = limited.query(sift.Pinned(("2", "3"), sift.Everything())).execute()
+        assert [h.id for h in pinned] == ["3", "1"]
+        assert pinned.total == 2
 
+    def test_native_hooks_narrow_facet_value_searches_too(self, search) -> None:
         def only_cabins(params):
             return {**params, "filter_by": "kind:=cabin"}
 

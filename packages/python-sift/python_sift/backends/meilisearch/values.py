@@ -164,6 +164,15 @@ def literal(value: Any) -> str:
     return f'"{escaped}"'
 
 
+def narrowed(query: Json, clause: str) -> Json:
+    """Keep array filters supplied by native hooks, including nested ORs."""
+    current = query.get("filter")
+    combined = (
+        [*current, clause] if isinstance(current, list) else all_of([current, clause])
+    )
+    return {**query, "filter": combined}
+
+
 def all_of(clauses: Iterable[str | None]) -> str | None:
     """The clauses joined with AND; None when there are none."""
     present = [clause for clause in clauses if clause]
