@@ -361,7 +361,9 @@ class TypesenseBackend(BaseBackend):
     def plan(self, index: type["Index"], spec: "SearchSpec") -> Plan:
         result = plan(index, spec, self.alias_name(index), self.alias)
         for hook in spec.native:
-            result.main = hook(dict(result.main)) or result.main
+            changed = hook(result.main)
+            if changed is not None:
+                result.main = changed
         return result
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:

@@ -1222,6 +1222,11 @@ class TestMeilisearchBackend(BackendConformance):
         assert [hit.id for hit in results] == ["3"]
 
     def test_native_hooks_narrow_facet_value_searches_too(self, search) -> None:
+        def restrict(query):
+            query["filter"] = 'kind = "cabin"'
+
+        assert [h.id for h in search.native(restrict).execute()] == ["3"]
+
         def only_cabins(params):
             return {**params, "filter": 'kind = "cabin"'}
 

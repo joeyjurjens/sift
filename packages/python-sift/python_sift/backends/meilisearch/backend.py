@@ -529,7 +529,9 @@ class MeilisearchBackend(BaseBackend):
             else None,
         )
         for hook in spec.native:
-            result.main = hook(dict(result.main)) or result.main
+            changed = hook(result.main)
+            if changed is not None:
+                result.main = changed
         return result
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
