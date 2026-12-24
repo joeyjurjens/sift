@@ -4,6 +4,7 @@ import sys
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from math import gcd
 from typing import TYPE_CHECKING, Any, Self
 
 from python_sift.backends.base.features import Feature, Support
@@ -548,7 +549,19 @@ class Search[I: "Index"]:
             raise UnsupportedFeature(
                 "scanning a ranking with an uncertain end", backend=results.alias
             )
-        return self._with(page=self.spec.page + 1, snapshot=results.spec.snapshot)
+        size = self.spec.page_size
+        if (
+            limit := self.get_backend().features.limits.max_total_hits
+        ) and received + size > limit:
+            if received >= limit:
+                raise UnsupportedFeature(
+                    f"scanning beyond {limit} results", backend=results.alias
+                )
+            # Only the tail needs a smaller batch aligned with both ends.
+            size = gcd(received, limit)
+        return self._with(
+            page=received // size + 1, page_size=size, snapshot=results.spec.snapshot
+        )
 
     def _scanning(self, backend: "BaseBackend", size: int) -> Self:
         if size < 1:
@@ -576,10 +589,7 @@ class Search[I: "Index"]:
         search = search.page(1, size=size)
         if search._numbered_scan():
             if limit := limits.max_total_hits:
-                # The last numbered page must fit entirely inside the window.
-                while limit % size:
-                    size -= 1
-                search = search.page(1, size=size)
+                search = search.page(1, size=positions.batch_size(size, limit))
             if spec.snapshot and isinstance(spec.query, Hybrid):
                 raise UnsupportedFeature(
                     "scanning a hybrid snapshot", backend=backend.alias

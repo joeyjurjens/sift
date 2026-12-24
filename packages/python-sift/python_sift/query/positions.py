@@ -34,6 +34,11 @@ def key(position: int) -> tuple[Any, ...]:
     return (MARK, position)
 
 
+def batch_size(size: int, limit: int) -> int:
+    """Spread a bounded window over whole pages, leaving a small tail."""
+    return limit // -(-limit // size)
+
+
 def position_of(found: Any) -> int | None:
     """The position a cursor's key holds, or None for a key of sort values."""
     if (
@@ -88,8 +93,11 @@ def page[I: "Index"](
         if limit and offset >= limit:
             raise UnsupportedFeature(f"results beyond {limit}", backend=backend.alias)
         if limit and (offset // size + 1) * size > limit:
-            # A final short page must still end inside the engine's window.
-            size = gcd(offset, limit)
+            # A changed page size can put the cursor halfway through the
+            # last full batch. Read that batch before the small tail.
+            size = batch_size(size, limit)
+            if (offset // size + 1) * size > limit:
+                size = gcd(offset, limit)
         number, skip = divmod(offset, size)
         plain = replace(
             spec, after=None, after_sort="", page=number + 1, page_size=size

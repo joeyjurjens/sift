@@ -125,6 +125,28 @@ def test_position_cursor_can_reach_the_last_hit_inside_the_window(size, limit):
     assert last.page_size == size
 
 
+def test_prime_window_does_not_force_single_hit_scans(requests):
+    emulating(
+        Feature.PAGINATION_CURSOR, limits=Limits(max_page_size=15, max_total_hits=29)
+    )
+    search = TrackIndex.search().order_by(TrackIndex.plays.desc())
+    expected = ids(search.using(NATIVE).page(1, size=100).execute())
+    assert [hit.id for hit in search.scan(size=15)] == expected
+    assert [spec.page_size for spec in requests] == [15, 14]
+    requests.clear()
+    collapsed = search.collapse(TrackIndex.plays)
+    assert [hit.id for hit in collapsed.scan(size=15)] == expected
+    assert [spec.page_size for spec in requests] == [14, 14]
+    requests.clear()
+    emulating(limits=Limits(max_page_size=13, max_total_hits=25))
+    assert [hit.id for hit in collapsed.scan(size=13)] == expected
+    assert [(spec.page, spec.page_size) for spec in requests] == [
+        (1, 12),
+        (2, 12),
+        (25, 1),
+    ]
+
+
 def test_every_page_ranks_the_same_batches(requests):
     boosted().page(1, size=3).execute()
     first = list(requests)
