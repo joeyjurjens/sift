@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from django.core.exceptions import ImproperlyConfigured
 from django.template.response import TemplateResponse
 from django.test import AsyncClient, Client, RequestFactory
@@ -84,6 +86,35 @@ class TestSearchForm:
 
 
 class TestViews:
+    @pytest.mark.parametrize("raw", ["²", "9" * 5000])
+    def test_unparseable_page_numbers_are_not_found(self, raw):
+        for path in ("/search/", "/api/search/"):
+            assert Client().get(path, {"page": raw}).status_code == 404
+
+    @pytest.mark.parametrize("estimate", [1, 50])
+    def test_group_estimates_do_not_hide_pages_or_link_past_the_end(
+        self, monkeypatch, estimate
+    ):
+        from python_sift.query.search import Search
+
+        execute = Search.execute
+
+        def estimated(search):
+            found = execute(search.collapse(ArticleIndex.category))
+            return replace(found, total=estimate, total_is_exact=False)
+
+        monkeypatch.setattr(Search, "execute", estimated)
+        client = Client()
+        assert client.get("/search/").context["page_obj"].has_next()
+        last = client.get("/search/", {"page": 2})
+        assert last.status_code == 200
+        assert not last.context["page_obj"].has_next()
+        assert client.get("/search/", {"page": 3}).status_code == 404
+        assert "page=2" in client.get("/api/search/").json()["next"]
+        second = client.get("/api/search/", {"page": 2}).json()
+        assert second["count"] == 3 and second["next"] is None
+        assert client.get("/api/search/", {"page": 3}).status_code == 404
+
     def test_html_view_with_pagination_and_objects(self):
         response = Client().get("/search/", {"q": "search", "page": 2})
         content = response.content.decode()

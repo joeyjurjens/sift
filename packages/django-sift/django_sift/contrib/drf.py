@@ -43,7 +43,12 @@ from rest_framework.utils.urls import replace_query_param
 from rest_framework.views import APIView
 
 from django_sift.forms import SearchForm
-from django_sift.searching import SearchRequest, suggestion_for
+from django_sift.searching import (
+    SearchRequest,
+    page_number,
+    search_page,
+    suggestion_for,
+)
 from python_sift.exceptions import InvalidCursor
 from python_sift.params import MAX_TEXT_LENGTH
 from python_sift.query.search import Search
@@ -94,11 +99,11 @@ class SearchPagination(PageNumberPagination):
         """The requested (page number, page size); a 404 for invalid pages."""
         size = self.get_page_size(request) or 20
         raw = request.query_params.get(self.page_query_param) or "1"
-        if not raw.isdigit() or int(raw) < 1:
+        number = page_number(raw)
+        if number is None:
             raise NotFound(
                 self.invalid_page_message.format(page_number=raw, message="")
             )
-        number = int(raw)
         if (number - 1) * size >= self.max_results:
             raise NotFound(
                 f"Page {number} is beyond the first {self.max_results} results."
@@ -355,7 +360,7 @@ class SearchAPIView(GenericAPIView):
             return Response({"redirect": url})
         pagination = cast(SearchPagination, self.paginator)
         search = pagination.paginate_search(self.build_search(form), request)
-        results = search.execute()
+        results = search_page(search, pagination.max_results)
         handled.performed(results)
         suggestion = suggestion_for(results)
         pagination.check(results)

@@ -4,7 +4,7 @@ it answers with: the page and JSON views (``django_sift.views``) and DRF's
 so redirects, signals, "did you mean" and facet JSON stay alike."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from django.http import HttpRequest, QueryDict
@@ -14,6 +14,8 @@ from django_sift.configuration import rewrites
 from django_sift.coordination import coordination_cache
 from django_sift.forms import FacetField, SearchForm
 from django_sift.signals import search_performed
+from python_sift.backends.base.steps import Call, Steps, arun, run
+from python_sift.query.search import Search
 from python_sift.query.spelling import Suggestion
 from python_sift.results import Bucket, Results
 
@@ -28,6 +30,44 @@ on as ``search_performed``'s ``previous``."""
 TYPED_TIMEOUT = 300
 """Seconds a search made while typing keeps its total for the "settled"
 beacon, which then needn't search again."""
+
+
+def page_number(raw: str) -> int | None:
+    if not raw.isdecimal():
+        return None
+    try:
+        return int(raw) or None
+    except ValueError:
+        # Python bounds the number of digits it will convert.
+        return None
+
+
+def _page(search: Search[Any], maximum: int) -> Steps[Results[Any]]:
+    results: Results[Any] = yield Call(search.execute, search.aexecute)
+    if results.total_is_exact or results.spec.after or not results.spec.collapse:
+        return results
+    # A group's estimated cardinality can be smaller than the current page,
+    # or suggest another page even when this one was already short.
+    start = (results.page - 1) * results.page_size
+    end = start + len(results)
+    if len(results) < results.page_size:
+        return replace(results, total=min(start, results.total) if not results else end)
+    if results.total > end:
+        return results
+    limit = search.get_backend().features.limits.max_total_hits
+    if end < maximum and (limit is None or end + results.page_size <= limit):
+        following = search.page(results.page + 1)
+        more: Results[Any] = yield Call(following.execute, following.aexecute)
+        end += len(more)
+    return replace(results, total=end)
+
+
+def search_page(search: Search[Any], maximum: int) -> Results[Any]:
+    return run(_page(search, maximum))
+
+
+async def asearch_page(search: Search[Any], maximum: int) -> Results[Any]:
+    return await arun(_page(search, maximum))
 
 
 @dataclass(frozen=True)

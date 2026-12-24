@@ -45,8 +45,11 @@ from django_sift.forms import CLEAR, FacetField, SearchForm
 from django_sift.forms.managed import default_form, meta_of
 from django_sift.searching import (
     SearchRequest,
+    asearch_page,
     asuggestion_for,
     facet_values_json,
+    page_number,
+    search_page,
     suggestion_for,
 )
 from django_sift.signals import conversion_recorded, result_clicked, search_performed
@@ -230,9 +233,9 @@ class SearchMixin(FormMixin):
 
     def get_page_number(self) -> int:
         raw = self.request.GET.get(self.page_kwarg) or "1"
-        if not raw.isdigit() or int(raw) < 1:
+        number = page_number(raw)
+        if number is None:
             raise Http404(f"Invalid page {raw!r}.")
-        number = int(raw)
         if (number - 1) * self.get_paginate_by() >= self.max_results:
             raise Http404(
                 f"Page {number} is beyond the first {self.max_results} results."
@@ -535,7 +538,7 @@ class SearchView(ClickMixin, FacetValuesMixin, TemplateResponseMixin, View):
         form = self.get_form()
         if answer := self.early_response(form):
             return answer
-        results = self.get_search(form).execute()
+        results = search_page(self.get_search(form), self.max_results)
         suggestion = self.after_search(form, results)
         objects = results.objects() if self.load_objects else None
         return self.respond(form, results, objects, suggestion)
@@ -553,7 +556,7 @@ class AsyncSearchView(SearchView):
         form = self.get_form()
         if answer := await self.aearly_response(form):
             return answer
-        results = await self.get_search(form).aexecute()
+        results = await asearch_page(self.get_search(form), self.max_results)
         suggestion = await self.aafter_search(form, results)
         objects = await results.aobjects() if self.load_objects else None
         return self.respond(form, results, objects, suggestion)
@@ -642,7 +645,7 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, View):
         form = self.get_form()
         if answer := self.early_response(form):
             return answer
-        results = self.get_search(form).execute()
+        results = search_page(self.get_search(form), self.max_results)
         return self.respond(form, results, None, self.after_search(form, results))
 
 
@@ -658,7 +661,7 @@ class AsyncSearchJsonView(SearchJsonView):
         form = self.get_form()
         if answer := await self.aearly_response(form):
             return answer
-        results = await self.get_search(form).aexecute()
+        results = await asearch_page(self.get_search(form), self.max_results)
         return self.respond(
             form, results, None, await self.aafter_search(form, results)
         )
