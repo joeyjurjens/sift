@@ -13,9 +13,11 @@ the alias in one atomic call, which is also how mapping changes are applied:
 to rebuild.
 """
 
+import asyncio
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextvars import copy_context
 from dataclasses import replace
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
@@ -659,44 +661,85 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
     def _snapshot_searched[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> Steps["Results[I]"]:
-        """A search over a point in time: the one in the cursor, or a new one."""
+        """A search over a point in time: the one in the cursor, or a new one.
+
+        A new one is closed when the search fails, as no cursor reaches the
+        caller to close it. One from a cursor stays open for a retry.
+        """
         snapshot = spec.snapshot
         assert snapshot is not None
         keep_alive = f"{snapshot.keep_alive}s"
-        pit = snapshot.id or (
-            yield self.blocking(
-                lambda: self.open_snapshot(self.alias_name(index), keep_alive)
-            )
-        )
-        spec = replace(spec, snapshot=replace(snapshot, id=pit))
-        body = self.request(index, spec)
-        # A point-in-time search names no index: the point in time does.
-        body["pit"] = {"id": pit, "keep_alive": keep_alive}
-        response = yield Call(
-            lambda: self._search_snapshot(body), lambda: self._asearch_snapshot(body)
-        )
-        if response.get("pit_id") and response["pit_id"] != pit:
-            # The engine may hand out a new id; later pages must use it.
-            spec = replace(spec, snapshot=replace(snapshot, id=response["pit_id"]))
+        pit = snapshot.id
+
+        def open_new() -> None:
+            # Assigned here rather than from the step's outcome: a cancelled
+            # caller gets no outcome, but still has to close what was opened.
+            nonlocal pit
+            pit = self.open_snapshot(self.alias_name(index), keep_alive)
+
         try:
+            if snapshot.id is None:
+                yield self._completing(open_new)
+            spec = replace(spec, snapshot=replace(snapshot, id=pit))
+            body = self.request(index, spec)
+            # A point-in-time search names no index: the point in time does.
+            body["pit"] = {"id": pit, "keep_alive": keep_alive}
+            response = yield Call(
+                lambda: self._search_snapshot(body),
+                lambda: self._asearch_snapshot(body),
+            )
+            # The engine may hand out a new id; later pages must use it.
+            pit = response.get("pit_id") or pit
+            spec = replace(spec, snapshot=replace(snapshot, id=pit))
             self._check_search(response)
             results = parse_response(index, spec, response)
-        except BackendError:
-            if snapshot.id is None:
-                # No cursor reaches the caller to close this new point in time.
-                opened = replace(snapshot, id=response.get("pit_id") or pit)
-                yield self.blocking(lambda: self.close_snapshot(opened))
+            # Elasticsearch appends an implicit _shard_doc tiebreaker to the
+            # sort values; sift_id already makes the order exact, so cursors
+            # leave it.
+            width = len(spec.sort or ((SCORE,) if by_score(spec) else ())) + 1
+            hits = tuple(
+                replace(hit, sort_key=tuple(hit.sort_key[:width]))
+                if hit.sort_key is not None and len(hit.sort_key) > width
+                else hit
+                for hit in results.hits
+            )
+            return replace(results, hits=hits)
+        except GeneratorExit:
+            # An abandoned coroutine can't wait on anything any more; the
+            # point in time expires after keep_alive.
             raise
-        # Elasticsearch appends an implicit _shard_doc tiebreaker to the sort
-        # values; sift_id already makes the order exact, so cursors leave it.
-        width = len(spec.sort or ((SCORE,) if by_score(spec) else ())) + 1
-        hits = tuple(
-            replace(hit, sort_key=tuple(hit.sort_key[:width]))
-            if hit.sort_key is not None and len(hit.sort_key) > width
-            else hit
-            for hit in results.hits
-        )
-        return replace(results, hits=hits)
+        except BaseException as error:
+            if snapshot.id is None and pit is not None:
+                opened = replace(snapshot, id=pit)
+                try:
+                    yield self._completing(lambda: self.close_snapshot(opened))
+                except Exception as failure:  # noqa: BLE001 - the search's error matters
+                    error.add_note(f"Closing its snapshot failed too: {failure!r}")
+            raise
+
+    def _completing(self, work: Callable[[], None]) -> Call[None]:
+        """``work`` as a step that cancellation can't cut short: a cancelled
+        async caller waits for it to finish first."""
+
+        async def complete() -> None:
+            # A future rather than a task (as ``run_blocking`` would need):
+            # asyncio cancels every task when its loop shuts down.
+            done = asyncio.get_running_loop().run_in_executor(
+                None, copy_context().run, work
+            )
+            cancelled: asyncio.CancelledError | None = None
+            while not done.done():
+                try:
+                    await asyncio.wait([done])
+                except asyncio.CancelledError as error:
+                    cancelled = error
+            failure = done.exception()
+            if cancelled is not None:
+                raise cancelled
+            if failure is not None:
+                raise failure
+
+        return Call(work, complete)
 
     def _search_snapshot(self, body: Json) -> Json:
         try:

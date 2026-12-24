@@ -1,7 +1,11 @@
 """Elasticsearch and OpenSearch run the shared suite plus these family tests."""
 
+import asyncio
 import datetime as dt
 import os
+import threading
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,7 +17,8 @@ from python_sift.backends.esfamily import query as es
 from python_sift.backends.esfamily.backend import ESFamilyBackend
 from python_sift.backends.esfamily.mapping import MAX_KEYWORD_CHARACTERS, analysis_for
 from python_sift.backends.opensearch import OpenSearchBackend
-from python_sift.exceptions import InvalidCursor
+from python_sift.exceptions import BackendError, InvalidCursor
+from python_sift.query.cursor import Snapshot
 from python_sift.testing import BackendConformance, ConformancePlaceIndex
 
 pytestmark = pytest.mark.containers
@@ -345,3 +350,218 @@ class TestDSLAnalyzersOnTheEngine:
             "cafe",
             "americain",
         ]
+
+
+class StubEngine:
+    """Sync and async client stubs of one engine, recording its open snapshots."""
+
+    def __init__(self, family: str) -> None:
+        self.opened: list[str] = []
+        self.closed: list[str] = []
+        self.answer: Callable[[], dict[str, Any]] = found
+        self.on_open: Callable[[], None] = lambda: None
+        self.on_close: Callable[[], None] = lambda: None
+        self.searching: asyncio.Event | None = None
+        self.backend = ENGINES[family]("test", {})
+        self.backend.clients = SimpleNamespace(  # ty: ignore[invalid-assignment]
+            sync=SimpleNamespace(
+                open_point_in_time=lambda **_: {"id": self.open()},
+                create_pit=lambda **_: {"pit_id": self.open()},
+                close_point_in_time=lambda id: self.close(id),
+                delete_pit=lambda body: self.close(*body["pit_id"]),
+                search=lambda body: self.respond(),
+            ),
+            asynchronous=SimpleNamespace(search=self.asearch),
+        )
+
+    def open(self) -> str:
+        self.on_open()
+        self.opened.append(f"pit-{len(self.opened)}")
+        return self.opened[-1]
+
+    def close(self, pit: str) -> None:
+        self.on_close()
+        self.closed.append(pit)
+
+    def respond(self) -> Any:
+        body = self.answer()
+        if self.backend.family == "elasticsearch":
+            return SimpleNamespace(body=body)
+        return body
+
+    async def asearch(self, body: dict[str, Any]) -> Any:
+        if self.searching is not None:
+            self.searching.set()
+            await asyncio.Event().wait()
+        return self.respond()
+
+    def execute(self, mode: str, search: Any = None) -> Any:
+        spec = (search or ConformancePlaceIndex.search().snapshot()).spec
+        if mode == "sync":
+            return self.backend._execute(ConformancePlaceIndex, spec)
+        return asyncio.run(self.backend._aexecute(ConformancePlaceIndex, spec))
+
+    def start(self) -> "asyncio.Task[Any]":
+        spec = ConformancePlaceIndex.search().snapshot().spec
+        return asyncio.create_task(self.backend._aexecute(ConformancePlaceIndex, spec))
+
+
+def found(**extra: Any) -> dict[str, Any]:
+    return {"hits": {"hits": [], "total": {"value": 0, "relation": "eq"}}, **extra}
+
+
+def failing(error: Exception) -> Callable[..., Any]:
+    def fail(*_: Any) -> Any:
+        raise error
+
+    return fail
+
+
+@pytest.fixture(params=["elasticsearch", "opensearch"])
+def stub(request) -> StubEngine:
+    return StubEngine(request.param)
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+class TestSnapshotLifecycle:
+    def test_success_leaves_the_latest_snapshot_open(self, stub, mode) -> None:
+        stub.answer = lambda: found(pit_id="rotated")
+        results = stub.execute(mode)
+        assert results.spec.snapshot == Snapshot(60, "rotated")
+        assert stub.opened == ["pit-0"] and stub.closed == []
+
+    def test_transport_errors_close_it(self, stub, mode) -> None:
+        stub.answer = failing(ConnectionError("down"))
+        with pytest.raises(ConnectionError, match="down"):
+            stub.execute(mode)
+        assert stub.closed == ["pit-0"]
+
+    def test_request_errors_close_it(self, stub, mode) -> None:
+        hook = failing(ValueError("bad hook"))
+        with pytest.raises(ValueError, match="bad hook"):
+            stub.execute(mode, ConformancePlaceIndex.search().snapshot().native(hook))
+        assert stub.closed == ["pit-0"]
+
+    @pytest.mark.parametrize(
+        ("response", "error"),
+        [
+            (found(pit_id="rotated", timed_out=True), BackendError),
+            ({"pit_id": "rotated"}, KeyError),
+        ],
+    )
+    def test_unusable_responses_close_the_rotated_id(
+        self, stub, mode, response, error
+    ) -> None:
+        stub.answer = lambda: response
+        with pytest.raises(error):
+            stub.execute(mode)
+        assert stub.closed == ["rotated"]
+
+    def test_close_failures_keep_the_original_error(self, stub, mode) -> None:
+        stub.answer = failing(ConnectionError("down"))
+        stub.on_close = failing(RuntimeError("close refused"))
+        with pytest.raises(ConnectionError, match="down") as caught:
+            stub.execute(mode)
+        assert "close refused" in caught.value.__notes__[0]
+
+    def test_failing_to_open_closes_nothing(self, stub, mode) -> None:
+        stub.on_open = failing(ConnectionError("down"))
+        with pytest.raises(ConnectionError, match="down"):
+            stub.execute(mode)
+        assert stub.closed == []
+
+    def test_a_cursors_snapshot_stays_open_for_a_retry(self, stub, mode) -> None:
+        search = ConformancePlaceIndex.search()
+        search = search._with(snapshot=Snapshot(60, "from-cursor"))
+        stub.answer = failing(ConnectionError("down"))
+        with pytest.raises(ConnectionError):
+            stub.execute(mode, search)
+        assert stub.opened == [] and stub.closed == []
+
+
+def blocking_until(release: threading.Event) -> tuple[asyncio.Event, Any]:
+    """An event set once the returned callback runs, in a worker thread, and
+    that callback, which then waits for ``release``."""
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+
+    def wait() -> None:
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5)
+
+    return entered, wait
+
+
+async def cancel_twice(task: "asyncio.Task[Any]", release: threading.Event) -> None:
+    for _ in range(2):
+        task.cancel()
+        await asyncio.sleep(0.01)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+def test_cancelling_the_search_closes_its_snapshot(stub) -> None:
+    async def check() -> None:
+        stub.searching = asyncio.Event()
+        task = stub.start()
+        await asyncio.wait_for(stub.searching.wait(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(check())
+    assert stub.closed == ["pit-0"]
+
+
+def test_cancelling_while_opening_closes_the_snapshot(stub) -> None:
+    async def check() -> None:
+        release = threading.Event()
+        entered, stub.on_open = blocking_until(release)
+        task = stub.start()
+        await asyncio.wait_for(entered.wait(), 5)
+        await cancel_twice(task, release)
+
+    asyncio.run(check())
+    assert stub.opened == stub.closed == ["pit-0"]
+
+
+def test_cancelling_while_closing_finishes_closing(stub) -> None:
+    async def check() -> None:
+        release = threading.Event()
+        stub.answer = failing(ConnectionError("down"))
+        entered, stub.on_close = blocking_until(release)
+        task = stub.start()
+        await asyncio.wait_for(entered.wait(), 5)
+        await cancel_twice(task, release)
+
+    asyncio.run(check())
+    assert stub.closed == ["pit-0"]
+
+
+def test_loop_shutdown_while_opening_closes_the_snapshot(stub) -> None:
+    release = threading.Event()
+    tasks = []
+
+    async def leave_searching() -> None:
+        entered, stub.on_open = blocking_until(release)
+        tasks.append(stub.start())
+        await asyncio.wait_for(entered.wait(), 5)
+        asyncio.get_running_loop().call_later(0.05, release.set)
+
+    asyncio.run(leave_searching())
+    assert tasks[0].cancelled()
+    assert stub.opened == stub.closed == ["pit-0"]
+
+
+def test_an_abandoned_search_raises_nothing(stub) -> None:
+    async def check() -> None:
+        stub.searching = asyncio.Event()
+        spec = ConformancePlaceIndex.search().snapshot().spec
+        searched = stub.backend._aexecute(ConformancePlaceIndex, spec)
+        waiting = searched.send(None)
+        await asyncio.wait([waiting])
+        searched.close()
+
+    asyncio.run(check())
