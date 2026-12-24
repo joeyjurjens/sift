@@ -187,6 +187,8 @@ Paths are case-sensitive. `/` separates levels, spaces around it are trimmed and
 
 `hierarchy(size=1000)` asks for one extra bucket to detect missing paths. The size counts parents too. `tree()` raises `UnsupportedFeature` if there are more paths, or if the counts reach the engine's own limit, such as Meilisearch's `max_values_per_facet`. Raise the limit or narrow the search rather than displaying a partial tree.
 
+On Meilisearch a hierarchy search also reads the index's faceting settings. The results keep that limit, so raising it later doesn't make a cached partial tree look complete.
+
 ## Value groups
 
 A value group shows several raw values as one. For example, "navy", "marine blue" and "sky blue" can all appear as one **Blue** checkbox.

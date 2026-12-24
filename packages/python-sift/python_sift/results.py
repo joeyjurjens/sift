@@ -112,6 +112,8 @@ class FacetResult:
     stats: Stats | None = None
     """Minimum and maximum, for ``StatsFacet`` and ``RangeFacet(stats=True)``;
     ``Stats(None, None)`` when no matching document has a value."""
+    bucket_limit: int | None = None
+    """A server-side limit on the returned buckets, independent of the requested size."""
 
 
 class FacetResults(Mapping[str, FacetResult]):

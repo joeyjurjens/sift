@@ -84,8 +84,6 @@ class HierarchyField(ListField[str]):
 
     def tree(self, results: "Results[Any]") -> tuple[Branch, ...]:
         """Build a complete tree, most frequent siblings first."""
-        from python_sift.backends.base.handler import backends
-
         counted = results.facets.get(self.name)
         facet = next(
             (f for f in results.spec.facets if counted and f.field == counted.field),
@@ -94,7 +92,7 @@ class HierarchyField(ListField[str]):
         if counted is None or not isinstance(facet, TermsFacet):
             raise InvalidSearch(f"Request a hierarchy facet on {self.name!r} first.")
         buckets = counted.buckets
-        limit = backends[results.alias].max_values_per_facet if results.alias else None
+        limit = counted.bucket_limit
         if len(buckets) >= min(facet.size, limit or facet.size):
             raise UnsupportedFeature(
                 f"building a complete hierarchy from capped counts for {self.name!r}",

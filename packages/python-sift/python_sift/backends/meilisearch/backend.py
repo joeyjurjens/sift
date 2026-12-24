@@ -61,7 +61,8 @@ from python_sift.query.facets import TermsFacet
 from python_sift.query.nodes import AnyOf, DocumentIds, Hybrid, TextNode
 from python_sift.query.synonyms import Synonyms
 from python_sift.query.typos import Typos
-from python_sift.results import Bucket, Results
+from python_sift.results import Bucket, FacetResults, Results
+from python_sift.schema.hierarchy import HierarchyField
 from python_sift.schema.index import Document
 
 if TYPE_CHECKING:
@@ -481,12 +482,39 @@ class MeilisearchBackend(BaseBackend):
         return most_elements(fields, counts)
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        return converse(self._search(index, spec), self._multi)
+        found = converse(self._search(index, spec), self._multi)
+        if self._has_tree(index, spec):
+            return self._tree_limits(index, found)
+        return found
 
     async def _aexecute[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
-        return await aconverse(self._search(index, spec), self._amulti)
+        found = await aconverse(self._search(index, spec), self._amulti)
+        if self._has_tree(index, spec):
+            return await self.run_blocking(lambda: self._tree_limits(index, found))
+        return found
+
+    @staticmethod
+    def _has_tree(index: type["Index"], spec: "SearchSpec") -> bool:
+        return any(
+            isinstance(index.get_field(f.field), HierarchyField) for f in spec.facets
+        )
+
+    def _tree_limits[I: "Index"](self, index: type[I], found: Results[I]) -> Results[I]:
+        # A cached tree must be checked against the limit in force when its
+        # counts were collected, even after a later setup raises that limit.
+        live = self.client.index(self.index_uid(index))
+        limit = _read(live.get_faceting_settings).max_values_per_facet
+        facets = FacetResults(
+            {
+                name: replace(counted, bucket_limit=limit)
+                if isinstance(index.get_field(name), HierarchyField)
+                else counted
+                for name, counted in found.facets.items()
+            }
+        )
+        return replace(found, facets=facets)
 
     def _multi(self, queries: list[Json]) -> list[Json]:
         try:

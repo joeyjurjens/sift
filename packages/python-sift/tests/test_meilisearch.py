@@ -704,6 +704,27 @@ class TestMeilisearchBackend(BackendConformance):
         assert len(found.raw["hits"]) == found.total == 4
         assert found.hits[0].id == str(found.raw["hits"][1]["sift_id"])
 
+    def test_hierarchy_uses_the_server_limit_at_search_time(self, backend, loaded):
+        class Shop(sift.Index):
+            categories = sift.HierarchyField()
+
+            class Meta:
+                name = "sift_capped_categories"
+
+        search = loaded.ensure(backend, Shop, [{"id": 1, "categories": "Home/Office"}])
+        facet = Shop.categories
+        ranked = search.facet(facet.hierarchy()).cache(False)
+        live = backend.client.index(backend.index_uid(Shop))
+        backend.wait(live.update_faceting_settings({"maxValuesPerFacet": 1}))
+        try:
+            short = ranked.execute(), asyncio.run(ranked.aexecute())
+        finally:
+            backend.setup(Shop)
+        for result in short:
+            with pytest.raises(UnsupportedFeature, match="complete hierarchy"):
+                facet.tree(result)
+        assert facet.tree(ranked.execute())[0].children[0].path == "Home/Office"
+
     def test_native_hook_receives_the_query_parameters(self, search) -> None:
         def only_cabins(params):
             return {**params, "filter": 'kind = "cabin"'}
