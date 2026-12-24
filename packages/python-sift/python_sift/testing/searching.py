@@ -9,6 +9,7 @@ import pytest
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.exceptions import UnsupportedFeature
+from python_sift.grouping import adiversify, group_hits
 from python_sift.query.nodes import Fuzzy, Phrase
 from python_sift.query.search import Search
 from python_sift.schema.fields import GeoPoint
@@ -54,6 +55,26 @@ class SearchingConformance(ConformanceBase):
             first = ordered.execute()
             second = ordered.after(first.next_cursor).execute()
             assert [hit.id for hit in [*first, *second]] == ["3", "1", "4", "2"]
+
+    def test_group_pages_and_diversified_hits_keep_their_order(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.FACET_TERMS)
+        index = ConformancePlaceIndex
+        ranked = (
+            search.order_by(index.price.desc())
+            .only(index.title)
+            .facet(index.kind.terms())
+        )
+        groups = group_hits(ranked.page(1, size=1), index.kind)
+        assert groups.total == 3 and groups.results.total == 4
+        (group,) = groups
+        assert group.value == "apartment" and group.total == 2
+        assert [hit.id for hit in group.hits] == ["2", "4"]
+        assert all(hit.doc.kind is None for hit in group.hits)
+        second = asyncio.run(adiversify(ranked.page(2, size=2), index.kind))
+        assert [hit.id for hit in second] == ["3", "4"]
+        assert second.facets[index.kind] == groups.results.facets[index.kind]
 
     def test_collapse_keeps_the_best_hit_per_group(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

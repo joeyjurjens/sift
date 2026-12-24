@@ -507,6 +507,8 @@ The other fields are `None` on the hits. Elasticsearch, OpenSearch, Meilisearch 
 
 `collapse()` keeps the best hit for each value of a field. Use it to show one product per product family, or one article per story.
 
+For several hits per group, group totals or a flat list that gives each group a turn, see [Grouping and diversifying results](result-groups.md).
+
 ```python
 ProductIndex.search("shirt").collapse(ProductIndex.family)
 ```
