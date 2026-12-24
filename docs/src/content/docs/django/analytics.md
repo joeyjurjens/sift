@@ -35,6 +35,8 @@ At the top it shows the number of searches, the number of distinct searches, the
 
 **Searches finding nothing more often** flags queries whose share of searches without results rose by at least 10 percentage points compared with the previous period. Each query needs at least 20 searches in both periods. The list shows up to 20 queries, starting with those where the higher rate accounts for the most extra searches without results. Use **Try it** to check what the query finds today.
 
+**Clicks further down the results** highlights searches where the average clicked position moved down by at least two places, for example from 2 to 4. It requires 20 clicks in each period. The list prioritizes changes affecting more clicks. Try the search to check whether the most useful results still appear near the top.
+
 Under **Most searched**, download a starting set of [relevance cases](../guides/testing-relevance.md#keep-cases-in-a-json-file). The download includes queries from the top 20 that always returned results in the selected period and met `suggest_min_visitors` across those days. It leaves out searches hidden from suggestions. Review visitor text before sharing.
 
 Run `python manage.py sift relevance relevance-cases.json --index news.article` with your index name **before** making a change. Analytics stores normalized text (`SKU-1729` becomes `sku 1729`) without the original language, partition, filters or profile. Edit cases that need the original wording, split them by language or partition when needed, and [choose the matching command options](../reference/django/management-commands.md#relevance). For stricter checks, add expected document ids or grades.

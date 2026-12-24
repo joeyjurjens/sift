@@ -90,6 +90,37 @@
 </section>
 {% endif %}
 
+{% if deeper_clicks %}
+<section class="sift-card" aria-labelledby="sift-deeper-title">
+  <header>
+    <h2 id="sift-deeper-title">{% translate "Clicks further down the results" %}</h2>
+    <p>{% blocktranslate %}Visitors clicked results at least two places lower on average. Each query had at least {{ min_clicks }} clicks in both periods. Position 1 is the first result.{% endblocktranslate %}</p>
+  </header>
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead><tr>
+        <th scope="col">{% translate "Search" %}</th>
+        <th scope="col">{% translate "Average position last period" %}</th>
+        <th scope="col">{% translate "Average position this period" %}</th>
+        <th scope="col">{% translate "Clicks this period" %}</th>
+        <th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>
+      </tr></thead>
+      <tbody>
+      {% for row in deeper_clicks %}
+        <tr>
+          <td><strong>{{ row.query }}</strong></td>
+          <td>{{ row.previous_position }}</td>
+          <td>{{ row.average_position }}</td>
+          <td>{{ row.clicks }}</td>
+          <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 <section class="sift-card" aria-labelledby="sift-empty-title">
   <header>
     <h2 id="sift-empty-title">{% translate "Searches that found nothing" %}</h2>

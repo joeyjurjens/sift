@@ -45,6 +45,7 @@ the search it suggests), so the page stays quick however many there are."""
 SHOWN = 20
 WELL_SEARCHED = 20
 """Searches in the period before a low conversion rate is pointed out."""
+MIN_CLICKS = 20
 
 
 @dataclass
@@ -58,6 +59,7 @@ class QueryRow:
     previous: int = 0
     """Searches in the period before."""
     previous_zero: int = 0
+    previous_position: float | None = None
     visitors: int = 0
     finds_now: int | None = None
     """For searches that found nothing: how many results they find today."""
@@ -196,6 +198,44 @@ def _regressions(rows: Any, start: dt.date) -> list[QueryRow]:
     ]
 
 
+def _deeper_clicks(rows: Any, start: dt.date) -> list[QueryRow]:
+    """Weight each position by its clicks, not each day equally. Rank by
+    the extra places visitors looked down the list at today's volume."""
+    current, previous = Q(day__gte=start), Q(day__lt=start)
+    grouped = (
+        rows.values("query")
+        .annotate(
+            total=Sum("searches", filter=current),
+            zero=Sum("zero_results", filter=current),
+            clicked=Sum("clicks", filter=current),
+            positions=Sum("click_positions", filter=current),
+            prior=Sum("clicks", filter=previous),
+            prior_positions=Sum("click_positions", filter=previous),
+            last=Max("day"),
+        )
+        .filter(clicked__gte=MIN_CLICKS, prior__gte=MIN_CLICKS)
+        .alias(
+            delta=1.0 * F("positions") * F("prior")
+            - 1.0 * F("prior_positions") * F("clicked"),
+            extra=F("delta") / NullIf(F("prior"), 0),
+        )
+        .filter(delta__gte=2.0 * F("clicked") * F("prior"))
+        .order_by("-extra", "query")[:SHOWN]
+    )
+    return [
+        QueryRow(
+            item["query"],
+            item["total"],
+            item["zero"],
+            item["last"],
+            clicks=item["clicked"],
+            click_positions=item["positions"],
+            previous_position=round(item["prior_positions"] / item["prior"], 1),
+        )
+        for item in grouped
+    ]
+
+
 class Insights(IndexPage):
     tab = "insights"
     template_name = "sift/console/insights.html"
@@ -252,7 +292,13 @@ class Insights(IndexPage):
         totals, earlier = _totals(current), _totals(previous)
         daily = _days(current, start, days)
         empty = self._rows(current, previous, "-zero", SHOWN)
-        regressions = _regressions(rows.filter(day__range=(before, today)), start)
+        periods = rows.filter(day__range=(before, today))
+        regressions = _regressions(periods, start)
+        deeper = (
+            _deeper_clicks(periods, start)
+            if totals["clicks"] and earlier["clicks"]
+            else []
+        )
         self._check_fixes(empty[:FIXES_CHECKED], start)
         self._curations = {
             tuple(words(query)): pk
@@ -260,7 +306,7 @@ class Insights(IndexPage):
                 index_name=name, match_type=Curation.MatchType.EXACT
             ).values_list("pk", "query")
         }
-        for row in [*top, *empty, *regressions]:
+        for row in [*top, *empty, *regressions, *deeper]:
             self._links(row)
         conversions = SearchConversion.objects.filter(
             index_name=name, day__gte=start, day__lte=today
@@ -303,6 +349,8 @@ class Insights(IndexPage):
             leading=leading,
             empty=empty,
             regressions=regressions,
+            deeper_clicks=deeper,
+            min_clicks=MIN_CLICKS,
             min_searches=WELL_SEARCHED,
             recorded=rows.exists(),
             reformulations=self._reformulations(current, start),

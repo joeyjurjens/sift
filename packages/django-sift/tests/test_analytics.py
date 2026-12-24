@@ -457,6 +457,32 @@ def test_what_people_search_next_is_counted():
     assert pair.day == timezone.localdate()
 
 
+def test_insights_flag_clicks_moving_down_the_ranking(admin_client):
+    def clicks(query, ago, number, positions):
+        day(query, ago, number)
+        SearchQueryDay.objects.filter(
+            query=query, day=timezone.localdate() - dt.timedelta(days=ago)
+        ).update(clicks=number, click_positions=positions)
+
+    for query in ("desk", "lamp", "stable", "rare", "rising"):
+        clicks(query, 7, 20, 40)
+    clicks("desk", 1, 19, 70)
+    clicks("desk", 0, 1, 10)
+    clicks("lamp", 0, 50, 210)
+    clicks("stable", 0, 100, 399)
+    clicks("rare", 0, 19, 190)
+    clicks("rising", 0, 30, 30)
+    response = admin_client.get(INSIGHTS, {"days": 7})
+    rows = response.context["deeper_clicks"]
+    assert [row.query for row in rows] == ["lamp", "desk"]
+    assert [(row.previous_position, row.average_position) for row in rows] == [
+        (2, 4.2),
+        (2, 4),
+    ]
+    assert "Clicks further down the results" in response.content.decode()
+    assert not admin_client.get(INSIGHTS).context["deeper_clicks"]
+
+
 def test_insights_offer_fixes_for_searches_that_found_nothing(admin_client):
     day("serch", 1, 4, zero=4)
     day("tipz", 1, 3, zero=3)
