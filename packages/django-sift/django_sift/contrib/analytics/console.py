@@ -220,6 +220,11 @@ class Insights(IndexPage):
         previous = rows.filter(day__gte=before, day__lt=start)
         top = self._rows(current, previous, "-total", SHOWN)
         minimum = recording.suggest_min_visitors()
+        hidden = set(
+            SuggestedSearch.objects.filter(
+                index_name=name, hidden=True, query__in=[row.query for row in top]
+            ).values_list("query", flat=True)
+        )
         cases = [
             {
                 "name": f"Search {number}",
@@ -228,7 +233,10 @@ class Insights(IndexPage):
                 "top": 1,
             }
             for number, row in enumerate(top, 1)
-            if row.visitors >= minimum and row.searches and not row.zero_results
+            if row.visitors >= minimum
+            and row.searches
+            and not row.zero_results
+            and row.query not in hidden
         ]
         if request.GET.get("download") == "cases" and cases:
             return JsonResponse(

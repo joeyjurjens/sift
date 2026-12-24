@@ -211,6 +211,10 @@ def test_insights_export_successful_popular_searches_as_cases(
     day("miss", 1, 30, visitors=15)
     day("miss", 3, 1, zero=1)
     day("old", 7, 40, visitors=40)
+    day("hidden", 2, 60, visitors=60)
+    SuggestedSearch.objects.create(
+        index_name="testapp.article", query="hidden", hidden=True
+    )
     page = admin_client.get(INSIGHTS, {"days": 7})
     assert "Download 1 relevance case" in page.content.decode()
     result = admin_client.get(INSIGHTS, {"days": 7, "download": "cases"})
