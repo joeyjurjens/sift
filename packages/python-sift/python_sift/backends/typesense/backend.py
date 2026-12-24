@@ -33,6 +33,7 @@ from python_sift.backends.typesense.schema import (
 from python_sift.backends.typesense.values import Json, filterable_id, joined
 from python_sift.exceptions import BackendError, ConfigurationError, UnsupportedFeature
 from python_sift.query import stopwords, synonyms
+from python_sift.query.facets import TermsFacet
 from python_sift.query.nodes import DocumentIds, Hybrid, NearestText, Pinned, TextNode
 from python_sift.query.synonyms import Synonyms
 from python_sift.results import Bucket, Results
@@ -395,6 +396,44 @@ class TypesenseBackend(BaseBackend):
         )
         queries = search_plan.queries()
         responses = yield [*queries, *numeric.first()]
+        for facet in spec.facets:
+            if not isinstance(facet, TermsFacet) or not facet.selected:
+                continue
+            query = search_plan.facets.get(facet.field, search_plan.main)
+            response = responses[queries.index(query)]
+            for entry in response.get("facet_counts", []):
+                if entry["field_name"] != facet.field:
+                    continue
+                limit = query["max_facet_values"]
+                inner = index.get_field(facet.field).element
+                while len(entry["counts"]) >= limit:
+                    present = {
+                        facet_value(inner, str(c["value"])) for c in entry["counts"]
+                    }
+                    if present.issuperset(facet.selected):
+                        break
+                    if limit >= 10_001:
+                        raise UnsupportedFeature(
+                            "selected values outside the first 10,000 facet buckets",
+                            backend=self.alias,
+                        )
+                    # Preserve the match set: another filter can change which
+                    # documents qualify for a vector or typo-tolerant search.
+                    limit = min(10_001, max(100, 10 * limit))
+                    (more,) = yield [
+                        {
+                            **query,
+                            "facet_by": facet.field,
+                            "max_facet_values": limit,
+                            "facet_strategy": "exhaustive",
+                        }
+                    ]
+                    if more.get("search_cutoff") or more["found"] != response["found"]:
+                        raise BackendError(
+                            f"{self.alias}: incomplete selected facet counts."
+                        )
+                    (expanded,) = more["facet_counts"]
+                    entry["counts"] = expanded["counts"]
         buckets = numeric.then(responses[len(queries) :])
         counted = (yield buckets) if buckets else []
         return parse_results(

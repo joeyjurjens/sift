@@ -33,6 +33,8 @@ for bucket in results.facets[RentalIndex.kind].buckets:
 
 Each facet result has a tuple of buckets. A bucket has a `value`, a `count` and a `selected` flag.
 
+Selected values stay visible even outside the most common `size` values. If an engine omits their counts, Typesense searches up to 10,000 buckets and Meilisearch reads the facet field from up to 10,000 documents within its result window. If that still leaves a count unknown, sift raises `UnsupportedFeature`. Run `sift setup` on existing Meilisearch indexes to order buckets by frequency before the server applies its limit.
+
 ## Kinds of facet
 
 | Facet | Gives | Fields |

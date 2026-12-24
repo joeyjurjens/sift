@@ -68,9 +68,10 @@ def terms_result(
     form), plus the selected ones, which stay listed even when rarer."""
     inner = declared.element
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    values = {facet_value(inner, key): count for key, count in ranked[: facet.size]}
+    typed = {facet_value(inner, key): count for key, count in ranked}
+    values = dict(list(typed.items())[: facet.size])
     for value in facet.selected:
-        values.setdefault(value, counts.get(str(inner.to_json(value)), 0))
+        values.setdefault(value, typed.get(value, 0))
     chosen = set(facet.selected)
     return FacetResult(
         facet.field,

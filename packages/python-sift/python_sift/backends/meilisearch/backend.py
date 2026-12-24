@@ -22,6 +22,7 @@ from python_sift.backends.base.loops import PerLoop
 from python_sift.backends.base.steps import Exchange, aconverse, converse
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.hosted.facets import NumericFacets
+from python_sift.backends.hosted.numbers import facet_value
 from python_sift.backends.hosted.text import matched_words
 from python_sift.backends.meilisearch.compiler import FilterCompiler
 from python_sift.backends.meilisearch.planning import (
@@ -34,7 +35,7 @@ from python_sift.backends.meilisearch.planning import (
     plan,
     uncovered_query,
 )
-from python_sift.backends.meilisearch.results import matched_texts, parse_results
+from python_sift.backends.meilisearch.results import hit, matched_texts, parse_results
 from python_sift.backends.meilisearch.schema import (
     engine_embedded,
     matchable,
@@ -46,16 +47,18 @@ from python_sift.backends.meilisearch.values import (
     COUNT_PREFIX,
     COVERED_PREFIX,
     ELEMENTS_PREFIX,
+    ID_FIELD,
     KEY_FIELD,
     KEY_HINT,
     MAX_ATTRIBUTES,
     Json,
+    all_of,
     keyable,
 )
 from python_sift.exceptions import BackendError, DocumentError, UnsupportedFeature
 from python_sift.query import stopwords, synonyms
 from python_sift.query.facets import TermsFacet
-from python_sift.query.nodes import DocumentIds, Hybrid, TextNode
+from python_sift.query.nodes import AnyOf, DocumentIds, Hybrid, TextNode
 from python_sift.query.synonyms import Synonyms
 from python_sift.query.typos import Typos
 from python_sift.results import Bucket, Results
@@ -319,6 +322,7 @@ class MeilisearchBackend(BaseBackend):
                 "maxTotalHits": self.max_total_hits,
             },
             "faceting": {
+                "sortFacetValuesBy": {"*": "count"},
                 **self.index_settings.get("faceting", {}),
                 "maxValuesPerFacet": self.max_values_per_facet,
             },
@@ -520,6 +524,16 @@ class MeilisearchBackend(BaseBackend):
             search_plan.after_pins(spec, len(pinned[0]["hits"]))
         queries = search_plan.queries()
         responses = yield [*queries, *numeric.first()]
+        for facet in spec.facets:
+            if isinstance(facet, TermsFacet) and facet.selected:
+                source = search_plan.facets.get(
+                    facet.field, search_plan.counts or search_plan.main
+                )
+                response = responses[queries.index(source)]
+                counts = response.setdefault("facetDistribution", {}).setdefault(
+                    facet.field, {}
+                )
+                yield from self._selected(index, spec, facet, source, counts)
         if self.native_hybrid(index, spec):
             start = (spec.page - 1) * spec.page_size
             main = responses[0]
@@ -535,6 +549,54 @@ class MeilisearchBackend(BaseBackend):
             numeric=numeric.finish(counted),
             max_total_hits=self.max_total_hits,
         )
+
+    def _selected(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        facet: TermsFacet,
+        source: Json,
+        counts: dict[str, int],
+    ) -> Exchange[list[Json], list[Json], None]:
+        from python_sift.query.search import stored_names
+
+        inner = index.get_field(facet.field).element
+        missing = set(facet.selected) - {facet_value(inner, key) for key in counts}
+        if not missing:
+            return
+        # A selected value may be outside the distribution even after
+        # filtering by it: one list can contain thousands of other values.
+        probe = dict(source)
+        probe.pop("facets", None)
+        if "hybrid" not in source and (
+            not source.get("q") or source.get("matchingStrategy") == "all"
+        ):
+            filters = FilterCompiler(index, self.alias)
+            clause = filters.compile(AnyOf(facet.field, tuple(missing)))
+            probe["filter"] = all_of([source.get("filter"), clause])
+        limit = min(MAX_COUNTED_DOCUMENTS + 1, self.max_total_hits)
+        if "limit" not in probe:
+            probe.update(page=1, hitsPerPage=limit)
+        else:
+            probe.update(offset=0, limit=limit)
+        probe["attributesToRetrieve"] = [ID_FIELD, *stored_names(index, (facet.field,))]
+        (selected,) = yield [probe]
+        total = selected.get("totalHits", selected.get("estimatedTotalHits"))
+        if total != len(selected["hits"]) or len(selected["hits"]) >= limit:
+            raise UnsupportedFeature(
+                "a capped selected facet count",
+                backend=self.alias,
+                hint="Increase max_values_per_facet or narrow the search.",
+            )
+        found = Results(
+            index=index,
+            spec=spec,
+            total=len(selected["hits"]),
+            hits=tuple(hit(index, spec, raw) for raw in selected["hits"]),
+        )
+        for bucket in count_values(found, facet.field, ""):
+            if bucket.value in missing:
+                counts[str(inner.to_json(bucket.value))] = bucket.count
 
     def _facet_values(
         self,

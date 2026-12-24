@@ -90,6 +90,19 @@ class FacetConformance(ConformanceBase):
         ]
         later = search.facet_values(Brands.names, "sta")
         assert [(bucket.value, bucket.count) for bucket in later] == [("North Star", 2)]
+        if backend.features.has(Feature.FACET_DISJUNCTIVE):
+            selected = search.facet(
+                Brands.names.terms(multi=True, size=1).select("Zenith", "Absent")
+            )
+            for result in (selected.execute(), asyncio.run(selected.aexecute())):
+                assert result.total == 1
+                assert {
+                    b.value: b.count for b in result.facets[Brands.names].buckets
+                } == {
+                    "Zephyr": 3,
+                    "Zenith": 1,
+                    "Absent": 0,
+                }
 
     def test_terms_facets_count_values_most_first(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
