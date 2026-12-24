@@ -22,6 +22,32 @@ pytestmark = pytest.mark.containers
 
 
 class TestSolrBackend(BackendConformance):
+    def test_keyword_range_needs_one_value_between_both_edges(self, backend, loaded):
+        class Labels(sift.Index):
+            tags = sift.ListField(sift.KeywordField(), filterable=True)
+
+            class Meta:
+                name = "sift_label_ranges"
+
+        labels = loaded.ensure(
+            backend,
+            Labels,
+            [
+                {"id": 1, "tags": ["a", "z"]},
+                {"id": 2, "tags": ["b\\", "z"]},
+                {"id": 3, "tags": ["b", "c"]},
+                {"id": 4, "tags": ["", "z"]},
+            ],
+        )
+        for bounds, expected in [
+            (("b", "c"), {"2", "3"}),
+            (("b\\", "b\\"), {"2"}),
+            (("", ""), {"4"}),
+            (("a", ""), set()),
+        ]:
+            found = labels.filter(tags__range=bounds).execute()
+            assert {hit.id for hit in found} == expected
+
     @pytest.fixture
     def alias(self, solr_backend: str) -> str:
         return solr_backend

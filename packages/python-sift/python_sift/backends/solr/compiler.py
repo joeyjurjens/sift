@@ -130,29 +130,23 @@ class FilterCompiler(Compiler[Json]):
 
     @handles(Range)
     def range(self, node: Range) -> Json:
-        if node.lt is not None or (
-            node.gte is not None
-            and node.lte is not None
-            and self.index.get_field(node.field).element.type_name != "keyword"
-        ):
-            lower = "*" if node.gte is None else self._bound(node.field, node.gte)
-            upper = self._bound(
-                node.field, node.lt if node.lt is not None else node.lte
-            )
-            end = "}" if node.lt is not None else "]"
-            return {
-                "lucene": {"query": f"{self.name(node.field)}:[{lower} TO {upper}{end}"}
-            }
-        bounds = [
-            Compare(node.field, op, value)
-            for op, value in ((Comparison.GTE, node.gte), (Comparison.LTE, node.lte))
-            if value is not None
-        ]
-        if not bounds:
-            return self.exists(Exists(node.field))
-        # A bound each: a quoted bound ending in a backslash would otherwise
-        # run on into the next one.
-        return self.and_(And(tuple(bounds)))
+        high = node.lt if node.lt is not None else node.lte
+        lower = "*" if node.gte is None else self._bound(node.field, node.gte)
+        upper = "*" if high is None else self._bound(node.field, high)
+        if upper == '""':
+            if node.lt is not None or lower not in ('""', "*"):
+                return MATCH_NONE
+            return self.compare(Compare(node.field, Comparison.EQ, ""))
+        if lower == '""':
+            lower = "*"
+        # A trailing backslash can consume the closing quote in Lucene's
+        # range lexer. Unicode escapes are decoded after tokenization.
+        lower = lower.replace("\\\\", r"\u005c")
+        upper = upper.replace("\\\\", r"\u005c")
+        end = "}" if node.lt is not None else "]"
+        return {
+            "lucene": {"query": f"{self.name(node.field)}:[{lower} TO {upper}{end}"}
+        }
 
     def _empty_bound(self, node: Compare) -> Json:
         """A comparison with the empty string, which Lucene's range syntax
