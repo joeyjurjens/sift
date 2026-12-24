@@ -9,7 +9,10 @@ Two sites in one project, both searching with django-sift:
   sells in English and Dutch, with a search index per language: add
   `?language=nl` to a shop page to search in Dutch ("fluitketel" finds the
   kettles). The search console shows both languages on the products'
-  overview, with Dutch synonyms and ignored words of their own.
+  overview, with Dutch synonyms and ignored words of their own. Products
+  visitors click and buy come a little higher (`popularity` in
+  `shop/sift.py`); `seed_demo` makes up six weeks of clicks and purchases,
+  which the console shows under Insights.
 - **A Wagtail journal** (`journal/`): 60 articles whose search is declared with
   Wagtail's `search_fields` only. django-sift-modelsearch makes the sift index
   from them, so Wagtail's admin search, its listings and the site's search page

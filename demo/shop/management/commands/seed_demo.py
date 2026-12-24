@@ -8,9 +8,11 @@ from django.core.files.storage import default_storage
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
 
 from django_sift import configuration
 from django_sift.configuration import changes
+from django_sift.contrib.analytics.models import DocumentPopularity, SearchResultDay
 from django_sift.forms.managed import managed_form
 from django_sift.models import FieldConfig, SearchProfile, StopwordList, SynonymRule
 from django_sift.suggestions import Line, Show
@@ -265,6 +267,46 @@ def picture(category, item):
     return default_storage.save(name, ContentFile(data.getvalue()))
 
 
+POPULAR = 60
+"""How many products have been clicked and bought."""
+
+
+def results_clicked(products, today):
+    """Six weeks of made-up clicks and purchases: a few favourites, a long
+    tail, and one product that was popular a month ago but isn't now."""
+    rng = random.Random(11)
+    rows = []
+    for rank, product in enumerate(rng.sample(products, POPULAR), 1):
+        faded = rank == 3
+        for back in range(42):
+            if faded and back < 25:
+                continue
+            clicks = round(rng.gauss(24 / rank**0.8, 1.2))
+            if clicks < 1:
+                continue
+            bought = sum(rng.random() < 0.06 for _ in range(clicks))
+            in_basket = bought + sum(rng.random() < 0.08 for _ in range(clicks))
+            # A click says 1 to 3, by its position in the results; "add to
+            # cart" comes from the browser, a purchase from the shop itself.
+            for kind, count, weight in (
+                ("", clicks, 1.5),
+                ("add_to_cart", in_basket, 0.2),
+                ("purchase", bought, 1.0),
+            ):
+                if count:
+                    rows.append(
+                        SearchResultDay(
+                            index_name=ProductIndex._meta.name,
+                            document_id=str(product.pk),
+                            day=today - dt.timedelta(days=back),
+                            kind=kind,
+                            count=count,
+                            weight=count * weight,
+                        )
+                    )
+    return rows
+
+
 def ean13(rng):
     """A made-up EAN-13 barcode with a valid check digit."""
     digits = [8, 7] + [rng.randrange(10) for _ in range(10)]
@@ -342,6 +384,12 @@ class Command(BaseCommand):
         Product.objects.bulk_create(products)
         for product in Product.objects.all():
             product.tags.set(rng.sample(tags, rng.randrange(0, 4)))
+        # The products are new, so what was clicked before is gone.
+        for model in (SearchResultDay, DocumentPopularity):
+            model.objects.filter(index_name=ProductIndex._meta.name).delete()
+        SearchResultDay.objects.bulk_create(
+            results_clicked(list(Product.objects.order_by("pk")), timezone.localdate())
+        )
         transaction.on_commit(self.index)
         self.stdout.write(f"Created {count} products.")
 
@@ -428,4 +476,6 @@ class Command(BaseCommand):
         # As `manage.py sift rebuild`: the console then knows the documents
         # match the configuration above.
         call_command("sift", "rebuild", "--index", ProductIndex._meta.name, verbosity=0)
+        # As the daily `manage.py prune_search_analytics` does.
+        call_command("sift", "popularity", "--index", ProductIndex._meta.name)
         self.stdout.write(f"Indexed {ProductIndex.search().execute().total} products.")

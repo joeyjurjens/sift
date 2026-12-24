@@ -1,5 +1,6 @@
 """Two months of made-up searches, so the console's Insights have something
-to show: popular searches, rising ones, and some that find nothing."""
+to show: popular searches, rising ones, some that find nothing, and what
+visitors clicked and bought after them."""
 
 import datetime as dt
 import random
@@ -8,7 +9,7 @@ from typing import Any
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from django_sift.contrib.analytics.models import SearchQueryDay
+from django_sift.contrib.analytics.models import SearchConversion, SearchQueryDay
 
 INDEX = "shop.product"
 # (query, searches per day, share that found nothing, rising)
@@ -33,9 +34,10 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         rng = random.Random(7)
-        SearchQueryDay.objects.filter(index_name=INDEX).delete()
+        for model in (SearchQueryDay, SearchConversion):
+            model.objects.filter(index_name=INDEX).delete()
         today = timezone.localdate()
-        days, queries = [], set()
+        days, bought, queries = [], [], set()
         for back in range(60):
             day = today - dt.timedelta(days=back)
             for query, per_day, empty_share, rising in QUERIES:
@@ -44,6 +46,7 @@ class Command(BaseCommand):
                 if not searches:
                     continue
                 zero = round(searches * empty_share)
+                clicks = (searches - zero) // 2
                 days.append(
                     SearchQueryDay(
                         index_name=INDEX,
@@ -52,10 +55,24 @@ class Command(BaseCommand):
                         searches=searches,
                         zero_results=zero,
                         visitors=max(1, searches * 3 // 4),
+                        clicks=clicks,
+                        click_positions=clicks * 2,
                     )
                 )
+                if clicks >= 3:
+                    bought.append(
+                        SearchConversion(
+                            index_name=INDEX,
+                            query=query,
+                            day=day,
+                            kind="purchase",
+                            count=clicks // 3,
+                            value=clicks // 3 * 45,
+                        )
+                    )
                 queries.add(query)
         SearchQueryDay.objects.bulk_create(days)
+        SearchConversion.objects.bulk_create(bought)
         self.stdout.write(
             f"Seeded {len(days)} days of searches for {len(queries)} queries."
         )
