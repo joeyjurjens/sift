@@ -70,6 +70,16 @@ class Command(BaseCommand):
                 action.add_argument(
                     "--baseline-profile", help="Compare against this profile."
                 )
+                action.add_argument(
+                    "--baseline-file",
+                    metavar="FILE",
+                    help="Compare against saved rankings.",
+                )
+                action.add_argument(
+                    "--save-report",
+                    metavar="FILE",
+                    help="Save candidate rankings to a new file.",
+                )
             if name in ("update", "rebuild"):
                 action.add_argument("--batch-size", type=int, default=500)
             if name == "rebuild":
@@ -128,8 +138,9 @@ class Command(BaseCommand):
 
     def relevance(self, options: dict[str, Any]) -> None:
         from python_sift.relevance import (
+            RelevanceComparison,
+            RelevanceReport,
             SearchFor,
-            compare_relevance,
             evaluate_relevance,
             load_relevance_cases,
         )
@@ -154,20 +165,31 @@ class Command(BaseCommand):
 
         try:
             cases = load_relevance_cases(options["cases"])
-            candidate = configuration(alias, profile)
-            if options["baseline_backend"] or options["baseline_profile"]:
+            previous = None
+            live = options["baseline_backend"] or options["baseline_profile"]
+            if options["baseline_file"]:
+                if live:
+                    raise CommandError(
+                        "Use --baseline-file without --baseline-backend or --baseline-profile."
+                    )
+                previous = RelevanceReport.load(options["baseline_file"], cases)
+            elif live:
                 baseline = configuration(
                     options["baseline_backend"] or alias,
                     options["baseline_profile"] or profile,
                 )
-                comparison = compare_relevance(baseline, candidate, cases)
+                previous = evaluate_relevance(baseline, cases)
+            report = evaluate_relevance(configuration(alias, profile), cases)
+            if options["save_report"]:
+                report.save(options["save_report"])
+            if previous is not None:
+                comparison = RelevanceComparison(previous, report)
                 self.stdout.write(str(comparison))
                 if comparison.regressions:
                     raise CommandError(
                         f"{len(comparison.regressions)} relevance cases regressed."
                     )
             else:
-                report = evaluate_relevance(candidate, cases)
                 self.stdout.write(str(report))
                 if report.failures:
                     raise CommandError(

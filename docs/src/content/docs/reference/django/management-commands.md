@@ -43,6 +43,16 @@ Use `--profile NAME` to test a specific search profile. To check for regressions
 python manage.py sift relevance cases.json --index news.article --backend default --profile experimental --baseline-profile main
 ```
 
+If you rebuild the same index in place, save a [baseline](../../guides/testing-relevance.md#save-a-baseline) first:
+
+```bash
+python manage.py sift relevance cases.json --index news.article --save-report before.json
+# After rebuilding:
+python manage.py sift relevance cases.json --index news.article --baseline-file before.json --save-report after.json
+```
+
+`--save-report` creates a new file with the candidate rankings even when the checks fail. It won't overwrite a file. `--baseline-file` replaces the live baseline options. The command checks the case names, queries and cutoffs before searching, then judges both rankings with the current expectations.
+
 ### `status`
 
 Lists each index, the backends it uses, and the number of documents on each.

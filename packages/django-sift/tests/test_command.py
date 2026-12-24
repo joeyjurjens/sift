@@ -82,6 +82,34 @@ def test_relevance_checks_existing_data_and_compares_backends(tmp_path):
     assert "WORSE title" in out.getvalue()
 
 
+@pytest.mark.usefixtures("articles")
+def test_relevance_compares_a_saved_ranking_after_the_index_changes(tmp_path):
+    cases = tmp_path / "cases.json"
+    cases.write_text('[{"query":"Alpha","name":"title","has_results":true}]')
+    args = (
+        "relevance",
+        str(cases),
+        "--index",
+        "testapp.article",
+        "--backend",
+        "default",
+    )
+    saved = str(tmp_path / "before.json")
+    sift("update", "--backend", "default")
+    assert "1 of 1" in sift(*args, "--save-report", saved)
+    with pytest.raises(CommandError, match="baseline-file"):
+        sift(*args, "--baseline-file", saved, "--baseline-profile", "other")
+    sift("clear", "--backend", "default")
+    after = str(tmp_path / "after.json")
+    with pytest.raises(CommandError, match="regressed"):
+        sift(*args, "--baseline-file", saved, "--save-report", after)
+    assert "No case changed" in sift(*args, "--baseline-file", after)
+    with pytest.raises(CommandError, match="exists"):
+        sift(*args, "--save-report", saved)
+    with pytest.raises(CommandError, match="regressed"):
+        sift(*args, "--baseline-file", saved)
+
+
 def test_relevance_rejects_bad_cases(tmp_path):
     path = tmp_path / "cases.json"
     path.write_text('[{"query":"missing name"}]')
