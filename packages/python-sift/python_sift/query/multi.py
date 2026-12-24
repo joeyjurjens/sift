@@ -272,6 +272,7 @@ class _Ranking:
         self.seen = 0
         self.empty: int | None = None
         self.total = first.total if first.total_is_exact else None
+        self.highest_estimate = first.total
         query = first.spec.query
         if isinstance(query, Pinned):
             query = query.query
@@ -298,22 +299,41 @@ class _Ranking:
             hint="Narrow the search or try again.",
         )
 
+    def _check_group_estimate(self, page: Results[Any], end: int) -> None:
+        # Typesense can raise its estimate to the number of groups reached.
+        # An empty page reaches them all; binary search can then probe a
+        # shallower page with a smaller estimate, but never a larger one.
+        if (
+            self.search.get_backend().family != "typesense"
+            or self.highest_estimate < self.seen
+            or (self.empty is not None and page.total > self.highest_estimate)
+        ):
+            raise self._conflict()
+        if page.hits:
+            if page.total != max(self.first.total, end):
+                raise self._conflict()
+        elif not self.highest_estimate <= page.total <= end:
+            raise self._conflict()
+        self.highest_estimate = max(self.highest_estimate, page.total)
+
     def add(self, page: Results[Any]) -> None:
         self.cached |= page.from_cache
         offset = (page.page - 1) * page.page_size
         end = offset + len(page)
         raw = page.raw if isinstance(page.raw, list) else [page.raw]
-        # Typesense raises its group estimate to the number of groups
-        # reached so far. The estimate can grow on an unchanged index.
         estimated_groups = page.spec.collapse is not None and not page.total_is_exact
         if (
-            (not estimated_groups and page.total != self.first.total)
-            or page.total_is_exact != self.first.total_is_exact
+            page.total_is_exact != self.first.total_is_exact
             or len(page) > page.page_size
             or any(isinstance(item, dict) and item.get("search_cutoff") for item in raw)
             or (self.total is not None and end > self.total and page.hits)
         ):
             raise self._conflict()
+        if page.total != self.first.total or self.highest_estimate != self.first.total:
+            # A stale deeper page can look exactly like estimate growth.
+            if self.cached or not estimated_groups:
+                raise self._conflict()
+            self._check_group_estimate(page, end)
         for i, hit in enumerate(page, offset):
             if (
                 self.hits.setdefault(i, hit).id != hit.id

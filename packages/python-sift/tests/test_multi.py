@@ -320,10 +320,29 @@ def test_a_cutoff_does_not_prove_the_end_of_a_collapsed_ranking(monkeypatch, raw
         sift.MultiSearch((GuideIndex.search().collapse(GuideIndex.topic),)).execute()
 
 
-def test_group_estimates_can_rise_on_later_pages_even_without_raw_responses(
-    monkeypatch,
-):
+@pytest.mark.parametrize("family", ["elasticsearch", "typesense"])
+def test_deleting_a_group_between_pages_cannot_skip_the_next_hit(monkeypatch, family):
     backend = backends["default"]
+    execute = backend._execute
+
+    def deleted(index: type[sift.Index], spec: SearchSpec) -> Results[Any]:
+        page = execute(index, spec)
+        if spec.page == 1:
+            indexing.delete(PlaceIndex, ["1"])
+        return replace(page, total_is_exact=False)
+
+    monkeypatch.setattr(backend, "family", family)
+    monkeypatch.setattr(backend, "_execute", deleted)
+    ranked = PlaceIndex.search().collapse(PlaceIndex.kind)
+    with pytest.raises(UnsupportedFeature, match="changing totals"):
+        sift.MultiSearch((ranked,)).page(2, size=1).execute()
+
+
+@pytest.mark.parametrize("family", ["elasticsearch", "typesense"])
+def test_only_typesense_group_estimates_can_grow_with_depth(
+    monkeypatch, cached_backend, family
+):
+    backend = cached_backend
     execute = backend._execute
 
     def estimated(index: type[sift.Index], spec: SearchSpec) -> Results[Any]:
@@ -337,22 +356,56 @@ def test_group_estimates_can_rise_on_later_pages_even_without_raw_responses(
             )
         return page
 
-    monkeypatch.setattr(backend, "family", "typesense")
+    monkeypatch.setattr(backend, "family", family)
     monkeypatch.setattr(backend, "_execute", estimated)
     mixed = sift.MultiSearch(
         (PlaceIndex.search().collapse(PlaceIndex.kind), GuideIndex.search())
     )
+    if family != "typesense":
+        with pytest.raises(UnsupportedFeature, match="changing totals"):
+            mixed.page(3, size=2).execute()
+        return
     for number in (2, 3, 4):
         found = mixed.page(number, size=2).execute()
         assert [hit.id for hit in found] == {2: ["2", "g2"], 3: ["3"], 4: []}[number]
         assert found.total >= min(number * 2, 5)
 
 
-@pytest.mark.parametrize("asynchronous", [False, True])
-@pytest.mark.parametrize("stale", [1, 2])
-def test_conflicting_cached_pages_retry_every_search_without_cache(
-    monkeypatch, asynchronous, stale
+@pytest.mark.parametrize("wrong_page", [None, 4, 5, 6])
+def test_typesense_group_estimates_follow_probe_depth_not_request_order(
+    monkeypatch, wrong_page
 ):
+    indexing.update(
+        GuideIndex,
+        ({"id": str(i), "title": "Birds", "topic": str(i)} for i in range(3)),
+    )
+    backend = backends["default"]
+    execute = backend._execute
+    pages = []
+
+    def estimated(index: type[sift.Index], spec: SearchSpec) -> Results[Any]:
+        pages.append(spec.page)
+        page = execute(index, spec)
+        total = min(spec.page, page.total)
+        if spec.page == wrong_page:
+            total -= 1
+        return replace(page, total=total, total_is_exact=False, raw=None)
+
+    monkeypatch.setattr(backend, "family", "typesense")
+    monkeypatch.setattr(backend, "_execute", estimated)
+    ranked = GuideIndex.search().collapse(GuideIndex.topic)
+    multi = sift.MultiSearch((ranked,)).page(6, size=1)
+    if wrong_page is not None:
+        with pytest.raises(UnsupportedFeature, match="changing totals"):
+            multi.execute()
+    else:
+        result = multi.execute()
+        assert not result.hits and result.total == 5
+        assert pages == [1, 6, 4, 5]
+
+
+@pytest.fixture
+def cached_backend():
     class Store:
         def __init__(self) -> None:
             self.data: dict[str, Any] = {}
@@ -371,6 +424,38 @@ def test_conflicting_cached_pages_retry_every_search_without_cache(
 
     backend = backends["default"]
     backend.cache = sift.ResultCache(store=Store(), max_staleness=60)
+    return backend
+
+
+@pytest.mark.parametrize("family", ["elasticsearch", "typesense"])
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("stale,number,expected", [(1, 2, ["3"]), (3, 3, [])])
+def test_a_stale_group_estimate_retries_after_a_deletion(
+    monkeypatch, cached_backend, family, asynchronous, stale, number, expected
+):
+    execute = cached_backend._execute
+
+    def estimated(index: type[sift.Index], spec: SearchSpec) -> Results[Any]:
+        return replace(execute(index, spec), total_is_exact=False)
+
+    monkeypatch.setattr(cached_backend, "family", family)
+    monkeypatch.setattr(cached_backend, "_execute", estimated)
+    ranked = PlaceIndex.search().collapse(PlaceIndex.kind)
+    ranked.page(stale, size=1).execute()
+    indexing.delete(PlaceIndex, ["1"])
+    multi = sift.MultiSearch((ranked,)).page(number, size=1)
+    page = asyncio.run(multi.aexecute()) if asynchronous else multi.execute()
+    assert [hit.id for hit in page.parts[0]] == ["2"]
+    assert [hit.id for hit in page] == expected
+    assert page.total == 2
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("stale", [1, 2])
+def test_conflicting_cached_pages_retry_every_search_without_cache(
+    monkeypatch, cached_backend, asynchronous, stale
+):
+    backend = cached_backend
     PlaceIndex.search().page(stale, size=2).execute()
     indexing.update(PlaceIndex, [{**PLACES[0], "id": 5}])
     execute = backend._execute
