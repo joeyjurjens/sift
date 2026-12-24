@@ -95,11 +95,22 @@ def document_key(doc_id: str) -> str:
 _KEY_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 
 
+def _normalized(text: str) -> bytes:
+    return unicodedata.normalize("NFKD", text.strip()).lower().encode()
+
+
+def facet_key(value: Any) -> Any:
+    """Meilisearch groups spellings under one key but returns just one of them."""
+    if isinstance(value, str):
+        return _normalized(value)[:MAX_FACET_BYTES].decode(errors="ignore")
+    return value
+
+
 def _facet_string(text: str) -> str:
     """A string as Meilisearch filters compare it: past its first 468 bytes
     (normalised) a stored value is cut off, so a longer one is cut the same
     way; shorter ones are left for Meilisearch to normalise."""
-    normalized = unicodedata.normalize("NFKD", text.strip()).lower().encode()
+    normalized = _normalized(text)
     if len(normalized) <= MAX_FACET_BYTES:
         return text
     return normalized[:MAX_FACET_BYTES].decode(errors="ignore")

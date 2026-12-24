@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+import threading
 from collections import Counter
 from decimal import Decimal
 from types import SimpleNamespace
@@ -415,7 +416,9 @@ class LiveIndex:
         return SimpleNamespace(max_total_hits=self.max_hits)
 
     def answer(self, queries):
-        (query,) = queries
+        return [self._answer(query) for query in queries]
+
+    def _answer(self, query):
         counting = "facets" in query
         self.asked.append("counts" if counting else "documents")
         brands = Counter(self.brands)
@@ -432,7 +435,7 @@ class LiveIndex:
         }
         if counting and self.written_after_counting:
             self.brands.append(self.written_after_counting.pop())
-        return [response]
+        return response
 
 
 BRANDS = ["acme", "bolt", "core", "zeta", "zeta", "zinc"]
@@ -445,6 +448,11 @@ def live(monkeypatch):
         index = LiveIndex(brands, **limits)
         monkeypatch.setattr(backend, "_client", index)
         monkeypatch.setattr(backend, "_multi", index.answer)
+
+        async def answer(queries):
+            return index.answer(queries)
+
+        monkeypatch.setattr(backend, "_amulti", answer)
         return backend, index
 
     return connect
@@ -477,6 +485,214 @@ def test_a_raised_total_the_server_lacks_isnt_taken_for_every_document(live):
     assert index.asked == ["faceting", "counts", "pagination"]
     index.max_hits = 7
     assert brands_with(backend, "z") == [("zeta", 2), ("zinc", 1)]
+
+
+def test_missing_selections_below_the_live_facet_limit_have_zero_matches(live):
+    backend, index = live(
+        {"max_values_per_facet": 1}, brands=["acme"] * 1001, max_values=2
+    )
+    brand = ShirtIndex.brand.terms(multi=True)
+    shirts = ShirtIndex.search("linen")
+    backend.execute(ShirtIndex, shirts.facet(brand.select("acme")).spec)
+    assert index.asked == ["documents", "counts"]
+    index.asked.clear()
+    found = backend.execute(ShirtIndex, shirts.facet(brand.select("absent")).spec)
+    assert found.facets["brand"].buckets[-1] == sift.Bucket("absent", 0, True)
+    assert index.asked == ["documents", "counts", "faceting"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "selected"),
+    [("Acme", "acme"), (" café ", "CAFE\u0301"), ("a" * 469, "a" * 468 + "b")],
+)
+def test_selected_spellings_share_the_engines_facet_count(live, stored, selected):
+    backend, index = live(brands=[stored] * 2, max_values=20)
+    spec = ShirtIndex.search().facet(ShirtIndex.brand.terms().select(selected)).spec
+    found = backend.execute(ShirtIndex, spec)
+    assert found.facets["brand"].buckets == (sift.Bucket(selected, 2, True),)
+    assert found.raw["facetDistribution"]["brand"] == {stored: 2}
+    assert index.asked == ["counts"]
+
+
+def test_capped_selected_counts_group_spellings_per_document(live, monkeypatch):
+    backend, server = live(max_values=1)
+    places = ConformancePlaceIndex
+    spec = places.search().facet(places.amenities.terms(multi=True).select("wifi")).spec
+    counts = {"amenities": {"garden": 3}}
+    answers = iter(
+        [
+            [{"hits": [], "totalHits": 0}, {"facetDistribution": counts}],
+            [
+                {
+                    "hits": [
+                        {"sift_id": "1", "amenities": ["wifi", "WiFi"]},
+                        {"sift_id": "2", "amenities": ["WIFI"]},
+                    ],
+                    "totalHits": 2,
+                }
+            ],
+        ]
+    )
+    monkeypatch.setattr(backend, "_multi", lambda queries: next(answers))
+    found = backend.execute(places, spec)
+    assert found.facets["amenities"].buckets[-1] == sift.Bucket("wifi", 2, True)
+    assert server.asked == ["faceting", "pagination"]
+
+
+def test_missing_selections_share_the_hierarchys_live_limit(live):
+    class Catalogue(sift.Index):
+        categories = sift.HierarchyField()
+        brand = sift.KeywordField(facetable=True, filterable=True)
+
+        class Meta:
+            name = "meili_live_categories"
+
+    backend, index = live(max_values=20)
+    spec = (
+        Catalogue.search()
+        .facet(
+            Catalogue.categories.hierarchy("Office"),
+            Catalogue.brand.terms(multi=True).select("absent"),
+        )
+        .spec
+    )
+    found = asyncio.run(backend.aexecute(Catalogue, spec))
+    assert found.facets["categories"].bucket_limit == 20
+    assert Catalogue.categories.tree(found)[0].count == 0
+    assert index.asked == ["documents", "counts", "counts", "faceting"]
+
+
+def test_capped_selected_counts_need_every_hit_under_the_live_limit(live, monkeypatch):
+    backend, index = live({"max_total_hits": 5000}, max_values=2, max_hits=3)
+    spec = (
+        ShirtIndex.search("linen")
+        .facet(ShirtIndex.brand.terms(multi=True).select("zeta"))
+        .spec
+    )
+    with pytest.raises(UnsupportedFeature, match="max_total_hits"):
+        backend.execute(ShirtIndex, spec)
+    assert index.asked == ["documents", "counts", "faceting", "pagination", "documents"]
+    index.max_hits = 7
+    caller = threading.get_ident()
+
+    def off_loop(read):
+        def checked():
+            assert threading.get_ident() != caller
+            return read()
+
+        return checked
+
+    for name in ("get_faceting_settings", "get_pagination_settings"):
+        monkeypatch.setattr(index, name, off_loop(getattr(index, name)))
+    found = asyncio.run(backend.aexecute(ShirtIndex, spec))
+    assert sift.Bucket("zeta", 2, True) in found.facets["brand"].buckets
+    assert "zeta" not in found.raw[1]["facetDistribution"]["brand"]
+
+
+def test_hybrid_facet_queries_use_the_whole_window_and_only_fetch_ids(
+    live, monkeypatch
+):
+    backend, server = live({"max_total_hits": 17}, max_values=100, max_hits=2)
+    places = ConformancePlaceIndex
+    near = places.embedding.nearest((1, 0, 0), k=2)
+    spec = (
+        places.search()
+        .hybrid("forest", near)
+        .facet(
+            places.kind.terms(multi=True).select("cottage", "cabin"),
+            places.price.histogram(interval=100),
+            places.listed.ranges([(None, DAY)]),
+        )
+        .page(2, size=1)
+        .spec
+    )
+    sent = []
+    hits = [{"sift_id": "3"}, {"sift_id": "1"}]
+    main = {"hits": hits, "totalHits": 2, "semanticHitCount": 1}
+    kinds = {"kind": {"cabin": 1, "cottage": 1, "apartment": 2}}
+    answers = iter(
+        [
+            [
+                main,
+                {"facetDistribution": kinds},
+                {**main, "facetStats": {"price": {"min": 90, "max": 120}}},
+                {"totalHits": 1},
+            ],
+            [{"totalHits": 1}, {"totalHits": 1}],
+        ]
+    )
+
+    def answer(queries):
+        sent.append(queries)
+        return next(answers)
+
+    monkeypatch.setattr(backend, "_multi", answer)
+    found = backend.execute(places, spec)
+    assert [h.id for h in found] == ["1"]
+    assert found.raw[0] == main
+    assert len(found.raw[0]["hits"]) == 2
+    assert [b.count for b in found.facets["price"].buckets] == [1, 1]
+    assert not found.total_is_exact
+    assert server.asked == ["pagination"]
+    (ranked, terms, stats, span), buckets = sent
+    assert ranked["hitsPerPage"] == 17
+    for query in [terms, stats, span, *buckets]:
+        assert query["hybrid"] == ranked["hybrid"]
+        assert query["page"] == 1 and query["hitsPerPage"] == 17
+        assert query["attributesToRetrieve"] == ["sift_id"]
+
+
+def test_hybrid_ranges_refuse_capped_or_uncertain_counts(live, monkeypatch):
+    backend, _ = live(max_values=100, max_hits=2)
+    places = ConformancePlaceIndex
+    near = places.embedding.nearest((1, 0, 0), k=2)
+    search = places.search().facet(places.price.ranges([(None, 100)]))
+    main = {
+        "hits": [{"sift_id": "1"}, {"sift_id": "2"}],
+        "totalHits": 2,
+        "semanticHitCount": 0,
+    }
+    bucket = {"totalHits": 1}
+    monkeypatch.setattr(backend, "_multi", lambda queries: [main, bucket])
+    with pytest.raises(UnsupportedFeature, match="skipped semantic search"):
+        backend.execute(places, search.hybrid("sea", near).spec)
+    lexical = search.hybrid("sea", near, semantic_ratio=0)
+    found = backend.execute(places, lexical.spec)
+    assert found.facets["price"].buckets[0].count == 1
+    main["semanticHitCount"] = 1
+    bucket["totalHits"] = 2
+    with pytest.raises(UnsupportedFeature, match="capped hybrid facet bucket"):
+        backend.execute(places, search.hybrid("sea", near).spec)
+
+
+def test_native_hooks_count_their_actual_hybrid_ids_without_returning_hits(
+    live, monkeypatch
+):
+    backend, _ = live(max_values=100)
+    places = ConformancePlaceIndex
+    near = places.embedding.nearest((1, 0, 0), k=2)
+    spec = (
+        places.search()
+        .hybrid("forest", near)
+        .facet(places.price.stats())
+        .native(lambda query: {**query, "filter": 'kind = "cabin"'})
+        .spec
+    )
+    sent = []
+
+    def answer(queries):
+        sent.append(queries)
+        if len(sent) == 1:
+            return [{"hits": [{"sift_id": "3"}], "totalHits": 1}]
+        return [{"facetStats": {"price": {"min": 90, "max": 90}}}]
+
+    monkeypatch.setattr(backend, "_multi", answer)
+    found = backend.execute(places, spec)
+    assert found.facets["price"].stats == sift.Stats(90, 90)
+    (main,), (stats,) = sent
+    assert main["filter"] == 'kind = "cabin"'
+    assert stats["filter"] == 'sift_key IN ["3"]'
+    assert stats["hitsPerPage"] == 0 and "hybrid" not in stats
 
 
 def test_facet_values_are_counted_again_once_when_documents_change(live):
@@ -674,6 +890,42 @@ class TestMatchingOneElement:
         found = shirts.facet_values(ShirtIndex.brand, "z")
         assert [(b.value, b.count) for b in found] == [("zeta", 2)]
 
+    def test_only_capped_distributions_need_a_selected_recount(self, shirts) -> None:
+        backend = shirts.get_backend()
+        live = backend.client.index(backend.index_uid(ShirtIndex))
+        brand = ShirtIndex.brand.terms(multi=True)
+        search = shirts.query("linen").cache(False)
+        backend.wait(live.update_pagination_settings({"maxTotalHits": 5}))
+        try:
+            absent = search.facet(brand.select("absent")).execute()
+            assert absent.facets["brand"].buckets[-1] == sift.Bucket("absent", 0, True)
+            backend.wait(live.update_faceting_settings({"maxValuesPerFacet": 1}))
+            selected = search.facet(brand.select("zeta"))
+            with pytest.raises(UnsupportedFeature, match="max_total_hits"):
+                selected.execute()
+            backend.wait(live.update_pagination_settings({"maxTotalHits": 6}))
+            found = asyncio.run(selected.aexecute())
+            assert found.facets["brand"].buckets[-1] == sift.Bucket("zeta", 2, True)
+            assert found.raw[1]["facetDistribution"]["brand"] == {"acme": 3}
+        finally:
+            backend.setup(ShirtIndex)
+
+    def test_selected_brand_keeps_the_count_of_merged_spellings(self, shirts):
+        backend = shirts.get_backend()
+        rows = [shirt("1", "Acme", []), shirt("2", "acme", [])]
+        backend.upsert(ShirtIndex, ShirtIndex.prepare_many(rows)).wait()
+        search = shirts.filter(ShirtIndex.rank <= 2).cache(False)
+        brand = ShirtIndex.brand.terms(multi=True)
+        distribution = search.facet(brand).execute().raw["facetDistribution"]["brand"]
+        (spelling,) = distribution
+        assert distribution[spelling] == 2
+        selected = "acme" if spelling == "Acme" else "Acme"
+        picked = search.facet(brand.select(selected))
+        for found in (picked.execute(), asyncio.run(picked.aexecute())):
+            assert found.total == 2
+            assert found.facets["brand"].buckets == (sift.Bucket(selected, 2, True),)
+            assert found.raw[1]["facetDistribution"]["brand"] == distribution
+
     def test_pinned_documents_have_to_match_too(self, shirts) -> None:
         pinned = shirts.query(sift.Pinned(("2", "3"), sift.Match("linen")))
         results = pinned.filter(red_medium()).execute()
@@ -703,6 +955,68 @@ class TestMeilisearchBackend(BackendConformance):
         assert len(found) == 1
         assert len(found.raw["hits"]) == found.total == 4
         assert found.hits[0].id == str(found.raw["hits"][1]["sift_id"])
+
+    def test_hybrid_facets_count_semantic_only_matches(self, search):
+        index = ConformancePlaceIndex
+        near = index.embedding.nearest((1, 0, 0), k=2)
+        # Only the cabin contains "forest". Both apartments match by vector alone.
+        ranked = (
+            search.hybrid("forest", near)
+            .only(index.title)
+            .facet(
+                index.kind.terms(multi=True).select("cabin", "apartment"),
+                index.price.ranges([(None, 100), (100, 150), (150, None)], stats=True),
+                index.listed.histogram(interval=sift.CalendarInterval.MONTH),
+            )
+            .page(2, size=1)
+            .cache(False)
+        )
+        for found in (ranked.execute(), asyncio.run(ranked.aexecute())):
+            assert len(found) == 1
+            assert {h["sift_id"] for h in found.raw[0]["hits"]} == {"2", "3", "4"}
+            assert {b.value: b.count for b in found.facets[index.kind].buckets} == {
+                "apartment": 2,
+                "cabin": 1,
+                "cottage": 1,
+            }
+            prices = found.facets[index.price]
+            assert prices.stats == sift.Stats(90, 200)
+            assert [b.count for b in prices.buckets] == [1, 0, 2]
+            assert {b.value: b.count for b in found.facets[index.listed].buckets} == {
+                dt.date(2026, 2, 1): 2,
+                dt.date(2026, 3, 1): 1,
+            }
+
+    def test_hybrid_numeric_facets_can_count_beyond_the_hit_window(
+        self, backend, search
+    ):
+        index = ConformancePlaceIndex
+        live = backend.client.index(backend.index_uid(index))
+        near = index.embedding.nearest((1, 0, 0), k=2)
+        ranked = search.hybrid("forest", near).page(1, size=1).cache(False)
+        faceted = ranked.facet(
+            index.price.ranges([(None, 120), (120, 200), (200, None)], stats=True),
+            index.listed.histogram(interval=sift.CalendarInterval.MONTH),
+        )
+        backend.wait(live.update_pagination_settings({"maxTotalHits": 3}))
+        try:
+            for found in (faceted.execute(), asyncio.run(faceted.aexecute())):
+                assert found.total == 3 and not found.total_is_exact
+                assert found.raw["semanticHitCount"] > 0
+                prices = found.facets[index.price]
+                assert prices.stats == sift.Stats(90, 200)
+                assert [b.count for b in prices.buckets] == [1, 2, 1]
+                assert [b.count for b in found.facets[index.listed].buckets] == [
+                    1,
+                    2,
+                    1,
+                ]
+            with pytest.raises(UnsupportedFeature, match="capped hybrid facet bucket"):
+                ranked.facet(index.price.ranges([(None, 200)])).execute()
+            with pytest.raises(UnsupportedFeature, match="capped hybrid facet bucket"):
+                ranked.facet(index.price.histogram(interval=500)).execute()
+        finally:
+            backend.setup(index)
 
     def test_hierarchy_uses_the_server_limit_at_search_time(self, backend, loaded):
         class Shop(sift.Index):

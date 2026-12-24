@@ -11,6 +11,7 @@ from python_sift.backends.meilisearch.compiler import FilterCompiler, text_query
 from python_sift.backends.meilisearch.values import (
     ID_FIELD,
     KEY_FIELD,
+    MAX_FILTER_BYTES,
     Json,
     all_of,
     attribute,
@@ -184,6 +185,7 @@ class Plan:
     """The query string and its parameters, for follow-up queries."""
     narrowed: str | None
     """Filters plus facet selections, for follow-up queries."""
+    hybrid_window: int | None = None
     pinned: PinnedPlan | None = None
     counts: Json | None = None
     """The total and facets, where the main query can't count them: on a
@@ -197,8 +199,14 @@ class Plan:
         return [self.main, *counts, *self.facets.values()]
 
     def counting(self) -> Json:
-        """A query counting the matches, without hits."""
-        return {**self.common, "filter": self.narrowed, "page": 1, "hitsPerPage": 0}
+        """Hybrid ranking decides whether to include semantic hits from the
+        requested depth. Even count-only searches need the full window."""
+        query = {**self.common, "filter": self.narrowed, "page": 1, "hitsPerPage": 0}
+        if self.hybrid_window is not None:
+            query.update(
+                hitsPerPage=self.hybrid_window, attributesToRetrieve=[ID_FIELD]
+            )
+        return query
 
     def after_pins(self, spec: "SearchSpec", pinned: int) -> None:
         """Shift the main query's window past the ``pinned`` documents found,
@@ -233,6 +241,8 @@ def plan(
     uid: str,
     alias: str,
     elements: Mapping[str, int] | None = None,
+    *,
+    hybrid_window: int | None = None,
 ) -> Plan:
     """``elements`` is what ``most_elements`` found, for ``match()`` filters."""
     filters = FilterCompiler(index, alias, elements)
@@ -250,7 +260,7 @@ def plan(
     }
     if spec.collapse is not None:
         main["distinct"] = attribute(index, spec.collapse)
-    result = Plan(main, common=common, narrowed=narrowed)
+    result = Plan(main, common=common, narrowed=narrowed, hybrid_window=hybrid_window)
     keys = sort_for(index, spec, alias)
     if keys or spec.query is None:
         # A total order, for cursors; by relevance there is none.
@@ -291,11 +301,9 @@ def plan(
     plain, separate = facets.split_terms(spec)
     for facet in separate:
         result.facets[facet.field] = {
-            **common,
+            **result.counting(),
             "filter": all_of([*base, *facets.narrowing(chosen, facet)]),
             "facets": [facet.field],
-            "page": 1,
-            "hitsPerPage": 0,
         }
     plain_facets = [facet.field for facet in plain]
     start = (spec.page - 1) * spec.page_size
@@ -306,7 +314,10 @@ def plan(
             main["facets"] = plain_facets
         return result
     if not text.pinned:
-        main.update(page=spec.page, hitsPerPage=spec.page_size)
+        if hybrid_window is not None:
+            main.update(page=1, hitsPerPage=hybrid_window)
+        else:
+            main.update(page=spec.page, hitsPerPage=spec.page_size)
         if plain_facets:
             (result.counts if result.counts is not None else main)["facets"] = (
                 plain_facets
@@ -346,14 +357,63 @@ class RangeCounting:
     """Numeric facets on Meilisearch: bounds from ``facetStats``, and one
     counting query per bucket or range."""
 
-    def __init__(self, index: type["Index"], search_plan: Plan) -> None:
+    def __init__(
+        self, index: type["Index"], search_plan: Plan, *, backend: str
+    ) -> None:
         self.index = index
-        self.plan = search_plan
+        self.source = search_plan.counting()
+        self.backend = backend
+        self.hybrid_limit = search_plan.hybrid_window
+
+    def among(self, ids: tuple[str, ...]) -> None:
+        # A native hook can change which documents match in ways we can't
+        # reproduce in a bucket query. Count just the ids it actually returned.
+        clause = FilterCompiler(self.index, self.backend).compile(DocumentIds(ids))
+        if len(clause.encode()) > MAX_FILTER_BYTES:
+            raise UnsupportedFeature(
+                "counting numeric facets over this many hybrid result ids",
+                backend=self.backend,
+                hint="Narrow the search or use shorter document ids.",
+            )
+        self.source = {
+            "indexUid": self.source["indexUid"],
+            "q": "",
+            "filter": clause,
+            "page": 1,
+            "hitsPerPage": 0,
+        }
+        self.hybrid_limit = None
+
+    def check_hybrid(self, response: Json, *, bucket: bool = False) -> None:
+        if self.hybrid_limit is None:
+            return
+        # The semantic candidates cover the filtered documents, even outside
+        # the page. A full page of good keyword hits can skip that search;
+        # adding a bucket filter could then bring semantic matches back.
+        capped = response["totalHits"] >= self.hybrid_limit
+        if bucket and capped:
+            raise UnsupportedFeature(
+                "a capped hybrid facet bucket",
+                backend=self.backend,
+                hint="Increase max_total_hits and run sift setup, or use narrower buckets.",
+            )
+        if self.source["hybrid"]["semanticRatio"] == 0:
+            return
+        # When the engine embeds the text, a failed embedding can silently
+        # fall back to keyword-only results even below the limit.
+        unconfirmed = "vector" not in self.source and not response.get("queryVector")
+        if not response.get("semanticHitCount") and (capped or unconfirmed):
+            raise UnsupportedFeature(
+                "numeric facets when Meilisearch may have skipped semantic search",
+                backend=self.backend,
+                hint="Check the embedder, raise max_total_hits and run sift setup, or narrow the search.",
+            )
 
     def stats_query(self, field: str) -> Json:
-        return {**self.plan.counting(), "facets": [attribute(self.index, field)]}
+        return {**self.source, "facets": [attribute(self.index, field)]}
 
     def bounds(self, field: str, response: Json) -> tuple[Any, Any] | None:
+        self.check_hybrid(response)
         found = (response.get("facetStats") or {}).get(attribute(self.index, field))
         return None if found is None else (found["min"], found["max"])
 
@@ -376,8 +436,8 @@ class RangeCounting:
             bounded = " AND ".join(parts) or f"{name} EXISTS"
             queries.append(
                 {
-                    **self.plan.counting(),
-                    "filter": all_of([self.plan.narrowed, bounded]),
+                    **self.source,
+                    "filter": all_of([self.source["filter"], bounded]),
                 }
             )
         return queries
@@ -385,4 +445,6 @@ class RangeCounting:
     def counts(
         self, field: str, spans: Sequence[Span], responses: Sequence[Json]
     ) -> list[int]:
+        for response in responses:
+            self.check_hybrid(response, bucket=True)
         return [response["totalHits"] for response in responses]

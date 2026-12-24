@@ -1,21 +1,76 @@
 """Meilisearch's multi-search responses as sift results."""
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.vectors import find_nearest
 from python_sift.backends.hosted import facets
+from python_sift.backends.hosted.numbers import facet_value
 from python_sift.backends.meilisearch.planning import Plan, SortKey
-from python_sift.backends.meilisearch.values import ID_FIELD, Json
+from python_sift.backends.meilisearch.values import ID_FIELD, Json, facet_key
 from python_sift.display import highlight
 from python_sift.query.facets import TermsFacet
 from python_sift.query.nodes import NearestText
 from python_sift.results import FacetResult, FacetResults, Hit, Results
+from python_sift.schema.hierarchy import HierarchyField
 from python_sift.schema.index import Document
 
 if TYPE_CHECKING:
     from python_sift.query.search import SearchSpec
     from python_sift.schema.index import Index
+
+
+@dataclass(frozen=True)
+class MissingSelection:
+    field: str
+    missing: set[Any]
+    counts: dict[str, int]
+    source: Json
+    response: Json
+
+
+def missing_selections(
+    index: type["Index"],
+    spec: "SearchSpec",
+    search_plan: Plan,
+    responses: Sequence[Json],
+) -> list[MissingSelection]:
+    """Selected values not in the distribution, possibly past its limit."""
+    found = []
+    queries = search_plan.queries()
+    for facet in spec.facets:
+        if not isinstance(facet, TermsFacet) or not facet.selected:
+            continue
+        source = search_plan.facets.get(
+            facet.field, search_plan.counts or search_plan.main
+        )
+        response = responses[queries.index(source)]
+        counts = (response.get("facetDistribution") or {}).get(facet.field, {})
+        inner = index.get_field(facet.field).element
+        known = {facet_key(facet_value(inner, key)) for key in counts}
+        missing = {value for value in facet.selected if facet_key(value) not in known}
+        if missing:
+            found.append(
+                MissingSelection(facet.field, missing, counts, source, response)
+            )
+    return found
+
+
+def _selected_spellings(facet: TermsFacet, counts: dict[str, int]) -> dict[str, int]:
+    # Keep the checkbox spelling, not a second bucket for the spelling the
+    # engine happened to return. Each spelling selects the same documents.
+    spellings: dict[str, list[str]] = {}
+    for value in facet.selected:
+        if isinstance(value, str):
+            spellings.setdefault(facet_key(value), []).append(value)
+    if not spellings:
+        return counts
+    return {
+        spelling: count
+        for key, count in counts.items()
+        for spelling in spellings.get(facet_key(key), [key])
+    }
 
 
 def parse_results[I: "Index"](
@@ -28,13 +83,13 @@ def parse_results[I: "Index"](
     numeric: dict[str, FacetResult],
     max_total_hits: int,
     selected_counts: dict[str, dict[str, int]] | None = None,
-    hybrid_window: bool = False,
+    facet_limit: int | None = None,
 ) -> "Results[I]":
     """``responses`` answer ``search_plan.queries()``; ``pinned`` the pinned
     plan's fetch and matching queries, when there is one."""
     main, *rest = responses
     raws = main["hits"]
-    if hybrid_window:
+    if search_plan.hybrid_window is not None:
         start = (spec.page - 1) * spec.page_size
         raws = raws[start : start + spec.page_size]
     hits = [hit(index, spec, raw, keys=search_plan.cursor_keys) for raw in raws]
@@ -69,11 +124,16 @@ def parse_results[I: "Index"](
     found: dict[str, FacetResult] = {}
     for facet in spec.facets:
         if isinstance(facet, TermsFacet):
-            found[facet.field] = facets.terms_result(
-                index.get_field(facet.field),
+            declared = index.get_field(facet.field)
+            counted = facets.terms_result(
+                declared,
                 facet,
-                distribution.get(facet.field, {}),
+                _selected_spellings(facet, distribution.get(facet.field, {})),
             )
+            # A cached tree needs the limit in force when its counts were collected.
+            if isinstance(declared, HierarchyField):
+                counted = replace(counted, bucket_limit=facet_limit)
+            found[facet.field] = counted
         elif facet.field in numeric:
             found[facet.field] = numeric[facet.field]
     everything = [*pinned, *responses]
