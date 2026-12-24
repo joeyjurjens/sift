@@ -23,6 +23,7 @@ from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.compiler import Compiler, handles
 from python_sift.backends.base.facet_values import ValuePage, value_matches
 from python_sift.backends.base.health import Issue, unreachable
+from python_sift.backends.base.loops import PerLoop
 from python_sift.backends.base.pinning import pin_score
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.sql.connection import EngineConnection, SqlConnection
@@ -521,6 +522,7 @@ class SqlBackend(BaseBackend):
         self.metadata = sa.MetaData()
         self.table = self.build_table(self.metadata)
         self._connection: SqlConnection | None = None
+        self._owned_engines: PerLoop[AsyncEngine] | None = None
 
     @property
     def connection(self) -> SqlConnection:
@@ -561,9 +563,9 @@ class SqlBackend(BaseBackend):
             return None
         from sqlalchemy.ext.asyncio import create_async_engine
 
-        from python_sift.backends.base.loops import PerLoop
-
-        return PerLoop(lambda: create_async_engine(url)).get
+        if self._owned_engines is None:
+            self._owned_engines = PerLoop(lambda: create_async_engine(url))
+        return self._owned_engines.get
 
     async def run_blocking[T](self, work: Callable[[], T]) -> T:
         return await self.connection.run_async(work)
@@ -583,6 +585,17 @@ class SqlBackend(BaseBackend):
         return []
 
     def close(self) -> None:
+        self._owned_engines = None
+        self._close_sync()
+
+    async def aclose(self) -> None:
+        self._close_sync()
+        if self._owned_engines is not None:
+            engine = self._owned_engines.pop()
+            if engine is not None:
+                await engine.dispose()
+
+    def _close_sync(self) -> None:
         connection = self._connection
         if isinstance(connection, EngineConnection) and "engine" not in self.options:
             connection.engine.dispose()

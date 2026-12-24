@@ -740,3 +740,8 @@ class MeilisearchBackend(BaseBackend):
         self._client = None
         # The async client belongs to its event loop; let the next one bind anew.
         self._async_clients.clear()
+
+    async def aclose(self) -> None:
+        self._client = None
+        if client := self._async_clients.pop():
+            await client.aclose()

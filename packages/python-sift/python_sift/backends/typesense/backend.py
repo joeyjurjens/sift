@@ -577,3 +577,11 @@ class TypesenseBackend(BaseBackend):
         self._client = None
         self._model_client = None
         self._async_clients.clear()
+
+    async def aclose(self) -> None:
+        self._client = None
+        self._model_client = None
+        if client := self._async_clients.pop():
+            close = getattr(client.api_call, "aclose", None)
+            if close is not None:
+                await close()

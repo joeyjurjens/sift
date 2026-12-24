@@ -189,11 +189,18 @@ class SolrBackend(BaseBackend):
         return self._async_clients.get()
 
     def close(self) -> None:
+        self._close_sync()
+        self._async_clients.clear()
+
+    def _close_sync(self) -> None:
         if self._client is not None:
             self._client.close()
             self._client = None
-        # The async client belongs to its event loop; let the next one bind anew.
-        self._async_clients.clear()
+
+    async def aclose(self) -> None:
+        self._close_sync()
+        if client := self._async_clients.pop():
+            await client.aclose()
 
     def _call(self, method: str, path: str, **kwargs: Any) -> Json:
         response = self.client.request(method, path, **kwargs)
