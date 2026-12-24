@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any, Self
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import arun, run
 from python_sift.display.highlight import Snippets
-from python_sift.exceptions import FieldError
+from python_sift.exceptions import FieldError, UnsupportedFeature
 from python_sift.query import corrections, localize, matching, picking, profiles
 from python_sift.query import cursor as cursor_tokens
-from python_sift.query.facets import Facet, one_per_field
+from python_sift.query.facets import Facet, one_per_field, selection_filters
 from python_sift.query.hybrid import check_hybrid
 from python_sift.query.lookups import Q
 from python_sift.query.nodes import (
@@ -451,22 +451,24 @@ class Search[I: "Index"]:
     def scan(self, *, size: int = 500) -> "Iterator[Hit[I]]":
         """Every hit, a page of ``size`` at a time, for exports and batch jobs.
 
-        Pages with cursors (``Feature.PAGINATION_CURSOR``), over a snapshot
-        where the engine has one, which is closed at the end. Facets and
-        highlights are left out.
+        Uses cursors where possible, and numbered pages for collapsed and
+        vector rankings. Automatically opened snapshots close at the end.
         """
         backend = self.get_backend()
         search = self._scanning(backend, size)
+        seen: set[str] = set()
+        total = None
         snapshot = None
         try:
             while True:
                 results = search.execute()
                 snapshot = results.spec.snapshot
+                following = search._scan_next(results, seen, total)
+                total = results.total
                 yield from results.hits
-                following = results.next_cursor
                 if following is None:
                     return
-                search = search.after(following)
+                search = following
         finally:
             if snapshot is not None:
                 backend.close_snapshot(snapshot)
@@ -474,34 +476,104 @@ class Search[I: "Index"]:
     async def ascan(self, *, size: int = 500) -> "AsyncIterator[Hit[I]]":
         backend = self.get_backend()
         search = self._scanning(backend, size)
+        seen: set[str] = set()
+        total = None
         snapshot = None
         try:
             while True:
                 results = await search.aexecute()
                 snapshot = results.spec.snapshot
+                following = search._scan_next(results, seen, total)
+                total = results.total
                 for hit in results.hits:
                     yield hit
-                following = results.next_cursor
                 if following is None:
                     return
-                search = search.after(following)
+                search = following
         finally:
             if snapshot is not None:
                 await asyncio.to_thread(backend.close_snapshot, snapshot)
 
+    def _numbered_scan(self) -> bool:
+        query = self.spec.query
+        return self.spec.collapse is not None or (
+            query is not None
+            and any(
+                isinstance(node, Hybrid | Nearest | NearestText)
+                for node in query.walk()
+            )
+        )
+
+    def _scan_next(
+        self, results: "Results[I]", seen: set[str], total: int | None
+    ) -> Self | None:
+        if not self._numbered_scan():
+            return self.after(token) if (token := results.next_cursor) else None
+        received = len(seen) + len(results.hits)
+        seen.update(hit.id for hit in results)
+        if len(seen) != received or (
+            results.total_is_exact
+            and (
+                (total is not None and total != results.total)
+                or received > results.total
+                or (received < results.total and len(results) < results.page_size)
+            )
+        ):
+            raise UnsupportedFeature(
+                "scanning an incomplete or changing ranking",
+                backend=results.alias,
+                hint="Narrow the search or restart the scan.",
+            )
+        if results.total_is_exact and received == results.total:
+            return None
+        if len(results) < results.page_size:
+            if self.spec.collapse is not None and self.get_backend().family in {
+                "elasticsearch",
+                "opensearch",
+            }:
+                # Lucene estimates group counts; a short page ends the groups.
+                return None
+            raise UnsupportedFeature(
+                "scanning a ranking with an uncertain end", backend=results.alias
+            )
+        return self._with(page=self.spec.page + 1, snapshot=results.spec.snapshot)
+
     def _scanning(self, backend: "BaseBackend", size: int) -> Self:
-        backend.require(Feature.PAGINATION_CURSOR, hint="scan() pages with cursors.")
-        # Ticked facet values narrow the hits; without the facets, they
-        # become filters.
+        if size < 1:
+            raise ValueError("scan() size must be positive.")
+        plan = picking.plan(self)
+        spec = plan.main.spec if plan else self.spec
+        # Selections can apply after the nearest k candidates are picked, or
+        # after separate word rankings are combined. Keep them at that stage.
+        facets = (
+            spec.facets
+            if spec.native
+            else tuple(facet for facet in spec.facets if selection_filters((facet,)))
+        )
         search = self._with(
-            filters=(*self.spec.filters, *picking.selection_filters(self.spec)),
-            facets=(),
+            filters=spec.filters,
+            facets=facets,
             pick_within=(),
             highlight=(),
             snippets=None,
             after=None,
+            after_sort="",
         )
+        limits = backend.features.limits
+        size = limits.page_size(min(size, limits.max_total_hits or size))
         search = search.page(1, size=size)
+        if search._numbered_scan():
+            if limit := limits.max_total_hits:
+                # The last numbered page must fit entirely inside the window.
+                while limit % size:
+                    size -= 1
+                search = search.page(1, size=size)
+            if spec.snapshot and isinstance(spec.query, Hybrid):
+                raise UnsupportedFeature(
+                    "scanning a hybrid snapshot", backend=backend.alias
+                )
+            return search
+        backend.require(Feature.PAGINATION_CURSOR, hint="scan() pages with cursors.")
         if by_score(self.spec) and not self.spec.sort:
             backend.require(
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,

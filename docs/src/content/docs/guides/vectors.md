@@ -187,7 +187,7 @@ RentalIndex.search().hybrid(
 
 | Backend | How |
 |---|---|
-| Meilisearch | Native, with `q` and `hybrid.semanticRatio` |
+| Meilisearch | Native, with `q` and `hybrid.semanticRatio`. Each page fetches the same window (`max_total_hits`) because Meilisearch can omit semantic hits on smaller requests. |
 | Typesense | Native for fields the engine embeds, searched with `nearest_text()`. In other cases sift fuses the results. |
 | OpenSearch | A native `hybrid` query, with scores normalised and weighted by the ratio. sift fuses the results itself for a ratio of exactly 0 or 1, and when the search uses sorting, cursors, collapsing or boosts. |
 | Others | sift runs the text search and the vector search with the same filters, then merges the two rankings with reciprocal rank fusion |

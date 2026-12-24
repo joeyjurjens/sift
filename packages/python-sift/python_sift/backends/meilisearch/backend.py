@@ -450,6 +450,10 @@ class MeilisearchBackend(BaseBackend):
     ) -> Plan:
         """``elements`` is needed with ``match()`` filters: ``_elements()``."""
         result = plan(index, spec, self.index_uid(index), self.alias, elements)
+        if self.native_hybrid(index, spec):
+            # Meilisearch decides whether to include semantic hits from the
+            # requested depth. Even the total can change with hitsPerPage.
+            result.main.update(page=1, hitsPerPage=self.max_total_hits)
         for hook in spec.native:
             result.main = hook(dict(result.main)) or result.main
         return result
@@ -516,6 +520,10 @@ class MeilisearchBackend(BaseBackend):
             search_plan.after_pins(spec, len(pinned[0]["hits"]))
         queries = search_plan.queries()
         responses = yield [*queries, *numeric.first()]
+        if self.native_hybrid(index, spec):
+            start = (spec.page - 1) * spec.page_size
+            main = responses[0]
+            main["hits"] = main["hits"][start : start + spec.page_size]
         buckets = numeric.then(responses[len(queries) :])
         counted = (yield buckets) if buckets else []
         return parse_results(

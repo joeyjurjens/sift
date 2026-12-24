@@ -433,7 +433,7 @@ Close a snapshot early with `backend.close_snapshot(results.spec.snapshot)`. Avo
 
 ### Every hit
 
-`scan()` iterates over every match, which is useful for exports and batch jobs. It fetches `size` hits at a time (500 by default) with cursors. It opens a snapshot automatically on Elasticsearch and OpenSearch, except with [`boost_proximity()`](relevance.md#words-close-together), which uses position cursors instead. Elsewhere, use `search.snapshot().scan()` to opt into storing the hits in memory:
+`scan()` iterates over every match, which is useful for exports and batch jobs. It fetches up to `size` hits at a time (500 by default). For ordinary cursor searches it opens a snapshot automatically on Elasticsearch and OpenSearch, except with [`boost_proximity()`](relevance.md#words-close-together), which uses position cursors instead. Elsewhere, use `search.snapshot().scan()` to opt into storing the hits in memory:
 
 ```python
 for hit in ArticleIndex.search().filter(ArticleIndex.section == "news").scan(size=500):
@@ -442,7 +442,9 @@ for hit in ArticleIndex.search().filter(ArticleIndex.section == "news").scan(siz
 
 With `boost()` on Meilisearch and Typesense, every page of a scan ranks all matches again. Scan a snapshot there, which ranks them once.
 
-In async code, use `async for hit in search.ascan()`. Scanning leaves out facets and highlights. It works on every backend that supports cursors.
+Collapsed, nearest and hybrid searches use numbered pages, subject to the engine's result window. They keep track of returned IDs and raise `UnsupportedFeature` if a page repeats a hit. Scan a stable index: writes between pages can change the ranking.
+
+In async code, use `async for hit in search.ascan()`. Scanning skips highlights and keeps facet selections in effect.
 
 ## Highlighting
 

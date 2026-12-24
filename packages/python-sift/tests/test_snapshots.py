@@ -139,6 +139,24 @@ def test_scan_without_a_snapshot_backend_still_walks_everything():
     assert [hit.id for hit in hits] == ["2", "4", "1", "3"]
 
 
+def test_numbered_scan_rejects_repeated_pages(monkeypatch):
+    backend = backends["default"]
+    original = backend._execute
+    monkeypatch.setattr(
+        backend, "_execute", lambda index, spec: original(index, replace(spec, page=1))
+    )
+    with pytest.raises(UnsupportedFeature, match="changing ranking"):
+        list(PlaceIndex.search().collapse(PlaceIndex.kind).scan(size=1))
+
+
+def test_scan_default_batch_size_fits_the_engine(monkeypatch):
+    backend = backends["default"]
+    monkeypatch.setattr(
+        backend, "features", replace(backend.features, limits=Limits(max_page_size=2))
+    )
+    assert sorted(hit.id for hit in PlaceIndex.search().scan()) == ["1", "2", "3", "4"]
+
+
 def test_snapshot_ranks_once_across_engine_pages():
     backend = backends["default"]
     features = backend.features

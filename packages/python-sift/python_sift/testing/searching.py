@@ -125,6 +125,8 @@ class SearchingConformance(ConformanceBase):
         index = ConformancePlaceIndex
         by_price = search.order_by(index.price.desc()).collapse(index.kind).execute()
         assert [hit.id for hit in by_price] == ["2", "1", "3"]
+        grouped = search.order_by(index.price.desc()).collapse(index.kind)
+        assert [hit.id for hit in grouped.scan(size=1)] == ["2", "1", "3"]
         assert by_price.total == 3
         relevant = search.query("sea").collapse(index.kind).execute()
         assert [hit.id for hit in relevant][0] == "4"

@@ -1,5 +1,6 @@
 """Vector and hybrid search."""
 
+import asyncio
 import os
 
 import pytest
@@ -16,6 +17,23 @@ from python_sift.testing.documents import (
 
 
 class VectorConformance(ConformanceBase):
+    def test_scans_walk_the_whole_vector_ranking(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.VECTOR_HYBRID, Feature.FACET_TERMS)
+        index = ConformancePlaceIndex
+        vector = index.embedding.nearest((1, 0, 0), k=2)
+        nearest = search.query(vector).facet(index.kind.terms().select("apartment"))
+        hybrid = search.hybrid("forest", vector)
+
+        async def scan(ranked: Search[ConformancePlaceIndex]) -> list[str]:
+            return [hit.id async for hit in ranked.ascan(size=1)]
+
+        for ranked in (nearest, hybrid):
+            expected = ids(ranked)
+            assert [hit.id for hit in ranked.scan(size=1)] == expected
+            assert asyncio.run(scan(ranked)) == expected
+
     def test_nearest_vectors_rank_by_closeness(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
