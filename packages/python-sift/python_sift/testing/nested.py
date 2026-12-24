@@ -8,7 +8,7 @@ import pytest
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query.nodes import Node
+from python_sift.query.nodes import Match, Node
 from python_sift.query.search import Search
 from python_sift.testing.base import ConformanceBase, requires
 from python_sift.testing.documents import ConformanceProductIndex
@@ -152,6 +152,20 @@ class NestedConformance(ConformanceBase):
         assert [(b.value, b.count) for b in values] == [("red", 1)]
         alternatives = picked.facet_values(variants.size, "s")
         assert [(b.value, b.count) for b in alternatives] == [("S", 1)]
+
+    def test_minimum_match_searches_nested_facet_values(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        requires(
+            backend,
+            Feature.TEXT_MINIMUM_MATCH,
+            Feature.FACET_SEARCH,
+            Feature.FACET_TERMS,
+        )
+        index = ConformanceProductIndex
+        matching = products.query(Match("trail road", at_least=1)).only(index.title)
+        values = matching.facet_values(index.variants.color, "r")
+        assert [(b.value, b.count) for b in values] == [("red", 2)]
 
     def test_picked_facets_count_with_the_other_facets_selections(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]

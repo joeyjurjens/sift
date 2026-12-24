@@ -543,6 +543,8 @@ class MeilisearchBackend(BaseBackend):
         applies changed options, and a facet cut off below the configured
         limit would look complete.
         """
+        from python_sift.query.search import stored_names
+
         live = self.client.index(self.index_uid(index))
         cap = _read(live.get_faceting_settings).max_values_per_facet
         reachable: int | None = None
@@ -567,7 +569,11 @@ class MeilisearchBackend(BaseBackend):
                 if counted.from_cache:
                     continue
                 break
-            page = replace(attempt, page_size=max(1, counted.total), fields=(field,))
+            page = replace(
+                attempt,
+                page_size=max(1, counted.total),
+                fields=stored_names(index, (field,)),
+            )
             found = self.execute(index, page)
             if (
                 found.total_is_exact

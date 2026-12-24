@@ -535,6 +535,11 @@ class BaseBackend:
         prefix = prefix.strip()[:MAX_PREFIX]
         if not prefix or size < 1:
             return []
+        if hybrid.find_hybrid(spec) is not None and (
+            minimum.needed(self, spec) or not self.native_hybrid(index, spec)
+        ):
+            # Fusion adds vector-only hits but keeps the text search's facets.
+            spec, _ = hybrid.split(spec, 1)
         spec = replace(spec, facets=tuple(f for f in spec.facets if f.field != field))
         narrowed = replace(
             spec,

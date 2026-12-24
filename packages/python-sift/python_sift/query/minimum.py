@@ -280,17 +280,12 @@ def facet_values(
     prefix: str,
 ) -> list[Bucket]:
     """Count directly on the combined hits, beyond one engine id filter."""
-    query, pins = spec.query, ()
-    if isinstance(query, Pinned):
-        query, pins = query.query, query.ids
-    if isinstance(query, Hybrid):
-        # As in the search itself, facets count the text side.
-        query = query.text
+    from python_sift.query.search import stored_names
+
     probe = replace(
         spec,
-        query=Pinned(pins, query) if pins and query is not None else query,
         collapse=None,
-        fields=(field,),
+        fields=stored_names(index, (field,)),
         page_size=MAX_HITS,
         boosts=(),
     )

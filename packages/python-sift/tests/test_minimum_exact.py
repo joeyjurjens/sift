@@ -402,8 +402,9 @@ def test_facet_values_refuse_a_partial_union(monkeypatch):
 
 
 @pytest.mark.usefixtures("requests")
-def test_facet_values_of_a_hybrid_search_count_its_text_side():
-    text = Match("climbing", (PlantIndex.title.boosted(1),), at_least=1)
+@pytest.mark.parametrize("required", [None, 1])
+def test_facet_values_of_a_hybrid_search_count_its_text_side(required):
+    text = Match("climbing", (PlantIndex.title.boosted(1),), at_least=required)
     fused = PlantIndex.search().query(
         Hybrid(text, PlantIndex.looks.nearest((1, 0), k=5))
     )
