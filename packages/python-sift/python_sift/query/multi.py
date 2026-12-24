@@ -283,8 +283,11 @@ class _Ranking:
         return self.total if self.total is not None else stop
 
     def part(self) -> Results[Any]:
-        if self.total is not None and self.total != self.first.total:
-            return replace(self.first, total=self.total)
+        total = (
+            self.total if self.total is not None else max(self.seen, self.first.total)
+        )
+        if total != self.first.total:
+            return replace(self.first, total=total)
         return self.first
 
     def _conflict(self) -> UnsupportedFeature:
@@ -300,14 +303,13 @@ class _Ranking:
         offset = (page.page - 1) * page.page_size
         end = offset + len(page)
         raw = page.raw if isinstance(page.raw, list) else [page.raw]
+        # Typesense raises its group estimate to the number of groups
+        # reached so far. The estimate can grow on an unchanged index.
+        estimated_groups = page.spec.collapse is not None and not page.total_is_exact
         if (
-            page.total != self.first.total
+            (not estimated_groups and page.total != self.first.total)
             or page.total_is_exact != self.first.total_is_exact
             or len(page) > page.page_size
-            or (
-                not page.total_is_exact
-                and self.search.get_backend().family == "typesense"
-            )
             or any(isinstance(item, dict) and item.get("search_cutoff") for item in raw)
             or (self.total is not None and end > self.total and page.hits)
         ):
@@ -323,9 +325,7 @@ class _Ranking:
         if len(page) < page.page_size:
             # Collapsed totals can be estimates. A vector total can count
             # eligible documents, not just the returned neighbours.
-            if self.nearest or (
-                page.spec.collapse is not None and not page.total_is_exact
-            ):
+            if self.nearest or estimated_groups:
                 self.empty = end
             elif self.total != end:
                 raise self._conflict()

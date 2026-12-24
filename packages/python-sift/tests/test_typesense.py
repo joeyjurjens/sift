@@ -31,6 +31,9 @@ class TestTypesenseBackend(BackendConformance):
         ranked = search.order_by(index.price.desc()).collapse(index.kind)
         assert not ranked.execute().total_is_exact
         assert [hit.id for hit in ranked.scan(size=2)] == ["2", "1", "3"]
+        second = sift.MultiSearch((ranked,)).page(2, size=2).execute()
+        assert [hit.id for hit in second] == ["3"]
+        assert second.total == 3
 
     def test_expanding_selected_counts_preserves_the_raw_page(self, search):
         kind = ConformancePlaceIndex.kind

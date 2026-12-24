@@ -307,9 +307,7 @@ def test_a_short_first_page_must_match_an_exact_count(monkeypatch, delta):
         sift.MultiSearch((GuideIndex.search(),)).execute()
 
 
-@pytest.mark.parametrize(
-    "raw", [{"search_cutoff": True}, [{"search_cutoff": True}], None]
-)
+@pytest.mark.parametrize("raw", [{"search_cutoff": True}, [{"search_cutoff": True}]])
 def test_a_cutoff_does_not_prove_the_end_of_a_collapsed_ranking(monkeypatch, raw):
     backend = backends["default"]
     execute = backend._execute
@@ -317,11 +315,37 @@ def test_a_cutoff_does_not_prove_the_end_of_a_collapsed_ranking(monkeypatch, raw
     def cutoff(index: type[sift.Index], spec: SearchSpec) -> Results[Any]:
         return replace(execute(index, spec), total_is_exact=False, raw=raw)
 
-    if raw is None:
-        monkeypatch.setattr(backend, "family", "typesense")
     monkeypatch.setattr(backend, "_execute", cutoff)
     with pytest.raises(UnsupportedFeature, match="incomplete"):
         sift.MultiSearch((GuideIndex.search().collapse(GuideIndex.topic),)).execute()
+
+
+def test_group_estimates_can_rise_on_later_pages_even_without_raw_responses(
+    monkeypatch,
+):
+    backend = backends["default"]
+    execute = backend._execute
+
+    def estimated(index: type[sift.Index], spec: SearchSpec) -> Results[Any]:
+        page = execute(index, spec)
+        if spec.collapse:
+            return replace(
+                page,
+                total=min(spec.page * spec.page_size, 3),
+                total_is_exact=False,
+                raw=None,
+            )
+        return page
+
+    monkeypatch.setattr(backend, "family", "typesense")
+    monkeypatch.setattr(backend, "_execute", estimated)
+    mixed = sift.MultiSearch(
+        (PlaceIndex.search().collapse(PlaceIndex.kind), GuideIndex.search())
+    )
+    for number in (2, 3, 4):
+        found = mixed.page(number, size=2).execute()
+        assert [hit.id for hit in found] == {2: ["2", "g2"], 3: ["3"], 4: []}[number]
+        assert found.total >= min(number * 2, 5)
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
