@@ -291,6 +291,38 @@ Search handling shared by the HTML and JSON views. It builds on Django's `FormMi
 | `redirect_to(url)` | The response for a search a curation redirects |
 | `render_results(form, results, objects, suggestion)` | The response for a search that ran. `SearchView` renders a template, `SearchJsonView` returns JSON. |
 
+### Fallback searches
+
+`SearchView`, `SearchJsonView`, their async versions and DRF's `SearchAPIView` can try other queries when a typed search has exactly zero matches. Set `fallback_spelling = True` to try a verified correction first. Override `get_fallbacks(form)` to return further query nodes in the order to try them. Both are off by default.
+
+```python
+from django_sift.forms import QueryField, SearchForm
+from django_sift.views import SearchView
+from python_sift import Match
+
+from .indexes import ArticleIndex
+
+
+class ArticleSearchForm(SearchForm):
+    q = QueryField(syntax=True)
+
+    class Meta:
+        index = ArticleIndex
+
+
+class ArticleSearch(SearchView):
+    form_class = ArticleSearchForm
+    template_name = "articles/search.html"
+    fallback_spelling = True
+
+    def get_fallbacks(self, form):
+        return {"any_word": Match(form.typed(), fields=(ArticleIndex.title.boosted(1),))}
+```
+
+The form keeps the visitor's text, filters and facet selections. When a fallback wins, the template context and JSON include `fallback` (the name you gave it, or `"spelling"`) and `corrected_query` (the spelling correction, otherwise null). Show the correction alongside the results. Analytics records the original input as a miss, so rescued typos don't become successful search suggestions.
+
+Later pages, cursors and facet lookups repeat the choice on page one before continuing the winning search. This costs an extra search per attempt and can change if the index changes. Snapshot searches skip fallbacks. Keep alternatives scoped to fields the visitor may search.
+
 ### `FacetValuesMixin`
 
 Answers requests such as `?sift_facet=brand&sift_facet_q=ad`, plus the page's own parameters, with the values of one facet that have a word starting with the text. The values are counted among the page's current matches. The facet's own ticks don't narrow them. The response is `{"facet": name, "values": [...]}`, each value with `value`, `key`, `label`, `count` and `selected`, and `html` when the widget has an option template. A name that isn't a `FacetField` of the form, or a facet of named ranges, is a 400 response.

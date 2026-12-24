@@ -241,6 +241,20 @@ def test_the_command_fails_ci_when_a_search_would():
     assert "RankedArticleForm" in out.getvalue()
 
 
+def test_named_fallback_queries_are_checked(monkeypatch):
+    from python_sift import Match
+    from tests.testapp.views import ArticleSearchView
+
+    monkeypatch.setattr(
+        ArticleSearchView, "get_fallbacks", lambda self, form: {"broader": Match("sea")}
+    )
+    searches = django_checks.views_searches([ArticleSearchView])[_article_index()]
+    assert any(
+        name.endswith("fallback broader") and search.spec.query == Match("sea")
+        for name, search in searches
+    )
+
+
 def test_views_are_checked_as_they_build_their_searches():
     names = [what for what, _ in django_checks.view_searches(_article_index())]
     assert "view tests.testapp.views.ForgivingView" in names

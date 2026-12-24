@@ -53,6 +53,19 @@ def test_searches_are_counted_per_day(url):
     assert rows["nothing here"].zero_results == 1
 
 
+@pytest.mark.parametrize("url", ["/search.json", "/async/search.json", "/api/search/"])
+def test_fallback_hits_do_not_promote_a_typo_to_a_popular_search(monkeypatch, url):
+    from django_sift.searching import FallbackMixin
+
+    monkeypatch.setattr(FallbackMixin, "fallback_spelling", True)
+    client = visitor()
+    assert client.get(url, {"q": "serch"}).json()["corrected_query"] == "search"
+    client.get("/search/", {"q": "serch", "sift_typing": "1"})
+    client.post("/search/?q=serch", {"sift_settled": "1"})
+    row = SearchQueryDay.objects.get()
+    assert (row.query, row.searches, row.zero_results) == ("serch", 2, 2)
+
+
 def test_each_visitor_counts_once_a_day_per_search():
     visitor("203.0.113.7").get("/search.json", {"q": "search"})
     visitor("203.0.113.7").get("/search.json", {"q": "search"})

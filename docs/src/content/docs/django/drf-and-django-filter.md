@@ -56,7 +56,7 @@ Each result is a hit limited to `document_fields`. Set `document_fields` to a li
 
 Invalid parameters are a 400 response with the form's errors. An invalid page number, or a page past the last one or past `max_results`, is a 404.
 
-For `collapse()` searches with estimated group counts, the HTML, JSON and DRF views check one page ahead when a full page reaches the estimate. This keeps later groups reachable. The count can grow as you page, and a short page ends the results.
+For `collapse()` searches with estimated group counts, the HTML, JSON and DRF views check one page ahead after each full page within the paging limit. This keeps later groups reachable. The count can change as you page, and a short page ends the results.
 
 The view documents the form's fields as OpenAPI query parameters, and the browsable API shows the form in its filter panel.
 

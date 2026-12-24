@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from django.http import HttpRequest, QueryDict
+from django.http import Http404, HttpRequest, QueryDict
 
 from django_sift.clients import client_digest
 from django_sift.configuration import rewrites
@@ -15,6 +15,9 @@ from django_sift.coordination import coordination_cache
 from django_sift.forms import FacetField, SearchForm
 from django_sift.signals import search_performed
 from python_sift.backends.base.steps import Call, Steps, arun, run
+from python_sift.exceptions import InvalidCursor
+from python_sift.fallback import MatchResult, afirst_match, first_match
+from python_sift.query.nodes import Node
 from python_sift.query.search import Search
 from python_sift.query.spelling import Suggestion
 from python_sift.results import Bucket, Results
@@ -42,8 +45,11 @@ def page_number(raw: str) -> int | None:
         return None
 
 
-def _page(search: Search[Any], maximum: int) -> Steps[Results[Any]]:
-    results: Results[Any] = yield Call(search.execute, search.aexecute)
+def _page(
+    search: Search[Any], maximum: int, results: Results[Any] | None = None
+) -> Steps[Results[Any]]:
+    if results is None:
+        results = yield Call(search.execute, search.aexecute)
     if results.total_is_exact or results.spec.after or not results.spec.collapse:
         return results
     # A group's estimated cardinality can be smaller than the current page,
@@ -52,22 +58,76 @@ def _page(search: Search[Any], maximum: int) -> Steps[Results[Any]]:
     end = start + len(results)
     if len(results) < results.page_size:
         return replace(results, total=min(start, results.total) if not results else end)
-    if results.total > end:
-        return results
     limit = search.get_backend().features.limits.max_total_hits
     if end < maximum and (limit is None or end + results.page_size <= limit):
         following = search.page(results.page + 1)
         more: Results[Any] = yield Call(following.execute, following.aexecute)
         end += len(more)
+        if len(more) == results.page_size:
+            end = max(end, results.total)
     return replace(results, total=end)
 
 
-def search_page(search: Search[Any], maximum: int) -> Results[Any]:
-    return run(_page(search, maximum))
+class FallbackMixin:
+    fallback_spelling = False
+    fallback: str | None = None
+    corrected_query: str | None = None
 
+    def get_fallbacks(self, form: SearchForm) -> Mapping[str, Node]:
+        """Named queries to try, in order, after an exact zero."""
+        return {}
 
-async def asearch_page(search: Search[Any], maximum: int) -> Results[Any]:
-    return await arun(_page(search, maximum))
+    def _choose(
+        self, form: SearchForm, search: Search[Any]
+    ) -> Steps[tuple[Search[Any], Results[Any] | None]]:
+        if not form.typed() or search.spec.snapshot:
+            return search, None
+        choices = self.get_fallbacks(form)
+        if not choices and not self.fallback_spelling:
+            return search, None
+        # An empty later page must never trigger a switch to another query.
+        first = search.after(None).page(1)
+        chosen: MatchResult[Any] = yield Call(
+            lambda: first_match(first, choices, spelling=self.fallback_spelling),
+            lambda: afirst_match(first, choices, spelling=self.fallback_spelling),
+        )
+        if chosen.strategy != "original":
+            self.fallback = chosen.strategy
+            if chosen.suggestion:
+                self.corrected_query = chosen.suggestion.text
+        if search.spec.page == 1 and search.spec.after is None:
+            return chosen.search, chosen.results
+        spec = replace(
+            chosen.search.spec,
+            page=search.spec.page,
+            after=search.spec.after,
+            after_sort=search.spec.after_sort,
+        )
+        return replace(chosen.search, spec=spec), None
+
+    def _results(
+        self, form: SearchForm, search: Search[Any], maximum: int
+    ) -> Steps[Results[Any]]:
+        try:
+            selected, found = yield from self._choose(form, search)
+            return (yield from _page(selected, maximum, found))
+        except InvalidCursor as exc:
+            raise Http404(str(exc)) from exc
+
+    def search_page(
+        self, form: SearchForm, search: Search[Any], maximum: int
+    ) -> Results[Any]:
+        return run(self._results(form, search, maximum))
+
+    async def asearch_page(
+        self, form: SearchForm, search: Search[Any], maximum: int
+    ) -> Results[Any]:
+        return await arun(self._results(form, search, maximum))
+
+    def fallback_info(self) -> dict[str, str | None]:
+        if self.fallback is None:
+            return {}
+        return {"fallback": self.fallback, "corrected_query": self.corrected_query}
 
 
 @dataclass(frozen=True)
@@ -114,7 +174,7 @@ class SearchRequest:
             return ""
         return rewrites.redirect_for(self.form.index._meta.name, text)
 
-    def performed(self, results: Results[Any]) -> None:
+    def performed(self, results: Results[Any], *, fallback: str | None = None) -> None:
         """Send ``search_performed`` for a first page of results with text.
         A search made while typing isn't sent: its total is kept for the
         "settled" beacon that reports it once the visitor stops typing."""
@@ -126,10 +186,13 @@ class SearchRequest:
             or not self.form.typed()
         ):
             return
+        # A rescued typo mustn't become a popular successful query that
+        # autocomplete recommends to another visitor.
+        total = 0 if fallback else results.total
         if self.typing:
-            coordination_cache().set(self._typed_key(), results.total, TYPED_TIMEOUT)
+            coordination_cache().set(self._typed_key(), total, TYPED_TIMEOUT)
         else:
-            self.send_performed(results.total)
+            self.send_performed(total)
 
     def settled_total(self) -> int | None:
         """The total of this search when it was made while typing, if kept."""

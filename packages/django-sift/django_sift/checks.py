@@ -110,7 +110,9 @@ def _texts(form_class: type[SearchForm]) -> list[str]:
     ]
 
 
-def _view_search(view_class: type[Any], params: dict[str, str]) -> Search[Any]:
+def _view_search(
+    view_class: type[Any], params: dict[str, str]
+) -> tuple[Search[Any], Any, SearchForm]:
     """The search ``view_class`` builds for a GET with ``params``, from an
     anonymous visitor."""
     from django.contrib.auth.models import AnonymousUser
@@ -127,7 +129,7 @@ def _view_search(view_class: type[Any], params: dict[str, str]) -> Search[Any]:
         view.setup(request)
     form = view.get_form()
     form.is_valid()
-    return view.build_search(form)
+    return view.build_search(form), view, form
 
 
 def views_searches(views: Sequence[type[Any]]) -> dict[type[Index], Named]:
@@ -141,7 +143,7 @@ def views_searches(views: Sequence[type[Any]]) -> dict[type[Index], Named]:
             continue
         what = f"view {view_class.__module__}.{view_class.__qualname__}"
         try:
-            empty = _view_search(view_class, {})
+            empty, _, _ = _view_search(view_class, {})
         except Exception:  # noqa: BLE001 - needs a request this can't make up
             continue
         # A partition's index (sift.schema.partitions) is its base index's.
@@ -152,10 +154,19 @@ def views_searches(views: Sequence[type[Any]]) -> dict[type[Index], Named]:
         if not texts:
             continue
         try:
-            typed = _view_search(view_class, dict.fromkeys(texts, sift_checks.SAMPLE))
+            typed, view, form = _view_search(
+                view_class, dict.fromkeys(texts, sift_checks.SAMPLE)
+            )
         except Exception:  # noqa: BLE001 - as above
             continue
         found[index].append((f"{what}, with text", typed))
+        if callable(getattr(view, "get_fallbacks", None)):
+            try:
+                choices = view.get_fallbacks(form)
+            except Exception:  # noqa: BLE001 - a fallback can also need request context
+                continue
+            for name, query in choices.items():
+                found[index].append((f"{what}, fallback {name}", typed.query(query)))
     return found
 
 

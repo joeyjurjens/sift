@@ -431,3 +431,55 @@ def test_json_view_suggests_a_correction_when_nothing_is_found():
     data = Client().get("/search.json", {"q": "serch"}).json()
     assert data["total"] == 0
     assert data["suggestion"] == "search"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("path", ["/search.json", "/async/search.json", "/api/search/"])
+def test_spelling_fallback_respects_filters_and_keeps_the_requested_page(
+    monkeypatch, path
+):
+    from django_sift.searching import FallbackMixin
+
+    monkeypatch.setattr(FallbackMixin, "fallback_spelling", True)
+    client = Client()
+    data = client.get(path, {"q": "serch", "category": "dev"}).json()
+    assert data["fallback"] == "spelling"
+    assert data["corrected_query"] == "search"
+    assert data["suggestion"] is None
+    assert data.get("total", data.get("count")) == 2
+    assert "fallback" not in client.get(path, {"q": "serch", "category": "home"}).json()
+    assert "fallback" not in client.get(path, {"q": "search"}).json()
+    assert client.get(path, {"q": "django", "page": 2}).status_code == 404
+
+
+def test_named_fallback_keeps_the_form_pages_cursors_and_facet_lookup(monkeypatch):
+    from django_sift.searching import FallbackMixin
+    from python_sift import Match
+    from tests.testapp.views import ArticleSearchJsonView
+
+    monkeypatch.setattr(
+        FallbackMixin,
+        "get_fallbacks",
+        lambda self, form: {"nothing": Match("unknown"), "broader": Match("search")},
+    )
+    monkeypatch.setattr(ArticleSearchJsonView, "paginate_by", 2)
+    client = Client()
+    params = {"q": "absent", "sort": "popular"}
+    page = client.get("/search/", {**params, "page": 2})
+    assert page.context["form"].typed() == "absent"
+    assert page.context["fallback"] == "broader"
+    assert titles(page.context["results"]) == ["Search engines"]
+    first = client.get("/search.json", params).json()
+    assert first["next_cursor"]
+    wrong = {"q": "absent", "cursor": first["next_cursor"]}
+    assert client.get("/search.json", wrong).status_code == 404
+    last = client.get("/search.json", {**params, "cursor": first["next_cursor"]}).json()
+    assert last["fallback"] == "broader"
+    assert [hit["document"]["title"] for hit in last["hits"]] == ["Search engines"]
+    facet = client.get(
+        "/search.json", {**params, "sift_facet": "category", "sift_facet_q": "d"}
+    ).json()
+    assert {item["value"]: item["count"] for item in facet["values"]} == {
+        "dev": 2,
+    }
+    assert "fallback" not in client.get("/search.json", {"q": "django"}).json()

@@ -44,9 +44,9 @@ from rest_framework.views import APIView
 
 from django_sift.forms import SearchForm
 from django_sift.searching import (
+    FallbackMixin,
     SearchRequest,
     page_number,
-    search_page,
     suggestion_for,
 )
 from python_sift.exceptions import InvalidCursor
@@ -58,6 +58,8 @@ from python_sift.schema.index import Index
 ALL_FIELDS = "__all__"
 
 EXTRA_SCHEMA: dict[str, Any] = {
+    "fallback": {"type": "string", "description": "Strategy used after no matches."},
+    "corrected_query": {"type": "string", "nullable": True},
     "facets": {
         "type": "object",
         "additionalProperties": {
@@ -268,7 +270,7 @@ class SearchSchema(AutoSchema):
         return super().get_serializer(path, method)
 
 
-class SearchAPIView(GenericAPIView):
+class SearchAPIView(FallbackMixin, GenericAPIView):
     """GET a page of search results.
 
     Responds in DRF's page-number pagination format, plus facets::
@@ -360,12 +362,13 @@ class SearchAPIView(GenericAPIView):
             return Response({"redirect": url})
         pagination = cast(SearchPagination, self.paginator)
         search = pagination.paginate_search(self.build_search(form), request)
-        results = search_page(search, pagination.max_results)
-        handled.performed(results)
+        results = self.search_page(form, search, pagination.max_results)
+        handled.performed(results, fallback=self.fallback)
         suggestion = suggestion_for(results)
         pagination.check(results)
         form.update_from(results)
         extra = {
+            **self.fallback_info(),
             "facets": handled.facets_json(results, results.to_json()["facets"]),
             "suggestion": suggestion.text if suggestion else None,
         }

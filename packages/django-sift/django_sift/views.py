@@ -44,12 +44,11 @@ from asgiref.sync import sync_to_async
 from django_sift.forms import CLEAR, FacetField, SearchForm
 from django_sift.forms.managed import default_form, meta_of
 from django_sift.searching import (
+    FallbackMixin,
     SearchRequest,
-    asearch_page,
     asuggestion_for,
     facet_values_json,
     page_number,
-    search_page,
     suggestion_for,
 )
 from django_sift.signals import conversion_recorded, result_clicked, search_performed
@@ -58,6 +57,7 @@ from django_sift.suggestions import searches as searches_module
 from django_sift.suggestions.definition import Suggestions, suggestions_for
 from django_sift.suggestions.dropdown import Dropdown
 from django_sift.throttling import ThrottleMixin
+from python_sift.backends.base.steps import arun, run
 from python_sift.exceptions import InvalidCursor
 from python_sift.query.search import Search
 from python_sift.query.spelling import Suggestion
@@ -80,7 +80,7 @@ MAX_POSITION = 1000
 MAX_DOCUMENT_ID = 200
 
 
-class SearchMixin(FormMixin):
+class SearchMixin(FallbackMixin, FormMixin):
     """Search handling shared by the HTML and JSON views.
 
     ``max_results`` caps how deep paging can go (page x page size), so a
@@ -277,14 +277,16 @@ class SearchMixin(FormMixin):
     ) -> Suggestion | None:
         """Send ``search_performed`` (``django_sift.signals``) and, when it
         found nothing, look up a "did you mean" suggestion (an extra query)."""
-        self.search_request(form).performed(results)
+        self.search_request(form).performed(results, fallback=self.fallback)
         return suggestion_for(results)
 
     async def aafter_search(
         self, form: SearchForm, results: Results[Any]
     ) -> Suggestion | None:
         # Receivers may use the database.
-        await sync_to_async(self.search_request(form).performed)(results)
+        await sync_to_async(self.search_request(form).performed)(
+            results, fallback=self.fallback
+        )
         return await asuggestion_for(results)
 
     def get_search_context(
@@ -301,6 +303,7 @@ class SearchMixin(FormMixin):
             objects if objects is not None else results.hits, results.page, paginator
         )
         context = {
+            **self.fallback_info(),
             "form": form,
             "filterset": self.filterset,
             "results": results,
@@ -382,7 +385,7 @@ class FacetValuesMixin(ThrottleMixin, SearchMixin):
         if not isinstance(asked, tuple):
             return asked
         name, field, text = asked
-        search = self.build_search(form)
+        search, _ = run(self._choose(form, self.build_search(form)))
         buckets = search.facet_values(
             field.index_field, text, size=self.facet_values_limit
         )
@@ -393,7 +396,7 @@ class FacetValuesMixin(ThrottleMixin, SearchMixin):
         if not isinstance(asked, tuple):
             return asked
         name, field, text = asked
-        search = self.build_search(form)
+        search, _ = await arun(self._choose(form, self.build_search(form)))
         buckets = await search.afacet_values(
             field.index_field, text, size=self.facet_values_limit
         )
@@ -538,7 +541,7 @@ class SearchView(ClickMixin, FacetValuesMixin, TemplateResponseMixin, View):
         form = self.get_form()
         if answer := self.early_response(form):
             return answer
-        results = search_page(self.get_search(form), self.max_results)
+        results = self.search_page(form, self.get_search(form), self.max_results)
         suggestion = self.after_search(form, results)
         objects = results.objects() if self.load_objects else None
         return self.respond(form, results, objects, suggestion)
@@ -556,7 +559,7 @@ class AsyncSearchView(SearchView):
         form = self.get_form()
         if answer := await self.aearly_response(form):
             return answer
-        results = await asearch_page(self.get_search(form), self.max_results)
+        results = await self.asearch_page(form, self.get_search(form), self.max_results)
         suggestion = await self.aafter_search(form, results)
         objects = await results.aobjects() if self.load_objects else None
         return self.respond(form, results, objects, suggestion)
@@ -607,6 +610,7 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, View):
         suggestion: Suggestion | None = None,
     ) -> dict[str, Any]:
         data = results.to_json(self.get_document_fields())
+        data.update(self.fallback_info())
         data["suggestion"] = suggestion.text if suggestion else None
         data["facets"] = self.search_request(form).facets_json(results, data["facets"])
         data["errors"] = form.errors.get_json_data() if form.is_bound else {}
@@ -645,7 +649,7 @@ class SearchJsonView(ClickMixin, FacetValuesMixin, View):
         form = self.get_form()
         if answer := self.early_response(form):
             return answer
-        results = search_page(self.get_search(form), self.max_results)
+        results = self.search_page(form, self.get_search(form), self.max_results)
         return self.respond(form, results, None, self.after_search(form, results))
 
 
@@ -661,7 +665,7 @@ class AsyncSearchJsonView(SearchJsonView):
         form = self.get_form()
         if answer := await self.aearly_response(form):
             return answer
-        results = await asearch_page(self.get_search(form), self.max_results)
+        results = await self.asearch_page(form, self.get_search(form), self.max_results)
         return self.respond(
             form, results, None, await self.aafter_search(form, results)
         )
