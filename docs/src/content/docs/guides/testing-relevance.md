@@ -246,7 +246,11 @@ To compare settings that change how documents are indexed, such as a field's lan
 When only one index is available, save its ranking before a rebuild and compare it with the rebuilt index. Keep the corpus and document ids stable so changes reflect the ranking.
 
 ```python
-from python_sift.relevance import RelevanceComparison, RelevanceReport, evaluate_relevance
+from python_sift.relevance import (
+    RelevanceComparison,
+    RelevanceReport,
+    evaluate_relevance,
+)
 
 evaluate_relevance(ArticleIndex.search, CASES).save("before.json")
 

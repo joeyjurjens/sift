@@ -316,7 +316,9 @@ class ArticleSearch(SearchView):
     fallback_spelling = True
 
     def get_fallbacks(self, form):
-        return {"any_word": Match(form.typed(), fields=(ArticleIndex.title.boosted(1),))}
+        return {
+            "any_word": Match(form.typed(), fields=(ArticleIndex.title.boosted(1),))
+        }
 ```
 
 The form keeps the visitor's text, filters and facet selections. When a fallback wins, the template context and JSON include `fallback` (the name you gave it, or `"spelling"`) and `corrected_query` (the spelling correction, otherwise null). Show the correction alongside the results. Analytics records the original input as a miss, so rescued typos don't become successful search suggestions.

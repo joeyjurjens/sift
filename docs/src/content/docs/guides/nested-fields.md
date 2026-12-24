@@ -128,10 +128,15 @@ Range selections work alongside values. For example, to find products with a red
 ```python
 variants = ProductIndex.variants
 stock = variants.stock.ranges([(None, 1), (1, 5), (5, None)], multi=True, stats=True)
-results = ProductIndex.search().pick_within(variants).facet(
-    variants.color.terms(multi=True).select("red"),
-    stock.select((1, 5)),
-).execute()
+results = (
+    ProductIndex.search()
+    .pick_within(variants)
+    .facet(
+        variants.color.terms(multi=True).select("red"),
+        stock.select((1, 5)),
+    )
+    .execute()
+)
 ```
 
 The stock buckets and minimum and maximum consider only red variants. The colour counts consider only variants with 1 to 4 units in stock. Histograms and standalone stats also use only matching elements.
