@@ -310,7 +310,7 @@ A rule must be a filter. `QueryFilters` raises `ConfigurationError` for text que
 
 For [search parameters](../reference/search-params.md), declare `q = Query(extract=rules)`. A Django search form takes `q = QueryField(extract=rules)`. Both keep the original input and apply the configured profile, prefix matching or syntax to the remaining text. If the input ends in a filter phrase, as in "quiet apartments", the visitor has finished typing "quiet", so it only matches as a whole word.
 
-Spelling suggestions cover the whole input. For "qiet apartments under 200", `results.suggest()` gives "quiet apartments under 200", so a "did you mean" link keeps the filters. sift reads the corrected input with your rules before suggesting it. If a corrected word completes another filter phrase, sift runs one more search to check that the input still finds something. It suggests nothing if the corrected input would lose a filter. Replacing the query yourself, with `search.query("other text")`, makes suggestions correct only that text.
+Spelling suggestions cover the whole input. For "qiet apartments under 200", `results.suggest()` gives "quiet apartments under 200", so a "did you mean" link keeps the filters. sift reads the corrected input with your rules before suggesting it. It rejects corrections that add, remove or change a filter, including a word that completes another filter phrase. Replacing the query yourself, with `search.query("other text")`, makes suggestions correct only that text.
 
 ## Filtering
 

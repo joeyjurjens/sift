@@ -1,7 +1,7 @@
 """Try another query only when the original has no matches."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from python_sift.backends.base.features import Feature
@@ -47,6 +47,24 @@ async def afirst_match[I: "Index"](
     return await arun(_attempts(search, alternatives, spelling))
 
 
+def _empty[I: "Index"](search: Search[I], found: Results[I]) -> Steps[bool]:
+    if found.hits or found.total:
+        return False
+    if found.total_is_exact:
+        return True
+    if found.spec.collapse is None:
+        return False
+    # Some engines only estimate group counts. Count documents with the
+    # already rewritten spec, so even rules that depend on collapse hold.
+    backend = search.get_backend()
+    spec = replace(found.spec, collapse=None)
+    checked: Results[I] = yield Call(
+        lambda: backend.execute(found.index, spec),
+        lambda: backend.aexecute(found.index, spec),
+    )
+    return checked.total_is_exact and not checked.total and not checked.hits
+
+
 def _attempts[I: "Index"](
     search: Search[I], alternatives: Mapping[str, Node] | None, spelling: bool
 ) -> Steps[MatchResult[I]]:
@@ -64,7 +82,7 @@ def _attempts[I: "Index"](
     original: Results[I] = yield Call(search.execute, search.aexecute)
     search = corrections.remembered(search, original.index, original.alias)
     initial = MatchResult(search, original, "original")
-    if original.hits or original.total or not original.total_is_exact:
+    if not (yield from _empty(search, original)):
         return initial
     if (
         spelling
@@ -72,20 +90,18 @@ def _attempts[I: "Index"](
         and search.get_backend().features.has(Feature.TEXT_SUGGEST)
     ):
         suggestion = yield from corrections.candidate(search, original.query_text)
-        if suggestion is not None:
+        whole = original._as_typed(suggestion)
+        if suggestion is not None and whole is not None:
             corrected = corrections.with_text(search, suggestion.text)
             found: Results[I] = yield Call(corrected.execute, corrected.aexecute)
-            if found.hits and (
-                yield from corrections.borne_out(corrected, suggestion, found)
-            ):
-                typed = search._interpretation
-                if typed is not None and typed.text == original.query_text:
-                    suggestion = yield from typed.verified(search, suggestion)
-                if suggestion is not None:
-                    return MatchResult(corrected, found, "spelling", suggestion)
+            if found.hits:
+                if (yield from corrections.borne_out(corrected, suggestion, found)):
+                    return MatchResult(corrected, found, "spelling", whole)
+            elif choices and not (yield from _empty(corrected, found)):
+                return initial
     for name, query in choices:
         other = search.query(query)
         found = yield Call(other.execute, other.aexecute)
-        if found.hits or found.total or not found.total_is_exact:
+        if not (yield from _empty(other, found)):
             return MatchResult(other, found, name)
     return initial

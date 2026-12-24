@@ -6,23 +6,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from python_sift.backends.base.steps import Steps
 from python_sift.exceptions import ConfigurationError, FieldError
-from python_sift.query import corrections
 from python_sift.query.nodes import (
     Compare,
     Comparison,
     Hybrid,
-    Match,
     Nearest,
     NearestText,
     Node,
     Pinned,
     SimilarTo,
     TextNode,
-    UserQuery,
     ValueMatch,
-    transform,
 )
 from python_sift.query.spelling import Suggestion, correct
 from python_sift.schema.fields import Field, Numeric, Ordered
@@ -117,38 +112,8 @@ class Interpretation:
 
     def corrected(self, suggestion: Suggestion) -> Suggestion | None:
         """``suggestion``, a correction of ``text``, for the whole input:
-        filter phrases as typed, the other words corrected. ``None`` when
-        that input would lose one of the filters."""
-        found = self._corrected(suggestion)
-        return found[0] if found is not None else None
-
-    def verified(
-        self, search: "Search[Any]", suggestion: Suggestion
-    ) -> Steps[Suggestion | None]:
-        """``corrected()``, for a ``suggestion`` that ``search`` bears out.
-        A corrected word can complete a filter phrase; what the input then
-        finds takes another search to know."""
-        found = self._corrected(suggestion)
-        if found is None:
-            return None
-        whole, reading = found
-        if reading.text == suggestion.text and reading.matches == self.matches:
-            return whole
-        search = corrections.with_text(
-            search.filter(*(match.condition for match in reading.matches)),
-            reading.text,
-        )
-        query = search.spec.query
-        if not reading.text or query is None:
-            search = search.query(None)
-        elif reading.ends_in_match:
-            search = search.query(transform(query, _whole_words))
-        proven = Suggestion(reading.text, {})
-        return whole if (yield from corrections.borne_out(search, proven)) else None
-
-    def _corrected(
-        self, suggestion: Suggestion
-    ) -> tuple[Suggestion, "Interpretation"] | None:
+        filter phrases as typed, the other words corrected. ``None`` if
+        following it would search for different text or change the filters."""
         parts: list[str] = []
         at = 0
         for start, end in self._kept:
@@ -158,16 +123,13 @@ class Interpretation:
             at = end
         source = "".join((*parts, self.source[at:]))
         reading = self._rules.parse(source)
-        conditions = [match.condition for match in reading.matches]
-        if any(match.condition not in conditions for match in self.matches):
+        if (
+            reading.text != suggestion.text
+            or reading.matches != self.matches
+            or reading.ends_in_match != self.ends_in_match
+        ):
             return None
-        return replace(suggestion, text=source), reading
-
-
-def _whole_words(node: Node) -> Node:
-    if isinstance(node, Match | UserQuery) and node.prefix_last:
-        return replace(node, prefix_last=False)
-    return node
+        return replace(suggestion, text=source)
 
 
 @dataclass

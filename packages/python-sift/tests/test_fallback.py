@@ -1,11 +1,12 @@
 import asyncio
+from dataclasses import replace
 
 import pytest
 
 import python_sift as sift
 from python_sift import indexing
 from python_sift.fallback import afirst_match, first_match
-from python_sift.query import curation
+from python_sift.query import curation, rewrite
 from python_sift.query.curation import Curation
 from python_sift.schema import translations
 from python_sift.testing import PLACES
@@ -64,6 +65,92 @@ def test_original_wins_on_a_match_or_when_everything_misses(places):
         chosen = first_match(places.query(text), {"other": sift.Match("missing")})
         assert chosen.strategy == "original"
         assert chosen.results.query_text == text
+
+
+def test_estimated_empty_groups_are_checked_with_the_same_restrictions(
+    places, monkeypatch
+):
+    def restrict_groups(index, spec, backend):
+        if spec.collapse:
+            return replace(spec, filters=(*spec.filters, Place.price < 200))
+        return spec
+
+    monkeypatch.setattr(rewrite, "rewriters", [restrict_groups])
+    backend = places.get_backend()
+    execute = backend._execute
+    asked = []
+
+    def estimate(index, spec):
+        asked.append(spec.collapse)
+        return replace(execute(index, spec), total_is_exact=spec.collapse is None)
+
+    monkeypatch.setattr(backend, "_execute", estimate)
+    # The facet excludes the garden and the rewriter excludes the city loft.
+    search = (
+        places.query("garden")
+        .facet(Place.kind.terms().select("apartment"))
+        .collapse(Place.kind)
+    )
+    choices = {"city": sift.Match("city"), "nearby": sift.Match("sea")}
+    for chosen in (
+        first_match(search, choices),
+        asyncio.run(afirst_match(search, choices)),
+    ):
+        assert chosen.strategy == "nearby"
+        assert [hit.id for hit in chosen.results] == ["4"]
+        assert chosen.search.spec.collapse == chosen.results.spec.collapse == "kind"
+        assert not chosen.results.total_is_exact
+    assert asked == ["kind", None, "kind", None, "kind"] * 2
+
+
+@pytest.mark.parametrize("text", ["forest", "absent"])
+def test_an_unconfirmed_group_count_does_not_trigger_fallback(
+    places, monkeypatch, text
+):
+    backend = places.get_backend()
+    execute = backend._execute
+
+    def estimate(index, spec):
+        found = execute(index, spec)
+        if spec.collapse:
+            return replace(found, hits=(), total=0, total_is_exact=False)
+        return replace(found, total_is_exact=bool(found.hits))
+
+    monkeypatch.setattr(backend, "_execute", estimate)
+    search = places.query(text).collapse(Place.kind)
+    choices = {"nearby": sift.Match("sea")}
+    for chosen in (
+        first_match(search, choices),
+        asyncio.run(afirst_match(search, choices)),
+    ):
+        assert chosen.strategy == "original"
+        assert chosen.results.spec.collapse == "kind"
+        assert not chosen.results.hits
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_an_empty_collapsed_correction_needs_confirmation_before_the_next_query(
+    places, monkeypatch, confirmed
+):
+    backend = places.get_backend()
+    execute = backend._execute
+
+    def estimate(index, spec):
+        found = execute(index, spec)
+        if spec.collapse or (spec.query == sift.Match("cottage") and not confirmed):
+            return replace(found, total_is_exact=False)
+        return found
+
+    monkeypatch.setattr(backend, "_execute", estimate)
+    search = (
+        places.query("cotage").filter(Place.kind == "apartment").collapse(Place.kind)
+    )
+    choices = {"nearby": sift.Match("sea")}
+    for chosen in (
+        first_match(search, choices, spelling=True),
+        asyncio.run(afirst_match(search, choices, spelling=True)),
+    ):
+        assert chosen.strategy == ("nearby" if confirmed else "original")
 
 
 def test_rejects_rechoosing_a_query_mid_search(places):

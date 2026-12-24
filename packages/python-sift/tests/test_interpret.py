@@ -212,17 +212,30 @@ def test_a_suggestion_leaves_words_inside_filter_phrases_alone(places):
     assert suggested(results) == 'LFOT "loft"'
 
 
-def test_a_correction_that_completes_a_phrase_must_still_find_something(places):
-    results = Params.parse({"q": "garedn under 130"}).search().execute()
-    assert suggested(results) == "garden under 130"
-    assert sorted(ids(Params.parse({"q": "garden under 130"}).search())) == ["1", "3"]
-
-    rules = QueryFilters(
-        {"garden": Place.kind == "apartment", "under": Bound(Place.price, "lt")}
-    )
-    results = rules.parse("garedn under 150").apply(places).execute()
+@pytest.mark.parametrize(
+    ("typed", "corrected"),
+    [("cabni garedn", "cabin garden"), ("garedn under 130", "garden under 130")],
+)
+def test_a_correction_cannot_turn_text_into_a_filter(places, typed, corrected):
+    search = Params.parse({"q": typed}).search()
+    results = search.execute()
+    assert not results.hits
+    assert results.query_text
+    correction = search.suggest(results.query_text)
+    assert correction is not None
+    literal = search.query(correction.text)
+    followed = Params.parse({"q": corrected}).search()
+    assert ids(literal) and ids(followed)
+    assert literal.spec.filters != followed.spec.filters
     assert suggested(results) is None
-    assert suggested(results, verify=False) == "garden under 150"
+    assert suggested(results, verify=False) is None
+    choices = {"nearby": sift.Match("sea")}
+    for fallback in (
+        first_match(search, choices, spelling=True),
+        asyncio.run(afirst_match(search, choices, spelling=True)),
+    ):
+        assert fallback.strategy == "nearby"
+        assert fallback.suggestion is None
 
 
 def test_a_correction_that_completes_a_phrase_leaves_the_last_word_whole(places):
@@ -255,9 +268,12 @@ def test_a_correction_that_would_drop_a_filter_isnt_suggested(places):
             "garden homes": Place.amenities == "garden",
         }
     )
-    results = rules.parse("garedn homes").apply(places).execute()
+    search = rules.parse("garedn homes").apply(places)
+    results = search.execute()
     assert suggested(results) is None
     assert suggested(results, verify=False) is None
+    assert first_match(search, spelling=True).strategy == "original"
+    assert asyncio.run(afirst_match(search, spelling=True)).strategy == "original"
 
 
 def test_a_replaced_query_is_corrected_on_its_own(places):

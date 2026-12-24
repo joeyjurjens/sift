@@ -211,7 +211,7 @@ class Results[I: "Index"]:
 
         When phrases of the input became filters (``python_sift.interpret``),
         the suggestion is the whole input, with those phrases as typed.
-        There is none if the corrected input would lose one of the filters.
+        There is none if the corrected input would change the filters.
 
         None also when the backend has no suggestions (``Feature.TEXT_SUGGEST``),
         there was no text, or the results were pickled, which leaves out the
@@ -255,10 +255,7 @@ class Results[I: "Index"]:
         if self._search is None:
             return None
         suggestion = yield from corrections.verified(self._search, text)
-        typed = self._search._interpretation
-        if suggestion is None or typed is None:
-            return suggestion
-        return (yield from typed.verified(self._search, suggestion))
+        return self._as_typed(suggestion)
 
     def _suggesting_backend(self) -> Any:
         from python_sift.backends.base.features import Feature
