@@ -1126,6 +1126,20 @@ class TestMeilisearchBackend(BackendConformance):
             assert [hit.id for hit in (*first.hits, *rest.hits)] == expected
             assert [hit.id for hit in ranked.scan(size=2)] == expected
 
+    def test_blank_groups_keep_their_native_identity_with_pins(self, backend, loaded):
+        search = loaded.ensure(
+            backend,
+            ShirtIndex,
+            [
+                shirt(i, brand, [])
+                for i, brand in enumerate(("", "", " ", "Acme", "acme"), 1)
+            ],
+        )
+        ranked = search.order_by(ShirtIndex.rank.asc()).collapse(ShirtIndex.brand)
+        expected = [hit.id for hit in ranked.execute()]
+        pinned = ranked.query(sift.Pinned(("1",), sift.Everything()))
+        assert [hit.id for hit in pinned.execute()] == expected
+
     def test_combinations_meilisearch_cant_run_are_refused(self, search) -> None:
         index = ConformancePlaceIndex
         pinned = search.query(sift.Pinned(("2",), sift.Everything()))
