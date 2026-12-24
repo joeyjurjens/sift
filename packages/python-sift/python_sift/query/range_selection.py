@@ -20,7 +20,6 @@ from python_sift.results import Bucket, FacetResult, FacetResults
 
 if TYPE_CHECKING:
     from python_sift.backends.base.base import BaseBackend
-    from python_sift.query.cursor import Snapshot
     from python_sift.query.search import SearchSpec
     from python_sift.results import Results
     from python_sift.schema.index import Index
@@ -131,16 +130,5 @@ def _over_snapshot[I: "Index"](
         # No cursor reaches the caller to close a snapshot opened here. One
         # from the caller's cursor stays open for a retry.
         if opened and snapshot is not None:
-            try:
-                yield _closing(backend, snapshot)
-            except Exception as failure:  # noqa: BLE001 - the search's error matters
-                error.add_note(f"Closing its snapshot failed too: {failure!r}")
+            yield from backend.release_snapshot(snapshot, error)
         raise
-
-
-def _closing(backend: "BaseBackend", snapshot: "Snapshot") -> Call[None]:
-    def close() -> None:
-        backend.close_snapshot(snapshot)
-
-    # Shielded, so cancelling the search once more doesn't stop the close.
-    return Call(close, lambda: asyncio.shield(backend.run_blocking(close)))

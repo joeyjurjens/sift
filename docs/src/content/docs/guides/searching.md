@@ -450,7 +450,9 @@ more = walk.page(1, size=100).after(first.next_cursor).execute()
 
 The cursor holds the snapshot's ID, so later pages only need `after(cursor)`. Each page keeps the snapshot open for another `keep_alive` seconds, which can be 1 to 3600.
 
-Elasticsearch and OpenSearch open a point in time in the engine. Other built-in backends fetch the ordered hits on the first request and keep them in memory. This has a few limits:
+Hybrid searches page by number and refuse snapshots on every backend. Elasticsearch and OpenSearch open a point in time in the engine. Relaxed searches reuse it as words are dropped, and selected range facets count on the same snapshot as the hits.
+
+Other built-in backends fetch the ordered hits on the first request and keep them in memory. This has a few limits:
 
 - Later pages need the **same backend instance** and the same search. A different worker or a restart loses the snapshot. An expired or missing snapshot raises `InvalidCursor`.
 - Each backend instance holds up to 32 open snapshots, each with up to 10,000 hits or the engine's smaller limit. Larger searches, inexact totals, `native()` hooks, hybrid searches and collapsed results raise `UnsupportedFeature`. Narrow the search or use plain cursors instead.

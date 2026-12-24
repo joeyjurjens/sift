@@ -270,6 +270,13 @@ class BaseBackend:
             and positions.position_of(spec.after) is None
         ):
             raise InvalidCursor("Use a cursor from the proximity ranking.")
+        if spec.snapshot is not None and hybrid.find_hybrid(spec) is not None:
+            # Hybrid rankings have no cursor to carry a snapshot to the next page.
+            raise UnsupportedFeature(
+                "hybrid searches over a snapshot",
+                backend=self.alias,
+                hint="Page by number without snapshot().",
+            )
         if (
             spec.snapshot is not None
             and self.features.support(Feature.PAGINATION_SNAPSHOT) is Support.EMULATED
@@ -634,6 +641,21 @@ class BaseBackend:
     def close_snapshot(self, snapshot: cursor.Snapshot) -> None:
         """Release a snapshot before it expires; ``scan()`` does this itself."""
         self._snapshots.close(snapshot)
+
+    def release_snapshot(
+        self, snapshot: cursor.Snapshot, error: BaseException | None = None
+    ) -> Steps[None]:
+        """Close a snapshot without masking the failure that ended the search."""
+
+        def close() -> None:
+            self.close_snapshot(snapshot)
+
+        try:
+            yield Call(close, lambda: asyncio.shield(self.run_blocking(close)))
+        except Exception as failure:
+            if error is None:
+                raise
+            error.add_note(f"Closing its snapshot failed too: {failure!r}")
 
     def analyze(self, index: type["Index"], field: str, text: str) -> list[str]:
         """The tokens ``field``'s text analysis makes of ``text`` (``Feature.TEXT_ANALYZE``).

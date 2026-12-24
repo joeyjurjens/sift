@@ -10,12 +10,13 @@ find nothing pay for it.
 
 Every relaxing ``Match`` in the query loses its last word together: a
 profile searches the same typed text in several fields, so its parts stay
-in step.
+in step. The tries of a ``snapshot()`` search all read the same snapshot.
 """
 
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.query import spacing
 from python_sift.query.nodes import Match, Node, transform
 from python_sift.text.words import WORD
@@ -78,20 +79,39 @@ def settled(spec: "SearchSpec") -> "SearchSpec":
 def execute[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> "Results[I]":
-    while True:
-        found = backend.execute(index, settled(spec))
-        fewer = without_last_word(spec) if found.total == 0 else None
-        if fewer is None:
-            return found
-        spec = fewer
+    return run(_search(backend, index, spec))
 
 
 async def aexecute[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> "Results[I]":
-    while True:
-        found = await backend.aexecute(index, settled(spec))
-        fewer = without_last_word(spec) if found.total == 0 else None
-        if fewer is None:
-            return found
-        spec = fewer
+    return await arun(_search(backend, index, spec))
+
+
+def _search[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+) -> Steps["Results[I]"]:
+    given = snapshot = spec.snapshot
+    try:
+        while True:
+            attempt = settled(spec)
+            found: Results[I] = yield Call(
+                lambda: backend.execute(index, attempt),
+                lambda: backend.aexecute(index, attempt),
+            )
+            # Its id can change with every request; the next needs the latest.
+            snapshot = found.spec.snapshot
+            fewer = without_last_word(spec) if found.total == 0 else None
+            if fewer is None:
+                return found
+            spec = replace(fewer, snapshot=snapshot)
+    except GeneratorExit:
+        # An abandoned coroutine can't wait on anything any more; the
+        # snapshot expires after keep_alive.
+        raise
+    except BaseException as error:
+        # No cursor reaches the caller to close a snapshot an earlier try
+        # opened. One from the caller's cursor stays open for a retry.
+        if given and given.id is None and snapshot and snapshot.id is not None:
+            yield from backend.release_snapshot(snapshot, error)
+        raise

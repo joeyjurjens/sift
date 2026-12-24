@@ -1,4 +1,3 @@
-import asyncio
 import datetime as dt
 import sys
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
@@ -470,6 +469,7 @@ class Search[I: "Index"]:
         seen: set[str] = set()
         total = None
         snapshot = None
+        failure = None
         try:
             while True:
                 results = search.execute()
@@ -480,9 +480,12 @@ class Search[I: "Index"]:
                 if following is None:
                     return
                 search = following
+        except BaseException as error:
+            failure = error
+            raise
         finally:
             if snapshot is not None:
-                backend.close_snapshot(snapshot)
+                run(backend.release_snapshot(snapshot, failure))
 
     async def ascan(self, *, size: int = 500) -> "AsyncIterator[Hit[I]]":
         backend = self.get_backend()
@@ -490,6 +493,7 @@ class Search[I: "Index"]:
         seen: set[str] = set()
         total = None
         snapshot = None
+        failure = None
         try:
             while True:
                 results = await search.aexecute()
@@ -501,9 +505,12 @@ class Search[I: "Index"]:
                 if following is None:
                     return
                 search = following
+        except BaseException as error:
+            failure = error
+            raise
         finally:
             if snapshot is not None:
-                await asyncio.to_thread(backend.close_snapshot, snapshot)
+                await arun(backend.release_snapshot(snapshot, failure))
 
     def _numbered_scan(self) -> bool:
         query = self.spec.query

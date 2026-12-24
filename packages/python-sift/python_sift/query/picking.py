@@ -297,10 +297,10 @@ def counted(
             found.append((yield from counter.count(count)))
         spec = replace(results.spec, snapshot=counter.snapshot)
         return _merge(replace(results, spec=spec), found)
-    except (Exception, asyncio.CancelledError):
+    except (Exception, asyncio.CancelledError) as error:
         snapshot = counter.snapshot
         if opened and snapshot is not None and snapshot.id is not None:
-            yield backend.blocking(lambda: backend.close_snapshot(snapshot))
+            yield from backend.release_snapshot(snapshot, error)
         raise
 
 
