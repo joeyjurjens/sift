@@ -110,6 +110,21 @@ def test_pages_split_the_native_order_without_gaps_or_repeats(text, size):
     assert len(set(walked)) == 25
 
 
+@pytest.mark.parametrize(("size", "limit"), [(4, 26), (6, 26), (7, 26), (5, 25)])
+def test_position_cursor_can_reach_the_last_hit_inside_the_window(size, limit):
+    emulating(
+        Feature.PAGINATION_CURSOR, limits=Limits(max_page_size=7, max_total_hits=limit)
+    )
+    search = TrackIndex.search().order_by(TrackIndex.plays.desc())
+    expected = ids(search.using(NATIVE).page(1, size=100).execute())
+    assert [hit.id for hit in search.scan(size=size)] == expected
+    before = search.page(3, size=7).execute()
+    assert before.next_cursor
+    last = asyncio.run(search.page(1, size=size).after(before.next_cursor).aexecute())
+    assert ids(last) == expected[21:]
+    assert last.page_size == size
+
+
 def test_every_page_ranks_the_same_batches(requests):
     boosted().page(1, size=3).execute()
     first = list(requests)

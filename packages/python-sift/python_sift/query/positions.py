@@ -12,10 +12,12 @@ would not.
 """
 
 from dataclasses import replace
+from math import gcd
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.features import Feature, Support
-from python_sift.exceptions import InvalidCursor
+from python_sift.backends.base.steps import Call, Steps
+from python_sift.exceptions import InvalidCursor, UnsupportedFeature
 from python_sift.query import cursor
 from python_sift.query.sorting import SCORE, by_score
 
@@ -69,40 +71,49 @@ def numbered[I: "Index"](results: "Results[I]", start: int) -> "Results[I]":
     )
 
 
-def _plan(spec: "SearchSpec") -> tuple["SearchSpec", int, int]:
+def page[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+) -> Steps["Results[I]"]:
     position = position_of(spec.after)
     assert position is not None
     if spec.after_sort != cursor.sort_fingerprint(spec.sort, by_score(spec)):
         raise InvalidCursor("This cursor came from a search with another sort.")
     start = position + 1
-    page, skip = divmod(start, spec.page_size)
-    return replace(spec, after=None, after_sort="", page=page + 1), start, skip
-
-
-def _cut[I: "Index"](
-    spec: "SearchSpec", first: "Results[I]", more: "Results[I] | None", skip: int
-) -> "Results[I]":
-    hits = [*first.hits, *(more.hits if more is not None else ())]
-    return replace(first, spec=spec, hits=tuple(hits[skip : skip + spec.page_size]))
-
-
-def execute[I: "Index"](
-    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
-) -> "Results[I]":
-    plain, start, skip = _plan(spec)
-    first = backend.execute(index, plain)
-    more = backend.execute(index, replace(plain, page=plain.page + 1)) if skip else None
-    return numbered(_cut(spec, first, more, skip), start)
-
-
-async def aexecute[I: "Index"](
-    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
-) -> "Results[I]":
-    plain, start, skip = _plan(spec)
-    first = await backend.aexecute(index, plain)
-    more = (
-        await backend.aexecute(index, replace(plain, page=plain.page + 1))
-        if skip
-        else None
-    )
-    return numbered(_cut(spec, first, more, skip), start)
+    limit = backend.features.limits.max_total_hits
+    size = spec.page_size
+    first = None
+    hits = []
+    while len(hits) < spec.page_size:
+        offset = start + len(hits)
+        if limit and offset >= limit:
+            raise UnsupportedFeature(f"results beyond {limit}", backend=backend.alias)
+        if limit and (offset // size + 1) * size > limit:
+            # A final short page must still end inside the engine's window.
+            size = gcd(offset, limit)
+        number, skip = divmod(offset, size)
+        plain = replace(
+            spec, after=None, after_sort="", page=number + 1, page_size=size
+        )
+        found: Results[I] = yield Call(
+            lambda: backend.execute(index, plain),
+            lambda: backend.aexecute(index, plain),
+        )
+        if first is None:
+            first = found
+        elif found.total != first.total:
+            raise UnsupportedFeature("paging a changing ranking", backend=backend.alias)
+        hits.extend(found.hits[skip : skip + spec.page_size - len(hits)])
+        if found.total_is_exact and start + len(hits) >= found.total:
+            break
+        if len(found.hits) < size:
+            if found.total_is_exact or (
+                limit and number * size + len(found.hits) >= limit
+            ):
+                raise UnsupportedFeature(
+                    "paging an incomplete ranking", backend=backend.alias
+                )
+            break
+    assert first is not None
+    if len({hit.id for hit in hits}) != len(hits):
+        raise UnsupportedFeature("paging a changing ranking", backend=backend.alias)
+    return numbered(replace(first, spec=spec, hits=tuple(hits)), start)

@@ -10,7 +10,14 @@ from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import arun, run
 from python_sift.display.highlight import Snippets
 from python_sift.exceptions import FieldError, UnsupportedFeature
-from python_sift.query import corrections, localize, matching, picking, profiles
+from python_sift.query import (
+    corrections,
+    localize,
+    matching,
+    picking,
+    positions,
+    profiles,
+)
 from python_sift.query import cursor as cursor_tokens
 from python_sift.query.facets import Facet, one_per_field, selection_filters
 from python_sift.query.hybrid import check_hybrid
@@ -508,6 +515,10 @@ class Search[I: "Index"]:
         self, results: "Results[I]", seen: set[str], total: int | None
     ) -> Self | None:
         if not self._numbered_scan():
+            if results.total_is_exact and results.hits:
+                last = positions.position_of(results.hits[-1].sort_key)
+                if last is not None and last + 1 == results.total:
+                    return None
             return self.after(token) if (token := results.next_cursor) else None
         received = len(seen) + len(results.hits)
         seen.update(hit.id for hit in results)

@@ -277,12 +277,7 @@ class BaseBackend:
             return (yield from self._snapshots.page(self, index, spec))
         if spec.after is not None and positions.position_of(spec.after) is not None:
             # A cursor holding a position: the pages that cover it.
-            return (
-                yield Call(
-                    lambda: positions.execute(self, index, spec),
-                    lambda: positions.aexecute(self, index, spec),
-                )
-            )
+            return (yield from positions.page(self, index, spec))
         if (
             positions.needed(self, spec)
             or minimum.needed(self, spec)
