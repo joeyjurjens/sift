@@ -8,6 +8,7 @@ from python_sift.backends.hosted import facets
 from python_sift.backends.hosted.numbers import Span
 from python_sift.backends.hosted.text import finds_nothing
 from python_sift.backends.meilisearch.compiler import FilterCompiler, text_query
+from python_sift.backends.meilisearch.schema import vector_presence
 from python_sift.backends.meilisearch.values import (
     ID_FIELD,
     KEY_FIELD,
@@ -23,7 +24,7 @@ from python_sift.backends.meilisearch.values import (
 )
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, UnsupportedFeature
-from python_sift.query.nodes import DocumentIds, FieldNode, Within
+from python_sift.query.nodes import DocumentIds, FieldNode, Nearest, NearestText, Within
 from python_sift.query.sorting import SCORE
 
 if TYPE_CHECKING:
@@ -248,6 +249,11 @@ def plan(
     filters = FilterCompiler(index, alias, elements)
     text = text_query(index, spec.query, alias)
     base = [filters.compile(node) for node in spec.filters]
+    if (
+        isinstance(spec.query, Nearest | NearestText)
+        and index.get_field(spec.query.field).null
+    ):
+        base.append(f"{vector_presence(spec.query.field)} = true")
     if finds_nothing(spec.query):
         base.append(f"{KEY_FIELD} NOT EXISTS")
     chosen = facets.selections(spec, filters.compile)

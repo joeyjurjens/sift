@@ -1185,11 +1185,26 @@ class PostgresBackend(SqlBackend):
             index_elements=[table.c.index_name, table.c.doc_id],
             set_={"data": statement.excluded.data, "search": statement.excluded.search},
         )
+        vector_fields = {
+            key
+            for key, field in index.get_fields().items()
+            if isinstance(field, VectorField)
+        }
+
+        def encoded(doc: Document) -> str:
+            data = index.to_json(doc.data)
+            # The partial HNSW index uses key presence. JSON null would be
+            # cast to the literal text "null", which isn't a pgvector.
+            for key in vector_fields:
+                if data.get(key) is None:
+                    data.pop(key, None)
+            return json.dumps(data)
+
         rows = [
             {
                 "index_name": name,
                 "doc_id": doc.id,
-                "data": json.dumps(index.to_json(doc.data)),
+                "data": encoded(doc),
                 **{
                     f"text_{n}": self._text(doc.data.get(field))
                     for n, field in enumerate(configured)

@@ -149,7 +149,9 @@ ImageIndex.search().query(ImageIndex.embedding.nearest(query_vector, k=20))
 
 ## Searching
 
-`nearest_text()` embeds the text and finds the closest documents. `nearest()` does the same for a vector you already have. Both combine with filters:
+`nearest_text()` embeds the text and finds the closest documents. `nearest()` does the same for a vector you already have. With `VectorField(null=True)`, documents without a vector don't take up any of the `k` places. On Meilisearch, rebuild existing indexes with nullable vectors to populate the per-field presence flag.
+
+Both combine with filters:
 
 ```python
 RentalIndex.search().query(

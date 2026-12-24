@@ -43,6 +43,12 @@ def text_attribute(name: str) -> str:
     return f"sift_text_{name}"
 
 
+def vector_presence(name: str) -> str:
+    # Semantic search fills spare places with documents lacking a vector.
+    # A boolean avoids indexing every dimension as a filterable number.
+    return f"sift_has_vector_{name}"
+
+
 def embedder(name: str) -> str:
     """The Meilisearch embedder of vector field ``name``."""
     return f"sift_{name}"
@@ -157,6 +163,8 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     filterable = {KEY_FIELD}
     sortable = {KEY_FIELD}
     for name, declared in fields.items():
+        if isinstance(declared, VectorField) and declared.null:
+            filterable.add(vector_presence(name))
         if (
             declared.filterable
             or declared.facetable
@@ -252,8 +260,10 @@ def to_meili(index: type["Index"], doc: Document) -> Json:
     if vector_fields:
         embedded = engine_embedded(index)
         vectors: Json = {}
-        for name in vector_fields:
+        for name, field in vector_fields.items():
             value = doc.data.get(name)
+            if field.null:
+                body[vector_presence(name)] = value is not None
             if name not in embedded:
                 vectors[embedder(name)] = None if value is None else list(value)
                 continue

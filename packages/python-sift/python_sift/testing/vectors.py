@@ -7,7 +7,9 @@ import pytest
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, ids, requires, run_async
+from python_sift.schema.fields import TextField, VectorField
+from python_sift.schema.index import Index
+from python_sift.testing.base import ConformanceBase, Loaded, ids, requires, run_async
 from python_sift.testing.documents import (
     STORIES,
     ConformancePlaceIndex,
@@ -16,6 +18,32 @@ from python_sift.testing.documents import (
 
 
 class VectorConformance(ConformanceBase):
+    def test_nearest_counts_only_documents_with_vectors(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.VECTOR_NEAREST)
+
+        class Images(Index):
+            title = TextField()
+            embedding = VectorField(dims=3, null=True)
+
+            class Meta:
+                name = "sift_sparse_images"
+
+        search = loaded.ensure(
+            backend,
+            Images,
+            [
+                {"id": 1, "title": "first", "embedding": (0.9, 0.1, 0.0)},
+                {"id": 2, "title": "missing", "embedding": None},
+                {"id": 3, "title": "third", "embedding": (0.6, 0.0, 0.8)},
+            ],
+        )
+        ranked = search.query(Images.embedding.nearest((1, 0, 0), k=5))
+        page = ranked.page(1, size=1).execute()
+        assert page.total == 2
+        assert [hit.id for hit in ranked.scan(size=1)] == ["1", "3"]
+
     def test_scans_walk_the_whole_vector_ranking(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
