@@ -1,0 +1,49 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block heading %}<h1>{% translate "Move results up or down" %}</h1><p>{% translate "Rules such as “in stock first” or “sale items lower”. They count when results are in order of relevance, all of them together, and a much better match can still come first. Changes apply at once." %}</p>{% endblock %}
+
+{% block actions %}{% if can_edit and can_add %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% include "sift/console/icon.html" with name="plus" %}{% translate "New rule" %}</a>{% endif %}{% endblock %}
+
+{% block page %}
+{% if limit %}<div class="sift-banner sift-banner-warn" role="status"><p>{{ limit }}</p></div>{% endif %}
+{% if rows %}
+<section class="sift-card sift-narrow sift-ranking-list" aria-label="{% translate 'Rules' %}">
+  <ul class="sift-rule-list">
+    {% for row in rows %}{% with rule=row.rule %}
+    <li class="sift-rule{% if not rule.enabled %} sift-rule-off{% endif %}">
+      <div class="sift-rule-main">
+        <div class="sift-rule-words">
+          {% include "sift/console/ranking_rules/effect.html" %}
+          <a class="sift-rule-sentence" href="{{ row.url }}">{{ row.items }}</a>
+        </div>
+        <p class="sift-rule-meta">
+          {% include "sift/console/ranking_rules/where.html" %}
+          {% if row.status == "scheduled" or row.status == "ended" %}{% include "sift/console/merchandising/status.html" with status=row.status %}{% endif %}
+          {% if rule.note %}<span>{{ rule.note }}</span>{% endif %}
+        </p>
+        {% if row.problem and rule.enabled %}<p class="sift-rule-problem"><strong>{% translate "Does nothing now." %}</strong> {{ row.problem }}</p>{% endif %}
+      </div>
+      {% if can_edit %}
+      <form method="post" class="sift-icon-actions">{% csrf_token %}<input type="hidden" name="pk" value="{{ rule.pk }}">
+        {% blocktranslate asvar in_use with rule=row.items %}Use “{{ rule }}”{% endblocktranslate %}{% include "sift/console/yes_no_buttons.html" with name="action" value="toggle" current=rule.enabled label=in_use %}
+        <a class="sift-icon-action" href="{{ row.url }}" aria-label="{% blocktranslate with rule=row.items %}Edit “{{ rule }}”{% endblocktranslate %}" title="{% translate 'Edit' %}">{% include "sift/console/icon.html" with name="edit" %}</a>
+        <button type="submit" name="action" value="delete" class="sift-icon-action sift-danger-action" aria-label="{% blocktranslate with rule=row.items %}Delete “{{ rule }}”{% endblocktranslate %}" title="{% translate 'Delete' %}" data-confirm="{% blocktranslate with rule=row.items %}Delete the rule “{{ rule }}”?{% endblocktranslate %}">{% include "sift/console/icon.html" with name="trash" %}</button>
+      </form>
+      {% elif not rule.enabled %}{% include "sift/console/merchandising/status.html" with status=row.status %}
+      {% endif %}
+    </li>
+    {% endwith %}{% endfor %}
+  </ul>
+</section>
+{% elif can_add %}
+<div class="sift-empty-state">
+  <p>{% translate "No rules yet. With one, items that are in stock, new or your own brand can come higher, and others lower, without pinning them one by one." %}</p>
+  {% if can_edit %}<a class="sift-btn sift-btn-primary" href="{{ new_url }}">{% translate "Make the first rule" %}</a>{% endif %}
+</div>
+{% else %}
+<div class="sift-empty-state">
+  <p>{% translate "Rules look at fields visitors can narrow results by, and this search index has none yet. Turn that on for a field first, under Fields." %}</p>
+</div>
+{% endif %}
+{% endblock %}

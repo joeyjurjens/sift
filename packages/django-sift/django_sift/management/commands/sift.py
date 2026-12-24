@@ -23,6 +23,11 @@ ACTIONS = {
         "old ones until the new set is complete."
     ),
     "flush": "Sync task mode's pending changes (the outbox) now, e.g. from cron.",
+    "popularity": (
+        "Refresh the popularity of documents in indexes with a PopularityField, "
+        "from what visitors clicked and bought. The daily prune_search_analytics "
+        "does this too."
+    ),
     "check": (
         "Check that each backend would take the searches the project runs "
         "(profiles, autocomplete, every search form), without sending any. Exits "
@@ -46,13 +51,14 @@ class Command(BaseCommand):
                 metavar="NAME",
                 help="Only this index (repeatable). Default: all registered indexes.",
             )
-            action.add_argument(
-                "--backend",
-                action="append",
-                dest="aliases",
-                metavar="ALIAS",
-                help="Only this backend alias (repeatable). Default: each index's backends.",
-            )
+            if name != "popularity":  # an index's backends share its scores
+                action.add_argument(
+                    "--backend",
+                    action="append",
+                    dest="aliases",
+                    metavar="ALIAS",
+                    help="Only this backend alias (repeatable). Default: each index's backends.",
+                )
             if name == "relevance":
                 action.add_argument(
                     "cases", metavar="FILE", help="JSON relevance cases."
@@ -119,6 +125,9 @@ class Command(BaseCommand):
             return
         if action == "flush":
             self.flush(options)
+            return
+        if action == "popularity":
+            self.popularity(options)
             return
         if action == "check":
             self.check_searches(options)
@@ -261,6 +270,33 @@ class Command(BaseCommand):
         )
         for name, error in report.errors.items():
             self.stdout.write(self.style.ERROR(f"  {name}: {error}"))
+
+    def popularity(self, options: dict[str, Any]) -> None:
+        from django.apps import apps
+
+        from python_sift.schema.popularity import fields_of
+
+        if not apps.is_installed("django_sift.contrib.analytics"):
+            raise CommandError(
+                'Popularity is measured by "django_sift.contrib.analytics": add it '
+                "to INSTALLED_APPS and run migrate."
+            )
+        from django_sift.contrib.analytics.popularity import refresh_all
+
+        chosen = self.selected_indexes(options["indexes"])
+        having = [index for index in chosen if fields_of(index)]
+        if options["indexes"] and len(having) < len(chosen):
+            missing = ", ".join(i._meta.name for i in chosen if i not in having)
+            raise CommandError(f"No PopularityField on {missing}.")
+        if not having:
+            self.stdout.write("No index has a PopularityField.")
+        report = refresh_all(having)
+        for name, count in report.written.items():
+            self.stdout.write(f"Updated the popularity of {count} {name} documents.")
+        for name, error in report.errors.items():
+            self.stdout.write(self.style.ERROR(f"{name}: {error}"))
+        if report.errors:
+            raise CommandError("Couldn't refresh the popularity in every index.")
 
     def status(
         self, index: type[Index], aliases: tuple[str, ...], options: dict[str, Any]

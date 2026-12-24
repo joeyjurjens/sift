@@ -1,6 +1,6 @@
 """What visitors search for and what it leads to, counted per day.
 
-Every row is for one day, so the retention period (``retention_days``)
+Every row but ``DocumentPopularity``'s is for one day, so the retention period (``retention_days``)
 removes whole days, and the console's Insights compare periods. Queries
 are normalised (lowercase words, no punctuation), and nothing identifies
 who searched.
@@ -171,3 +171,86 @@ class SearchReformulation(models.Model):
 
     def __str__(self) -> str:
         return f"{self.from_query} → {self.to_query} ({self.day})"
+
+
+class SearchResultDay(models.Model):
+    """How often one document was clicked in search results on one day, or
+    led to one kind of conversion. A visitor counts once a day for each.
+    ``popularity`` makes a score of these."""
+
+    index_name = models.CharField(_("index"), max_length=200, help_text=INDEX_HELP)
+    document_id = models.CharField(
+        _("document"), max_length=200, help_text=_("The result's id in the index.")
+    )
+    day = models.DateField(_("day"), help_text=_("The day it happened."))
+    kind = models.CharField(
+        _("kind"),
+        max_length=40,
+        blank=True,
+        help_text=_("The kind of conversion, e.g. “purchase”. Empty: clicks."),
+    )
+    count = models.PositiveIntegerField(
+        _("times"),
+        default=0,
+        help_text=_("How many visitors did it that day."),
+    )
+    weight = models.FloatField(
+        _("weight"),
+        default=0,
+        help_text=_(
+            "What those say about its popularity, added up: a click on a lower "
+            "result says more than one on the first, and a conversion a browser "
+            "reported says less than one the site recorded."
+        ),
+    )
+
+    class Meta:
+        ordering = ["-day", "-count"]
+        verbose_name = _("clicked search result")
+        verbose_name_plural = _("clicked search results")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "document_id", "day", "kind"],
+                name="django_sift_analytics_result_unique",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["index_name", "day"], name="django_sift_analytics_res_day"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.document_id}: {self.count} {self.kind or 'click'} on {self.day}"
+
+
+class DocumentPopularity(models.Model):
+    """The popularity a document has in the index: written when it's
+    refreshed, and read whenever the document is indexed again, so both
+    always agree."""
+
+    index_name = models.CharField(_("index"), max_length=200, help_text=INDEX_HELP)
+    document_id = models.CharField(
+        _("document"), max_length=200, help_text=_("The document's id in the index.")
+    )
+    score = models.FloatField(
+        _("popularity"), help_text=_("From 0 (nobody) to 1 (the most popular).")
+    )
+    pending = models.BooleanField(
+        _("pending"),
+        default=True,
+        help_text=_("Not in the index yet; the next refresh tries again."),
+    )
+
+    class Meta:
+        verbose_name = _("document popularity")
+        verbose_name_plural = _("document popularity")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index_name", "document_id"],
+                name="django_sift_analytics_popularity_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.document_id}: {self.score:g}"

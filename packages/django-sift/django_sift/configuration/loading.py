@@ -16,7 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from django.core.exceptions import SynchronousOnlyOperation
-from django.db import DatabaseError, close_old_connections, transaction
+from django.db import DatabaseError, connections, transaction
 
 from django_sift.coordination import coordination_cache
 
@@ -28,7 +28,8 @@ class VersionedLoader[T]:
     """What ``load`` builds from the rows, kept until the version moves.
 
     Searches read it everywhere, also inside event loops, where Django
-    refuses database access: there the rows are read in a worker thread.
+    refuses database access: there the rows, and a version key kept in the
+    database cache, are read in a worker thread.
     While the database can't be read (before migrations, at import time,
     in tests that block it), ``empty()`` stands in and the next call tries
     again.
@@ -73,7 +74,7 @@ class VersionedLoader[T]:
         now = time.monotonic()
         if self._loaded is not None and now - self._checked_at < CHECK_INTERVAL:
             return self._loaded
-        version = coordination_cache().get(self.version_key)
+        version = self._current_version()
         with self._lock:
             if self._loaded is None or version != self._version:
                 loaded = self._load_safely()
@@ -84,6 +85,15 @@ class VersionedLoader[T]:
             self._checked_at = now
             return self._loaded
 
+    def _current_version(self) -> object:
+        def read() -> object:
+            return coordination_cache().get(self.version_key)
+
+        try:
+            return read()
+        except SynchronousOnlyOperation:  # a cache kept in the database
+            return off_the_loop(read)
+
     def _load_safely(self) -> T | None:
         try:
             asyncio.get_running_loop()
@@ -92,19 +102,24 @@ class VersionedLoader[T]:
         else:
             in_loop = True
         try:
-            if in_loop:
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    return pool.submit(self._load_closing).result()
-            return self.load()
+            return off_the_loop(self.load) if in_loop else self.load()
         except (DatabaseError, RuntimeError, SynchronousOnlyOperation):
             # RuntimeError: e.g. test runners that block database access.
             return None
 
-    def _load_closing(self) -> T:
+
+def off_the_loop[R](work: Callable[[], R]) -> R:
+    """``work`` that reads the database, for sync code an event loop runs:
+    in a thread of its own, whose connections go with it."""
+
+    def closing() -> R:
         try:
-            return self.load()
+            return work()
         finally:
-            close_old_connections()
+            connections.close_all()  # this thread's connections only
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(closing).result()
 
 
 def _outermost_atomic() -> object | None:

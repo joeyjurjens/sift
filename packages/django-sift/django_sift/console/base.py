@@ -25,6 +25,7 @@ NAV = (
     ("fields", "fields", glossary.FIELDS),
     ("forms", "forms", glossary.SEARCH_PAGES),
     ("relevance", "relevance", glossary.RANKING),
+    ("ranking_rules", "ranking_rules", glossary.MOVED),
     ("merchandising", "merchandising", glossary.PINNED),
     ("insights", "insights", glossary.INSIGHTS),
 )

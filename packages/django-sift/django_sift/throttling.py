@@ -38,6 +38,8 @@ from django.core.cache import caches
 from django.core.cache.backends.base import BaseCache
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
+from asgiref.sync import sync_to_async
+
 from django_sift.clients import client_key
 from django_sift.coordination import cache_alias
 
@@ -105,29 +107,30 @@ def check(scope: str | None, request: Any) -> int | None:
     counter = _counter(scope, request)
     if counter is None:
         return None
-    cache, key, timeout = counter.cache, counter.key, counter.period + 1
+    return counter.wait(_raised(counter.cache, counter.key, counter.period + 1))
+
+
+def _raised(cache: BaseCache, key: str, timeout: int) -> int:
+    if type(cache).incr is BaseCache.incr:
+        # It would keep the raised count for the cache's default time, which
+        # can be far shorter than the window (the database cache does).
+        count = (cache.get(key) or 0) + 1
+        cache.set(key, count, timeout)
+        return count
     cache.add(key, 0, timeout)
     try:
-        count = cache.incr(key)
+        return cache.incr(key)
     except ValueError:  # evicted between add and incr
         cache.set(key, 1, timeout)
-        count = 1
-    return counter.wait(count)
+        return 1
 
 
 async def acheck(scope: str | None, request: Any) -> int | None:
-    """``check()`` for async views, without blocking the event loop."""
-    counter = _counter(scope, request)
-    if counter is None:
+    """``check()`` for async views, off the event loop: both the cache and
+    who's asking (the user, from the session) may be in the database."""
+    if not (scope and config().get(scope)):
         return None
-    cache, key, timeout = counter.cache, counter.key, counter.period + 1
-    await cache.aadd(key, 0, timeout)
-    try:
-        count = await cache.aincr(key)
-    except ValueError:  # evicted between add and incr
-        await cache.aset(key, 1, timeout)
-        count = 1
-    return counter.wait(count)
+    return await sync_to_async(check)(scope, request)
 
 
 def too_many(wait: int, *, json: bool) -> HttpResponse:

@@ -1,0 +1,14 @@
+{% load i18n %}{% if preview.error %}<p class="sift-error-text">{{ preview.error }}</p>{% endif %}
+{% if preview.problem %}<p class="sift-error-text">{{ preview.problem }}</p>{% endif %}
+{% if preview.needs %}<p class="sift-sub">{{ preview.needs }}</p>{% endif %}
+{% if preview.matching is not None %}<p class="sift-sub">{% if not preview.matching %}<strong class="sift-warn-text">{% translate "No item matches, so nothing moves." %}</strong>{% else %}{% blocktranslate count count=preview.matching %}{{ count }} item matches.{% plural %}{{ count }} items match.{% endblocktranslate %}{% endif %}
+{% if not preview.applies %} <strong>{% blocktranslate with q=preview.words %}This search doesn't use the rule: it's for “{{ q }}”.{% endblocktranslate %}</strong>
+{% elif preview.matching and not preview.moves %} {% translate "The first results stay as they are for this search. Try another one." %}{% endif %}</p>{% endif %}
+{% if preview.when %}<p class="sift-sub">{% blocktranslate with where=preview.when %}Tried where {{ where }}.{% endblocktranslate %}</p>{% endif %}
+{% if preview.before %}
+<div class="sift-compare sift-ranking-compare">
+  <div><h3>{% if preview.after %}{% translate "Without the rule" %}{% else %}{% translate "Now" %}{% endif %}</h3>{% include "sift/console/ranking_rules/hits.html" with found=preview.before %}</div>
+  {% if preview.after %}<div><h3>{% translate "With the rule" %}</h3>{% include "sift/console/ranking_rules/hits.html" with found=preview.after %}</div>{% endif %}
+</div>
+{% if preview.after and preview.matching %}<p class="sift-sub sift-ranking-legend"><span class="sift-ranking-mark" aria-hidden="true"></span>{% translate "Marked: the items this rule moves." %}</p>{% endif %}
+{% endif %}

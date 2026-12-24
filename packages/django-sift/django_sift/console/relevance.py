@@ -31,7 +31,7 @@ from django_sift.console import languages as index_languages
 from django_sift.console.base import ANALYTICS, IndexPage, console_search, index_title
 from django_sift.console.capabilities import Capabilities
 from django_sift.console.controls import SwitchField, WeightField, WeightInput, on
-from django_sift.console.search_preview import title_field
+from django_sift.console.search_preview import moving_rules, title_field
 from django_sift.models import (
     ProfileField,
     SearchProfile,
@@ -579,6 +579,11 @@ class Relevance(IndexPage):
             explained=rewrites.explain(name, text, tried_language or None)
             if text
             else None,
+            moving=moving_rules(
+                self.index, console_search(self.index, request).query(text)
+            )
+            if text
+            else [],
             tabs=[
                 {
                     "key": key,

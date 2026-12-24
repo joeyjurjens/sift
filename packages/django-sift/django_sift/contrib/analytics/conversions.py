@@ -18,14 +18,13 @@ default), once per kind for each click. ``record()`` sends
 other receivers can forward.
 """
 
-import re
 import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from django.http import HttpRequest
 
-from django_sift.contrib.analytics.recording import config
+from django_sift.contrib.analytics.settings import KIND, attribution_hours, config
 from django_sift.indexes import ModelIndex
 from django_sift.indexing import tracking
 from django_sift.signals import conversion_recorded
@@ -36,11 +35,10 @@ from python_sift.schema.index import Index
 SESSION_KEY = "sift_clicked"
 REMEMBERED = 30
 """Clicks a session keeps, the latest ones."""
-KIND = re.compile(r"^[a-z0-9_-]{1,40}$")
 
 
 def attribution_seconds() -> int:
-    return int(float(config().get("attribution_hours", 24)) * 3600)
+    return int(attribution_hours() * 3600)
 
 
 def remembers_clicks() -> bool:
@@ -111,6 +109,7 @@ def record(
         document_id=found["d"],
         kind=kind,
         value=worth,
+        reported=True,
     )
     return True
 

@@ -24,6 +24,7 @@ from python_sift.schema.index import Index
 
 SECTIONS: dict[str, Feature] = {
     "analyzers": Feature.TEXT_ANALYZERS,
+    "ranking_rules": Feature.RANKING_BOOST_IF,
     "merchandising": Feature.RANKING_PINNED,
 }
 """Console sections that only work with a feature: their key (as in the
@@ -42,6 +43,9 @@ class Capabilities:
     why something isn't offered."""
     field_options: bool = False
     """Whether any of them reads a field's engine options."""
+    ranking_rules: int | None = None
+    """How many ranking rules count in one search, on the engine that takes
+    the fewest; None without a limit."""
 
     def can(self, feature: Feature) -> bool:
         return feature in self.features
@@ -163,6 +167,7 @@ def of_backends(aliases: Iterable[str]) -> Capabilities:
     native: set[Feature] = set()
     engines: list[str] = []
     field_options = False
+    limits: list[int] = []
     for alias in aliases:
         try:
             backend = backends[alias]
@@ -170,6 +175,8 @@ def of_backends(aliases: Iterable[str]) -> Capabilities:
             continue
         engines.append(_engine_name(backend))
         field_options = field_options or backend.field_options
+        if (most := backend.features.limits.max_boost_conditions) is not None:
+            limits.append(most)
         for feature in Feature:
             support = backend.features.support(feature)
             if support is not None:
@@ -177,7 +184,11 @@ def of_backends(aliases: Iterable[str]) -> Capabilities:
             if support is Support.NATIVE:
                 native.add(feature)
     return Capabilities(
-        frozenset(features), frozenset(native), tuple(engines), field_options
+        frozenset(features),
+        frozenset(native),
+        tuple(engines),
+        field_options,
+        min(limits, default=None),
     )
 
 

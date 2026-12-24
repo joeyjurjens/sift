@@ -541,3 +541,18 @@ def test_admins_hide_and_add_suggestions(admin_client, settings):
     assert SuggestedSearch.objects.filter(query="opening hours", hidden=False).exists()
     admin_client.post(INSIGHTS, {"query": "search tips", "action": "reset"})
     assert not SuggestedSearch.objects.filter(query="search tips").exists()
+
+
+def test_a_failed_count_is_logged_without_what_was_searched(rf, caplog, monkeypatch):
+    from django.db import DatabaseError
+
+    from django_sift.contrib.analytics import recording
+
+    def refuse(model, key, amounts):
+        raise DatabaseError(f"Key (query)=({key['query']}) already exists.")
+
+    monkeypatch.setattr(recording, "increment", refuse)
+    request = rf.get("/", headers={"user-agent": "Mozilla/5.0"})
+    recording.record_search(request, "articles", "private words", 1)
+    assert "DatabaseError" in caplog.text
+    assert "private words" not in caplog.text

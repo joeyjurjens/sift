@@ -486,6 +486,7 @@ class ClickMixin(ThrottleMixin, SearchMixin):
                     document_id=document_id,
                     kind=kind,
                     value=None,
+                    reported=False,
                 )
             return HttpResponse(status=204)
         result_clicked.send(

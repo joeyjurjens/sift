@@ -5,12 +5,15 @@ and settings changed since an index's documents were built
 (``pending_changes()``), which a rebuild applies.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from django.utils import timezone
+
 from django_sift import configuration
-from django_sift.models import AppliedSchema, FieldConfig
+from django_sift.configuration import ranking_rules
+from django_sift.models import AppliedSchema, FieldConfig, RankingRule
 from python_sift import configuration as sift_configuration
 from python_sift.schema.index import Index
 
@@ -47,8 +50,8 @@ class Notice:
 
     kind: str
     """``removed`` (setting for a field the code no longer has), ``changed``
-    (the code changed under an override), or ``broken`` (an added field that
-    no longer fits)."""
+    (the code changed under an override), ``broken`` (an added field that no
+    longer fits), or ``rule`` (a ranking rule that does nothing)."""
     subject: str
     message: str
 
@@ -101,6 +104,13 @@ def notices(index: type[Index]) -> list[Notice]:
             found.append(
                 Notice("broken", row.name, f"Left out of the index: {problem}.")
             )
+    rules = list(RankingRule.objects.filter(index_name=index._meta.name, enabled=True))
+    unbuilt = ranking_rules.unbuilt_fields(index) if rules else frozenset()
+    for rule in rules:
+        ended = rule.active_until and rule.active_until <= timezone.now()
+        problem = "" if ended else ranking_rules.problem(index, rule, unbuilt)
+        if problem:
+            found.append(Notice("rule", rule.described, problem))
     return found
 
 
@@ -156,6 +166,18 @@ def pending_by_backend(
             now = sift_configuration.schema_signature(index)
         found[alias] = _differences(before, now)
     return found
+
+
+def not_stored(changes: Iterable[Change], *flags: str) -> frozenset[str]:
+    """Of the changes a rebuild would apply, the fields that documents don't
+    have as a search needs them: added, of another type, or with one of
+    ``flags`` turned on or off."""
+    needed = {"type", "many", *flags}
+    return frozenset(
+        change.field
+        for change in changes
+        if change.kind == "added" or needed & set(change.settings)
+    )
 
 
 def pending_changes(index: type[Index], alias: str) -> list[Change]:

@@ -35,6 +35,8 @@ EDIT_PROFILES = _manage("searchprofile")
 EDIT_TYPOS = _manage("typorules")
 VIEW_CURATIONS = (VIEW, "django_sift.view_curation")
 CURATE = _manage("curation")
+VIEW_RANKING_RULES = (VIEW, "django_sift.view_rankingrule")
+EDIT_RANKING_RULES = _manage("rankingrule")
 VIEW_QUERIES = "django_sift_analytics.view_searchqueryday"
 """Insights, with analytics installed. What people type can be personal:
 a permission of its own."""

@@ -18,7 +18,8 @@
     {% for synonym in explained.synonyms %}<li>{% blocktranslate with phrase=synonym.phrase also=synonym.also|join:", " %}“{{ phrase }}” also finds {{ also }}{% endblocktranslate %}</li>{% endfor %}
     {% if explained.stopwords %}<li>{% blocktranslate with words=explained.stopwords|join:", " %}Ignored words: {{ words }}{% endblocktranslate %}</li>{% endif %}
     {% for rule in explained.curations %}<li>{% blocktranslate with q=rule.query %}Results pinned or hidden for “{{ q }}” apply{% endblocktranslate %}</li>{% endfor %}
-    {% if not explained.synonyms and not explained.stopwords and not explained.curations %}<li>{% translate "Searched as typed: no rule changes it." %}</li>{% endif %}
+    {% for rule in moving %}<li>{{ rule.items }}: {{ rule.effect|lower }}</li>{% endfor %}
+    {% if not explained.synonyms and not explained.stopwords and not explained.curations and not moving %}<li>{% translate "Searched as typed: no rule changes it." %}</li>{% endif %}
   </ul>
   {% endif %}
 </section>

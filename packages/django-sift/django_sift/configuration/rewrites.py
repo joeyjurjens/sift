@@ -1,4 +1,5 @@
-"""Synonyms and curations managed in the admin, applied to every search.
+"""Synonyms, curations and ranking rules managed in the admin, applied to
+every search.
 
 Rows are loaded once per process and kept until they change (see
 ``VersionedLoader``).
@@ -11,7 +12,7 @@ expanded queries.
 
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -22,17 +23,22 @@ from django.utils import timezone
 
 from asgiref.sync import sync_to_async
 
+from django_sift.configuration import ranking_rules
 from django_sift.configuration.loading import VersionedLoader
+from django_sift.configuration.schedules import Scheduled
 from python_sift.backends.base.features import Feature, Support
 from python_sift.exceptions import InvalidRule
 from python_sift.query import curation, stopwords
+from python_sift.query import ranking_rules as core_ranking
 from python_sift.query.synonyms import Synonyms, parse
+from python_sift.registry import registry
+from python_sift.schema.popularity import ranking_fields
 from python_sift.text.words import words
 
 if TYPE_CHECKING:
     from django_sift.models import Curation
     from python_sift.backends.base.base import BaseBackend
-    from python_sift.query.search import SearchSpec
+    from python_sift.query.search import Search, SearchSpec
     from python_sift.schema.index import Index
 
 logger = logging.getLogger(__name__)
@@ -47,19 +53,12 @@ language (``ALL_LANGUAGES``: every language's)."""
 
 
 @dataclass
-class ScheduledCuration:
+class ScheduledCuration(Scheduled):
     rule: curation.Curation
-    active_from: Any = None
-    active_until: Any = None
     pk: int | None = None
     """The ``Curation`` row it came from."""
     redirect: str = ""
     """Where searches for it are sent instead of results, if anywhere."""
-
-    def active(self, now: Any) -> bool:
-        return (self.active_from is None or self.active_from <= now) and (
-            self.active_until is None or now < self.active_until
-        )
 
 
 @dataclass
@@ -67,13 +66,25 @@ class Rules:
     synonyms: dict[Scope, Synonyms] = field(default_factory=dict)
     curations: dict[str, list[ScheduledCuration]] = field(default_factory=dict)
     stopwords: dict[Scope, frozenset[str]] = field(default_factory=dict)
+    ranking: dict[str, list[ranking_rules.ScheduledRankingRule]] = field(
+        default_factory=dict
+    )
+    unbuilt: dict[str, frozenset[str]] = field(default_factory=dict)
+    """Per index with ranking rules, the fields that wait for a rebuild."""
+    unranked: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
+    """Per index and backend, the popularity fields that do."""
 
     def __bool__(self) -> bool:
-        return bool(self.synonyms or self.curations or self.stopwords)
+        return bool(self.synonyms or self.curations or self.stopwords or self.ranking)
 
 
 def load() -> Rules:
-    from django_sift.models import Curation, StopwordList, SynonymRule
+    from django_sift.models import (
+        Curation,
+        RankingRule,
+        StopwordList,
+        SynonymRule,
+    )
 
     rules_by_scope: dict[Scope, list[str]] = defaultdict(list)
     for index_name, language, rule in SynonymRule.objects.filter(
@@ -102,10 +113,10 @@ def load() -> Rules:
                     tuple(row.hidden),
                     (row.when_field, row.when_value) if row.when_field else None,
                 ),
-                row.active_from,
-                row.active_until,
                 row.pk,
                 row.redirect,
+                active_from=row.active_from,
+                active_until=row.active_until,
             )
         )
     lists: dict[Scope, set[str]] = defaultdict(set)
@@ -113,11 +124,59 @@ def load() -> Rules:
         enabled=True
     ).values_list("index_name", "language", "words"):
         lists[index_name, language] |= stopwords.parse(listed)
+    ranking: dict[str, list[ranking_rules.ScheduledRankingRule]] = defaultdict(list)
+    for row in RankingRule.objects.filter(enabled=True):
+        ranking[row.index_name].append(ranking_rules.ScheduledRankingRule.of(row))
     return Rules(
         synonyms,
         dict(curations),
         {scope: frozenset(words) for scope, words in lists.items()},
+        dict(ranking),
+        *_waiting(ranking),
     )
+
+
+def _waiting(
+    ranking: Collection[str],
+) -> tuple[dict[str, frozenset[str]], dict[tuple[str, str], frozenset[str]]]:
+    """``Rules.unbuilt`` for the indexes with ``ranking`` rules, and
+    ``Rules.unranked``, in one query."""
+    from django_sift.configuration import drift
+
+    unbuilt: dict[str, frozenset[str]] = {}
+    unranked: dict[tuple[str, str], frozenset[str]] = {}
+    ruled, popular = [], {}
+    for index in registry:
+        name = index._meta.name
+        if name in ranking:
+            ruled.append(name)
+        try:
+            names = {declared.name for declared in ranking_fields(index)}
+        except Exception:  # noqa: BLE001 - its own searches say what's wrong with it
+            continue
+        if names:
+            popular[name] = names
+    if not ruled and not popular:
+        return unbuilt, unranked
+    applied = drift.applied_signatures({*ruled, *popular})
+    for name in ruled:
+        try:
+            unbuilt[name] = ranking_rules.unbuilt_fields(registry.get(name), applied)
+        except Exception:  # noqa: BLE001 - as above; other indexes keep their rules
+            logger.warning("Couldn't tell what %s stores.", name, exc_info=True)
+    for name, names in popular.items():
+        pending = drift.pending_by_backend(registry.get(name), applied)
+        for alias, changes in pending.items():
+            waiting = drift.not_stored(changes, "filterable", "sortable") & names
+            if waiting:
+                unranked[name, alias] = waiting
+    return unbuilt, unranked
+
+
+def not_stored(index: type["Index"], alias: str) -> Collection[str]:
+    """The popularity fields searches of ``index`` on the backend ``alias``
+    can't rank by yet (``python_sift.query.popularity.not_stored``)."""
+    return loader.get().unranked.get((rules_name(index), alias), ())
 
 
 loader = VersionedLoader(VERSION_KEY, load, Rules)
@@ -205,6 +264,63 @@ def _curations(name: str, rules: Rules) -> list[curation.Curation]:
     return [tried[2], *saved]
 
 
+_trying_rule: ContextVar[
+    tuple[str, int | None, ranking_rules.SavedRule | None] | None
+] = ContextVar("sift_trying_ranking_rule", default=None)
+
+
+@contextmanager
+def trying_ranking_rule(
+    index_name: str, pk: int | None, rule: ranking_rules.SavedRule | None
+) -> Generator[None]:
+    """Searches of ``index_name`` inside the block apply ``rule`` in place
+    of the saved rule ``pk``, as if active now, or no rule there with None:
+    the two sides of the rule page's preview."""
+    token = _trying_rule.set((index_name, pk, rule))
+    try:
+        yield
+    finally:
+        _trying_rule.reset(token)
+
+
+def index_ranking_rules(
+    index: type["Index"], language: str | None = None
+) -> list[ranking_rules.SavedRule]:
+    """The ranking rules active now for ``index`` (in any language), a
+    draft being tried included."""
+    name = rules_name(index)
+    rules = loader.get()
+    now = timezone.now()
+    tried = _trying_rule.get()
+    if tried is not None and tried[0] != name:
+        tried = None
+    active = [
+        rule
+        for rule in rules.ranking.get(name, [])
+        if rule.active(now)
+        and (tried is None or tried[1] is None or rule.pk != tried[1])
+    ]
+    found = ranking_rules.usable(index, active, rules.unbuilt.get(name, frozenset()))
+    if tried is not None and tried[2] is not None:
+        # In its own place: an engine with a limit takes the first rules.
+        pk = tried[1]
+        earlier = [rule for rule in found if pk is None or (rule.pk or 0) < pk]
+        found.insert(len(earlier), tried[2])
+    return found
+
+
+def applying_ranking_rules(search: "Search[Any]") -> list[ranking_rules.SavedRule]:
+    """The ranking rules that move the results of ``search``."""
+    index = search.stored_index()
+    applied = core_ranking.apply(
+        index,
+        core_ranking.as_run(index, search.spec),
+        search.get_backend(),
+        index_ranking_rules(index),
+    )
+    return [rule for rule, _ in applied.kept]
+
+
 def redirect_for(index_name: str, text: str) -> str:
     """Where a search for ``text`` is sent instead of results: the first
     active curation for it with a redirect; "" for none."""
@@ -287,7 +403,6 @@ def push_synonyms() -> None:
 
 def _push(native: Any, push: Any) -> None:
     from python_sift.backends.base.handler import backends
-    from python_sift.registry import registry
 
     for index in registry:
         for alias in index._meta.backends:
@@ -309,9 +424,24 @@ def _push(native: Any, push: Any) -> None:
 def connect() -> None:
     from django.db.models.signals import post_delete, post_save
 
-    from django_sift.models import Curation, StopwordList, SynonymRule
+    from django_sift.models import (
+        AppliedSchema,
+        Curation,
+        FieldConfig,
+        RankingRule,
+        StopwordList,
+        SynonymRule,
+    )
 
-    for model in (SynonymRule, Curation, StopwordList):
+    # The last two say which fields ranking rules can use yet.
+    for model in (
+        SynonymRule,
+        Curation,
+        StopwordList,
+        RankingRule,
+        FieldConfig,
+        AppliedSchema,
+    ):
         post_save.connect(
             _changed, sender=model, dispatch_uid=f"sift-rewrites-save-{model.__name__}"
         )
@@ -394,7 +524,9 @@ def inactive_reason(row: "Curation") -> str:
     if not row.enabled:
         return f"The pinned results for “{row.query}” are turned off."
     scheduled = ScheduledCuration(
-        curation.Curation(row.query), row.active_from, row.active_until
+        curation.Curation(row.query),
+        active_from=row.active_from,
+        active_until=row.active_until,
     )
     if not scheduled.active(timezone.now()):
         return f"The pinned results for “{row.query}” don't apply now, as scheduled."

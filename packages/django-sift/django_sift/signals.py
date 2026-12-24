@@ -51,4 +51,6 @@ search that led to the visitor's conversion.
 
 Arguments: ``query``, the search; ``document_id``, the result it led to;
 ``kind``, what happened (``"purchase"``, ``"add_to_cart"``); ``value``,
-what it was worth as a ``Decimal``, or None."""
+what it was worth as a ``Decimal``, or None; ``reported``, True when the
+project's own code recorded it, False when it came from the browser, where
+anyone can send made-up ones."""

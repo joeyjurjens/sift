@@ -5,7 +5,7 @@ from typing import Any
 
 from django.http import HttpRequest
 
-from django_sift.contrib.analytics import conversions, recording
+from django_sift.contrib.analytics import conversions, popularity, recording
 from django_sift.signals import conversion_recorded, result_clicked, search_performed
 from python_sift.schema.index import Index
 
@@ -35,17 +35,23 @@ def clicked(
     name = sender._meta.name
     if recording.record_click(request, name, query, position):
         conversions.remember(request, name, query, document_id)
+        popularity.record_click(request, sender, document_id, position)
 
 
 def converted(
     sender: type[Index],
     request: HttpRequest,
     query: str,
+    document_id: str,
     kind: str,
     value: Decimal | None = None,
+    reported: bool = False,
     **kwargs: Any,
 ) -> None:
-    recording.record_conversion(request, sender._meta.name, query, kind, value)
+    if recording.record_conversion(request, sender._meta.name, query, kind, value):
+        popularity.record_conversion(
+            request, sender, document_id, kind, reported=reported
+        )
 
 
 def connect() -> None:

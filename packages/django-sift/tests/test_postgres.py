@@ -1,16 +1,22 @@
+import datetime as dt
 from collections.abc import Iterator
 from urllib.parse import urlparse
 
-from django.db import connections
+from django.db import connections, router
+from django.utils import timezone
 
 import pytest
 
+from django_sift.contrib.analytics import popularity
+from django_sift.contrib.analytics.models import DocumentPopularity, SearchResultDay
+from python_sift import indexing
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.handler import backends
 from python_sift.backends.sql.base import SqlRequest
 from python_sift.query.nodes import Similarity
-from python_sift.schema.fields import VectorField
+from python_sift.schema.fields import TextField, VectorField
 from python_sift.schema.index import Index
+from python_sift.schema.popularity import PopularityField
 from python_sift.testing import BackendConformance, ConformancePlaceIndex
 from python_sift.testing.vectors import VectorConformance
 
@@ -40,6 +46,92 @@ def postgres_database(postgres_url: str) -> Iterator[str]:
     yield alias
     connections[alias].close()
     del connections.settings[alias]
+
+
+class TestPopularityOnPostgres:
+    """The points query and the held scores, with analytics' tables in
+    PostgreSQL."""
+
+    INDEX = "postgres.popularity"
+
+    @pytest.fixture
+    def database(self, postgres_database, django_db_blocker) -> Iterator[str]:
+        models = (SearchResultDay, DocumentPopularity)
+
+        class ToPostgres:
+            def db_for_read(self, model, **hints):
+                return postgres_database if model in models else None
+
+            db_for_write = db_for_read
+
+        routers = router.routers
+        with django_db_blocker.unblock():
+            connection = connections[postgres_database]
+            with connection.schema_editor() as editor:
+                for model in models:
+                    editor.create_model(model)
+            router.routers = [ToPostgres()]
+            try:
+                yield postgres_database
+            finally:
+                router.routers = routers
+                with connection.schema_editor() as editor:
+                    for model in models:
+                        editor.delete_model(model)
+
+    def count(self, document: str, weight: float, back: int = 0, kind: str = ""):
+        SearchResultDay.objects.create(
+            index_name=self.INDEX,
+            document_id=document,
+            day=timezone.localdate() - dt.timedelta(days=back),
+            kind=kind,
+            count=round(weight),
+            weight=weight,
+        )
+
+    def test_points_scores_and_refresh(self, database, settings):
+        settings.SEARCH_ANALYTICS = {"popularity_weights": {"save": 0.5}}
+        items = {str(n): {"id": n, "title": "Lamp"} for n in range(1, 6)}
+
+        class Items(Index):
+            title = TextField()
+            popularity = PopularityField()
+
+            class Meta:
+                name = self.INDEX
+
+            @classmethod
+            def load_objects(cls, ids):
+                return [items[doc_id] for doc_id in ids if doc_id in items]
+
+        self.count("1", 40)
+        self.count("1", 40, back=30)
+        self.count("2", 40, kind="purchase")
+        self.count("3", 40, kind="save")
+        self.count("4", 40, back=60)
+        self.count("4", 1000, back=200)
+        points = popularity._with_points(self.INDEX)
+        assert dict(points.values_list("document_id", "points")) == pytest.approx(
+            {"1": 60, "2": 400, "3": 20, "4": 10}
+        )
+        indexing.rebuild(Items, list(items.values()))
+        top = popularity.top_documents(Items, limit=2)
+        assert [(d.document_id, d.clicks, d.conversions) for d in top] == [
+            ("2", 0, {"purchase": 40}),
+            ("1", 80, {}),
+        ]
+        assert popularity.refresh(Items) == 4
+        found = Items.search("lamp").execute()
+        assert [hit.id for hit in found] == ["2", "1", "3", "4", "5"]
+        assert popularity.refresh(Items) == 0, "nothing changed"
+        self.count("5", 400)
+        self.count("5", 400, kind="purchase")
+        assert popularity.refresh(Items) >= 1
+        before = popularity.scores(Items, ["1", "5"])
+        assert before["5"] == 1
+        self.count("1", 400, back=1)
+        assert popularity.refresh(Items) >= 1
+        assert popularity.scores(Items, ["1"])["1"] > before["1"], "held, then updated"
 
 
 class TestPostgresWithoutPgvector(VectorConformance):

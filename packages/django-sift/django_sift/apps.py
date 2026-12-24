@@ -27,7 +27,15 @@ class SiftConfig(AppConfig):
         from django_sift.configuration import rewrites
         from django_sift.indexing import tracking
         from python_sift.backends.base.handler import backends
-        from python_sift.query import curation, cursor, rewrite, stopwords, synonyms
+        from python_sift.query import (
+            curation,
+            cursor,
+            popularity,
+            ranking_rules,
+            rewrite,
+            stopwords,
+            synonyms,
+        )
         from python_sift.query.rewrite import register_resolver
 
         backends.configure(lambda: getattr(settings, "SEARCH_BACKENDS", {}))
@@ -60,10 +68,12 @@ class SiftConfig(AppConfig):
         register_resolver(orm.resolve)
         # Both read the ORM: from async searches, as Django runs ORM calls.
         rewrite.run_blocking = rewrites.run_blocking
-        # The admin's rules; each kind runs in its own order (curations first).
+        # The admin's rules; each kind runs in its own order, whichever is used first.
+        ranking_rules.rules.use(rewrites.index_ranking_rules)
         curation.rules.use(rewrites.index_curations)
         stopwords.rules.use(rewrites.index_stopwords)
         synonyms.rules.use(rewrites.index_synonyms)
+        popularity.not_stored = rewrites.not_stored
 
 
 def settings_changed(setting: str, value: Any, **kwargs: Any) -> None:

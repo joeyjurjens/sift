@@ -1,0 +1,11 @@
+{% load i18n %}{% comment %}One condition of a rule: a field, how it's compared, and its value. The
+page's script puts the controls that suit the field in place of the plain box.{% endcomment %}<li class="sift-condition" data-sift-condition>
+  <span class="sift-condition-and" aria-hidden="true">{% translate "and" %}</span>
+  <div class="sift-condition-parts">
+    <label class="sift-visually-hidden" for="{{ form.field.id_for_label }}">{{ form.field.label }}</label>{{ form.field }}
+    <label class="sift-visually-hidden" for="{{ form.op.id_for_label }}">{{ form.op.label }}</label>{{ form.op }}
+    <div class="sift-condition-value" data-sift-condition-value><label class="sift-visually-hidden" for="{{ form.values.id_for_label }}">{{ form.values.label }}</label>{{ form.values }}</div>
+    {% if errors %}{{ form.field.errors }}{{ form.op.errors }}{{ form.values.errors }}{% endif %}
+  </div>
+  {% if can_edit %}<label class="sift-icon-action sift-danger-action sift-remove" title="{% translate 'Remove' %}">{{ form.DELETE }}{% include "sift/console/icon.html" with name="trash" %}<span class="sift-visually-hidden">{% translate "Remove this condition" %}</span></label>{% endif %}
+</li>

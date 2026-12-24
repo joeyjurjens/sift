@@ -13,7 +13,12 @@ from django_sift.models.indexing import (
 )
 from django_sift.models.looks import ValueLook, ValueLookSource
 from django_sift.models.profiles import ProfileField, SearchProfile
-from django_sift.models.rewrites import Curation, StopwordList, SynonymRule
+from django_sift.models.rewrites import (
+    Curation,
+    RankingRule,
+    StopwordList,
+    SynonymRule,
+)
 from django_sift.models.suggestions import (
     SearchSuggestions,
     SuggestedSearch,
@@ -33,6 +38,7 @@ __all__ = [
     "IndexJob",
     "PendingChange",
     "ProfileField",
+    "RankingRule",
     "SearchIndex",
     "SearchProfile",
     "SearchSuggestions",

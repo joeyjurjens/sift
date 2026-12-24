@@ -7,6 +7,7 @@ score, where it matched, and what the admin's rules did to the search.
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,7 +23,7 @@ from django.http import (
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 
-from django_sift.configuration import rewrites
+from django_sift.configuration import ranking_rules, rewrites
 from django_sift.console import access
 from django_sift.console.base import (
     IndexPage,
@@ -38,8 +39,10 @@ from django_sift.forms.managed import forms_for
 from django_sift.searching import facet_values_json
 from python_sift.backends.base.handler import backends
 from python_sift.exceptions import SiftError
+from python_sift.query.popularity import lifts
 from python_sift.schema.fields import TextField
 from python_sift.schema.index import Index
+from python_sift.schema.popularity import PopularityField, fields_of
 from python_sift.text.words import words
 
 PAGE_SIZE = 20
@@ -136,6 +139,44 @@ def with_highlights(index: type[Index], search: Any, text: str) -> Any:
     return search.highlight(*searched) if text and searched else search
 
 
+@dataclass
+class MovingRule:
+    """A ranking rule that applies to the search shown."""
+
+    items: str
+    effect: str
+    up: bool
+    moves: Callable[[Any], bool]
+
+
+def moving_rules(index: type[Index], search: Any) -> list[MovingRule]:
+    return [
+        MovingRule(
+            ranking_rules.in_words(index, rule.conditions),
+            ranking_rules.effect_label(rule.factor),
+            rule.factor > 1,
+            ranking_rules.moves(search, rule),
+        )
+        for rule in rewrites.applying_ranking_rules(search)
+    ]
+
+
+def popularity_in_words(score: float, lifted: bool) -> str:
+    """What an item's popularity (0 to 1) is, and whether it moved it up."""
+    if score < 0.05:
+        return _(
+            "Few visitors click or buy it after a search, so it isn't popular yet."
+        )
+    said = (
+        _("One of the most popular items: visitors often click or buy it.")
+        if score >= 0.7
+        else _("Popular: visitors regularly click or buy it.")
+        if score >= 0.3
+        else _("A little popular: visitors sometimes click or buy it.")
+    )
+    return f"{said} {_('That moves it up a little.')}" if lifted else said
+
+
 class Preview(IndexPage):
     tab = "search"
     template_name = "sift/console/preview.html"
@@ -175,6 +216,7 @@ class Preview(IndexPage):
             return HttpResponseRedirect(f"{request.path}?{clean.urlencode()}")
         text = str(data.get("q", "")).strip()
         number = page_number(request)
+        search: Any = None
         results, plan, error, request_json, raw = None, None, "", "", ""
         try:
             search = (
@@ -203,7 +245,10 @@ class Preview(IndexPage):
         )
         pinned = {doc for rule in rules["curations"] for doc in rule.pinned}
         first = (number - 1) * PAGE_SIZE + 1
-        cards = self._cards(results, pinned, first) if results is not None else []
+        ranking = moving_rules(self.index, search) if results is not None else []
+        cards = (
+            self._cards(results, pinned, first, ranking) if results is not None else []
+        )
         suggestion = None
         if results is not None and not results.total and text:
             try:
@@ -242,6 +287,10 @@ class Preview(IndexPage):
             pager=pager(request, number, results.total if results else 0),
             error=error,
             rules=rules,
+            ranking=ranking,
+            ranking_url=self.host.url("ranking_rules", name)
+            if access.has_perm(request, *access.VIEW_RANKING_RULES)
+            else "",
             suggestion=suggestion,
             plan=plan,
             request_json=request_json,
@@ -274,10 +323,22 @@ class Preview(IndexPage):
             return JsonResponse({"error": str(exc)}, status=400)
         return JsonResponse(facet_values_json(form, name, field, buckets))
 
-    def _cards(self, results: Any, pinned: set[str], first: int) -> list[ResultCard]:
+    def _cards(
+        self,
+        results: Any,
+        pinned: set[str],
+        first: int,
+        ranking: list["MovingRule"],
+    ) -> list[ResultCard]:
         title_name = title_field(self.index)
         fields = self.index.get_fields()
         public = self.index.public_fields()
+        popularity = fields_of(self.index)
+        lifted = {
+            field.name
+            for field in popularity
+            if lifts(results.index, results.spec, backends[results.alias], field.name)
+        }
         cards = []
         for position, hit in enumerate(results.hits, start=first):
             data = hit.doc._data
@@ -294,7 +355,7 @@ class Preview(IndexPage):
                 and (name in public or fields[name].translated_from is not None)
                 and name != title_name
                 and not fields[name].grouped_from
-                and not isinstance(fields[name], TextField)
+                and not isinstance(fields[name], TextField | PopularityField)
                 and value not in (None, "", [])
             ][:8]
             why = []
@@ -302,6 +363,24 @@ class Preview(IndexPage):
                 why.append(
                     _("Pinned to the top for this search, under Pinned results.")
                 )
+            else:
+                why += [
+                    (
+                        _("Moved up: %(items)s.")
+                        if rule.up
+                        else _("Moved down: %(items)s.")
+                    )
+                    % {"items": rule.items}
+                    for rule in ranking
+                    if rule.moves(data)
+                ]
+            why += [
+                popularity_in_words(
+                    data.get(field.name) or 0.0,
+                    field.name in lifted and hit.id not in pinned,
+                )
+                for field in popularity
+            ]
             matched = [
                 fields[name].label or name for name in hit.highlights if name in fields
             ]

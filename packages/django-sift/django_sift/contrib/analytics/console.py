@@ -17,13 +17,14 @@ from django.contrib import messages
 from django.db.models import F, Max, Q, Sum
 from django.db.models.functions import NullIf
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
-from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from django_sift import clock
 from django_sift.configuration import changes, rewrites
 from django_sift.console import access, charts
 from django_sift.console.base import IndexPage, console_search, index_title
-from django_sift.contrib.analytics import recording
+from django_sift.console.merchandising import titles
+from django_sift.contrib.analytics import popularity, recording
 from django_sift.contrib.analytics.models import (
     SearchConversion,
     SearchQueryDay,
@@ -33,6 +34,7 @@ from django_sift.models import Curation, SuggestedSearch
 from django_sift.suggestions.searches import normalise
 from python_sift.exceptions import SiftError
 from python_sift.fallback import first_match
+from python_sift.schema.popularity import fields_of, ranking_fields
 from python_sift.text.words import words
 
 REFORMULATIONS_MIN = 2
@@ -116,6 +118,18 @@ class QueryRow:
     def average_position(self) -> float | None:
         """Where the clicked results were, on average: 1 is the first."""
         return round(self.click_positions / self.clicks, 1) if self.clicks else None
+
+
+@dataclass
+class PopularRow:
+    title: str
+    """Empty when the index has no such item (any more)."""
+    document_id: str
+    clicks: int
+    conversions: dict[str, int]
+    score: int
+    """Its popularity, of 100."""
+    try_url: str = ""
 
 
 def _totals(rows: Any) -> dict[str, int]:
@@ -252,7 +266,7 @@ class Insights(IndexPage):
             return self.respond(request, context)
         asked = request.GET.get("days", "")
         days = int(asked) if asked in {str(period) for period in PERIODS} else 30
-        today = timezone.localdate()
+        today = clock.today()
         start = today - dt.timedelta(days=days - 1)
         before = start - dt.timedelta(days=days)
         rows = SearchQueryDay.objects.filter(index_name=name)
@@ -353,6 +367,10 @@ class Insights(IndexPage):
             min_clicks=MIN_CLICKS,
             min_searches=WELL_SEARCHED,
             recorded=rows.exists(),
+            popular=self._popular(),
+            popularity_days=recording.retention_days(),
+            popularity_ranks=bool(ranking_fields(self.index)),
+            popularity_missing=not fields_of(self.index),
             reformulations=self._reformulations(current, start),
             suggested=self._suggested(),
             can_suggest=access.has_perm(request, *access.SUGGEST),
@@ -420,13 +438,33 @@ class Insights(IndexPage):
                 query,
                 searched.get(query, {}).get("total") or 0,
                 searched.get(query, {}).get("zero") or 0,
-                searched.get(query, {}).get("last") or timezone.localdate(),
+                searched.get(query, {}).get("last") or clock.today(),
             )
             for query in best
         ]
         self._conversions(conversions, rows, 0)
         for row in rows:
             self._links(row)
+        return rows
+
+    def _popular(self) -> list[PopularRow]:
+        """The items visitors click and buy most, named in one search."""
+        found = popularity.top_documents(self.index, SHOWN)
+        named = titles(self.index, self.request, [item.document_id for item in found])
+        search = self.host.url("search", self.index._meta.name)
+        rows = []
+        for item in found:
+            title = named.get(item.document_id, "")
+            rows.append(
+                PopularRow(
+                    title,
+                    item.document_id,
+                    item.clicks,
+                    item.conversions,
+                    round(item.score * 100),
+                    f"{search}?{urlencode({'q': title})}" if title else "",
+                )
+            )
         return rows
 
     def _reformulations(self, current: Any, start: dt.date) -> list[dict[str, Any]]:

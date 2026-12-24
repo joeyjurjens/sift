@@ -1614,6 +1614,11 @@ ol.sift-curation-results > li::before { counter-increment: result; content: coun
 .sift-chart-label { fill: var(--sift-quiet); font-size: 11px; }
 .sift-chart-hit { fill: transparent; }
 .sift-chart-column:hover .sift-chart-hit { fill: var(--sift-selected); }
+/* How popular an item is: a bar, and its number. */
+.sift-popularity { display: flex; align-items: center; gap: .6rem; font-variant-numeric: tabular-nums; }
+.sift-popularity svg { flex: 0 1 7rem; min-width: 3rem; height: 8px; border-radius: 4px; }
+.sift-popularity-rail { fill: var(--sift-selected); }
+.sift-popularity-bar { fill: var(--sift-series-1); }
 .sift-legend { display: flex; gap: 1rem; list-style: none; margin: 0 0 .5rem; padding: 0; color: var(--sift-text); font-size: .85rem; }
 .sift-legend li { display: flex; align-items: center; gap: .4rem; }
 .sift-legend-swatch { width: 10px; height: 10px; border-radius: 2px; }
@@ -2936,4 +2941,250 @@ tr:has(.sift-remove input:checked) > td:not(:last-child) {
 .sift-console:not(.sift-console-wagtail) :where(input:not([type=checkbox], [type=radio], [type=color], [type=range], [type=hidden], [type=file]), select) {
   box-sizing: border-box;
   min-height: 2.25rem;
+}
+
+/* Ranking rules: what moves and which way, in a sentence. */
+.sift-effect {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.6rem 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: var(--sift-warn-bg);
+  color: var(--sift-loud);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sift-effect-up {
+  background: var(--sift-ok-bg);
+}
+.sift-effect .sift-icon {
+  color: var(--sift-warn-fg);
+  width: 0.95rem;
+  height: 0.95rem;
+}
+.sift-effect-up .sift-icon {
+  color: var(--sift-ok-fg);
+}
+.sift-console .sift-rules-note a {
+  color: var(--sift-loud);
+}
+.sift-console a.sift-rule-sentence {
+  color: var(--sift-loud);
+  font-weight: 600;
+  text-decoration: none !important;
+}
+.sift-console a.sift-rule-sentence:hover {
+  text-decoration: underline !important;
+}
+.sift-ranking-list .sift-rule:first-child {
+  border-top: 0;
+}
+.sift-ranking-list .sift-rule-meta > * + *::before {
+  content: "·";
+  margin-inline-end: 0.5rem;
+}
+.sift-console .sift-rule-problem {
+  margin: 0.35rem 0 0;
+  color: var(--sift-warn-fg);
+  font-size: 0.85rem;
+}
+
+.sift-builder.sift-ranking {
+  grid-template-columns: minmax(0, 1fr) clamp(24rem, 44%, 30rem);
+}
+@container sift-main (max-width: 52rem) {
+  .sift-builder.sift-ranking {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sift-ranking .sift-builder-preview {
+    position: static;
+    max-height: none;
+  }
+}
+.sift-console .sift-ranking [data-sift-try] {
+  width: 100%;
+}
+.sift-ranking .sift-segmented {
+  flex-wrap: nowrap;
+  width: max-content;
+}
+.sift-ranking [data-sift-when-value] {
+  flex: 1 1 100%;
+}
+.sift-console .sift-conditions {
+  margin: 0 0 var(--sift-space-3);
+  padding: 0;
+  list-style: none;
+}
+.sift-condition {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sift-space-2);
+  margin: 0;
+  padding: var(--sift-space-2) 0;
+  list-style: none;
+}
+.sift-condition-and {
+  flex: 0 0 100%;
+  color: var(--sift-quiet);
+  font-size: 0.85rem;
+}
+.sift-condition-parts {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--sift-space-2);
+  min-width: 0;
+}
+.sift-console .sift-condition-parts > select {
+  max-width: 100%;
+}
+.sift-condition-parts .errorlist {
+  flex-basis: 100%;
+}
+.sift-condition-value {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: var(--sift-space-2);
+  min-width: 0;
+}
+.sift-console .sift-condition-value > input {
+  width: 6.5rem;
+}
+.sift-console .sift-condition-value > input[type="date"] {
+  width: auto;
+}
+
+/* Values picked from the ones items have. The box shows the focus, so the
+   input in it needs none, also where Wagtail draws one on every input. */
+.sift-console .sift-values input.sift-tags-input:is(:focus, :hover) {
+  border: 0;
+  outline: none !important;
+  box-shadow: none;
+}
+.sift-values {
+  position: relative;
+  flex: 1;
+  min-width: 11rem;
+}
+.sift-console .sift-values-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  right: 0;
+  max-height: 16rem;
+  margin: 0;
+  padding: 0.25rem;
+  overflow-y: auto;
+  border: 1px solid var(--sift-border);
+  border-radius: 6px;
+  background: var(--sift-bg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+  list-style: none;
+}
+.sift-console .sift-values-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sift-space-3);
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  border-radius: 4px;
+  list-style: none;
+  cursor: pointer;
+}
+.sift-console .sift-values-list li:is(:hover, [aria-selected="true"]) {
+  background: var(--sift-selected);
+  color: var(--sift-loud);
+}
+.sift-values-count {
+  color: var(--sift-quiet);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.sift-values-list li:is(:hover, [aria-selected="true"]) .sift-values-count {
+  color: inherit;
+}
+
+/* Which way: four choices with their arrows. */
+.sift-effects {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--sift-space-2);
+}
+@container sift-main (max-width: 62rem) {
+  .sift-effects {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.sift-console .sift-effect-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0.6rem 0.5rem;
+  border: 1px solid var(--sift-border);
+  border-radius: 6px;
+  background: var(--sift-bg);
+  color: var(--sift-text);
+  font-size: 0.92rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sift-effect-choice input {
+  position: absolute;
+  opacity: 0;
+}
+.sift-effect-choice:has(input:checked) {
+  border-color: var(--sift-accent);
+  background: var(--sift-selected);
+  box-shadow: inset 0 0 0 1px var(--sift-accent);
+  color: var(--sift-loud);
+}
+.sift-effect-choice:has(input:focus-visible) {
+  outline: 2px solid var(--sift-link);
+  outline-offset: 2px;
+}
+.sift-effect-arrow {
+  display: inline-flex;
+  color: var(--sift-warn-fg);
+}
+.sift-effect-arrow .sift-icon + .sift-icon {
+  margin-inline-start: -0.75rem;
+}
+.sift-effect-arrow[data-effect$="higher"] {
+  color: var(--sift-ok-fg);
+}
+
+/* Results without and with the rule; the ones it moves are marked. */
+.sift-console .sift-ranking-compare {
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.75rem 1rem;
+  margin-top: var(--sift-space-3);
+}
+.sift-ranking-compare .sift-doc-list > li {
+  padding-inline: 0.4rem;
+  font-size: 0.9rem;
+}
+.sift-ranking-compare .sift-ranking-match {
+  box-shadow: inset 3px 0 0 var(--sift-link);
+  background: var(--sift-info-bg);
+}
+.sift-ranking-legend {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.sift-ranking-mark {
+  width: 0.8rem;
+  height: 0.8rem;
+  box-shadow: inset 3px 0 0 var(--sift-link);
+  background: var(--sift-info-bg);
 }

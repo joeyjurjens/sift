@@ -24,7 +24,7 @@ from django_sift.console import access
 from django_sift.console.base import IndexPage, console_search, index_title
 from django_sift.console.controls import SwitchField
 from django_sift.console.search_preview import title_field
-from django_sift.models import Curation
+from django_sift.models import Curation, RankingRule
 from python_sift.exceptions import SiftError
 from python_sift.query import curation as core
 from python_sift.query.nodes import DocumentIds
@@ -184,7 +184,7 @@ class CurationRow:
     url: str
 
 
-def status_of(row: Curation, now: Any) -> str:
+def status_of(row: Curation | RankingRule, now: Any) -> str:
     if not row.enabled:
         return "off"
     if row.active_until and row.active_until <= now:

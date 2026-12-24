@@ -29,3 +29,9 @@ def yes(value: Any) -> bool:
     """Whether a Yes | No setting's value (``True``, ``"yes"``) is yes: a
     posted ``"no"`` is a string, so true to the template language."""
     return on(value)
+
+
+@register.filter
+def kind_label(kind: str) -> str:
+    """A conversion's kind as words: "add_to_cart" is "add to cart"."""
+    return kind.replace("_", " ").replace("-", " ")

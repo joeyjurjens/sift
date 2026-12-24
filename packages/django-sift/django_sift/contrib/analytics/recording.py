@@ -4,35 +4,41 @@ Only the search text is kept, normalised, with counts. Visitors are told
 apart only to count how many different ones made a search each day: a
 keyed hash of their client (``django_sift.clients``) and the search is
 kept in the coordination cache until the day is over, never in the
-database. Requests from obvious bots (by their User-Agent) aren't counted.
+database. What each document's clicks and conversions add up to is
+``popularity``'s. Requests from obvious bots (by their User-Agent) aren't counted.
 """
 
 import datetime as dt
 import logging
+import math
 import re
+import traceback
 from collections.abc import Collection
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from django.conf import settings
 from django.db import IntegrityError, models, transaction
 from django.db.models import F, QuerySet, Sum
 from django.http import HttpRequest
-from django.utils import timezone
 
+from django_sift import clock
 from django_sift.clients import client_digest
 from django_sift.contrib.analytics.models import (
     SearchConversion,
     SearchQueryDay,
     SearchReformulation,
+    SearchResultDay,
+)
+from django_sift.contrib.analytics.settings import (
+    attribution_hours,
+    retention_days,
+    suggest_min_visitors,
 )
 from django_sift.coordination import coordination_cache
 from django_sift.suggestions.searches import matching, normalise
 
 logger = logging.getLogger(__name__)
 
-RETENTION_DAYS = 90
-MIN_VISITORS = 10
 MAX_POSITION = 1000
 MAX_VALUE = Decimal("1e9")
 BOTS = re.compile(
@@ -44,28 +50,24 @@ BOTS = re.compile(
 """User-Agents of crawlers, monitors and HTTP libraries: not visitors."""
 
 
-def config() -> dict[str, Any]:
-    return dict(getattr(settings, "SEARCH_ANALYTICS", None) or {})
-
-
-def retention_days() -> int:
-    return int(config().get("retention_days", RETENTION_DAYS))
-
-
-def suggest_min_visitors() -> int:
-    return int(config().get("suggest_min_visitors", MIN_VISITORS))
-
-
 def is_bot(request: HttpRequest) -> bool:
     agent = request.headers.get("User-Agent", "")
     return not agent or BOTS.search(agent) is not None
 
 
-def _new_visitor(request: HttpRequest, index_name: str, query: str) -> bool:
-    """Whether this is the first time today the visitor made this search."""
-    day = timezone.localdate().isoformat()
-    key = f"sift:visitor:{client_digest(request, index_name, query, day)}"
+def first_today(request: HttpRequest, what: str, *parts: str) -> bool:
+    """Whether this is the first time today that the visitor did ``what``
+    with ``parts``."""
+    day = clock.today().isoformat()
+    key = f"sift:{what}:{client_digest(request, *parts, day)}"
     return coordination_cache().add(key, True, timeout=25 * 3600)
+
+
+def log_failure(what: str, error: Exception) -> None:
+    """Log where ``error`` came from, without its message: a database's can
+    quote the row, and so what a visitor searched for."""
+    where = "".join(traceback.format_tb(error.__traceback__))
+    logger.warning("%s %s at:\n%s", what, type(error).__name__, where)
 
 
 def record_search(request: HttpRequest, index_name: str, text: str, total: int) -> None:
@@ -73,21 +75,21 @@ def record_search(request: HttpRequest, index_name: str, text: str, total: int) 
     if not query or is_bot(request):
         return
     try:
-        visitor = int(_new_visitor(request, index_name, query))
-    except Exception:  # noqa: BLE001 - analytics must never break a search
+        visitor = int(first_today(request, "visitor", index_name, query))
+    except Exception as error:  # noqa: BLE001 - analytics must never break a search
         # A cache outage can't establish that two visitors are different.
         visitor = 0
-        logger.warning("Couldn't count a distinct search visitor.", exc_info=True)
+        log_failure("Couldn't count a distinct search visitor.", error)
     amounts = {
         "searches": 1,
         "zero_results": 0 if total else 1,
         "visitors": visitor,
     }
-    key = {"index_name": index_name, "query": query, "day": timezone.localdate()}
+    key = {"index_name": index_name, "query": query, "day": clock.today()}
     try:
         increment(SearchQueryDay, key, amounts)
-    except Exception:  # noqa: BLE001 - analytics must never break a search
-        logger.warning("Couldn't record a search query.", exc_info=True)
+    except Exception as error:  # noqa: BLE001 - analytics must never break a search
+        log_failure("Couldn't record a search query.", error)
 
 
 def record_reformulation(
@@ -104,19 +106,19 @@ def record_reformulation(
         "index_name": index_name,
         "from_query": before,
         "to_query": after,
-        "day": timezone.localdate(),
+        "day": clock.today(),
     }
     try:
         increment(SearchReformulation, key, {"count": 1})
-    except Exception:  # noqa: BLE001 - analytics must never break a search
-        logger.warning("Couldn't record a reformulation.", exc_info=True)
+    except Exception as error:  # noqa: BLE001 - analytics must never break a search
+        log_failure("Couldn't record a reformulation.", error)
 
 
 def searched_since(index_name: str, query: str, days: int) -> bool:
     """Whether ``query`` was recorded today or in the ``days`` before:
     clicks and conversions count only for searches that were, so made-up
     requests add no rows."""
-    since = timezone.localdate() - dt.timedelta(days=days)
+    since = clock.today() - dt.timedelta(days=days)
     return SearchQueryDay.objects.filter(
         index_name=index_name, query=query, day__gte=since
     ).exists()
@@ -134,17 +136,16 @@ def record_click(
     try:
         if not searched_since(index_name, query, 1):
             return False
-        key = {"index_name": index_name, "query": query, "day": timezone.localdate()}
+        key = {"index_name": index_name, "query": query, "day": clock.today()}
         increment(SearchQueryDay, key, {"clicks": 1, "click_positions": position})
-    except Exception:  # noqa: BLE001 - analytics must never break a page
-        logger.warning("Couldn't record a click.", exc_info=True)
+    except Exception as error:  # noqa: BLE001 - analytics must never break a page
+        log_failure("Couldn't record a click.", error)
         return False
     return True
 
 
 def attribution_days() -> int:
-    hours = float(config().get("attribution_hours", 24))
-    return max(1, -(-int(hours) // 24))
+    return max(1, math.ceil(attribution_hours() / 24))
 
 
 def record_conversion(
@@ -158,15 +159,15 @@ def record_conversion(
     key = {
         "index_name": index_name,
         "query": query,
-        "day": timezone.localdate(),
+        "day": clock.today(),
         "kind": kind,
     }
     try:
         if not searched_since(index_name, query, attribution_days()):
             return False
         increment(SearchConversion, key, {"count": 1, "value": _worth(value)})
-    except Exception:  # noqa: BLE001 - analytics must never break a page
-        logger.warning("Couldn't record a conversion.", exc_info=True)
+    except Exception as error:  # noqa: BLE001 - analytics must never break a page
+        log_failure("Couldn't record a conversion.", error)
         return False
     return True
 
@@ -202,7 +203,7 @@ def increment(
 
 def window_start() -> dt.date:
     """The first day the retention period keeps."""
-    return timezone.localdate() - dt.timedelta(days=retention_days() - 1)
+    return clock.today() - dt.timedelta(days=retention_days() - 1)
 
 
 def popular(index_name: str, *, typed: str = "", hidden: Collection[str] = ()) -> Any:
@@ -246,4 +247,5 @@ def prune() -> int:
     deleted, _ = SearchQueryDay.objects.filter(day__lt=cutoff).delete()
     SearchConversion.objects.filter(day__lt=cutoff).delete()
     SearchReformulation.objects.filter(day__lt=cutoff).delete()
+    SearchResultDay.objects.filter(day__lt=cutoff).delete()
     return deleted

@@ -1,11 +1,12 @@
-"""Admin for synonyms and curations, with previews of what they do."""
+"""Admin for synonyms, curations and ranking rules, with previews of what
+they do."""
 
 from typing import Any
 from urllib.parse import urlencode
 
 from django import forms
 from django.contrib import admin
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db.models import Field as ModelField
 from django.http import HttpRequest
 from django.urls import reverse
@@ -15,6 +16,7 @@ from django.utils.safestring import SafeString
 from django_sift.console.merchandising import IdLinesField
 from django_sift.models import (
     Curation,
+    RankingRule,
     StopwordList,
     SuggestedSearch,
     SynonymRule,
@@ -45,8 +47,27 @@ def preview_url(index_name: str, query: str) -> str:
     return f"{url}?{urlencode({'q': query})}"
 
 
+class SwitchForm(forms.ModelForm):
+    """A row of a list that only turns rules on and off. What's wrong with
+    the rest of a rule is no reason not to: it can't be mended here."""
+
+    def add_error(self, field: str | None, error: Any) -> None:
+        found = getattr(error, "error_dict", None)
+        if field is None and found is not None:
+            for name in set(found) - {NON_FIELD_ERRORS, *self.fields}:
+                del found[name]
+            if not found:
+                return
+        super().add_error(field, error)
+
+
+class SwitchedOnList(admin.ModelAdmin):
+    def get_changelist_form(self, request: HttpRequest, **kwargs: Any) -> Any:
+        return super().get_changelist_form(request, **{"form": SwitchForm, **kwargs})
+
+
 @admin.register(SynonymRule)
-class SynonymRuleAdmin(admin.ModelAdmin):
+class SynonymRuleAdmin(SwitchedOnList):
     def has_module_permission(self, request: HttpRequest) -> bool:
         # Edited in each index's Relevance section; reachable here by URL.
         return False
@@ -94,7 +115,7 @@ class SynonymRuleAdmin(admin.ModelAdmin):
 
 
 @admin.register(StopwordList)
-class StopwordListAdmin(admin.ModelAdmin):
+class StopwordListAdmin(SwitchedOnList):
     def has_module_permission(self, request: HttpRequest) -> bool:
         # Edited in each index's Relevance section; reachable here by URL.
         return False
@@ -139,7 +160,7 @@ class StopwordListAdmin(admin.ModelAdmin):
 
 
 @admin.register(Curation)
-class CurationAdmin(admin.ModelAdmin):
+class CurationAdmin(SwitchedOnList):
     def has_module_permission(self, request: HttpRequest) -> bool:
         # Edited in each index's Merchandising section; reachable here by URL.
         return False
@@ -238,6 +259,38 @@ class CurationAdmin(admin.ModelAdmin):
         return format_html(
             "<ul style='margin: 0; padding-left: 1rem'>{}</ul>{}", rows, link
         )
+
+
+@admin.register(RankingRule)
+class RankingRuleAdmin(SwitchedOnList):
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        # Edited in each index's Move up or down section; reachable here by URL.
+        return False
+
+    list_display = [
+        "described",
+        "index_name",
+        "query",
+        "enabled",
+        "active_from",
+        "active_until",
+        "note",
+    ]
+    list_editable = ["enabled"]
+    list_filter = ["enabled", "index_name"]
+    search_fields = ["query", "note"]
+    fieldsets = [
+        (None, {"fields": ["index_name", "conditions", "factor", "enabled", "note"]}),
+        ("Searches", {"fields": ["query", "match_type", "when_field", "when_value"]}),
+        ("Schedule", {"fields": ["active_from", "active_until"]}),
+    ]
+
+    def formfield_for_dbfield(
+        self, db_field: ModelField, request: HttpRequest, **kwargs: Any
+    ) -> forms.Field | None:
+        if db_field.name == "index_name":
+            return index_field(db_field, allow_all=False)
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
 
 @admin.register(SuggestedSearch)

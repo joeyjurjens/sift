@@ -3,12 +3,15 @@ light and dark mode. Automated checks catch only part of what matters; the
 browser tests cover keyboard use of the flows."""
 
 from django.contrib.auth.models import User
+from django.utils import timezone
 
 import pytest
 from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import Page
 
 from django_sift import configuration
+from django_sift.contrib.analytics.models import SearchQueryDay, SearchResultDay
+from django_sift.models import RankingRule
 from python_sift import indexing
 from python_sift.backends.base.handler import backends
 from tests.helpers import added_field
@@ -37,6 +40,9 @@ PAGES = [
     "insights/",
     "merchandising/",
     "merchandising/new/?q=search",
+    "ranking-rules/",
+    "ranking-rules/new/",
+    "ranking-rules/1/",
     "relevance/?try=search",
     "relevance/?tab=synonyms",
     "relevance/?tab=stopwords",
@@ -76,8 +82,25 @@ def site(live_server, transactional_db, settings) -> str:
         filterable=False,
         facetable=False,
     )
+    RankingRule.objects.create(
+        pk=1,
+        index_name="testapp.article",
+        conditions=[{"field": "category", "op": "is", "values": ["home"]}],
+    )
     configuration.loader.invalidate()
     indexing.update(ArticleIndex)
+    # So Insights shows its lists, not only its empty state.
+    today = timezone.localdate()
+    recorded = {"index_name": "testapp.article", "day": today}
+    SearchQueryDay.objects.create(**recorded, query="search", searches=5)
+    for kind, count in (("", 40), ("purchase", 3)):
+        SearchResultDay.objects.create(
+            **recorded,
+            document_id=str(Article.objects.earliest("pk").pk),
+            kind=kind,
+            count=count,
+            weight=count,
+        )
     User.objects.create_superuser("admin", "admin@example.com", "secret")
     return live_server.url
 

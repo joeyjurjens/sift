@@ -1,0 +1,121 @@
+{% extends "sift/console/index.html" %}
+{% load i18n %}
+
+{% block heading %}
+<a class="sift-back" href="{{ list_url }}">{% include "sift/console/icon.html" with name="back" %}{% translate "All rules" %}</a>
+{% if row %}<div class="sift-title-row"><h1>{{ row.items }}</h1>{% include "sift/console/ranking_rules/effect.html" %} {% include "sift/console/merchandising/status.html" %}</div>
+{% else %}<h1>{% translate "New rule" %}</h1>{% endif %}
+<p>{% translate "Say which items move, which way, and for which searches. The preview shows what changes before you save." %}</p>
+{% endblock %}
+
+{% block actions %}{% if can_edit and row %}
+{% translate "Delete this rule? Results go back to the order they have without it." as confirm %}
+{% include "sift/console/delete_button.html" with form_id="sift-ranking-form" confirm=confirm %}
+{% endif %}{% endblock %}
+
+{% block page %}
+{% if row.problem %}<div class="sift-banner sift-banner-warn" role="status"><p><strong>{% translate "This rule does nothing now." %}</strong> {{ row.problem }}</p></div>{% endif %}
+<div class="sift-builder sift-ranking" data-sift-ranking="{{ fields }}" data-max="{{ max_conditions }}" data-preview-url="{{ preview_url }}" data-values-url="{{ values_url }}">
+  <form method="post" class="sift-builder-main" id="sift-ranking-form" data-sift-dirty>{% csrf_token %}
+    <input type="hidden" name="pk" value="{{ form.instance.pk|default:'' }}">
+    {% if form.non_field_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+
+    <section class="sift-card" aria-labelledby="sift-ranking-items" data-sift-formset>
+      <header><h2 id="sift-ranking-items">{% translate "Which items" %}</h2><p>{% translate "Items that all of this is true of." %}</p></header>
+      <div class="sift-card-body">
+        {{ conditions.management_form }}
+        {% if conditions.non_form_errors %}<div class="sift-banner sift-banner-warn" role="alert">{{ conditions.non_form_errors }}</div>{% endif %}
+        <ul class="sift-conditions" data-sift-entries>
+          {% for condition in conditions %}{% include "sift/console/ranking_rules/condition.html" with form=condition errors=True %}{% endfor %}
+        </ul>
+        {% if can_edit %}
+        <template data-sift-entry-template>{% include "sift/console/ranking_rules/condition.html" with form=conditions.empty_form %}</template>
+        <button type="button" class="sift-btn sift-btn-small" data-sift-add-condition hidden>{% include "sift/console/icon.html" with name="plus" %}{% translate "Add a condition" %}</button>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="sift-card" aria-labelledby="sift-ranking-effect">
+      <header><h2 id="sift-ranking-effect">{% translate "Which way" %}</h2><p>{% translate "They move, but a much better match can still come first." %}</p></header>
+      <div class="sift-card-body">
+        <div class="sift-effects" role="radiogroup" aria-labelledby="sift-ranking-effect">
+          {% for choice in form.effect %}<label class="sift-effect-choice">{{ choice.tag }}<span class="sift-effect-arrow" data-effect="{{ choice.data.value }}" aria-hidden="true">{% if "higher" in choice.data.value %}{% include "sift/console/icon.html" with name="up" %}{% if "much" in choice.data.value %}{% include "sift/console/icon.html" with name="up" %}{% endif %}{% else %}{% include "sift/console/icon.html" with name="down" %}{% if "much" in choice.data.value %}{% include "sift/console/icon.html" with name="down" %}{% endif %}{% endif %}</span>{{ choice.choice_label }}</label>{% endfor %}
+        </div>
+        {{ form.effect.errors }}
+        <details class="sift-advanced"{% if exact_open %} open{% endif %}>
+          <summary><span class="sift-advanced-title">{% translate "Advanced" %}</span><span class="sift-advanced-hint">{% translate "An exact strength" %}</span></summary>
+          <div class="sift-advanced-body">
+            <div class="sift-row">
+              <div class="sift-row-text"><label class="sift-row-label" for="{{ form.exact.id_for_label }}">{{ form.exact.label }}</label><span class="sift-row-help">{{ form.exact.help_text }}</span></div>
+              <div class="sift-row-control"><span class="sift-weight"><span class="sift-weight-times" aria-hidden="true">×</span>{{ form.exact }}</span>{{ form.exact.errors }}</div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section class="sift-card" aria-labelledby="sift-ranking-where">
+      <header><h2 id="sift-ranking-where">{% translate "For which searches" %}</h2><p>{% translate "Leave it empty for every search, category pages included." %}</p></header>
+      <div class="sift-card-body">
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.query.id_for_label }}">{% translate "Search" %}<small>{% translate "What visitors type, e.g. “gift”." %}</small></label>
+          <div>{{ form.query }}{{ form.query.errors }}</div>
+        </div>
+        <div class="sift-setting" role="radiogroup" aria-labelledby="sift-match-label" data-sift-match>
+          <div class="sift-setting-label" id="sift-match-label">{{ form.match_type.label|capfirst }}<small>{% translate "Only these words, or these words among others." %}</small></div>
+          <div><div class="sift-segmented">{% for choice in form.match_type %}<label>{{ choice.tag }}{% if choice.data.value == "exact" %}{% translate "Exactly" %}{% else %}{% translate "Contains" %}{% endif %}</label>{% endfor %}</div></div>
+        </div>
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.when_field.id_for_label }}">{% translate "Where" %}<small>{% translate "Only on a category's pages, or with a filter value ticked." %}</small></label>
+          <div class="sift-inline-pair" data-sift-when>{{ form.when_field }}<span data-sift-when-value><label class="sift-visually-hidden" for="{{ form.when_value.id_for_label }}">{{ form.when_value.label }}</label>{{ form.when_value }}</span>{{ form.when_field.errors }}{{ form.when_value.errors }}</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sift-card" aria-labelledby="sift-ranking-when">
+      <header><h2 id="sift-ranking-when">{% translate "When" %}</h2><p>{% translate "Empty dates mean now and until turned off." %}</p></header>
+      <div class="sift-card-body">
+        <div class="sift-setting">
+          <span class="sift-setting-label" id="{{ form.enabled.auto_id }}_label">{% translate "In use" %}<small>{% translate "No keeps it, without using it." %}</small></span>
+          <div>{{ form.enabled }}</div>
+        </div>
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.active_from.id_for_label }}">{% translate "From" %}</label>
+          <div>{{ form.active_from }}{{ form.active_from.errors }}</div>
+        </div>
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.active_until.id_for_label }}">{% translate "Until" %}</label>
+          <div>{{ form.active_until }}{{ form.active_until.errors }}</div>
+        </div>
+        <div class="sift-setting">
+          <label class="sift-setting-label" for="{{ form.note.id_for_label }}">{{ form.note.label|capfirst }}<small>{% translate "For other editors; visitors don't see it." %}</small></label>
+          <div>{{ form.note }}{{ form.note.errors }}</div>
+        </div>
+      </div>
+    </section>
+
+    {% if can_edit %}
+    {% translate "Unsaved changes: the preview shows them" as dirty %}
+    {% include "sift/console/savebar.html" %}
+    {% else %}
+    <p class="sift-sub">{% translate "You can look at this rule. Changing it needs permission to change ranking rules: ask whoever manages accounts." %}</p>
+    {% endif %}
+  </form>
+
+  <aside class="sift-builder-preview" aria-labelledby="sift-ranking-preview-title">
+    <h2 id="sift-ranking-preview-title">{% translate "What visitors see" %}</h2>
+    <label class="sift-field-label" for="sift-ranking-try">{% translate "Search to try it on" %}</label>
+    <input id="sift-ranking-try" type="search" value="{{ sample }}" placeholder="{% translate 'All items, without search text' %}" autocomplete="off" data-sift-try>
+    <div data-sift-ranking-preview aria-live="polite" aria-busy="false"></div>
+  </aside>
+
+  {% comment %}The controls the script puts in a condition, in the page's language.{% endcomment %}
+  <template data-sift-control="yes_no"><select aria-label="{% translate 'Value' %}"><option value="yes">{% translate "yes" %}</option><option value="no">{% translate "no" %}</option></select></template>
+  <template data-sift-control="number"><input type="text" inputmode="decimal" autocomplete="off" aria-label="{% translate 'Value' %}"></template>
+  <template data-sift-control="between"><input type="text" inputmode="decimal" autocomplete="off" aria-label="{% translate 'Lowest' %}"><span>{% translate "and" %}</span><input type="text" inputmode="decimal" autocomplete="off" aria-label="{% translate 'Highest' %}"></template>
+  <template data-sift-control="days"><input type="number" min="1" max="3650" aria-label="{% translate 'Days' %}"><span>{% translate "days" %}</span></template>
+  <template data-sift-control="day"><input type="date" aria-label="{% translate 'Day' %}"></template>
+  <template data-sift-control="choice"><div class="sift-values"><div class="sift-tags"><input type="text" class="sift-tags-input" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="{% translate 'Values' %}" placeholder="{% translate 'Pick a value…' %}"></div><ul class="sift-values-list" role="listbox" aria-label="{% translate 'Values' %}" hidden></ul><p class="sift-visually-hidden" role="status"></p></div></template>
+  <template data-sift-words data-remove="{% translate 'Remove' %}" data-none="{% translate 'No item has this value.' %}" data-use="{% translate 'Use it anyway' %}" data-failed="{% translate 'The values couldn’t be read. Type one and press Enter.' %}"></template>
+</div>
+{% endblock %}

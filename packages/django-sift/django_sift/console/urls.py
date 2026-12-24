@@ -38,6 +38,12 @@ from django_sift.console.merchandising import (
     Merchandising,
 )
 from django_sift.console.overview import Overview
+from django_sift.console.ranking_rules import (
+    RankingRulePage,
+    RankingRulePreview,
+    RankingRules,
+    RankingRuleValues,
+)
 from django_sift.console.relevance import ProfilePage, ProfilePreview, Relevance
 from django_sift.console.search_pages import (
     SearchPageBuilder,
@@ -250,6 +256,31 @@ def _core_urls(host: Host, name: Callable[[str], str]) -> list[URLPattern]:
             "<str:name>/relevance/profiles/<slug:key>/",
             host.wrap(ProfilePage.as_view(host=host)),
             name=name("profile"),
+        ),
+        path(
+            "<str:name>/ranking-rules/",
+            host.wrap(RankingRules.as_view(host=host)),
+            name=name("ranking_rules"),
+        ),
+        path(
+            "<str:name>/ranking-rules/new/",
+            host.wrap(RankingRulePage.as_view(host=host)),
+            name=name("ranking_rule_new"),
+        ),
+        path(
+            "<str:name>/ranking-rules/<int:pk>/",
+            host.wrap(RankingRulePage.as_view(host=host)),
+            name=name("ranking_rule"),
+        ),
+        path(
+            "<str:name>/ranking-rules/preview/",
+            host.wrap(RankingRulePreview.as_view(host=host)),
+            name=name("ranking_rule_preview"),
+        ),
+        path(
+            "<str:name>/ranking-rules/values/",
+            host.wrap(RankingRuleValues.as_view(host=host)),
+            name=name("ranking_rule_values"),
         ),
         path(
             "<str:name>/merchandising/",

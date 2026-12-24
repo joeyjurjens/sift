@@ -57,11 +57,12 @@
         {% if sort_field %}<label class="sift-preview-choice">{% translate "Sort" %} {{ sort_field }}</label>{% endif %}
       </div>
 
-      {% if rules.curations or rules.synonyms or rules.stopwords %}
+      {% if rules.curations or rules.synonyms or rules.stopwords or ranking %}
       <div class="sift-rules-note">
         <strong>{% translate "Your rules changed this search:" %}</strong>
         <ul>
           {% for rule in rules.curations %}<li>{% blocktranslate count count=rule.pinned|length %}{{ count }} pinned result comes first{% plural %}{{ count }} pinned results come first{% endblocktranslate %}{% if rule.hidden %}, {% blocktranslate count count=rule.hidden|length %}{{ count }} is hidden{% plural %}{{ count }} are hidden{% endblocktranslate %}{% endif %}</li>{% endfor %}
+          {% for rule in ranking %}<li>{% if ranking_url %}<a href="{{ ranking_url }}">{{ rule.items }}</a>{% else %}{{ rule.items }}{% endif %}: {{ rule.effect|lower }}</li>{% endfor %}
           {% for synonym in rules.synonyms %}<li>{% blocktranslate with phrase=synonym.phrase also=synonym.also|join:", " %}“{{ phrase }}” also finds {{ also }}{% endblocktranslate %}</li>{% endfor %}
           {% if rules.stopwords %}<li>{% blocktranslate with words=rules.stopwords|join:", " %}ignored words: {{ words }}{% endblocktranslate %}</li>{% endif %}
         </ul>

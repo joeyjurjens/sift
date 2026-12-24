@@ -18,6 +18,7 @@ profile                 kind of search; the main one is "the search box"
 relevance               ranking
 stopwords               ignored words
 curation                pinned results
+ranking rule            rule that moves results up or down
 analyzer                word handling
 normalizer, cleaning    "What doesn't matter when comparing"
 variant                 extra way to match this field
@@ -38,6 +39,7 @@ TRY_A_SEARCH = _("Try a search")
 FIELDS = _("Fields")
 SEARCH_PAGES = _("Search pages")
 RANKING = _("Ranking and synonyms")
+MOVED = _("Move up or down")
 PINNED = _("Pinned results")
 INSIGHTS = _("Insights")
 WORD_HANDLING = _("Word handling")

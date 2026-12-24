@@ -12,7 +12,8 @@ run ``migrate``::
 It receives django-sift's signals (``django_sift.signals``) and counts per
 day: searches, the visitors who made them, those that found nothing,
 clicks on results, what visitors searched next, and what searches led to
-(``conversions``). Nothing that identifies a visitor is stored. The
+(``conversions``). An index with a ``sift.PopularityField()`` ranks what
+visitors click and buy higher (``popularity``). Nothing that identifies a visitor is stored. The
 console's Insights read these counts, and the autocomplete suggests the
 searches enough visitors made (``suggest_min_visitors``).
 
@@ -23,5 +24,7 @@ Settings, all optional::
         "suggest_min_visitors": 10,  # visitors before a search is suggested
         "attribution_hours": 24,  # how long a click can lead to a conversion
         "remember_clicks": True,  # keep clicks in the session, for conversions
+        "popularity_half_life": 30,  # days until a click counts for half
+        "popularity_weights": {"purchase": 10},  # clicks a conversion is worth
     }
 """
