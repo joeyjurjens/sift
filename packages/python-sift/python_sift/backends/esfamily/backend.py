@@ -570,7 +570,12 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         scan = replace(spec, facets=(TermsFacet(field, size=wanted),))
         body = self.request(index, scan)
         if not spec.native:
-            body.update(size=0, track_total_hits=False)
+            # OpenSearch can report early termination on size-zero queries
+            # even with aggregations to collect. Ask for one id instead.
+            if self.family == "opensearch":
+                body.update(size=1, _source=False)
+            else:
+                body.update(size=0, track_total_hits=False)
             body.pop("collapse", None)
             body.pop("sort", None)
         name = f"facet_{field}"
