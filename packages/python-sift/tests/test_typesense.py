@@ -15,6 +15,17 @@ class TestTypesenseBackend(BackendConformance):
     def alias(self, typesense_backend: str) -> str:
         return typesense_backend
 
+    @pytest.mark.parametrize("pins", [("4",), ("4", "2")])
+    def test_collapsed_pins_replace_the_other_group_leaders(self, search, pins):
+        index = ConformancePlaceIndex
+        ranked = (
+            search.query(sift.Pinned(pins, sift.Everything()))
+            .order_by(index.price.desc())
+            .collapse(index.kind)
+        )
+        assert [hit.id for hit in ranked.execute()] == ["4", "1", "3"]
+        assert [hit.id for hit in ranked.scan(size=1)] == ["4", "1", "3"]
+
     @pytest.mark.parametrize("estimate", [2, 5])
     def test_scans_walk_past_group_estimates(
         self, backend, search, monkeypatch, estimate
