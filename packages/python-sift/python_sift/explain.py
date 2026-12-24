@@ -191,6 +191,8 @@ class _Describe:
             return f"multiply by {boost.factor:g} if {self.node(boost.condition)}"
         if isinstance(boost, ranking.ExactBoost):
             return f"multiply by {boost.factor:g} if exact in {self.name(boost.field)}"
+        if isinstance(boost, ranking.ProximityBoost):
+            return f"proximity({self.name(boost.field)}) weight={boost.weight:g}"
         if isinstance(boost, ranking.DistanceBoost):
             return (
                 f"distance({self.name(boost.field)}) weight={boost.weight:g} "
@@ -232,7 +234,15 @@ class _Describe:
 
     @staticmethod
     def contribution(boost: ranking.AnyBoost, data: dict[str, Any]) -> float | None:
-        if isinstance(boost, ranking.Boost | ranking.DistanceBoost):
+        if (
+            isinstance(boost, ranking.ProximityBoost)
+            and boost.fallback
+            and not data.get(boost.field)
+        ):
+            return None
+        if isinstance(
+            boost, ranking.Boost | ranking.DistanceBoost | ranking.ProximityBoost
+        ):
             # Recomputing age at a different instant would give a different lift.
             if isinstance(boost, ranking.Boost) and boost.half_life is not None:
                 return None
@@ -324,6 +334,10 @@ def _features(
     if hybrid.find_hybrid(spec):
         needed.add(Feature.VECTOR_HYBRID)
     support = {key: backend.features.support(key) for key in sorted(needed)}
+    if ranking.proximity(spec.boosts):
+        support[Feature.RANKING_BOOST] = Support.EMULATED
+        if Feature.PAGINATION_CURSOR_BY_RELEVANCE in support:
+            support[Feature.PAGINATION_CURSOR_BY_RELEVANCE] = Support.EMULATED
     counting = minimum.needed(backend, spec)
     if counting:
         for feature in (Feature.TEXT_RELAX, Feature.TEXT_SPLIT_JOIN):

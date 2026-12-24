@@ -39,7 +39,7 @@ from python_sift.backends.base.facet_values import value_matches
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query import cursor, facets, hybrid
+from python_sift.query import cursor, facets, hybrid, ranking
 from python_sift.query.evaluate import element_test
 from python_sift.query.facets import FACET_SCAN, TermsFacet
 from python_sift.query.nodes import (
@@ -244,9 +244,7 @@ def _counting(backend: "BaseBackend", spec: "SearchSpec") -> "SearchSpec":
         sort=(),
         # Keep the native order across counting pages without reranking all
         # matches on every page for engines that emulate boosts.
-        boosts=spec.boosts
-        if features.support(Feature.RANKING_BOOST) is Support.NATIVE
-        else (),
+        boosts=ranking.for_counts(features, spec.boosts),
         highlight=(),
         snippets=None,
         collapse=None,

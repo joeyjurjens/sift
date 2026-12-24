@@ -49,7 +49,10 @@ def reranking(backend: "BaseBackend", spec: "SearchSpec") -> bool:
         bool(spec.boosts)
         and (not spec.sort or any(item.field == SCORE for item in spec.sort))
         and spec.after is None
-        and backend.features.support(Feature.RANKING_BOOST) is not Support.NATIVE
+        and (
+            backend.features.support(Feature.RANKING_BOOST) is not Support.NATIVE
+            or bool(ranking.proximity(spec.boosts))
+        )
     )
 
 
@@ -66,6 +69,10 @@ def _fields_read(index: type["Index"], spec: "SearchSpec") -> tuple[str, ...]:
     from python_sift.query.search import stored_names
 
     names = [boost.field for boost in ranking.by_value(spec.boosts)]
+    for boost in ranking.proximity(spec.boosts):
+        names.append(boost.field)
+        if boost.fallback:
+            names.append(boost.fallback)
     for condition in ranking.conditions(spec.boosts):
         for node in condition.walk():
             if isinstance(node, FieldNode):
@@ -120,7 +127,7 @@ def _plan(backend: "BaseBackend", index: type["Index"], spec: "SearchSpec") -> _
 
 def _refuse(backend: "BaseBackend", limit: int) -> UnsupportedFeature:
     hint = (
-        "This engine can't boost, so sift has to rank every match. Narrow the "
+        "These boosts require sift to rank every match. Narrow the "
         "search with filters, or drop the boosts and sort by a field."
     )
     engine_limit = backend.features.limits.max_total_hits

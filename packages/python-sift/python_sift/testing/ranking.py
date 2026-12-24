@@ -21,6 +21,44 @@ from python_sift.text.normalizers import Normalizer
 
 
 class RankingConformance(ConformanceBase):
+    def test_proximity_boost_uses_the_tightest_span_before_paging(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.TEXT_MATCH, Feature.RANKING_BOOST)
+
+        class Goods(Index):
+            title = TextField()
+            description = TextField()
+
+            class Meta:
+                name = "sift_proximity_goods"
+
+        search = loaded.ensure(
+            backend,
+            Goods,
+            [
+                {"id": 1, "title": "desk lamp", "description": "lamp on a desk"},
+                {"id": 2, "title": "desk lamp", "description": "desk reading lamp"},
+                {"id": 3, "title": "desk lamp", "description": "desk, DESK lamp"},
+            ],
+        )
+        plain = search.query("desk lamp", fields=[Goods.title])
+        scores = {hit.id: hit.score or 0 for hit in plain.execute()}
+        ranked = plain.boost_proximity(Goods.description, weight=2).only(Goods.title)
+        found = ranked.execute()
+        assert [hit.id for hit in found] == ["3", "2", "1"]
+        assert [hit.score for hit in found] == pytest.approx(
+            [scores["3"] * 3, scores["2"] * 2, scores["1"]]
+        )
+        assert all(hit.doc.description is None for hit in found)
+        first = ranked.page(1, size=1).execute()
+        assert first.total == 3 and first.next_cursor
+        assert [hit.id for hit in ranked.scan(size=2)] == ["3", "2", "1"]
+        assert asyncio.run(aids(ranked.page(1, size=2).after(first.next_cursor))) == [
+            "2",
+            "1",
+        ]
+
     def test_exact_boost_follows_the_query_and_normalizes_the_title(
         self, backend: BaseBackend, loaded: Loaded
     ) -> None:

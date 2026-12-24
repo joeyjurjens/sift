@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from python_sift.exceptions import InvalidSearch
 from python_sift.query.nodes import AnyOf, FieldBoost, Node, TextNode, transform
-from python_sift.query.ranking import map_conditions
+from python_sift.query.ranking import ProximityBoost, map_conditions
 from python_sift.results import FacetResults
 from python_sift.schema import dimensions, translations
 from python_sift.schema.dimensions import keyed_name
@@ -89,6 +89,8 @@ class Localized:
         translated field names in the search's language."""
         if isinstance(node, Node):
             return transform(node, self._own_names)
+        if isinstance(node, ProximityBoost) and node.field in self.fallbacks:
+            node = replace(node, fallback=self.fallbacks[node.field][0])
         return self._own_names(node)
 
     def _own_names(self, node: Any) -> Any:

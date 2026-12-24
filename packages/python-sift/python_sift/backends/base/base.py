@@ -265,6 +265,12 @@ class BaseBackend:
         """One search, from the spec to results: the logic both ``execute``
         and ``aexecute`` run, cheapest checks first."""
         if (
+            spec.after is not None
+            and ranking.proximity(spec.boosts)
+            and positions.position_of(spec.after) is None
+        ):
+            raise InvalidCursor("Use a cursor from the proximity ranking.")
+        if (
             spec.snapshot is not None
             and self.features.support(Feature.PAGINATION_SNAPSHOT) is Support.EMULATED
         ):
@@ -277,7 +283,11 @@ class BaseBackend:
                     lambda: positions.aexecute(self, index, spec),
                 )
             )
-        if positions.needed(self, spec) or minimum.needed(self, spec):
+        if (
+            positions.needed(self, spec)
+            or minimum.needed(self, spec)
+            or ranking.proximity(spec.boosts)
+        ):
             start = (spec.page - 1) * spec.page_size
             # Each hit's position becomes its cursor.
             found = yield from self._unnumbered_steps(index, spec)
@@ -546,9 +556,7 @@ class BaseBackend:
         spec = replace(spec, facets=tuple(f for f in spec.facets if f.field != field))
         narrowed = replace(
             spec,
-            boosts=spec.boosts
-            if self.features.support(Feature.RANKING_BOOST) is Support.NATIVE
-            else (),
+            boosts=ranking.for_counts(self.features, spec.boosts),
             snapshot=None,
             filters=(*spec.filters, *picking.selection_filters(spec)),
             facets=(),

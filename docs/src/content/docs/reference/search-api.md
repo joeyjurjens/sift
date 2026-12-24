@@ -37,6 +37,7 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 | `order_by(*sorts)` | Sort. `sift.score.desc()` is relevance. |
 | `boost(field, *, weight=1.0, half_life=None)` | Raise scores by a number field, or by a date field with `half_life` |
 | `boost_distance(field, origin, *, half_life_km, weight=1.0)` | [Promote nearby matches](../guides/distance-ranking.md) without filtering out distant ones. |
+| `boost_proximity(field, *, weight=1.0)` | [Reward words close together](../guides/relevance.md#words-close-together) in their typed order in a searchable text field. |
 | `boost_if(condition, *, factor)` | [Multiply the score](../guides/conditional-ranking.md) of hits that match a filter. A factor below 1 demotes them. |
 | `boost_exact(field, *, factor=2.0)` | [Multiply the score for an exact match](../guides/conditional-ranking.md#reward-an-exact-title) between the query and a filterable keyword. |
 | `collapse(field)` | Keep one hit per value of `field`. `None` turns it off. |

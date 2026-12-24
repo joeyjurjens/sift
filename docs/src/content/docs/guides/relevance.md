@@ -146,6 +146,26 @@ Some rankings can score below zero, such as dot products of vectors that aren't 
 
 Each ranking must fit in 10,000 hits and the engine's result window. Every page reads the whole ranking. Missing scores, incomplete rankings and inexact totals raise `UnsupportedFeature`. Use a scored search with page numbers; `collapse()`, `pick_within()`, `after()` and `snapshot()` aren't supported.
 
+## Words close together
+
+Use `boost_proximity()` to reward a phrase without making it mandatory:
+
+```python
+results = (
+    ProductIndex.search("desk lamp")
+    .boost_proximity(ProductIndex.title, weight=2)
+    .execute()
+)
+```
+
+With equal starting scores, “Desk lamp” gets three times its score, “Desk reading lamp” twice its score, and “Lamp for a desk” keeps its score. The lift is `weight / (1 + intervening words)` for the closest occurrence of all the words in order. It adds to number, date and distance lifts. `weight` must be positive and at most 1,000.
+
+The comparison uses the original words, ignoring case and punctuation. Synonyms, stemming, partial words and spelling tolerance can find matches but don't earn this lift. Repeated words need separate occurrences. Words in different list entries don't combine. A query with fewer than two words earns no lift.
+
+With `UserQuery`, excluded words don't contribute. The closest complete combination of `or` alternatives wins, keeping quoted phrases together. For example, `desk lamp or light -red` rewards “desk lamp” and “desk light”. Translated fields use the displayed fallback if the chosen language has no value.
+
+sift reads the searchable text field even when `only()` leaves it out of the results. Every page ranks all matches, up to 10,000 or the engine's smaller result window. Incomplete rankings raise `UnsupportedFeature`. Use relevance order, page numbers or position cursors. A field-only sort ignores this boost. Hybrid queries and snapshots don't support it.
+
 ## Ranking boosts
 
 Use [`boost_distance()`](distance-ranking.md) to promote nearby results. Its lift adds to the number and date boosts below.

@@ -433,7 +433,7 @@ Close a snapshot early with `backend.close_snapshot(results.spec.snapshot)`. Avo
 
 ### Every hit
 
-`scan()` iterates over every match, which is useful for exports and batch jobs. It fetches `size` hits at a time (500 by default) with cursors. It opens a snapshot automatically on Elasticsearch and OpenSearch. Elsewhere, use `search.snapshot().scan()` to opt into storing the hits in memory:
+`scan()` iterates over every match, which is useful for exports and batch jobs. It fetches `size` hits at a time (500 by default) with cursors. It opens a snapshot automatically on Elasticsearch and OpenSearch, except with [`boost_proximity()`](relevance.md#words-close-together), which uses position cursors instead. Elsewhere, use `search.snapshot().scan()` to opt into storing the hits in memory:
 
 ```python
 for hit in ArticleIndex.search().filter(ArticleIndex.section == "news").scan(size=500):

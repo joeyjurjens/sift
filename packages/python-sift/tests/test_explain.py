@@ -399,6 +399,18 @@ def test_position_cursors_still_explain_reranking_and_its_contributions(
     assert cursor not in repr(report)
 
 
+def test_proximity_reports_a_local_lift_without_query_words():
+    indexing.update(ConformancePlaceIndex, PLACES)
+    body = ConformancePlaceIndex.body
+    search = ConformancePlaceIndex.search("quiet sea").boost_proximity(body, weight=8)
+    report = explain(search, fields=[body], hits=True)
+    assert report.after.boosts == ("proximity(body) weight=8",)
+    assert report.features[sift.Feature.RANKING_BOOST] is sift.Support.EMULATED
+    assert report.hits and report.hits[0].contributions == (2,)
+    assert "quiet" not in repr(report)
+    assert "reranks all matches" in str(report)
+
+
 def test_distance_lift_is_reported_without_either_coordinate():
     indexing.update(ConformancePlaceIndex, PLACES)
     location = ConformancePlaceIndex.location
