@@ -33,7 +33,7 @@ from python_sift.backends.base.steps import Call, Steps, run
 from python_sift.backends.hosted import analysis
 from python_sift.exceptions import BackendError, UnsupportedFeature
 from python_sift.query import composed, fusion, relax
-from python_sift.query.evaluate import comparable, stored_values
+from python_sift.query.evaluate import comparable, haversine_km, stored_values
 from python_sift.query.facets import (
     FACET_SCAN,
     Facet,
@@ -645,15 +645,20 @@ def _relaxed[I: "Index"](
         spec = fewer
 
 
+def _sort_value(hit: Hit[Any], item: Sort) -> Any:
+    value = hit.doc._data.get(item.field)
+    if item.origin is not None and value is not None:
+        return haversine_km(*value, *item.origin)
+    return comparable(value)
+
+
 def _sorted[I: "Index"](
-    index: type[I], hits: dict[str, Hit[I]], keys: list[str], sort: Sequence[Sort]
+    hits: dict[str, Hit[I]], keys: list[str], sort: Sequence[Sort]
 ) -> list[str]:
-    """``keys`` in the order of ``sort``: missing values last, ties by id."""
-    ordered = sorted(keys)
+    """Stable sort, missing values last in either direction."""
+    ordered = keys
     for item in reversed(sort):
-        values = {
-            key: comparable(hits[key].doc._data.get(item.field)) for key in ordered
-        }
+        values = {key: _sort_value(hits[key], item) for key in ordered}
         present = [key for key in ordered if values[key] is not None]
         present.sort(key=values.__getitem__, reverse=item.descending)
         ordered = [*present, *(key for key in ordered if values[key] is None)]
@@ -844,6 +849,22 @@ def _count[I: "Index"](
         dict.fromkeys((*shown, *sorted(scores, key=scores.__getitem__, reverse=True)))
     )
     result = Results(index=index, spec=spec, hits=(), total=len(ordered))
+    local = ()
+    if backend.family == "meilisearch" and any(item.origin for item in fields):
+        # Meilisearch groups points within a metre of each group's first
+        # point. Removing a third point can reverse the order of two others.
+        end = max(i for i, item in enumerate(fields) if item.origin) + 1
+        local, fields = fields[:end], fields[end:]
+        if any(
+            item.origin is None
+            and index.get_field(item.field).type_name not in _ORDERED_ALIKE
+            for item in local
+        ):
+            raise UnsupportedFeature(
+                "sorting combined matches by text before distance",
+                backend=backend.alias,
+                hint="Order by distance first, then text.",
+            )
     in_engine = len(ordered) <= _ids_at_once(backend)
     if spec.facets or (fields and in_engine):
         # Let the engine apply selections, count facets and compare sort
@@ -872,7 +893,7 @@ def _count[I: "Index"](
             and index.get_field(item.field).type_name in _ORDERED_ALIKE
             for item in fields
         ):
-            ordered = _sorted(index, hits, ordered, fields)
+            ordered = _sorted(hits, sorted(ordered), fields)
         elif len(ordered) > 1:
             size = _ids_at_once(backend)
             if size < 2:
@@ -897,6 +918,8 @@ def _count[I: "Index"](
             if merged is None:
                 return None
             ordered = merged
+    if local:
+        ordered = _sorted(hits, ordered if fields else sorted(ordered), local)
     for position, item in enumerate(spec.sort):
         if item.field == SCORE:
             # Keep the engine's order outside ties, and as the tie-break
@@ -906,7 +929,7 @@ def _count[I: "Index"](
                 key
                 for _, group in groupby(
                     ordered,
-                    lambda k: tuple(hits[k].doc._data.get(s.field) for s in prior),
+                    lambda k: tuple(_sort_value(hits[k], s) for s in prior),
                 )
                 for key in sorted(
                     group, key=scores.__getitem__, reverse=item.descending
