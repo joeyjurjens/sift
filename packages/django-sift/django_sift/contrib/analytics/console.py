@@ -14,7 +14,8 @@ from typing import Any
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.db.models import Max, Sum
+from django.db.models import F, Max, Q, Sum
+from django.db.models.functions import NullIf
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -56,6 +57,7 @@ class QueryRow:
     click_positions: int = 0
     previous: int = 0
     """Searches in the period before."""
+    previous_zero: int = 0
     finds_now: int | None = None
     """For searches that found nothing: how many results they find today."""
     rules: list[str] = field(default_factory=list)
@@ -156,6 +158,43 @@ def _change(now: int, before: int) -> int | None:
     return round((now - before) * 100 / before) if before else None
 
 
+def _regressions(rows: Any, start: dt.date) -> list[QueryRow]:
+    """Rank by extra misses at today's volume, so a rise in traffic alone
+    doesn't look like a drop in search quality."""
+    current = Q(day__gte=start)
+    previous = Q(day__lt=start)
+    grouped = (
+        rows.values("query")
+        .annotate(
+            total=Sum("searches", filter=current),
+            zero=Sum("zero_results", filter=current),
+            prior=Sum("searches", filter=previous),
+            prior_zero=Sum("zero_results", filter=previous),
+            last=Max("day"),
+        )
+        .filter(total__gte=WELL_SEARCHED, prior__gte=WELL_SEARCHED)
+        # Compare before division so a ten-point rise is included at the boundary.
+        .alias(
+            delta=1.0 * F("zero") * F("prior") - 1.0 * F("prior_zero") * F("total"),
+            points=10 * F("delta"),
+            extra=F("delta") / NullIf(F("prior"), 0),
+        )
+        .filter(points__gte=1.0 * F("total") * F("prior"))
+        .order_by("-extra", "query")[:SHOWN]
+    )
+    return [
+        QueryRow(
+            item["query"],
+            item["total"],
+            item["zero"],
+            item["last"],
+            previous=item["prior"],
+            previous_zero=item["prior_zero"],
+        )
+        for item in grouped
+    ]
+
+
 class Insights(IndexPage):
     tab = "insights"
     template_name = "sift/console/insights.html"
@@ -181,7 +220,8 @@ class Insights(IndexPage):
         totals, earlier = _totals(current), _totals(previous)
         daily = _days(current, start, days)
         top = self._rows(current, previous, "-total", SHOWN)
-        empty = self._rows(current.filter(zero_results__gt=0), previous, "-zero", SHOWN)
+        empty = self._rows(current, previous, "-zero", SHOWN)
+        regressions = _regressions(rows.filter(day__range=(before, today)), start)
         self._check_fixes(empty[:FIXES_CHECKED], start)
         self._curations = {
             tuple(words(query)): pk
@@ -189,7 +229,7 @@ class Insights(IndexPage):
                 index_name=name, match_type=Curation.MatchType.EXACT
             ).values_list("pk", "query")
         }
-        for row in [*top, *empty]:
+        for row in [*top, *empty, *regressions]:
             self._links(row)
         conversions = SearchConversion.objects.filter(
             index_name=name, day__gte=start, day__lte=today
@@ -231,6 +271,8 @@ class Insights(IndexPage):
             conversion_rate=round(overall * 100, 1) if converted else None,
             leading=leading,
             empty=empty,
+            regressions=regressions,
+            min_searches=WELL_SEARCHED,
             recorded=rows.exists(),
             reformulations=self._reformulations(current, start),
             suggested=self._suggested(),
@@ -373,12 +415,16 @@ class Insights(IndexPage):
             .annotate(
                 total=Sum("searches"),
                 zero=Sum("zero_results"),
-                last=Max("day"),
+                last=Max(
+                    "day", filter=Q(zero_results__gt=0) if order == "-zero" else None
+                ),
                 clicked=Sum("clicks"),
                 positions=Sum("click_positions"),
             )
-            .order_by(order, "query")[:limit]
+            .order_by(order, "query")
         )
+        if order == "-zero":
+            grouped = grouped.filter(zero__gt=0)
         found = [
             QueryRow(
                 item["query"],
@@ -388,7 +434,7 @@ class Insights(IndexPage):
                 item["clicked"] or 0,
                 item["positions"] or 0,
             )
-            for item in grouped
+            for item in grouped[:limit]
         ]
         before = dict(
             previous.filter(query__in=[row.query for row in found])

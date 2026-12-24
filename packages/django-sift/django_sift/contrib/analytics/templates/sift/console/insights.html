@@ -61,6 +61,35 @@
   </div>
 </section>
 
+{% if regressions %}
+<section class="sift-card" aria-labelledby="sift-regressions-title">
+  <header>
+    <h2 id="sift-regressions-title">{% translate "Searches finding nothing more often" %}</h2>
+    <p>{% blocktranslate %}The share of searches with no results rose by at least 10 percentage points. Each query had at least {{ min_searches }} searches in both periods.{% endblocktranslate %}</p>
+  </header>
+  <div class="sift-card-body sift-flush">
+    <table class="sift-list">
+      <thead><tr>
+        <th scope="col">{% translate "Search" %}</th>
+        <th scope="col">{% translate "No results last period" %}</th>
+        <th scope="col">{% translate "No results this period" %}</th>
+        <th scope="col"><span class="sift-visually-hidden">{% translate "Actions" %}</span></th>
+      </tr></thead>
+      <tbody>
+      {% for row in regressions %}
+        <tr>
+          <td><strong>{{ row.query }}</strong></td>
+          <td>{% blocktranslate with misses=row.previous_zero total=row.previous %}{{ misses }} of {{ total }}{% endblocktranslate %}</td>
+          <td>{% blocktranslate with misses=row.zero_results total=row.searches %}{{ misses }} of {{ total }}{% endblocktranslate %}</td>
+          <td class="sift-row-actions"><a class="sift-btn" href="{{ row.try_url }}">{% translate "Try it" %}</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 <section class="sift-card" aria-labelledby="sift-empty-title">
   <header>
     <h2 id="sift-empty-title">{% translate "Searches that found nothing" %}</h2>

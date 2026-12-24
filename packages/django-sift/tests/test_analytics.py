@@ -199,6 +199,26 @@ def test_insights_compare_periods_and_check_what_found_nothing(admin_client):
     assert "ancient" in longer
 
 
+def test_insights_compare_miss_rates_across_all_days(admin_client):
+    day("desk", 7, 20, zero=2)
+    day("desk", 6, 10, zero=4)
+    day("desk", 0, 10)
+    day("lamp", 13, 30)
+    day("lamp", 2, 100, zero=12)
+    day("new", 1, 200, zero=200)
+    day("rare", 10, 19)
+    day("rare", 2, 100, zero=100)
+    day("popular", 8, 20, zero=4)
+    day("popular", 1, 100, zero=20)
+    response = admin_client.get(INSIGHTS, {"days": 7})
+    assert [row.query for row in response.context["regressions"]] == ["lamp", "desk"]
+    desk = next(row for row in response.context["empty"] if row.query == "desk")
+    assert desk.searches == 20 and desk.zero_share == 20
+    assert desk.last_day == timezone.localdate() - dt.timedelta(days=6)
+    assert "2 of 20" in response.content.decode()
+    assert not admin_client.get(INSIGHTS).context["regressions"]
+
+
 def test_insights_read_an_odd_period_as_the_usual_one(admin_client):
     for days in ("x", "", "12"):
         response = admin_client.get(INSIGHTS, {"days": days})
