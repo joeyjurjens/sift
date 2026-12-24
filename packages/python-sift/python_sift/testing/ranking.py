@@ -177,7 +177,7 @@ class RankingConformance(ConformanceBase):
         assert counts == {"apartment": 2, "cottage": 1, "cabin": 1}
         prices = found.facets[index.price]
         assert [b.count for b in prices.buckets] == [1, 3]
-        assert prices.stats and prices.stats.min == 90
+        assert prices.stats and (prices.stats.min, prices.stats.max) == (90, 200)
         assert {b.value for b in ranked.facet_values(index.kind, "c")} == {
             "cabin",
             "cottage",
@@ -188,6 +188,26 @@ class RankingConformance(ConformanceBase):
         assert {
             b.value: b.count for b in apartments.facets[index.kind].buckets
         } == counts
+
+    def test_facets_count_pins_once_without_text(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_PINNED, Feature.FACET_RANGES)
+        requires(backend, Feature.FACET_HISTOGRAM)
+        price = ConformancePlaceIndex.price
+        ranked = search.query(Pinned(("3",), Everything()))
+        ranges = price.ranges([(None, 100), (100, None)], stats=True)
+        for narrowed, counts, highest in (
+            (ranked, [1, 3], 200),
+            (ranked.filter(price < 180), [1, 2], 150),
+        ):
+            prices = narrowed.facet(ranges).execute().facets[price]
+            assert [bucket.count for bucket in prices.buckets] == counts
+            assert prices.stats is not None
+            assert (prices.stats.min, prices.stats.max) == (90, highest)
+        found = ranked.facet(price.histogram(interval=100)).execute()
+        buckets = found.facets[price].buckets
+        assert [(b.value, b.count) for b in buckets] == [(0, 1), (100, 2), (200, 1)]
 
     def test_pinned_documents_lead_without_text(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

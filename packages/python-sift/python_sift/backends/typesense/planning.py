@@ -54,6 +54,12 @@ class Plan:
     def counting(self) -> Json:
         """Count every match, including curated hits outside the text query."""
         query = {**self.common, "per_page": 0, "highlight_fields": "none"}
+        if query.get("q") == "*":
+            # Pins that pass the filters already match here. Sent along,
+            # Typesense counts every document in a range twice and takes the
+            # minimum and maximum from the pins alone.
+            query.pop("pinned_hits", None)
+            query.pop("filter_curated_hits", None)
         if self.narrowed is not None:
             query["filter_by"] = self.narrowed
         return query
