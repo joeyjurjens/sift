@@ -563,7 +563,7 @@ ArticleIndex.search().similar_to("42", "57", fields=[ArticleIndex.body], terms=2
 
 You can combine it with filters and facets like any other search.
 
-Elasticsearch and OpenSearch run their own `more_like_this` query. Other backends emulate it with one extra request. sift reads the given documents and takes their `terms` most frequent words (12 by default). It skips stopwords and words shorter than three letters. It then searches for those words.
+Elasticsearch and OpenSearch run their own `more_like_this` query. Other backends read the given documents and take their `terms` most frequent words (12 by default). sift skips stopwords and words shorter than three letters. It then searches for those words. On Meilisearch, more than ten terms require separate word searches under the same limits as a long `Match`.
 
 To find documents that are close in meaning rather than documents that share words, use [vectors](vectors.md).
 

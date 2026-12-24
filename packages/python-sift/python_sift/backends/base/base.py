@@ -279,6 +279,13 @@ class BaseBackend:
             # A cursor holding a position: the pages that cover it.
             return (yield from positions.page(self, index, spec))
         if (
+            similar.find(spec) is not None
+            and self.features.support(Feature.TEXT_MORE_LIKE_THIS) is not Support.NATIVE
+        ):
+            # The extracted terms can exceed the engine's word limit and
+            # require a combined ranking with position cursors.
+            spec = yield self.blocking(lambda: similar.emulate(self, index, spec))
+        if (
             positions.needed(self, spec)
             or minimum.needed(self, spec)
             or ranking.proximity(spec.boosts)
@@ -327,11 +334,6 @@ class BaseBackend:
         if counting:
             self.validate(spec, index)
             return (yield from minimum.search(self, index, spec))
-        if (
-            similar.find(spec) is not None
-            and self.features.support(Feature.TEXT_MORE_LIKE_THIS) is not Support.NATIVE
-        ):
-            spec = yield self.blocking(lambda: similar.emulate(self, index, spec))
         # Embedding only turns nearest_text() into nearest(), which needs the
         # same features: validate first, so a refused search costs no model call.
         self.validate(spec, index)

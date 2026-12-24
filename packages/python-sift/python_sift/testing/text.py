@@ -77,6 +77,8 @@ class TextConformance(ConformanceBase):
         assert ids(search.query(Autocomplete(f"{first} magen"))) == ["2"]
         assert sorted(ids(search.query(full))) == ["1", "2", "3"]
         assert ids(search.query(UserQuery(full))) == ["2"]
+        assert sorted(ids(search.similar_to("2"))) == ["1", "3"]
+        assert ids(search.similar_to("2", terms=10)) == ["1"]
 
     def test_infixes_find_compound_parts_and_keep_whole_words(
         self, backend: BaseBackend, loaded: Loaded
