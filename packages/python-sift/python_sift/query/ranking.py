@@ -103,13 +103,14 @@ def resolve_exact(
     a spelling correction or fallback replace the query without stale boosts.
     """
     _, organic = without_pins(query)
-    text = typed_text(organic.text if isinstance(organic, Hybrid) else organic)
+    typed = typed_text(organic.text if isinstance(organic, Hybrid) else organic)
+    text = typed.strip() if typed else ""
     return tuple(
         ConditionalBoost(Compare(boost.field, Comparison.EQ, text), boost.factor)
         if isinstance(boost, ExactBoost)
         else boost
         for boost in boosts
-        if not isinstance(boost, ExactBoost) or (text and text.strip())
+        if not isinstance(boost, ExactBoost) or text
     )
 
 

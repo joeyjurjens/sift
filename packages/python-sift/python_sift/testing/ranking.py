@@ -47,10 +47,12 @@ class RankingConformance(ConformanceBase):
             search.query("lamp").boost_exact(Goods.exact, factor=10).only(Goods.title)
         )
         assert ids(ranked) == ["2", "1"]
+        assert ids(ranked.query("  lamp  ")) == ["2", "1"]
         assert asyncio.run(aids(ranked.query("desk"))) == ["3", "1"]
         assert ids(ranked.query(None)) == ids(search)
         demoted = search.boost_exact(Goods.exact, factor=0.01).query("lamp")
         assert ids(demoted) == ["1", "2"]
+        assert ids(demoted.query("  lamp  ")) == ["1", "2"]
 
     def test_pinned_documents_lead_even_without_matching(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
