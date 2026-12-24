@@ -40,11 +40,10 @@ from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.exceptions import UnsupportedFeature
 from python_sift.query import cursor, facets, hybrid, ranking
-from python_sift.query.evaluate import element_test
-from python_sift.query.facets import FACET_SCAN, TermsFacet
+from python_sift.query.evaluate import element_test, stored_values
+from python_sift.query.facets import FACET_SCAN, Facet, RangeFacet, TermsFacet
 from python_sift.query.nodes import (
     And,
-    AnyOf,
     Hybrid,
     Nearest,
     NearestText,
@@ -56,6 +55,7 @@ from python_sift.results import Bucket, FacetResult, FacetResults
 
 if TYPE_CHECKING:
     from python_sift.backends.base.base import BaseBackend
+    from python_sift.backends.memory import Row
     from python_sift.query.search import Search, SearchSpec
     from python_sift.results import Results
     from python_sift.schema.index import Index
@@ -76,32 +76,26 @@ def facets_per_nested(index: type["Index"], faceted: Iterable[str]) -> dict[str,
     return counts
 
 
-def _grouped(spec: "SearchSpec") -> dict[str, list[TermsFacet]]:
+def _grouped(spec: "SearchSpec") -> dict[str, list[Facet]]:
     """The facets each picked field groups, when one has a selection."""
-    found: dict[str, list[TermsFacet]] = {}
+    found: dict[str, list[Facet]] = {}
     for path in spec.pick_within:
-        group = [
-            facet
-            for facet in spec.facets
-            if isinstance(facet, TermsFacet) and facet.field.startswith(f"{path}.")
-        ]
-        if any(facet.selected for facet in group):
+        group = [facet for facet in spec.facets if facet.field.startswith(f"{path}.")]
+        if any(isinstance(f, TermsFacet | RangeFacet) and f.selected for f in group):
             found[path] = group
     return found
 
 
-def _within(path: str, group: Sequence[TermsFacet]) -> Node | None:
+def _within(path: str, group: Sequence[Facet]) -> Node | None:
     """One element holding every selection of ``group``."""
-    parts: list[Node] = [
-        AnyOf(facet.field, tuple(facet.selected)) for facet in group if facet.selected
-    ]
+    parts = facets.selection_filters(group)
     if not parts:
         return None
-    return Within(path, parts[0] if len(parts) == 1 else And(tuple(parts)))
+    return Within(path, parts[0] if len(parts) == 1 else And(parts))
 
 
 def selection_filters(
-    spec: "SearchSpec", *, leaving_out: TermsFacet | None = None
+    spec: "SearchSpec", *, leaving_out: Facet | None = None
 ) -> tuple[Node, ...]:
     """Every facet selection of ``spec`` as filters, but ``leaving_out``'s:
     a picked field's as one element holding them all, the others each on
@@ -122,9 +116,9 @@ def selection_filters(
 class Count:
     """One grouped facet's count search."""
 
-    facet: TermsFacet
+    facet: Facet
     """As the search declared it: the key its result goes under."""
-    counted: TermsFacet
+    counted: Facet
     """As the backend reads it (rewritten: stored names, normalized values)."""
     others: Node | None
     """The other selections of its group, as one element."""
@@ -166,7 +160,6 @@ class Plan:
                 )
                 others = _within(path, [f for f in group if f is not facet])
                 original = declared[id(facet)]
-                assert isinstance(original, TermsFacet)
                 found.append(Count(original, facet, others, spec))
         return tuple(found)
 
@@ -317,7 +310,7 @@ class _Counter:
             tally = yield from self._tally(count, cache=False)
         if tally is None:
             raise self._refuse(count, "incomplete or changing matches")
-        return _buckets(count, tally)
+        return tally
 
     def _refuse(self, count: Count, reason: str) -> UnsupportedFeature:
         hint = "Narrow the search with filters or remove pick_within()."
@@ -337,7 +330,7 @@ class _Counter:
             hint=hint,
         )
 
-    def _tally(self, count: Count, *, cache: bool) -> Steps[dict[Any, int] | None]:
+    def _tally(self, count: Count, *, cache: bool) -> Steps[FacetResult | None]:
         """One count per product and value on qualifying elements. None
         means the pages didn't add up, so the search can be tried again."""
         path, _dot, sub = count.counted.field.partition(".")
@@ -348,7 +341,13 @@ class _Counter:
         )
         tally: dict[Any, int] = {}
         identity = self.backend.bucket_identity
-        labels = {identity(value): value for value in count.counted.selected}
+        facet = count.counted
+        labels = (
+            {identity(value): value for value in facet.selected}
+            if isinstance(facet, TermsFacet)
+            else {}
+        )
+        rows: list[Row] = []
         page = replace(count.spec, snapshot=self.snapshot, cache=cache)
         seen: set[str] = set()
         while True:
@@ -371,21 +370,43 @@ class _Counter:
                 if hit.id in seen:
                     return None
                 seen.add(hit.id)
-                values: set[Any] = set()
-                for element in hit.doc._data.get(path) or ():
-                    if test(element):
-                        value = element.get(sub)
-                        for item in value if isinstance(value, list) else [value]:
-                            if item is None:
-                                continue
-                            key = identity(item)
-                            values.add(key)
-                            if not count.prefix or value_matches(item, count.prefix):
-                                labels.setdefault(key, item)
-                for value in values:
-                    tally[value] = tally.get(value, 0) + 1
+                values = [
+                    item
+                    for element in hit.doc._data.get(path) or ()
+                    if test(element)
+                    for item in stored_values(element.get(sub))
+                    if item is not None
+                ]
+                if not isinstance(facet, TermsFacet):
+                    if values:
+                        rows.append((hit.id, {facet.field: values}, None))
+                    continue
+                keys = set()
+                for item in values:
+                    key = identity(item)
+                    keys.add(key)
+                    if not count.prefix or value_matches(item, count.prefix):
+                        labels.setdefault(key, item)
+                for key in keys:
+                    tally[key] = tally.get(key, 0) + 1
             if len(seen) == total:
-                return {labels[key]: n for key, n in tally.items() if key in labels}
+                if isinstance(facet, TermsFacet):
+                    return _buckets(
+                        count,
+                        {labels[key]: n for key, n in tally.items() if key in labels},
+                    )
+                from python_sift.backends.memory import MemoryBackend
+
+                result = MemoryBackend.count_facet(facet, rows, {})
+                if isinstance(facet, RangeFacet):
+                    result = replace(
+                        result,
+                        buckets=tuple(
+                            replace(b, selected=b.value in facet.selected)
+                            for b in result.buckets
+                        ),
+                    )
+                return replace(result, field=count.facet.field)
             page = _following(self.backend, page, found, len(seen))
 
 
@@ -437,6 +458,7 @@ def _following(
 
 def _buckets(count: Count, tally: dict[Any, int]) -> FacetResult:
     facet = count.counted
+    assert isinstance(facet, TermsFacet)
     chosen = set(facet.selected)
     ordered = nsmallest(
         facet.size, tally.items(), key=lambda item: (-item[1], str(item[0]))

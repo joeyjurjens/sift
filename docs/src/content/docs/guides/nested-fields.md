@@ -19,7 +19,7 @@ class Author(sift.Object):
 class Variant(sift.Object):
     color = sift.KeywordField(filterable=True, facetable=True)
     size = sift.KeywordField(filterable=True, facetable=True)
-    stock = sift.IntegerField(filterable=True, sortable=True)
+    stock = sift.IntegerField(filterable=True, sortable=True, facetable=True)
 
 
 class ProductIndex(sift.Index):
@@ -122,6 +122,19 @@ ProductIndex.search("shirt").pick_within(ProductIndex.variants).facet(
 ```
 
 Each facet then counts only elements that fit the selections in the other facets. With "M" selected, the colour facet counts the products that have an M variant in each colour.
+
+Range selections work alongside values. For example, to find products with a red variant that has 1 to 4 units in stock:
+
+```python
+variants = ProductIndex.variants
+stock = variants.stock.ranges([(None, 1), (1, 5), (5, None)], multi=True, stats=True)
+results = ProductIndex.search().pick_within(variants).facet(
+    variants.color.terms(multi=True).select("red"),
+    stock.select((1, 5)),
+).execute()
+```
+
+The stock buckets and minimum and maximum consider only red variants. The colour counts consider only variants with 1 to 4 units in stock. Histograms and standalone stats also use only matching elements.
 
 Search forms and `sift.SearchParams` do this by default when they have facets on two or more sub-fields of the same nested field. Sometimes the elements aren't one thing to pick. The rooms of a house are an example: one room can have a sea view and another a balcony. To turn the behaviour off, set `pick_within = []` in the form's or params' `Meta`. You can also list the names of the nested fields that should pick within one element.
 

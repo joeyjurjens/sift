@@ -114,6 +114,34 @@ class NestedConformance(ConformanceBase):
         ).execute()
         assert all(not hit.matched for hit in loose)
 
+    def test_ranges_pick_within_one_element(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        requires(
+            backend, Feature.FILTER_NESTED, Feature.FACET_RANGES, Feature.FACET_TERMS
+        )
+        variants = ConformanceProductIndex.variants
+        picked = products.pick_within(variants)
+        red = variants.color.terms(multi=True).select("red")
+        bands = variants.stock.ranges(
+            [(None, 3), (3, 5), (5, None)], multi=True, stats=True
+        )
+        search = picked.facet(red, bands.select((3, 5)))
+        found = run_async(backend, search.aexecute())
+        assert [hit.id for hit in found] == ["1"]
+        counts = found.facets[variants.stock]
+        assert [(b.count, b.selected) for b in counts.buckets] == [
+            (0, False),
+            (1, True),
+            (1, False),
+        ]
+        assert counts.stats and (counts.stats.min, counts.stats.max) == (3, 5)
+        assert not picked.facet(red, bands.select((None, 3))).execute().hits
+        by_color = picked.facet(red, variants.stock.histogram(interval=2)).execute()
+        assert [
+            (b.value, b.count) for b in by_color.facets[variants.stock].buckets
+        ] == [(2, 1), (4, 1)]
+
     def test_facets_pick_within_one_element(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]
     ) -> None:
