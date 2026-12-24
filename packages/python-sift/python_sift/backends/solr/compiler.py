@@ -130,6 +130,19 @@ class FilterCompiler(Compiler[Json]):
 
     @handles(Range)
     def range(self, node: Range) -> Json:
+        if node.lt is not None or (
+            node.gte is not None
+            and node.lte is not None
+            and self.index.get_field(node.field).element.type_name != "keyword"
+        ):
+            lower = "*" if node.gte is None else self._bound(node.field, node.gte)
+            upper = self._bound(
+                node.field, node.lt if node.lt is not None else node.lte
+            )
+            end = "}" if node.lt is not None else "]"
+            return {
+                "lucene": {"query": f"{self.name(node.field)}:[{lower} TO {upper}{end}"}
+            }
         bounds = [
             Compare(node.field, op, value)
             for op, value in ((Comparison.GTE, node.gte), (Comparison.LTE, node.lte))

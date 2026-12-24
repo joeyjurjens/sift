@@ -51,7 +51,7 @@ from python_sift.query.nodes import (
     UserQuery,
     Within,
 )
-from python_sift.schema.fields import VectorField
+from python_sift.schema.fields import ListField, VectorField
 
 if TYPE_CHECKING:
     from python_sift.schema.index import Index
@@ -100,6 +100,8 @@ def negate(node: Node, alias: str) -> Node:
             parts.append(Compare(node.field, Comparison.LT, node.gte))
         if node.lte is not None:
             parts.append(Compare(node.field, Comparison.GT, node.lte))
+        if node.lt is not None:
+            parts.append(Compare(node.field, Comparison.GTE, node.lt))
         return Or(tuple(parts))
     if isinstance(node, Exists | DocumentIds):
         return Not(node)  # compiled directly
@@ -187,9 +189,21 @@ class FilterCompiler(Compiler[str]):
     @handles(Range)
     def range(self, node: Range) -> str:
         name = self.name_of(node.field)
+        declared = self.index.get_field(node.field)
+        if (
+            isinstance(declared, ListField)
+            and node.gte is not None
+            and (node.lte is not None or node.lt is not None)
+            and not isinstance(self, ElementFilterCompiler)
+        ):
+            if "." in node.field and declared.filterable:
+                return self.within(Within(node.field.rsplit(".", 1)[0], node))
+            if node.lte is not None:
+                return f"{name}:[{self._value(node.field, node.gte)}..{self._value(node.field, node.lte)}]"
+            raise UnsupportedFeature("half-open list ranges", backend=self.alias)
         bounds = [
             f"{name}{symbol}{self._value(node.field, value)}"
-            for symbol, value in ((":>=", node.gte), (":<=", node.lte))
+            for symbol, value in ((":>=", node.gte), (":<=", node.lte), (":<", node.lt))
             if value is not None
         ]
         return " && ".join(bounds) or _EVERYTHING

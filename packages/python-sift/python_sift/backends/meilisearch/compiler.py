@@ -1,12 +1,13 @@
 """Filters as Meilisearch filter expressions, text as its one query string."""
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.compiler import Compiler, handles
 from python_sift.backends.hosted import analysis
-from python_sift.backends.hosted.numbers import NUMERIC_SHADOW, number
+from python_sift.backends.hosted.numbers import NUMERIC_SHADOW, number, stored_number
 from python_sift.backends.hosted.text import plain_text, profile_parts
 from python_sift.backends.meilisearch.schema import embedder
 from python_sift.backends.meilisearch.values import (
@@ -185,6 +186,13 @@ class FilterCompiler(Compiler[str]):
     @handles(Range)
     def range(self, node: Range) -> str:
         name = self._attribute(node.field)
+        if node.lt is not None:
+            if node.gte is None:
+                return f"{name} < {self._value(node.field, node.lt)}"
+            last = math.nextafter(
+                stored_number(self._declared(node.field), node.lt), -math.inf
+            )
+            return f"{name} {self._value(node.field, node.gte)} TO {literal(last)}"
         if node.gte is not None and node.lte is not None:
             # One value between both; apart, two values of a list could each
             # meet one.

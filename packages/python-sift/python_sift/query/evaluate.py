@@ -144,10 +144,13 @@ class PredicateCompiler(Compiler[Predicate]):
     @handles(Range)
     def range(self, node: Range) -> Predicate:
         lowest, highest = comparable(node.gte), comparable(node.lte)
+        exclusive = comparable(node.lt)
 
         def matches(value: Any) -> bool:
-            return (lowest is None or value >= lowest) and (
-                highest is None or value <= highest
+            return (
+                (lowest is None or value >= lowest)
+                and (highest is None or value <= highest)
+                and (exclusive is None or value < exclusive)
             )
 
         return lambda data: any(

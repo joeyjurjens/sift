@@ -11,16 +11,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from python_sift.backends.base.features import Feature
 from python_sift.exceptions import InvalidSearch
 from python_sift.query.nodes import (
-    And,
     AnyOf,
-    Compare,
-    Comparison,
     Exists,
     Hybrid,
     Nearest,
     NearestText,
     Node,
     Or,
+    Range,
 )
 
 if TYPE_CHECKING:
@@ -123,17 +121,13 @@ class RangeFacet(Facet):
         """The filter the selected ranges make: in any one of them."""
         if not self.selected:
             return None
-        parts = []
-        for lower, upper in self.selected:
-            bounds: list[Node] = []
-            if lower is not None:
-                bounds.append(Compare(self.field, Comparison.GTE, lower))
-            if upper is not None:
-                bounds.append(Compare(self.field, Comparison.LT, upper))
-            if not bounds:  # open at both ends: any value
-                parts.append(Exists(self.field))
-            else:
-                parts.append(bounds[0] if len(bounds) == 1 else And(tuple(bounds)))
+        # Both edges must match the same element of a list.
+        parts = [
+            Exists(self.field)
+            if lower is None and upper is None
+            else Range(self.field, gte=lower, lt=upper)
+            for lower, upper in self.selected
+        ]
         return parts[0] if len(parts) == 1 else Or(tuple(parts))
 
 

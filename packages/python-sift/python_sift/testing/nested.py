@@ -19,6 +19,21 @@ from python_sift.text.analysis import PRESETS
 
 
 class NestedConformance(ConformanceBase):
+    def test_nested_range_edges_match_one_value(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        requires(backend, Feature.FACET_RANGES)
+        stock = ConformanceProductIndex.variants.stock
+        # Product 1 has 0 and 3. Only product 2 has a value in [1, 3).
+        assert [hit.id for hit in products.filter(stock.range(1, 2)).execute()] == ["2"]
+        ranges = stock.ranges([(None, 1), (1, 3), (3, None)])
+        all_products = products.facet(ranges).only(ConformanceProductIndex.title)
+        counted = run_async(backend, all_products.aexecute())
+        assert [b.count for b in counted.facets[stock].buckets] == [1, 1, 2]
+        found = products.facet(ranges.select((1, 3))).execute()
+        assert [hit.id for hit in found] == ["2"]
+        assert [b.count for b in found.facets[stock].buckets] == [0, 1, 1]
+
     def test_object_and_nested_fields_filter_sort_facet_and_round_trip(
         self, products: Search[ConformanceProductIndex]
     ) -> None:

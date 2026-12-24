@@ -18,10 +18,12 @@ from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.hosted.facets import NumericFacets
 from python_sift.backends.hosted.numbers import facet_value
 from python_sift.backends.hosted.text import matched_words
+from python_sift.backends.memory import MemoryBackend, Row
 from python_sift.backends.typesense.compiler import FilterCompiler
 from python_sift.backends.typesense.planning import Plan, RangeCounting, plan
 from python_sift.backends.typesense.results import (
     checked,
+    hit,
     matched_tokens,
     parse_results,
 )
@@ -33,10 +35,11 @@ from python_sift.backends.typesense.schema import (
 from python_sift.backends.typesense.values import Json, filterable_id, joined
 from python_sift.exceptions import BackendError, ConfigurationError, UnsupportedFeature
 from python_sift.query import stopwords, synonyms
-from python_sift.query.facets import TermsFacet
+from python_sift.query.facets import HistogramFacet, RangeFacet, TermsFacet
 from python_sift.query.nodes import DocumentIds, Hybrid, NearestText, Pinned, TextNode
 from python_sift.query.synonyms import Synonyms
 from python_sift.results import Bucket, Results
+from python_sift.schema.fields import ListField
 from python_sift.schema.index import Document
 
 if TYPE_CHECKING:
@@ -44,6 +47,7 @@ if TYPE_CHECKING:
     from python_sift.schema.index import Index
 
 MAX_PAGE_SIZE = 250
+MAX_COUNTED_DOCUMENTS = 10_000
 NO_STOPWORDS = "siftnostopwordsplaceholder"
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -391,8 +395,15 @@ class TypesenseBackend(BaseBackend):
         if isinstance(spec.query, Pinned):
             spec = yield from self._shown_pins(index, spec, spec.query)
         search_plan = self.plan(index, spec)
+        lists = tuple(
+            facet
+            for facet in spec.facets
+            if isinstance(facet, RangeFacet | HistogramFacet)
+            and isinstance(index.get_field(facet.field), ListField)
+        )
+        scalar = replace(spec, facets=tuple(f for f in spec.facets if f not in lists))
         numeric = NumericFacets(
-            index, spec, RangeCounting(index, search_plan), backend=self.alias
+            index, scalar, RangeCounting(index, search_plan), backend=self.alias
         )
         queries = search_plan.queries()
         responses = yield [*queries, *numeric.first()]
@@ -436,13 +447,69 @@ class TypesenseBackend(BaseBackend):
                     counts = expanded_counts[facet.field] = expanded["counts"]
         buckets = numeric.then(responses[len(queries) :])
         counted = (yield buckets) if buckets else []
+        totals = numeric.finish(counted)
+        if lists:
+            rows = yield from self._list_values(
+                index, spec, search_plan, lists, responses[0]
+            )
+            for facet in lists:
+                totals[facet.field] = MemoryBackend.count_facet(facet, rows, {})
         return parse_results(
             index,
             spec,
             search_plan,
             responses[: len(queries)],
-            numeric=numeric.finish(counted),
+            numeric=totals,
             expanded_counts=expanded_counts,
+        )
+
+    def _list_values(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        search_plan: Plan,
+        facets: tuple[RangeFacet | HistogramFacet, ...],
+        main: Json,
+    ) -> Exchange[list[Json], list[Json], list[Row]]:
+        # Native ranges require a sortable field, which arrays can't be.
+        # Filtering per bucket can also change the text or vector match set.
+        from python_sift.query.search import stored_names
+
+        fields = stored_names(index, tuple(f.field for f in facets))
+        if spec.native:
+            raise UnsupportedFeature(
+                "nested range facets with native hooks", backend=self.alias
+            )
+        query = {
+            **search_plan.counting(),
+            "include_fields": ",".join(("id", *fields)),
+            "per_page": MAX_PAGE_SIZE,
+        }
+        rows: list[Row] = []
+        seen = set()
+        total = (
+            None if spec.collapse or isinstance(spec.query, Pinned) else main["found"]
+        )
+        for page in range(1, -(-MAX_COUNTED_DOCUMENTS // MAX_PAGE_SIZE) + 1):
+            (response,) = yield [{**query, "page": page}]
+            if total is None:
+                total = response["found"]
+            if total > MAX_COUNTED_DOCUMENTS or response["found"] != total:
+                break
+            for raw in response["hits"]:
+                item = hit(index, spec, raw)
+                seen.add(item.id)
+                rows.append((item.id, item.doc._data, None))
+            if len(seen) != len(rows):
+                break
+            if len(rows) == total:
+                return rows
+            if len(response["hits"]) < MAX_PAGE_SIZE:
+                break
+        raise UnsupportedFeature(
+            "counting nested ranges without all matching documents",
+            backend=self.alias,
+            hint="Narrow the search to at most 10,000 matches and retry.",
         )
 
     def _shown_pins(

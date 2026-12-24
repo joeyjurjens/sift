@@ -104,7 +104,7 @@ class ConformanceAuthor(Object):
 class ConformanceVariant(Object):
     color = KeywordField(filterable=True, facetable=True)
     size = KeywordField(filterable=True, facetable=True)
-    stock = IntegerField(filterable=True, sortable=True)
+    stock = IntegerField(filterable=True, sortable=True, facetable=True)
 
 
 class ConformanceProductIndex(Index):

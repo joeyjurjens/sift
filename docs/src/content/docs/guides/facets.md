@@ -45,7 +45,7 @@ Selected values stay visible even outside the most common `size` values. If an e
 | `field.histogram(interval=sift.CalendarInterval.MONTH)` | A count per day, week, month or year | Date |
 | `field.stats()` | The smallest and largest value among the matches, as `Stats(min, max)` | Number, date |
 
-A range includes its lower bound and excludes its upper bound. `None` leaves an end open.
+A range includes its lower bound and excludes its upper bound. `None` leaves an end open. For a nested field, one value must meet both bounds. A product with variants priced at 10 and 30 doesn't count in the 15–25 range and won't appear when you select it.
 
 Histograms leave out empty buckets. Calendar weeks start on Monday.
 

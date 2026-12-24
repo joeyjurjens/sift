@@ -140,7 +140,7 @@ class FilterCompiler(Compiler[Json]):
     def range(self, node: Range) -> Json:
         bounds = {
             key: self._value(node.field, value)
-            for key, value in (("gte", node.gte), ("lte", node.lte))
+            for key, value in (("gte", node.gte), ("lte", node.lte), ("lt", node.lt))
             if value is not None
         }
         return {"range": {node.field: bounds}} if bounds else {"match_all": {}}

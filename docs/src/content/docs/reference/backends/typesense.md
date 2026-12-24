@@ -104,6 +104,8 @@ A page holds at most 250 hits. Paging depth has no limit.
 
 The facets of a collapsed search are counted in separate queries. They count documents, not groups, as on other backends.
 
+Typesense can't run range facets on arrays. For ranges and histograms on nested fields, sift reads the matching documents' nested values in batches of 250, up to 10,000 documents. A document counts once per bucket, even if several elements match. To select a bounded range, declare the nested field `filterable=True` as well as `facetable=True`.
+
 ### Unsupported features
 
 - Text queries combined with vector queries, except through `hybrid()`.

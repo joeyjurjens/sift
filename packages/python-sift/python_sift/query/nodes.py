@@ -131,6 +131,11 @@ class AnyOf(FieldNode):
 class Range(FieldNode):
     gte: Any = None
     lte: Any = None
+    lt: Any = None
+
+    def __post_init__(self) -> None:
+        if self.lte is not None and self.lt is not None:
+            raise ValueError("A range can have only one upper bound.")
 
 
 @dataclass(frozen=True)

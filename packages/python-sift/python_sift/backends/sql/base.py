@@ -257,12 +257,22 @@ class FilterCompiler(Compiler[Condition]):
 
     @handles(Range)
     def range(self, node: Range) -> Condition:
-        bounds = [
-            self.compare(Compare(node.field, op, value))
-            for op, value in ((Comparison.GTE, node.gte), (Comparison.LTE, node.lte))
-            if value is not None
-        ]
-        return sa.and_(*bounds) if bounds else sa.true()
+        def between(expr: Expr, declared: Field[Any]) -> Condition:
+            stored = self.backend.cast(expr, declared)
+            return sa.and_(
+                sa.true(),
+                *(
+                    _OPERATORS[op](stored, self.backend.value(declared, value))
+                    for op, value in (
+                        (Comparison.GTE, node.gte),
+                        (Comparison.LTE, node.lte),
+                        (Comparison.LT, node.lt),
+                    )
+                    if value is not None
+                ),
+            )
+
+        return self.on_values(node.field, between)
 
     @handles(Exists)
     def exists(self, node: Exists) -> Condition:
