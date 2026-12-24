@@ -546,7 +546,7 @@ Documents without a value each form a group of their own. Elasticsearch and Open
 
 Collapsed results can be paged by number, not by cursor.
 
-On Elasticsearch and OpenSearch the number of groups is approximate for large result sets, and `total_is_exact` is `False`.
+On Elasticsearch, OpenSearch and Typesense the number of groups can be approximate, and `total_is_exact` is `False`. `scan()` continues until a short page rather than stopping at that estimate.
 
 ## More like this
 

@@ -43,6 +43,8 @@ def parse_results[I: "Index"](
 ) -> "Results[I]":
     """``responses`` answer ``search_plan.queries()``."""
     main, *facet_responses = responses
+    if spec.collapse is not None and main.get("search_cutoff"):
+        raise BackendError("Typesense timed out before it could return all groups.")
     counts: dict[str, list[Json]] = {
         entry["field_name"]: entry["counts"] for entry in main.get("facet_counts", [])
     }
@@ -73,7 +75,9 @@ def parse_results[I: "Index"](
         spec=spec,
         hits=tuple(hit(index, spec, raw) for raw in raws),
         total=main.get("found", 0),
-        total_is_exact=not main.get("search_cutoff", False),
+        # Typesense estimates distinct group cardinality, even when every
+        # returned group is complete.
+        total_is_exact=spec.collapse is None and not main.get("search_cutoff", False),
         facets=FacetResults(found),
         raw=list(responses) if len(responses) > 1 else main,
     )

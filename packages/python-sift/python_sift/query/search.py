@@ -541,8 +541,9 @@ class Search[I: "Index"]:
             if self.spec.collapse is not None and self.get_backend().family in {
                 "elasticsearch",
                 "opensearch",
+                "typesense",
             }:
-                # Lucene estimates group counts; a short page ends the groups.
+                # The engine estimates group counts; a short page ends the groups.
                 return None
             raise UnsupportedFeature(
                 "scanning a ranking with an uncertain end", backend=results.alias

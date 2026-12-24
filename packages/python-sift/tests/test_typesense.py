@@ -15,6 +15,23 @@ class TestTypesenseBackend(BackendConformance):
     def alias(self, typesense_backend: str) -> str:
         return typesense_backend
 
+    @pytest.mark.parametrize("estimate", [2, 5])
+    def test_scans_walk_past_group_estimates(
+        self, backend, search, monkeypatch, estimate
+    ):
+        multi = backend._multi
+
+        def estimated(queries):
+            responses = multi(queries)
+            responses[0]["found"] = estimate
+            return responses
+
+        monkeypatch.setattr(backend, "_multi", estimated)
+        index = ConformancePlaceIndex
+        ranked = search.order_by(index.price.desc()).collapse(index.kind)
+        assert not ranked.execute().total_is_exact
+        assert [hit.id for hit in ranked.scan(size=2)] == ["2", "1", "3"]
+
     def test_expanding_selected_counts_preserves_the_raw_page(self, search):
         kind = ConformancePlaceIndex.kind
         found = search.facet(kind.terms(size=1, multi=True).select("cabin")).execute()
