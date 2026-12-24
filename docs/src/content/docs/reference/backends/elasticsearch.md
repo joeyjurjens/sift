@@ -136,7 +136,7 @@ Writes become searchable after the next refresh, normally within a second. `Writ
 | State | Features |
 |---|---|
 | Emulated | Synonyms and stopwords (applied to the query), search box syntax, hybrid search on Elasticsearch (two searches, fused), pinned results on OpenSearch (constant scores), keyword and normalized variants (copied when indexing) |
-| Native hybrid search on OpenSearch | A `hybrid` query with a normalization pipeline in the request, when `semantic_ratio` is strictly between 0 and 1, and the search has no sorting, cursor, collapsing or boosts |
+| Native hybrid search on OpenSearch | A `hybrid` query with a normalization pipeline in the request, when `semantic_ratio` is strictly between 0 and 1, and the search has no sorting, cursor, collapsing or boosts. The candidate depth stays at `max_result_window` (default 10,000) so paging doesn't change the scores. |
 | Unsupported | Embedding text in the engine, on Elasticsearch. Its inference API needs a paid licence. Use a Python embedder instead. |
 | Native | Everything else, including snapshots (point in time), more like this, facet value search and `match()` |
 

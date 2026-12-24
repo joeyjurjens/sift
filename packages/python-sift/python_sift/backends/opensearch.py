@@ -116,7 +116,6 @@ class OpenSearchTextCompiler(TextCompiler):
                     ),
                     self.compile(spec.query.vector),
                 ],
-                "pagination_depth": min(10_000, spec.page * spec.page_size),
             }
         }
 
@@ -189,6 +188,11 @@ class OpenSearchBackend(ESFamilyBackend[OpenSearch, AsyncOpenSearch]):
     def build_body(self, index: type["Index"], spec: "SearchSpec") -> Json:
         body = super().build_body(index, spec)
         if isinstance(spec.query, Hybrid):
+            # Normalization depends on the candidate pool. Changing its depth
+            # between pages can repeat a hit or skip it entirely.
+            body["query"]["hybrid"]["pagination_depth"] = (
+                self.features.limits.max_total_hits
+            )
             # Hybrid results come ranked by the mixed score, unsorted.
             del body["sort"]
             ratio = spec.query.semantic_ratio

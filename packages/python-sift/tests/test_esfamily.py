@@ -173,6 +173,15 @@ class TestOpenSearchBackend(ESFamilyConformance):
     backend_path = "python_sift.backends.opensearch.OpenSearchBackend"
     engine = "opensearch"
 
+    def test_native_hybrid_keeps_one_order_across_multi_search_pages(self, search):
+        near = ConformancePlaceIndex.embedding.nearest((0, 1, 0), k=4)
+        ranked = search.hybrid("sea", near, semantic_ratio=0.7)
+        expected = [hit.id for hit in ranked.execute()]
+        multi = sift.MultiSearch((ranked,))
+        assert [
+            hit.id for number in (1, 2) for hit in multi.page(number, size=2).execute()
+        ] == expected
+
     def test_hybrid_runs_as_an_opensearch_hybrid_query(self, search) -> None:
         index = ConformancePlaceIndex
         sent = []
