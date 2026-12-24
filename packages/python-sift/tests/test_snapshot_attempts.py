@@ -244,6 +244,8 @@ def test_fused_searches_refuse_a_snapshot_before_any_request(engine, mode) -> No
 
 def test_scanning_a_fused_search_opens_no_snapshot(engine) -> None:
     engine.answers = [("1", "2"), ("2",)]
-    assert sorted(hit.id for hit in fused().scan(size=2)) == ["1", "2"]
+    search = fused(0.5)
+    pinned = search.query(Pinned(("1",), search.spec.query))
+    assert sorted(hit.id for hit in pinned.scan(size=2)) == ["1", "2"]
     assert engine.used == [None, None]
     assert engine.opened == []

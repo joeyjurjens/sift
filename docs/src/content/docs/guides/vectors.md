@@ -185,13 +185,13 @@ RentalIndex.search().hybrid(
 )
 ```
 
-`semantic_ratio` sets the balance. At 0 only text counts, and at 1 only vectors count. The default is 0.5.
+`semantic_ratio` sets the balance. At 0 sift runs just the text search. At 1 it runs just the vector search, including its limit of `k` neighbours. The unused side adds no hits or facet counts. The default is 0.5.
 
 | Backend | How |
 |---|---|
 | Meilisearch | Native, with `q` and `hybrid.semanticRatio`. Each page fetches the same window (`max_total_hits`) because Meilisearch can omit semantic hits on smaller requests. For nullable vectors, sift fuses the two rankings so documents without vectors can still match the text. |
 | Typesense | Native for fields the engine embeds, searched with `nearest_text()`. In other cases sift fuses the results. |
-| OpenSearch | A native `hybrid` query, with scores normalised and weighted by the ratio. sift fuses the results itself for a ratio of exactly 0 or 1, and when the search uses sorting, cursors, collapsing or boosts. |
+| OpenSearch | A native `hybrid` query, with scores normalised and weighted by the ratio. sift fuses the results itself when the search uses collapsing or boosts. |
 | Others | sift runs the text search and the vector search with the same filters, then merges the two rankings with reciprocal rank fusion |
 
 When sift fuses results, it reads the nearest `k` neighbours and follows the text ranking until it knows where each neighbour ranks or runs out of text matches. This keeps small pages in the same order as one large page. Both sides respect facet selections. Facet counts and highlights come from the text search. `total` counts the text matches plus the vector hits the text search didn't find.

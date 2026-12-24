@@ -119,9 +119,12 @@ class VectorConformance(ConformanceBase):
         assert sorted(hit.id for hit in balanced) == ["1", "2", "3", "4"]
         assert balanced.total == 4
         text_only = search.hybrid("sea", near_forest, semantic_ratio=0).execute()
-        assert [hit.id for hit in text_only][0] == "4"
-        vector_only = search.hybrid("sea", near_forest, semantic_ratio=1).execute()
-        assert [hit.id for hit in vector_only][0] == "3"
+        assert [hit.id for hit in text_only] == ids(search.query("sea"))
+        assert text_only.total == 3
+        closest = index.embedding.nearest((0, 1, 0), k=1)
+        vector_only = search.hybrid("sea", closest, semantic_ratio=1).execute()
+        assert [hit.id for hit in vector_only] == ["3"]
+        assert vector_only.total == 1
         filtered = search.hybrid("sea", near_forest).filter(index.kind == "apartment")
         assert sorted(ids(filtered)) == ["2", "4"]
 

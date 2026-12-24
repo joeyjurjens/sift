@@ -382,6 +382,7 @@ def _report(
     backend = search.get_backend()
     index = results.index if results is not None else search.stored_index()
     describe = _Describe(index, search.spec, fields)
+    spec = hybrid.single_side(spec)
     features = _features(backend, index, search.spec, spec)
     limits = backend.features.limits
     notes: list[str] = []

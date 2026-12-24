@@ -277,6 +277,11 @@ class BaseBackend:
                 backend=self.alias,
                 hint="Page by number without snapshot().",
             )
+        side = hybrid.single_side(spec)
+        if side is not spec:
+            self.require(Feature.VECTOR_HYBRID)
+            found = yield from self._search_steps(index, side)
+            return replace(found, spec=spec)
         if (
             spec.snapshot is not None
             and self.features.support(Feature.PAGINATION_SNAPSHOT) is Support.EMULATED
@@ -547,6 +552,7 @@ class BaseBackend:
         prefix = prefix.strip()[:MAX_PREFIX]
         if not prefix or size < 1:
             return []
+        spec = hybrid.single_side(spec)
         grouped = picking.grouped_field(spec, field)
         if (
             not grouped

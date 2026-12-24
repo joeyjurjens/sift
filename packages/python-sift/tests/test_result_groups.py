@@ -420,7 +420,7 @@ def test_a_ranking_sift_makes_itself_is_made_once(monkeypatch):
 @pytest.mark.parametrize("asynchronous", [False, True])
 def test_hybrid_searches_group_their_merged_ranking(monkeypatch, asynchronous):
     search = BookIndex.search().hybrid(
-        "story", Nearest("meaning", (1.0, 0.0), k=9), semantic_ratio=1
+        "story", Nearest("meaning", (1.0, 0.0), k=9), semantic_ratio=0.8
     )
     ranked = ids(search.execute())
     limited(max_page_size=5)
@@ -434,6 +434,13 @@ def test_hybrid_searches_group_their_merged_ranking(monkeypatch, asynchronous):
     dune = [doc_id for doc_id in ranked if doc_id in {"01", "02", "03", "07"}]
     assert ("dune", 4, dune) in shape(found)
     assert len(ran) == 4, "two batches per side"
+
+
+def test_grouping_a_vector_only_hybrid_ignores_text_matches():
+    search = BookIndex.search().hybrid(
+        "story", Nearest("meaning", (1.0, 0.0), k=2), semantic_ratio=1
+    )
+    assert group_hits(search, BookIndex.series).results.total == 2
 
 
 def test_text_is_embedded_once_for_all_batches():

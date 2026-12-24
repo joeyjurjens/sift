@@ -42,6 +42,18 @@ def find_hybrid(spec: "SearchSpec") -> tuple[Hybrid, tuple[str, ...]] | None:
     return None
 
 
+def single_side(spec: "SearchSpec") -> "SearchSpec":
+    """Zero weight excludes a ranking's candidates as well as its scores."""
+    found = find_hybrid(spec)
+    if found is None:
+        return spec
+    query, pins = found
+    if query.semantic_ratio not in (0, 1):
+        return spec
+    side = query.vector if query.semantic_ratio else query.text
+    return replace(spec, query=Pinned(pins, side) if pins else side)
+
+
 def check_hybrid(spec: "SearchSpec") -> None:
     """Refuse what a hybrid search can't do, where the search is built
     rather than when it runs."""

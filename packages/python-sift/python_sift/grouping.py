@@ -332,6 +332,8 @@ def _ranked_by_sift[I: "Index"](
 ) -> Steps[Results[I] | None]:
     """The whole ranking at once where sift makes it itself, since it would
     rank every match again for each batch; ``None`` where the engine does."""
+    if hybrid.single_side(page) is not page:
+        return None
     whole = replace(page, page_size=limit)
     counting = minimum.needed(backend, page)
     if hybrid.find_hybrid(page) is not None and (
