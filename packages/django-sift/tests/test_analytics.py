@@ -76,6 +76,20 @@ def test_each_visitor_counts_once_a_day_per_search():
     assert (row.searches, row.visitors) == (5, 3), "an IPv6 /64 is one visitor"
 
 
+def test_analytics_cache_failure_keeps_searches_without_inventing_visitors(monkeypatch):
+    def offline():
+        raise ConnectionError("cache unavailable")
+
+    monkeypatch.setattr(recording, "coordination_cache", offline)
+    monkeypatch.setattr("django_sift.searching.coordination_cache", offline)
+    client = visitor()
+    assert client.get("/search.json", {"q": "tips"}).json()["total"] == 3
+    assert client.get("/search/", {"q": "tips", "sift_typing": "1"}).status_code == 200
+    assert client.post("/search/?q=tips", {"sift_settled": "1"}).status_code == 204
+    row = SearchQueryDay.objects.get()
+    assert (row.searches, row.visitors, row.zero_results) == (2, 0, 0)
+
+
 def test_bots_arent_counted():
     visitor(agent="Googlebot/2.1 (+http://www.google.com/bot.html)").get(
         "/search.json", {"q": "search"}

@@ -51,7 +51,7 @@ Viewing Insights needs the `django_sift_analytics.view_searchqueryday` permissio
 
 Searches are recorded by `SearchView`, `SearchJsonView` and the DRF `SearchAPIView`. Only the first page of a text search counts, so paging through results is one search. Autocomplete requests aren't counted.
 
-On a page that uses [sift.js](sift-js.md) for live search, the searches made while typing, such as "cop" and "copp", aren't counted. sift.js reports the search once the visitor stops typing. The view counts it with the number of results it found while typing, so it doesn't search again.
+On a page that uses [sift.js](sift-js.md) for live search, the searches made while typing, such as "cop" and "copp", aren't counted. sift.js reports the search once the visitor stops typing. The view reuses the result count from the cache or repeats the search if it's unavailable. If analytics can't check whether a visitor is new, the search counts but the visitor count doesn't increase.
 
 Queries are stored lowercased and without punctuation. Each query has a row for each day it was searched, with:
 

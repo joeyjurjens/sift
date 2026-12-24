@@ -3,6 +3,7 @@ it answers with: the page and JSON views (``django_sift.views``) and DRF's
 ``SearchAPIView`` (``django_sift.contrib.drf``) each hold a ``SearchRequest``,
 so redirects, signals, "did you mean" and facet JSON stay alike."""
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -21,6 +22,8 @@ from python_sift.query.nodes import Node
 from python_sift.query.search import Search
 from python_sift.query.spelling import Suggestion
 from python_sift.results import Bucket, Results
+
+logger = logging.getLogger(__name__)
 
 TYPING = "sift_typing"
 """Set by sift.js on searches made while typing: those show results even
@@ -190,13 +193,20 @@ class SearchRequest:
         # autocomplete recommends to another visitor.
         total = 0 if fallback else results.total
         if self.typing:
-            coordination_cache().set(self._typed_key(), total, TYPED_TIMEOUT)
+            try:
+                coordination_cache().set(self._typed_key(), total, TYPED_TIMEOUT)
+            except Exception:  # noqa: BLE001 - the beacon can repeat the search
+                logger.warning("Couldn't cache the typed search total.", exc_info=True)
         else:
             self.send_performed(total)
 
     def settled_total(self) -> int | None:
         """The total of this search when it was made while typing, if kept."""
-        return coordination_cache().get(self._typed_key())
+        try:
+            return coordination_cache().get(self._typed_key())
+        except Exception:  # noqa: BLE001 - the beacon can repeat the search
+            logger.warning("Couldn't read the typed search total.", exc_info=True)
+            return None
 
     def send_performed(self, total: int) -> None:
         if not self.send_signals:

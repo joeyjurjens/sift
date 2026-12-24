@@ -72,10 +72,16 @@ def record_search(request: HttpRequest, index_name: str, text: str, total: int) 
     query = normalise(text)
     if not query or is_bot(request):
         return
+    try:
+        visitor = int(_new_visitor(request, index_name, query))
+    except Exception:  # noqa: BLE001 - analytics must never break a search
+        # A cache outage can't establish that two visitors are different.
+        visitor = 0
+        logger.warning("Couldn't count a distinct search visitor.", exc_info=True)
     amounts = {
         "searches": 1,
         "zero_results": 0 if total else 1,
-        "visitors": 1 if _new_visitor(request, index_name, query) else 0,
+        "visitors": visitor,
     }
     key = {"index_name": index_name, "query": query, "day": timezone.localdate()}
     try:
