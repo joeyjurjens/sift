@@ -12,6 +12,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
@@ -648,6 +649,15 @@ class MemoryBackend(BaseBackend):
     @staticmethod
     def _bucket(value: Any, interval: float | CalendarInterval) -> Any:
         if not isinstance(interval, CalendarInterval):
+            if (
+                isinstance(value, Decimal)
+                or isinstance(interval, float)
+                and not interval.is_integer()
+            ):
+                # Binary division can put 0.3 in the 0.2 bucket at width 0.1.
+                width = Decimal(str(interval))
+                lower = math.floor(Decimal(str(value)) / width) * width
+                return lower if isinstance(value, Decimal) else float(lower)
             return math.floor(value / interval) * interval
         if isinstance(value, dt.datetime):
             # Days, weeks and months in UTC, as the engines count them.

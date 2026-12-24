@@ -15,7 +15,7 @@ from python_sift.query.nodes import Fuzzy, Phrase
 from python_sift.query.search import Search
 from python_sift.schema.fields import GeoPoint
 from python_sift.testing.base import ConformanceBase, requires
-from python_sift.testing.documents import ConformancePlaceIndex
+from python_sift.testing.documents import ConformancePlaceIndex, ConformanceProductIndex
 
 
 class SearchingConformance(ConformanceBase):
@@ -39,6 +39,26 @@ class SearchingConformance(ConformanceBase):
         second = asyncio.run(acutoff(ranked.page(2, size=1), minimum=4))
         assert [hit.id for hit in second] == ["2"]
         assert second.total == 2 and not second.has_next
+
+    def test_score_cutoff_counts_nested_facets_of_fields_left_out(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.FACET_TERMS)
+        index = ConformanceProductIndex
+        ranked = (
+            products.boost_if(index.author.country == "nl", factor=4)
+            .boost_if(index.author.country == "us", factor=2)
+            .only(index.title)
+            .facet(index.variants.color.terms(), index.author.country.terms())
+        )
+        for fraction, count in ((0.5, 2), (0.75, 1)):
+            found = cutoff(ranked, fraction=fraction)
+            assert [hit.id for hit in found] == ["1", "2"][:count]
+            assert all(hit.doc.variants == [] for hit in found)
+            colors = found.facets[index.variants.color].buckets
+            assert {b.value: b.count for b in colors} == {"red": count, "blue": count}
+        countries = found.facets[index.author.country].buckets
+        assert [(b.value, b.count) for b in countries] == [("nl", 1)]
 
     def test_a_search_without_a_query_finds_every_document(
         self, search: Search[ConformancePlaceIndex]

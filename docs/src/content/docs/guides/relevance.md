@@ -132,13 +132,23 @@ search = ProductIndex.search("tent").page(1, size=12)
 results = cutoff(search, fraction=0.6)
 ```
 
-`fraction=0.6` keeps hits scoring at least 60% of the best unpinned hit. Pins stay in place and don't set the threshold. `minimum=2` requires an absolute score of at least 2. Give both to require both. Scores depend on the engine, query and index: test a cutoff against [known searches](testing-relevance.md) before choosing it.
+`fraction=0.6` keeps hits scoring at least 60% of the best unpinned hit. Pins stay in place and don't set the threshold. `minimum=2` requires an absolute score of at least 2. Give both to require both; a threshold you leave out drops nothing. Scores depend on the engine, query and index: test a cutoff against [known searches](testing-relevance.md) before choosing it.
+
+Some rankings can score below zero, such as dot products of vectors that aren't unit length. Without a threshold those hits stay; `minimum=0` drops them, and `minimum` itself can be negative. `fraction` works from the best score's distance to zero, so the best hit always meets it:
+
+| Best score | `fraction=0.75` keeps scores of at least | `fraction=1` | `fraction=0` |
+|---|---|---|---|
+| 4 | 3 | 4 | 0 |
+| 0 | 0 | 0 | 0 |
+| -4 | -5 | -4 | -8 |
 
 `results.total` and facet counts include only qualifying documents. Each selected multi-select facet gets its own ranking without that facet's selection, including its own best score for `fraction`. `await acutoff(search, ...)` does the same asynchronously.
 
 Each ranking must fit in 10,000 hits and the engine's result window. Every page reads the whole ranking. Missing scores, incomplete rankings and inexact totals raise `UnsupportedFeature`. Use a scored search with page numbers; `collapse()`, `pick_within()`, `after()` and `snapshot()` aren't supported.
 
 ## Ranking boosts
+
+Use [`boost_distance()`](distance-ranking.md) to promote nearby results. Its lift adds to the number and date boosts below.
 
 To promote or demote matches of a filter, use [`boost_if()`](conditional-ranking.md). For example, `.boost_if(ProductIndex.stock == 0, factor=0.2)` keeps sold-out products in the results at a fifth of their score.
 

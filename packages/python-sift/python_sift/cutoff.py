@@ -10,6 +10,7 @@ from python_sift.exceptions import InvalidSearch, UnsupportedFeature
 from python_sift.grouping import _matches
 from python_sift.query.facets import RangeFacet, TermsFacet
 from python_sift.query.nodes import Pinned
+from python_sift.query.search import stored_names
 from python_sift.query.sorting import by_score
 from python_sift.results import Bucket, FacetResult, FacetResults, Hit, Results
 
@@ -19,25 +20,29 @@ if TYPE_CHECKING:
 
 
 def cutoff[I: "Index"](
-    search: "Search[I]", *, minimum: float = 0, fraction: float = 0
+    search: "Search[I]", *, minimum: float | None = None, fraction: float | None = None
 ) -> Results[I]:
     """Keep pins and hits scoring at least both ``minimum`` and ``fraction``
-    of the best unpinned score. The search's page applies to the survivors."""
+    of the best unpinned score. The search's page applies to the survivors.
+
+    A threshold left out drops nothing. When the best score is negative, a
+    hit may be ``1 - fraction`` of its size below it: 0.75 of -4 is -5.
+    """
     return run(_cutoff(search, minimum, fraction))
 
 
 async def acutoff[I: "Index"](
-    search: "Search[I]", *, minimum: float = 0, fraction: float = 0
+    search: "Search[I]", *, minimum: float | None = None, fraction: float | None = None
 ) -> Results[I]:
     return await arun(_cutoff(search, minimum, fraction))
 
 
 def _keep[I: "Index"](
-    found: Results[I], minimum: float, fraction: float, alias: str
+    found: Results[I], minimum: float | None, fraction: float | None, alias: str
 ) -> list[Hit[I]]:
     query = found.spec.query
     pins = set(query.ids) if isinstance(query, Pinned) else set()
-    best = 0.0
+    best: float | None = None
     for hit in found:
         if hit.id in pins:
             continue
@@ -47,8 +52,12 @@ def _keep[I: "Index"](
                 backend=alias,
                 hint="Use a scored query ordered by relevance.",
             )
-        best = max(best, hit.score)
-    threshold = max(minimum, fraction * best)
+        best = hit.score if best is None else max(best, hit.score)
+    threshold = -math.inf if minimum is None else minimum
+    if fraction is not None and best is not None:
+        # A plain product would put the bar above a negative best score.
+        share = fraction if best >= 0 else 2 - fraction
+        threshold = max(threshold, share * best)
     return [
         hit
         for hit in found
@@ -57,11 +66,13 @@ def _keep[I: "Index"](
 
 
 def _cutoff[I: "Index"](
-    search: "Search[I]", minimum: float, fraction: float
+    search: "Search[I]", minimum: float | None, fraction: float | None
 ) -> Steps[Results[I]]:
-    if isinstance(minimum, bool) or not math.isfinite(minimum) or minimum < 0:
-        raise ValueError("minimum must be a finite non-negative score.")
-    if isinstance(fraction, bool) or not 0 <= fraction <= 1:
+    if minimum is not None and (
+        isinstance(minimum, bool) or not math.isfinite(minimum)
+    ):
+        raise ValueError("minimum must be a finite score.")
+    if fraction is not None and (isinstance(fraction, bool) or not 0 <= fraction <= 1):
         raise ValueError("fraction must be between 0 and 1.")
     spec: SearchSpec = yield Call(search.rewritten, search.arewritten)
     if not by_score(spec):
@@ -76,7 +87,8 @@ def _cutoff[I: "Index"](
     index = search.stored_index()
     fields = spec.fields
     if fields is not None:
-        fields = tuple(dict.fromkeys((*fields, *(f.field for f in spec.facets))))
+        counted_by = stored_names(index, [facet.field for facet in spec.facets])
+        fields = tuple(dict.fromkeys((*fields, *counted_by)))
     full = replace(spec, fields=fields)
     found = yield from _matches(backend, index, full)
     kept = _keep(found, minimum, fraction, backend.alias)
