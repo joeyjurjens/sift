@@ -396,6 +396,7 @@ class TypesenseBackend(BaseBackend):
         )
         queries = search_plan.queries()
         responses = yield [*queries, *numeric.first()]
+        expanded_counts = {}
         for facet in spec.facets:
             if not isinstance(facet, TermsFacet) or not facet.selected:
                 continue
@@ -406,10 +407,9 @@ class TypesenseBackend(BaseBackend):
                     continue
                 limit = query["max_facet_values"]
                 inner = index.get_field(facet.field).element
-                while len(entry["counts"]) >= limit:
-                    present = {
-                        facet_value(inner, str(c["value"])) for c in entry["counts"]
-                    }
+                counts = entry["counts"]
+                while len(counts) >= limit:
+                    present = {facet_value(inner, str(c["value"])) for c in counts}
                     if present.issuperset(facet.selected):
                         break
                     if limit >= 10_001:
@@ -433,7 +433,7 @@ class TypesenseBackend(BaseBackend):
                             f"{self.alias}: incomplete selected facet counts."
                         )
                     (expanded,) = more["facet_counts"]
-                    entry["counts"] = expanded["counts"]
+                    counts = expanded_counts[facet.field] = expanded["counts"]
         buckets = numeric.then(responses[len(queries) :])
         counted = (yield buckets) if buckets else []
         return parse_results(
@@ -442,6 +442,7 @@ class TypesenseBackend(BaseBackend):
             search_plan,
             responses[: len(queries)],
             numeric=numeric.finish(counted),
+            expanded_counts=expanded_counts,
         )
 
     def _shown_pins(

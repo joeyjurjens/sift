@@ -524,20 +524,18 @@ class MeilisearchBackend(BaseBackend):
             search_plan.after_pins(spec, len(pinned[0]["hits"]))
         queries = search_plan.queries()
         responses = yield [*queries, *numeric.first()]
+        selected_counts = {}
         for facet in spec.facets:
             if isinstance(facet, TermsFacet) and facet.selected:
                 source = search_plan.facets.get(
                     facet.field, search_plan.counts or search_plan.main
                 )
                 response = responses[queries.index(source)]
-                counts = response.setdefault("facetDistribution", {}).setdefault(
-                    facet.field, {}
+                counts = dict(
+                    (response.get("facetDistribution") or {}).get(facet.field, {})
                 )
                 yield from self._selected(index, spec, facet, source, counts)
-        if self.native_hybrid(index, spec):
-            start = (spec.page - 1) * spec.page_size
-            main = responses[0]
-            main["hits"] = main["hits"][start : start + spec.page_size]
+                selected_counts[facet.field] = counts
         buckets = numeric.then(responses[len(queries) :])
         counted = (yield buckets) if buckets else []
         return parse_results(
@@ -546,6 +544,8 @@ class MeilisearchBackend(BaseBackend):
             search_plan,
             responses[: len(queries)],
             pinned=pinned,
+            selected_counts=selected_counts,
+            hybrid_window=self.native_hybrid(index, spec),
             numeric=numeric.finish(counted),
             max_total_hits=self.max_total_hits,
         )

@@ -27,11 +27,17 @@ def parse_results[I: "Index"](
     pinned: Sequence[Json] = (),
     numeric: dict[str, FacetResult],
     max_total_hits: int,
+    selected_counts: dict[str, dict[str, int]] | None = None,
+    hybrid_window: bool = False,
 ) -> "Results[I]":
     """``responses`` answer ``search_plan.queries()``; ``pinned`` the pinned
     plan's fetch and matching queries, when there is one."""
     main, *rest = responses
-    hits = [hit(index, spec, raw, keys=search_plan.cursor_keys) for raw in main["hits"]]
+    raws = main["hits"]
+    if hybrid_window:
+        start = (spec.page - 1) * spec.page_size
+        raws = raws[start : start + spec.page_size]
+    hits = [hit(index, spec, raw, keys=search_plan.cursor_keys) for raw in raws]
     distribution = dict(main.get("facetDistribution") or {})
     if search_plan.counts is not None:
         counts, *facet_responses = rest
@@ -59,6 +65,7 @@ def parse_results[I: "Index"](
         total += len(fetched["hits"]) - matching["totalHits"]
     for name, response in zip(search_plan.facets, facet_responses, strict=True):
         distribution[name] = (response.get("facetDistribution") or {}).get(name, {})
+    distribution.update(selected_counts or {})
     found: dict[str, FacetResult] = {}
     for facet in spec.facets:
         if isinstance(facet, TermsFacet):

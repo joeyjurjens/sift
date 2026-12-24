@@ -697,6 +697,13 @@ class TestMeilisearchBackend(BackendConformance):
     def alias(self, meilisearch_backend: str) -> str:
         return meilisearch_backend
 
+    def test_hybrid_pages_keep_the_raw_engine_window(self, search):
+        near = ConformancePlaceIndex.embedding.nearest((1, 0, 0), k=2)
+        found = search.hybrid("forest", near).page(2, size=1).execute()
+        assert len(found) == 1
+        assert len(found.raw["hits"]) == found.total == 4
+        assert found.hits[0].id == str(found.raw["hits"][1]["sift_id"])
+
     def test_native_hook_receives_the_query_parameters(self, search) -> None:
         def only_cabins(params):
             return {**params, "filter": 'kind = "cabin"'}

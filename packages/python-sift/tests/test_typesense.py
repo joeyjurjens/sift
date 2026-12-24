@@ -15,6 +15,15 @@ class TestTypesenseBackend(BackendConformance):
     def alias(self, typesense_backend: str) -> str:
         return typesense_backend
 
+    def test_expanding_selected_counts_preserves_the_raw_page(self, search):
+        kind = ConformancePlaceIndex.kind
+        found = search.facet(kind.terms(size=1, multi=True).select("cabin")).execute()
+        assert [(b.value, b.count) for b in found.facets[kind].buckets] == [
+            ("apartment", 2),
+            ("cabin", 1),
+        ]
+        assert len(found.raw[1]["facet_counts"][0]["counts"]) == 1
+
     def test_prefixes_expand_beyond_four_candidates(self, backend, loaded):
         class Codes(sift.Index):
             code = sift.KeywordField(searchable=True, filterable=True)

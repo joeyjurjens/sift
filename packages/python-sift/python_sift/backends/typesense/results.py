@@ -39,6 +39,7 @@ def parse_results[I: "Index"](
     responses: Sequence[Json],
     *,
     numeric: dict[str, FacetResult],
+    expanded_counts: dict[str, list[Json]] | None = None,
 ) -> "Results[I]":
     """``responses`` answer ``search_plan.queries()``."""
     main, *facet_responses = responses
@@ -48,6 +49,7 @@ def parse_results[I: "Index"](
     for response in facet_responses:
         for entry in response.get("facet_counts", []):
             counts[entry["field_name"]] = entry["counts"]
+    counts.update(expanded_counts or {})
     found: dict[str, FacetResult] = {}
     for facet in spec.facets:
         if isinstance(facet, TermsFacet):
