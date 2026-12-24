@@ -1,7 +1,5 @@
 """Geo filters and sorting by distance."""
 
-import asyncio
-
 import pytest
 
 from python_sift.backends.base.base import BaseBackend
@@ -9,7 +7,7 @@ from python_sift.backends.base.features import Feature, Support
 from python_sift.query.nodes import Match
 from python_sift.query.search import Search
 from python_sift.schema.fields import GeoPoint
-from python_sift.testing.base import ConformanceBase, ids, requires
+from python_sift.testing.base import ConformanceBase, ids, requires, run_async
 from python_sift.testing.documents import ConformancePlaceIndex
 
 
@@ -39,8 +37,8 @@ class GeoConformance(ConformanceBase):
             )
             first = ranked.page(1, size=2).execute()
             assert first.next_cursor
-            second = asyncio.run(
-                ranked.page(1, size=2).after(first.next_cursor).aexecute()
+            second = run_async(
+                backend, ranked.page(1, size=2).after(first.next_cursor).aexecute()
             )
             assert [hit.id for hit in (*first.hits, *second.hits)] == expected
 

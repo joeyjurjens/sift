@@ -1,7 +1,8 @@
 """What every conformance test shares: the backend under test, and the
 documents it holds."""
 
-from collections.abc import Iterator, Mapping, Sequence
+import asyncio
+from collections.abc import Awaitable, Iterator, Mapping, Sequence
 
 import pytest
 
@@ -22,6 +23,18 @@ from python_sift.testing.documents import (
     ConformanceTitledIndex,
     ConformanceTrickyIndex,
 )
+
+
+def run_async[T](backend: BaseBackend, work: Awaitable[T]) -> T:
+    """Keep the loop alive until the backend has closed its async clients."""
+
+    async def run() -> T:
+        try:
+            return await work
+        finally:
+            await backend.aclose()
+
+    return asyncio.run(run())
 
 
 def ids[I: Index](search: Search[I]) -> list[str]:

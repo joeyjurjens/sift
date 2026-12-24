@@ -1,6 +1,5 @@
 """Vector and hybrid search."""
 
-import asyncio
 import os
 
 import pytest
@@ -8,7 +7,7 @@ import pytest
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, ids, requires
+from python_sift.testing.base import ConformanceBase, ids, requires, run_async
 from python_sift.testing.documents import (
     STORIES,
     ConformancePlaceIndex,
@@ -32,7 +31,7 @@ class VectorConformance(ConformanceBase):
         for ranked in (nearest, hybrid):
             expected = ids(ranked)
             assert [hit.id for hit in ranked.scan(size=1)] == expected
-            assert asyncio.run(scan(ranked)) == expected
+            assert run_async(backend, scan(ranked)) == expected
 
     def test_nearest_vectors_rank_by_closeness(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

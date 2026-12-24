@@ -304,20 +304,19 @@ class TestPostgresAsyncEngine(BackendConformance):
         yield "sql"
 
     def test_async_searches_use_the_async_engine(self, backend, search) -> None:
-        import asyncio
-
         from python_sift.backends.sql.connection import EngineConnection
+        from python_sift.testing.base import run_async
 
         connection = backend.connection
         assert isinstance(connection, EngineConnection)
         used = []
-        run_async = connection.run_async
+        original = connection.run_async
 
         async def spy(work):
             used.append(True)
-            return await run_async(work)
+            return await original(work)
 
         connection.run_async = spy
-        results = asyncio.run(search.query("cabin").aexecute())
+        results = run_async(backend, search.query("cabin").aexecute())
         assert [hit.id for hit in results] == ["3"]
         assert used == [True]

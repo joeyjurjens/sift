@@ -1,7 +1,5 @@
 """Sorting, pages, cursors, snapshots and scans."""
 
-import asyncio
-
 import pytest
 
 from python_sift.backends.base.base import BaseBackend
@@ -9,7 +7,7 @@ from python_sift.backends.base.features import Feature
 from python_sift.exceptions import InvalidCursor
 from python_sift.query.search import Search
 from python_sift.query.sorting import score
-from python_sift.testing.base import ConformanceBase, ids, requires
+from python_sift.testing.base import ConformanceBase, aids, ids, requires, run_async
 from python_sift.testing.documents import PLACES, ConformancePlaceIndex
 
 
@@ -75,7 +73,7 @@ class SortingPagingConformance(ConformanceBase):
                     break
             return seen
 
-        assert asyncio.run(walk()) == ["2", "4", "3", "1"]
+        assert run_async(backend, walk()) == ["2", "4", "3", "1"]
 
     def test_cursor_pagination_walks_the_relevance_order(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -125,7 +123,7 @@ class SortingPagingConformance(ConformanceBase):
         assert [hit.id for hit in first] == ["2"]
         more = chosen.page(1, size=2).after(first.next_cursor)
         assert [hit.id for hit in more.execute()] == ["4", "3"]
-        assert [hit.id for hit in asyncio.run(more.aexecute())] == ["4", "3"]
+        assert run_async(backend, aids(more)) == ["4", "3"]
 
     def test_cursors_must_match_the_sort(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -182,7 +180,7 @@ class SortingPagingConformance(ConformanceBase):
                 hit.id async for hit in search.order_by(index.price.asc()).ascan(size=2)
             ]
 
-        assert asyncio.run(collect()) == ["3", "1", "4", "2"]
+        assert run_async(backend, collect()) == ["3", "1", "4", "2"]
 
     def test_scan_keeps_ticked_facet_values(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -204,4 +202,4 @@ class SortingPagingConformance(ConformanceBase):
         async def collect() -> list[str]:
             return [hit.id async for hit in apartments.ascan(size=1)]
 
-        assert asyncio.run(collect()) == ["4", "2"]
+        assert run_async(backend, collect()) == ["4", "2"]

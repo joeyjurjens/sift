@@ -14,7 +14,7 @@ from python_sift.grouping import adiversify, group_hits
 from python_sift.query.nodes import Fuzzy, Phrase
 from python_sift.query.search import Search
 from python_sift.schema.fields import GeoPoint
-from python_sift.testing.base import ConformanceBase, requires
+from python_sift.testing.base import ConformanceBase, requires, run_async
 from python_sift.testing.documents import ConformancePlaceIndex, ConformanceProductIndex
 
 
@@ -36,7 +36,7 @@ class SearchingConformance(ConformanceBase):
         assert [(b.value, b.count) for b in first.facets[index.kind].buckets] == [
             ("apartment", 2)
         ]
-        second = asyncio.run(acutoff(ranked.page(2, size=1), minimum=4))
+        second = run_async(backend, acutoff(ranked.page(2, size=1), minimum=4))
         assert [hit.id for hit in second] == ["2"]
         assert second.total == 2 and not second.has_next
 
@@ -114,7 +114,7 @@ class SearchingConformance(ConformanceBase):
         assert group.value == "apartment" and group.total == 2
         assert [hit.id for hit in group.hits] == ["2", "4"]
         assert all(hit.doc.kind is None for hit in group.hits)
-        second = asyncio.run(adiversify(ranked.page(2, size=2), index.kind))
+        second = run_async(backend, adiversify(ranked.page(2, size=2), index.kind))
         assert [hit.id for hit in second] == ["3", "4"]
         assert second.facets[index.kind] == groups.results.facets[index.kind]
 
@@ -151,12 +151,12 @@ class SearchingConformance(ConformanceBase):
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
         requires(backend, Feature.TEXT_MATCH)
-        results = asyncio.run(search.query("loft").aexecute())
+        results = run_async(backend, search.query("loft").aexecute())
         assert [hit.id for hit in results] == ["2"]
         # A second event loop: async clients mustn't outlive their loop.
         index = ConformancePlaceIndex
         faceted = search.query("sea").facet(index.kind.terms())
-        again = asyncio.run(faceted.filter(index.price >= 150).aexecute())
+        again = run_async(backend, faceted.filter(index.price >= 150).aexecute())
         assert sorted(hit.id for hit in again) == ["2", "4"]
         assert {b.value: b.count for b in again.facets[index.kind].buckets} == {
             "apartment": 2
@@ -166,12 +166,13 @@ class SearchingConformance(ConformanceBase):
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
         async def search_then_close() -> int:
-            total = (await search.aexecute()).total
-            await backend.aclose()
-            return total
+            try:
+                return (await search.aexecute()).total
+            finally:
+                await backend.aclose()
 
         assert asyncio.run(search_then_close()) == 4
-        assert asyncio.run(search.aexecute()).total == 4
+        assert run_async(backend, search.aexecute()).total == 4
 
     def test_a_backend_that_answers_reports_no_issues(
         self, backend: BaseBackend

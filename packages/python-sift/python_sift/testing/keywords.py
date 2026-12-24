@@ -1,13 +1,18 @@
 """Keyword fields in text searches: whole values, after their normalizer."""
 
-import asyncio
-
 import pytest
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
+from python_sift.testing.base import (
+    ConformanceBase,
+    Loaded,
+    aids,
+    ids,
+    requires,
+    run_async,
+)
 from python_sift.testing.documents import CODED, ConformanceCodedIndex
 
 
@@ -63,9 +68,9 @@ class KeywordConformance(ConformanceBase):
         assert ids(coded.query("--/", profile=ConformanceCodedIndex.typing)) == []
 
     def test_keyword_values_match_in_async_searches(
-        self, coded: Search[ConformanceCodedIndex]
+        self, backend: BaseBackend, coded: Search[ConformanceCodedIndex]
     ) -> None:
-        assert asyncio.run(aids(coded.query("221 2411")))[0] == "clamp"
+        assert run_async(backend, aids(coded.query("221 2411")))[0] == "clamp"
 
     def test_a_code_can_match_without_returning_the_matching_field(
         self, coded: Search[ConformanceCodedIndex]

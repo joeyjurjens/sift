@@ -1,6 +1,5 @@
 """Facets: terms, multi-select, value search, histograms, ranges and stats."""
 
-import asyncio
 import datetime as dt
 
 from python_sift.backends.base.base import BaseBackend
@@ -12,7 +11,7 @@ from python_sift.results import Stats
 from python_sift.schema.fields import KeywordField, ListField
 from python_sift.schema.hierarchy import HierarchyField
 from python_sift.schema.index import Index
-from python_sift.testing.base import ConformanceBase, Loaded, requires
+from python_sift.testing.base import ConformanceBase, Loaded, requires, run_async
 from python_sift.testing.documents import ConformancePlaceIndex
 
 
@@ -57,7 +56,7 @@ class FacetConformance(ConformanceBase):
             ("Lamps", 2),
             ("Bulbs", 1),
         ]
-        assert category.tree(asyncio.run(selected.aexecute())) == roots
+        assert category.tree(run_async(backend, selected.aexecute())) == roots
 
     def test_facet_search_reaches_rare_values_beyond_a_thousand(
         self, backend: BaseBackend, loaded: Loaded
@@ -94,7 +93,7 @@ class FacetConformance(ConformanceBase):
             selected = search.facet(
                 Brands.names.terms(multi=True, size=1).select("Zenith", "Absent")
             )
-            for result in (selected.execute(), asyncio.run(selected.aexecute())):
+            for result in (selected.execute(), run_async(backend, selected.aexecute())):
                 assert result.total == 1
                 assert {
                     b.value: b.count for b in result.facets[Brands.names].buckets
@@ -195,7 +194,7 @@ class FacetConformance(ConformanceBase):
             [(b.value, b.count) for b in searched.facet_values(field, prefix)]
             for searched, field, prefix in lookups
         ]
-        assert asyncio.run(look_up()) == expected
+        assert run_async(backend, look_up()) == expected
         assert expected[1] == [("cottage", 1)]
 
     def test_histograms_count_numbers_and_dates_per_interval(
@@ -239,7 +238,7 @@ class FacetConformance(ConformanceBase):
         if backend.features.has(Feature.RANKING_PINNED):
             faceted = faceted.query(Pinned(("3",), Everything()))
         expected = faceted.execute()
-        results = asyncio.run(faceted.aexecute())
+        results = run_async(backend, faceted.aexecute())
         assert [hit.id for hit in results] == [hit.id for hit in expected]
         assert results.total == expected.total
         assert results.facets == expected.facets
@@ -269,7 +268,7 @@ class FacetConformance(ConformanceBase):
             prices.select((None, 100), (150, None)),
             index.kind.terms(multi=True).select("apartment"),
         )
-        results = asyncio.run(both.aexecute())
+        results = run_async(backend, both.aexecute())
         assert sorted(hit.id for hit in results) == ["2", "4"]
         assert [b.count for b in results.facets[index.price].buckets] == [0, 0, 2], (
             "the range counts follow the other facets' picks"

@@ -1,6 +1,5 @@
 """Ranking: pinned documents, boosts and conditions."""
 
-import asyncio
 import datetime as dt
 import math
 
@@ -12,7 +11,14 @@ from python_sift.query.nodes import Everything, Match, Pinned
 from python_sift.query.search import Search
 from python_sift.schema.fields import GeoPoint, KeywordField, TextField
 from python_sift.schema.index import Index
-from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
+from python_sift.testing.base import (
+    ConformanceBase,
+    Loaded,
+    aids,
+    ids,
+    requires,
+    run_async,
+)
 from python_sift.testing.documents import (
     ConformancePlaceIndex,
     ConformanceProductIndex,
@@ -54,10 +60,8 @@ class RankingConformance(ConformanceBase):
         first = ranked.page(1, size=1).execute()
         assert first.total == 3 and first.next_cursor
         assert [hit.id for hit in ranked.scan(size=2)] == ["3", "2", "1"]
-        assert asyncio.run(aids(ranked.page(1, size=2).after(first.next_cursor))) == [
-            "2",
-            "1",
-        ]
+        next_page = ranked.page(1, size=2).after(first.next_cursor)
+        assert run_async(backend, aids(next_page)) == ["2", "1"]
 
     def test_exact_boost_follows_the_query_and_normalizes_the_title(
         self, backend: BaseBackend, loaded: Loaded
@@ -87,7 +91,7 @@ class RankingConformance(ConformanceBase):
         )
         assert ids(ranked) == ["2", "1"]
         assert ids(ranked.query("  lamp  ")) == ["2", "1"]
-        assert asyncio.run(aids(ranked.query("desk"))) == ["3", "1"]
+        assert run_async(backend, aids(ranked.query("desk"))) == ["3", "1"]
         assert ids(ranked.query(None)) == ids(search)
         demoted = search.boost_exact(Goods.exact, factor=0.01).query("lamp")
         assert ids(demoted) == ["1", "2"]
@@ -152,7 +156,12 @@ class RankingConformance(ConformanceBase):
         index = ConformancePlaceIndex
         assert ids(search.boost(index.price)) == ["2", "4", "1", "3"]
         assert ids(search.boost(index.price).page(2, size=2)) == ["1", "3"]
-        assert asyncio.run(aids(search.boost(index.price))) == ["2", "4", "1", "3"]
+        assert run_async(backend, aids(search.boost(index.price))) == [
+            "2",
+            "4",
+            "1",
+            "3",
+        ]
         newest = search.boost(index.listed, half_life=dt.timedelta(days=30))
         assert ids(newest) == ["4", "3", "2", "1"]
         assert sorted(ids(search.query("sea").boost(index.price, weight=2))) == [
@@ -179,7 +188,7 @@ class RankingConformance(ConformanceBase):
         assert [hit.score for hit in results] == pytest.approx(
             [3, 2.0029, 1.6426, 1], rel=1e-4
         )
-        assert asyncio.run(aids(ranked.page(2, size=2))) == ["2", "4"]
+        assert run_async(backend, aids(ranked.page(2, size=2))) == ["2", "4"]
         # At a neighbourhood scale, even the next town can underflow.
         local = search.boost_distance(index.location, origin, half_life_km=0.01)
         assert [hit.score for hit in local.execute()] == pytest.approx(
@@ -231,7 +240,7 @@ class RankingConformance(ConformanceBase):
         gardens = cabins.boost_if(index.amenities == "garden", factor=3)
         assert ids(gardens)[:2] == ["3", "1"], "factors multiply: 6, 3, 1, 1"
         assert ids(gardens.page(2, size=1)) == ["1"]
-        assert asyncio.run(aids(gardens.page(1, size=2))) == ["3", "1"]
+        assert run_async(backend, aids(gardens.page(1, size=2))) == ["3", "1"]
         demoted = search.boost_if(index.kind == "apartment", factor=0.5)
         assert sorted(ids(demoted)[2:]) == ["2", "4"]
         dear = search.boost_if(

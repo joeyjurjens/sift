@@ -1,7 +1,5 @@
 """Writes, rebuilds and their async twins."""
 
-import asyncio
-
 import pytest
 
 from python_sift import indexing
@@ -9,7 +7,7 @@ from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.exceptions import RebuildRunning
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, aids, ids, requires
+from python_sift.testing.base import ConformanceBase, aids, ids, requires, run_async
 from python_sift.testing.documents import PLACES, ConformancePlaceIndex
 
 
@@ -87,7 +85,7 @@ class IndexingConformance(ConformanceBase):
             await rebuild.aupsert([document])
             await rebuild.aabort()
 
-        asyncio.run(abort())
+        run_async(backend, abort())
         assert search.execute().total == 4
         backend.start_rebuild(index).abort()  # refused if the first still ran
 
@@ -124,7 +122,7 @@ class IndexingConformance(ConformanceBase):
             assert await aids(search.filter(index.price == 999)) == ["3"]
             await (await backend.aclear(index))
 
-        asyncio.run(write())
+        run_async(backend, write())
         assert search.execute().total == 0
 
     @pytest.mark.usefixtures("changes_places")
@@ -143,12 +141,12 @@ class IndexingConformance(ConformanceBase):
             assert found.total == 4, "the old documents stay meanwhile"
             await staged.apromote()
 
-        asyncio.run(rebuild())
+        run_async(backend, rebuild())
         assert sorted(ids(search)) == ["1", "2"]
 
     @pytest.mark.usefixtures("changes_places")
     def test_indexing_runs_async_too(
-        self, alias: str, search: Search[ConformancePlaceIndex]
+        self, alias: str, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
         index = ConformancePlaceIndex
         sizes: list[int] = []
@@ -163,6 +161,6 @@ class IndexingConformance(ConformanceBase):
             for result in await indexing.aupdate(index, PLACES[3:], using=[alias]):
                 await result
 
-        asyncio.run(index_places())
+        run_async(backend, index_places())
         assert sizes == [2, 1]
         assert sorted(ids(search)) == ["2", "3", "4"]

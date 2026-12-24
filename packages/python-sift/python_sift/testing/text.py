@@ -1,6 +1,5 @@
 """Text search: matching, phrases, autocomplete, suggestions, analysis and highlights."""
 
-import asyncio
 from collections.abc import Iterator
 
 import pytest
@@ -26,7 +25,14 @@ from python_sift.query.search import Search
 from python_sift.query.typos import Typos
 from python_sift.schema.fields import KeywordField, TextField
 from python_sift.schema.index import Index
-from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
+from python_sift.testing.base import (
+    ConformanceBase,
+    Loaded,
+    aids,
+    ids,
+    requires,
+    run_async,
+)
 from python_sift.testing.configured import configured
 from python_sift.testing.documents import (
     DUTCH,
@@ -197,7 +203,7 @@ class TextConformance(ConformanceBase):
             return
         # Only the cottage has two of the three: "sea" and "garden".
         assert ids(two) == ["1"]
-        assert asyncio.run(aids(two)) == ["1"]
+        assert run_async(backend, aids(two)) == ["1"]
         # Two of "sea forest cabin" only in the cabin, as a share or all but one.
         assert ids(search.query(Match("sea forest cabin", at_least=0.67))) == ["3"]
         assert ids(search.query(Match("sea forest cabin", at_least=-1))) == ["3"]
@@ -273,7 +279,7 @@ class TextConformance(ConformanceBase):
         # Dropping "moat" lowers the threshold from three words to two.
         relaxed = search.query(Match(text, at_least=-1, relax=True))
         assert ids(relaxed) == ["1"]
-        assert asyncio.run(aids(relaxed)) == ["1"]
+        assert run_async(backend, aids(relaxed)) == ["1"]
 
     def test_counting_words_before_choosing_the_best_in_a_group(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -305,7 +311,7 @@ class TextConformance(ConformanceBase):
         assert ids(search.query(strict)) == [], "no place has a castle"
         relaxed = Match("seaside cottage castle", operator=Operator.AND, relax=True)
         assert ids(search.query(relaxed)) == ["1"]
-        assert asyncio.run(aids(search.query(relaxed))) == ["1"]
+        assert run_async(backend, aids(search.query(relaxed))) == ["1"]
         nothing = Match("castle moat", operator=Operator.AND, relax=True)
         assert ids(search.query(nothing)) == []
 
@@ -335,7 +341,7 @@ class TextConformance(ConformanceBase):
         requires(backend, Feature.TEXT_MATCH)
         assert ids(search.query("cott")) == [], "whole words by default"
         assert ids(search.query("cott", prefix_last=True)) == ["1"]
-        assert asyncio.run(aids(search.query("cott", prefix_last=True))) == ["1"]
+        assert run_async(backend, aids(search.query("cott", prefix_last=True))) == ["1"]
         assert ids(search.query(Match("fore", prefix_last=True))) == ["3"]
         assert ids(search.query("seasi", prefix_last=True)) == ["1"]
 
@@ -347,7 +353,7 @@ class TextConformance(ConformanceBase):
         assert ids(search.query("cot", prefix_last=True, min_prefix_length=3)) == ["1"]
         assert ids(search.query(Autocomplete("forest ca"), min_prefix_length=3)) == []
         whole = search.query(Autocomplete("city loft"), min_prefix_length=5)
-        assert asyncio.run(aids(whole)) == ["2"]
+        assert run_async(backend, aids(whole)) == ["2"]
 
     def test_only_the_last_word_matches_as_a_prefix(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -397,7 +403,7 @@ class TextConformance(ConformanceBase):
             (fragment,) = (await typed.aexecute()).hits[0].highlights["title"]
             return fragment
 
-        assert "Lars <mark>Hen</mark>riksen" in asyncio.run(amarked())
+        assert "Lars <mark>Hen</mark>riksen" in run_async(backend, amarked())
 
     def test_a_last_word_prefix_works_with_filters_facets_and_highlights(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -490,7 +496,7 @@ class TextConformance(ConformanceBase):
         assert ids(search.query(strict)) == []
         lenient = Fuzzy("cotage", typos=Typos(one_from=4))
         assert ids(search.query(lenient))[0] == "1"
-        assert asyncio.run(aids(search.query(lenient)))[0] == "1"
+        assert run_async(backend, aids(search.query(lenient)))[0] == "1"
         if not backend.approximate_typos:
             # "kottaje" is two typos from "cottage": one isn't enough.
             once = Fuzzy("kottaje", typos=Typos(one_from=3, two_from=None))
@@ -522,7 +528,7 @@ class TextConformance(ConformanceBase):
             found.append(await results.asuggest())
             return [str(suggestion) if suggestion else None for suggestion in found]
 
-        assert asyncio.run(suggest()) == [
+        assert run_async(backend, suggest()) == [
             "cottage by the sea",
             None,
             "cottage by the sea",
@@ -575,7 +581,7 @@ class TextConformance(ConformanceBase):
         for query, expected in cases:
             assert sorted(ids(search.query(query))) == expected, query
             assert search.query(query).execute().total == len(expected), query
-        assert asyncio.run(aids(search.query(sea & ~view & ~garden))) == ["2"]
+        assert run_async(backend, aids(search.query(sea & ~view & ~garden))) == ["2"]
 
     def test_hosted_combinations_are_searched_as_a_whole(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -782,7 +788,7 @@ class TextConformance(ConformanceBase):
         found = search.query("dark grey").only(Paint.name).execute()
         assert [hit.doc.name for hit in found] == ["Zoë Smith"]
         assert ids(search.query(Phrase("zoe smith")).only(Paint.shade)) == ["1"]
-        assert sorted(asyncio.run(aids(search.query("zoe")))) == ["1", "2"]
+        assert sorted(run_async(backend, aids(search.query("zoe")))) == ["1", "2"]
 
     def test_preset_examples_hold(self, backend: BaseBackend) -> None:
         """The admin shows each preset's example; the engine must agree."""

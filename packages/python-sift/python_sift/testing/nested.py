@@ -1,6 +1,5 @@
 """Object and nested fields, picking within one element, and periods."""
 
-import asyncio
 import datetime as dt
 from typing import Any
 
@@ -14,7 +13,7 @@ from python_sift.query.search import Search
 from python_sift.schema.fields import KeywordField, TextField
 from python_sift.schema.index import Index
 from python_sift.schema.objects import NestedField, Object
-from python_sift.testing.base import ConformanceBase, Loaded, requires
+from python_sift.testing.base import ConformanceBase, Loaded, requires, run_async
 from python_sift.testing.documents import ConformanceProductIndex
 from python_sift.text.analysis import PRESETS
 
@@ -211,12 +210,14 @@ class NestedConformance(ConformanceBase):
         )
         for search in (by_code, by_name):
             only = search.only(Product.brand)
-            for result in (only.execute(), asyncio.run(only.aexecute())):
+            for result in (only.execute(), run_async(backend, only.aexecute())):
                 (hit,) = result.hits
                 assert (hit.id, hit.doc.brand, hit.doc.variants) == ("1", "Acme", [])
             values = search.facet_values(Product.brand, "a")
             assert [(b.value, b.count) for b in values] == [("Acme", 1)]
-            assert asyncio.run(search.afacet_values(Product.brand, "a")) == values
+            assert (
+                run_async(backend, search.afacet_values(Product.brand, "a")) == values
+            )
 
     def test_picked_facets_count_with_the_other_facets_selections(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]
