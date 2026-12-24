@@ -8,6 +8,7 @@ import pytest
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
+from python_sift.cutoff import acutoff, cutoff
 from python_sift.exceptions import UnsupportedFeature
 from python_sift.grouping import adiversify, group_hits
 from python_sift.query.nodes import Fuzzy, Phrase
@@ -18,6 +19,27 @@ from python_sift.testing.documents import ConformancePlaceIndex
 
 
 class SearchingConformance(ConformanceBase):
+    def test_score_cutoff_counts_before_paging(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.FACET_TERMS)
+        index = ConformancePlaceIndex
+        ranked = (
+            search.boost_if(index.kind == "apartment", factor=4)
+            .boost_if(index.price == 150, factor=2)
+            .only(index.title)
+            .facet(index.kind.terms())
+        )
+        first = cutoff(ranked.page(1, size=1), fraction=0.5)
+        assert first.total == 2 and [hit.id for hit in first] == ["4"]
+        assert first.hits[0].doc.kind is None
+        assert [(b.value, b.count) for b in first.facets[index.kind].buckets] == [
+            ("apartment", 2)
+        ]
+        second = asyncio.run(acutoff(ranked.page(2, size=1), minimum=4))
+        assert [hit.id for hit in second] == ["2"]
+        assert second.total == 2 and not second.has_next
+
     def test_a_search_without_a_query_finds_every_document(
         self, search: Search[ConformancePlaceIndex]
     ) -> None:

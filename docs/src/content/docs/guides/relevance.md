@@ -121,6 +121,23 @@ Meilisearch always tolerates typos. If any field in the profile is `PREFIX`, Mei
 
 On both engines, `PHRASE` entries are matched as words.
 
+## Hiding weak matches
+
+`cutoff()` keeps hits above a score threshold, including ties. It applies the threshold after ranking boosts and before paging, so a page can include matches from further down the original ranking.
+
+```python
+from python_sift.cutoff import cutoff
+
+search = ProductIndex.search("tent").page(1, size=12)
+results = cutoff(search, fraction=0.6)
+```
+
+`fraction=0.6` keeps hits scoring at least 60% of the best unpinned hit. Pins stay in place and don't set the threshold. `minimum=2` requires an absolute score of at least 2. Give both to require both. Scores depend on the engine, query and index: test a cutoff against [known searches](testing-relevance.md) before choosing it.
+
+`results.total` and facet counts include only qualifying documents. Each selected multi-select facet gets its own ranking without that facet's selection, including its own best score for `fraction`. `await acutoff(search, ...)` does the same asynchronously.
+
+Each ranking must fit in 10,000 hits and the engine's result window. Every page reads the whole ranking. Missing scores, incomplete rankings and inexact totals raise `UnsupportedFeature`. Use a scored search with page numbers; `collapse()`, `pick_within()`, `after()` and `snapshot()` aren't supported.
+
 ## Ranking boosts
 
 To promote or demote matches of a filter, use [`boost_if()`](conditional-ranking.md). For example, `.boost_if(ProductIndex.stock == 0, factor=0.2)` keeps sold-out products in the results at a fifth of their score.

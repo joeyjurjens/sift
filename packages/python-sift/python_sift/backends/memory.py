@@ -535,7 +535,7 @@ class MemoryBackend(BaseBackend):
             if all(select(row[1]) for select in selections.values())
         ]
         facet_results = {
-            facet.field: self._facet(facet, matched, selections)
+            facet.field: self.count_facet(facet, matched, selections)
             for facet in spec.facets
         }
 
@@ -585,8 +585,9 @@ class MemoryBackend(BaseBackend):
             raw={"matched": len(matched)},
         )
 
-    def _facet(
-        self,
+    @classmethod
+    def count_facet(
+        cls,
         facet: Facet,
         matched: list[Row],
         selections: dict[str, Predicate],
@@ -611,7 +612,7 @@ class MemoryBackend(BaseBackend):
                     if any(_in_range(value, bounds) for value in values)
                 ]
             elif isinstance(facet, HistogramFacet):
-                values = [self._bucket(value, facet.interval) for value in values]
+                values = [cls._bucket(value, facet.interval) for value in values]
             counts.update(set(values))
 
         if isinstance(facet, TermsFacet):

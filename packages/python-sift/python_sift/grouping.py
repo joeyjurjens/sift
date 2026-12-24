@@ -268,7 +268,7 @@ def _matches[I: "Index"](
         if found is not None:
             return found
     raise UnsupportedFeature(
-        "grouping or diversifying incomplete or changing matches",
+        "collecting a complete ranking from incomplete or changing matches",
         backend=backend.alias,
         hint="The index was written to between two batches of matches, or the "
         "engine counts matches it doesn't return, as some do for vectors. "
@@ -370,7 +370,7 @@ def _require_all(backend: "BaseBackend", found: Results[Any], limit: int) -> Non
     if limit < MAX_HITS:
         hint += f" The backend's max_total_hits ({limit}) also limits this."
     raise UnsupportedFeature(
-        f"grouping or diversifying over {limit} matches or with an inexact total",
+        f"collecting a complete ranking over {limit} matches or with an inexact total",
         backend=backend.alias,
         hint=hint,
     )
