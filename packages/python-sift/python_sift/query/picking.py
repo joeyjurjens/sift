@@ -35,6 +35,7 @@ from heapq import nsmallest
 from math import gcd
 from typing import TYPE_CHECKING, Any
 
+from python_sift.backends.base.facet_values import value_matches
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.exceptions import UnsupportedFeature
@@ -128,6 +129,7 @@ class Count:
     others: Node | None
     """The other selections of its group, as one element."""
     spec: "SearchSpec"
+    prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -224,7 +226,12 @@ def plan(search: "Search[Any]") -> Plan | None:
         filters=(*spec.filters, *within),
         facets=tuple(f for f in spec.facets if id(f) not in grouped_facets),
     )
-    features = search.get_backend().features
+    counting = _counting(search.get_backend(), spec)
+    return Plan(replace(search, spec=main), replace(search, spec=counting))
+
+
+def _counting(backend: "BaseBackend", spec: "SearchSpec") -> "SearchSpec":
+    features = backend.features
     limits = features.limits
     limit = min(MAX_HITS, limits.max_total_hits or MAX_HITS)
     size = limits.page_size(min(FACET_SCAN, limit))
@@ -232,7 +239,7 @@ def plan(search: "Search[Any]") -> Plan | None:
         # Spread the hits over whole pages so only a small remainder can
         # need a different page size at the end of the engine's window.
         size = limit // -(-limit // size)
-    counting = replace(
+    return replace(
         spec,
         sort=(),
         # Keep the native order across counting pages without reranking all
@@ -250,7 +257,26 @@ def plan(search: "Search[Any]") -> Plan | None:
         page_size=size,
         cache=spec.cache and spec.snapshot is None,
     )
-    return Plan(replace(search, spec=main), replace(search, spec=counting))
+
+
+def facet_values(
+    backend: "BaseBackend",
+    index: type["Index"],
+    spec: "SearchSpec",
+    narrowed: "SearchSpec",
+    field: str,
+    prefix: str,
+    size: int,
+) -> list[Bucket] | None:
+    """Only matching elements contribute when another facet picks a variant."""
+    path = field.partition(".")[0]
+    group = _grouped(spec).get(path)
+    if not group:
+        return None
+    facet = TermsFacet(field, size=size)
+    page = replace(_counting(backend, narrowed), fields=(path,))
+    count = Count(facet, facet, _within(path, group), page, prefix)
+    return list(run(_Counter(backend, index).count(count)).buckets)
 
 
 def counted(
@@ -347,7 +373,9 @@ class _Counter:
                     if test(element):
                         value = element.get(sub)
                         for item in value if isinstance(value, list) else [value]:
-                            if item is not None:
+                            if item is not None and (
+                                not count.prefix or value_matches(item, count.prefix)
+                            ):
                                 values.add(item)
                 for value in values:
                     tally[value] = tally.get(value, 0) + 1

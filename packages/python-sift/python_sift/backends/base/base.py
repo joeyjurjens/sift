@@ -31,6 +31,7 @@ from python_sift.query import (
     embedding,
     hybrid,
     minimum,
+    picking,
     positions,
     range_selection,
     ranking,
@@ -40,7 +41,7 @@ from python_sift.query import (
     snapshots,
     spelling,
 )
-from python_sift.query.facets import FACET_SCAN, TermsFacet, selection_filters
+from python_sift.query.facets import FACET_SCAN, TermsFacet
 from python_sift.query.sorting import SCORE, by_score
 from python_sift.results import Bucket
 from python_sift.schema import embedders
@@ -534,16 +535,14 @@ class BaseBackend:
         prefix = prefix.strip()[:MAX_PREFIX]
         if not prefix or size < 1:
             return []
+        spec = replace(spec, facets=tuple(f for f in spec.facets if f.field != field))
         narrowed = replace(
             spec,
             boosts=spec.boosts
             if self.features.support(Feature.RANKING_BOOST) is Support.NATIVE
             else (),
             snapshot=None,
-            filters=(
-                *spec.filters,
-                *selection_filters(spec.facets, leaving_out=field),
-            ),
+            filters=(*spec.filters, *picking.selection_filters(spec)),
             facets=(),
             highlight=(),
             snippets=None,
@@ -555,6 +554,12 @@ class BaseBackend:
         )
         self.validate(narrowed, index)
         size = min(size, MAX_FACET_VALUES)
+        if spec.pick_within:
+            picked = picking.facet_values(
+                self, index, spec, narrowed, field, prefix, size
+            )
+            if picked is not None:
+                return picked
         if minimum.needed(self, narrowed):
             return minimum.facet_values(self, index, narrowed, field, prefix)[:size]
         return self._facet_values(index, narrowed, field, prefix, size)

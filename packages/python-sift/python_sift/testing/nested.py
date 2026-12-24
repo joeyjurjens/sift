@@ -137,6 +137,22 @@ class NestedConformance(ConformanceBase):
         assert picked(["blue"], ["S"]).total == 1
         assert picked(["blue"], ["XL"]).total == 0
 
+    def test_facet_values_pick_within_one_element(
+        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
+    ) -> None:
+        requires(
+            backend, Feature.FILTER_NESTED, Feature.FACET_SEARCH, Feature.FACET_TERMS
+        )
+        variants = ConformanceProductIndex.variants
+        picked = products.pick_within(variants).facet(
+            variants.color.terms(multi=True).select("red"),
+            variants.size.terms(multi=True).select("M"),
+        )
+        values = picked.facet_values(variants.color, "r")
+        assert [(b.value, b.count) for b in values] == [("red", 1)]
+        alternatives = picked.facet_values(variants.size, "s")
+        assert [(b.value, b.count) for b in alternatives] == [("S", 1)]
+
     def test_picked_facets_count_with_the_other_facets_selections(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]
     ) -> None:

@@ -90,6 +90,18 @@ def test_counts_include_late_values_and_only_matching_variants(asynchronous):
     )
 
 
+def test_facet_value_search_checks_matching_elements_before_slicing():
+    search = shirts(1001).page(2)
+    variants = ShirtIndex.variants
+    assert search.facet_values(variants.color, "w") == []
+    assert search.facet_values(variants.color, "r") == [Bucket("red", 1001)]
+    assert asyncio.run(search.afacet_values(variants.color, "b", size=1)) == [
+        Bucket("blue", 1)
+    ]
+    split = search.facet(variants.size.terms(multi=True).select("XS"))
+    assert split.facet_values(ShirtIndex.brand, "l") == []
+
+
 def test_numbered_pages_fit_even_when_the_last_batch_would_cross_the_limit():
     backend = backends["default"]
     backend.features = replace(

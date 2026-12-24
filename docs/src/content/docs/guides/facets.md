@@ -149,6 +149,8 @@ A value matches when one of its words starts with the typed text. Case is ignore
 
 The counts are over the search's matches. The field's own selection is ignored, so every value can still be picked.
 
+With `pick_within()`, values must occur on an element that satisfies the other selections in its group. If a shirt has a small red variant and a medium blue one, looking up colours with medium selected finds blue only. This reads up to 10,000 matching documents, just like the grouped facet counts.
+
 `size` sets how many values are returned. It defaults to 10 and can be at most 100.
 
 Elasticsearch and OpenSearch use a prefix pattern. If it can't express the prefix, shard counts remain uncertain or too few matches survive word-boundary checks, sift reads up to ten pages of 1,000 distinct values. Memory filters the counts before choosing the most common matches. SQLite and PostgreSQL stream one ordered set of counts. Solr reads pages of 1,000 values until enough match or it reaches the end.
