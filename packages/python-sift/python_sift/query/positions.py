@@ -117,7 +117,9 @@ def page[I: "Index"](
         elif found.total != first.total:
             raise UnsupportedFeature("paging a changing ranking", backend=backend.alias)
         hits.extend(found.hits[skip : skip + spec.page_size - len(hits)])
-        if found.total_is_exact and start + len(hits) >= found.total:
+        # A cursor between numbered pages may use only the first few hits
+        # of the last batch, leaving the rest for another cursor.
+        if found.total_is_exact and number * size + len(found.hits) >= found.total:
             break
         if len(found.hits) < size:
             if found.total_is_exact or (

@@ -125,6 +125,18 @@ def test_position_cursor_can_reach_the_last_hit_inside_the_window(size, limit):
     assert last.page_size == size
 
 
+def test_changed_cursor_size_can_use_part_of_a_short_final_batch():
+    emulating(Feature.PAGINATION_CURSOR)
+    search = TrackIndex.search().order_by(TrackIndex.plays.desc())
+    expected = ids(search.using(NATIVE).page(1, size=100).execute())
+    first = search.page(1, size=11).execute()
+    more = search.page(1, size=10).after(first.next_cursor).execute()
+    assert ids(more) == expected[11:21]
+    assert more.next_cursor
+    last = asyncio.run(search.page(1, size=10).after(more.next_cursor).aexecute())
+    assert ids(last) == expected[21:]
+
+
 def test_prime_window_does_not_force_single_hit_scans(requests):
     emulating(
         Feature.PAGINATION_CURSOR, limits=Limits(max_page_size=15, max_total_hits=29)
