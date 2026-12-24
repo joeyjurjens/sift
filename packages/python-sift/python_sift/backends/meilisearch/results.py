@@ -21,6 +21,25 @@ if TYPE_CHECKING:
     from python_sift.schema.index import Index
 
 
+def window_page[I: "Index"](found: Results[I], spec: "SearchSpec") -> Results[I]:
+    """Collapse and page a complete ranking in its final order."""
+    hits = found.hits
+    if spec.collapse:
+        groups = {}
+        for item in hits:
+            value = facet_key(item.doc._data.get(spec.collapse))
+            groups.setdefault((value, item.id if value is None else None), item)
+        hits = tuple(groups.values())
+    start = (spec.page - 1) * spec.page_size
+    return replace(
+        found,
+        spec=spec,
+        hits=hits[start : start + spec.page_size],
+        total=len(hits),
+        total_is_exact=True,
+    )
+
+
 @dataclass(frozen=True)
 class MissingSelection:
     field: str

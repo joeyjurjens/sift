@@ -79,6 +79,27 @@ class VectorConformance(ConformanceBase):
         assert first is not None and second is not None
         assert first > second
 
+    def test_nearest_facets_count_the_k_neighbours_across_pages(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(
+            backend, Feature.VECTOR_NEAREST, Feature.FACET_TERMS, Feature.FACET_STATS
+        )
+        index = ConformancePlaceIndex
+        ranked = search.query(index.embedding.nearest((1, 0, 0), k=2))
+        faceted = ranked.facet(index.kind.terms(), index.price.stats()).only(
+            index.title
+        )
+        for page in (1, 2):
+            found = faceted.page(page, size=1).execute()
+            assert [hit.id for hit in found] == ["1" if page == 1 else "4"]
+            assert {b.value: b.count for b in found.facets[index.kind].buckets} == {
+                "apartment": 1,
+                "cottage": 1,
+            }
+            stats = found.facets[index.price].stats
+            assert stats is not None and (stats.min, stats.max) == (120, 150)
+
     def test_nearest_vectors_are_found_among_filtered_documents(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

@@ -1126,6 +1126,25 @@ class TestMeilisearchBackend(BackendConformance):
             assert [hit.id for hit in (*first.hits, *rest.hits)] == expected
             assert [hit.id for hit in ranked.scan(size=2)] == expected
 
+    def test_nearest_counts_and_collapse_stop_at_k(self, backend, search, monkeypatch):
+        index = ConformancePlaceIndex
+        ranked = search.query(index.embedding.nearest((1, 0, 0), k=3))
+        selected = ranked.facet(
+            index.kind.terms(multi=True).select("apartment"), index.price.stats()
+        )
+        result = selected.collapse(index.kind).only(index.title).execute()
+        assert [hit.id for hit in result] == ["4"]
+        assert result.total == 1
+        assert {b.value: b.count for b in result.facets[index.kind].buckets} == {
+            "cottage": 1,
+            "apartment": 2,
+        }
+        assert result.facets[index.price].stats.max == 200
+        assert not ranked.facet_values(index.kind, "cab")
+        monkeypatch.setattr(backend, "_hit_limit", lambda index: 2)
+        with pytest.raises(UnsupportedFeature, match="all nearest"):
+            selected.execute()
+
     def test_blank_groups_keep_their_native_identity_with_pins(self, backend, loaded):
         search = loaded.ensure(
             backend,
