@@ -197,6 +197,13 @@ def test_vector_searches_rank_the_nearest():
     assert results.total == 10
 
 
+@pytest.mark.usefixtures("requests")
+def test_vector_batches_select_from_the_same_nearest_neighbors():
+    nearest = TrackIndex.search().query(TrackIndex.sound.nearest((1, 0), k=14))
+    chosen = nearest.facet(TrackIndex.genre.terms(multi=True).select("folk", "jazz"))
+    assert_like_native(boosted(chosen))
+
+
 def test_cursors_walk_the_boosted_order_once():
     emulating(
         Feature.PAGINATION_CURSOR,

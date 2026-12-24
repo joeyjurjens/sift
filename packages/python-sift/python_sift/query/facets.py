@@ -6,11 +6,25 @@ import datetime as dt
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from python_sift.backends.base.features import Feature
 from python_sift.exceptions import InvalidSearch
-from python_sift.query.nodes import And, AnyOf, Compare, Comparison, Exists, Node, Or
+from python_sift.query.nodes import (
+    And,
+    AnyOf,
+    Compare,
+    Comparison,
+    Exists,
+    Hybrid,
+    Nearest,
+    NearestText,
+    Node,
+    Or,
+)
+
+if TYPE_CHECKING:
+    from python_sift.query.search import SearchSpec
 
 FACET_SCAN = 1000
 """Batch size for facet value lookups and ``pick_within`` counts."""
@@ -146,6 +160,23 @@ class StatsFacet(Facet):
     e.g. for a range slider."""
 
     requires = Feature.FACET_STATS
+
+
+def uncounted(spec: "SearchSpec") -> "SearchSpec":
+    """Fetch further batches without recounting facets where safe."""
+    if spec.native or not spec.facets:
+        # A hook may read or change the part of the request facets make.
+        return spec
+    if spec.query is not None and any(
+        isinstance(node, Nearest | NearestText | Hybrid) for node in spec.query.walk()
+    ):
+        # Filters narrow the candidates the nearest are picked from, while
+        # a facet's selection can narrow the nearest themselves.
+        chosen = tuple(f for f in spec.facets if selection_filters((f,)))
+        return replace(spec, facets=chosen)
+    return replace(
+        spec, facets=(), filters=(*spec.filters, *selection_filters(spec.facets))
+    )
 
 
 def one_per_field(earlier: Facet | None, later: Facet) -> Facet:

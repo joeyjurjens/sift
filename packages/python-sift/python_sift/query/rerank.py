@@ -25,7 +25,7 @@ from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.exceptions import UnsupportedFeature
 from python_sift.query import minimum, ranking
 from python_sift.query.evaluate import ID_KEY, Data, condition_factor
-from python_sift.query.facets import selection_filters
+from python_sift.query.facets import uncounted
 from python_sift.query.nodes import FieldNode, Hybrid, Nearest, NearestText, Within
 from python_sift.query.sorting import SCORE, Sort
 from python_sift.results import Hit, Results
@@ -164,10 +164,7 @@ def _batches[I: "Index"](
         raise _refuse(backend, plan.limit)
     nearness = _by_nearness(page)
     hits = list(first.hits)
-    # The facets are counted once; what's selected in them still filters.
-    page = replace(
-        page, facets=(), filters=(*page.filters, *selection_filters(page.facets))
-    )
+    page = uncounted(page)
     found = first
     while len(hits) < first.total and len(found.hits) == page.page_size:
         if len(hits) + page.page_size > plan.limit:

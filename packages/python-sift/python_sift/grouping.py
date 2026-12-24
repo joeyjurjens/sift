@@ -23,8 +23,8 @@ from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, arun, run
 from python_sift.exceptions import InvalidSearch, UnsupportedFeature
 from python_sift.query import hybrid, localize, minimum, picking, relax, rerank
-from python_sift.query.facets import selection_filters
-from python_sift.query.nodes import Hybrid, Nearest, NearestText, Pinned
+from python_sift.query.facets import uncounted
+from python_sift.query.nodes import Pinned
 from python_sift.results import Hit, Results
 
 if TYPE_CHECKING:
@@ -297,7 +297,7 @@ def _batches[I: "Index"](
     hits = list(first.hits)
     from_cache = first.from_cache
     # The query as the first batch ran it, so its text isn't embedded again.
-    page = _uncounted(replace(first.spec, facets=spec.facets))
+    page = uncounted(replace(first.spec, facets=spec.facets))
     while len(hits) < first.total:
         if len(hits) + size > limit:
             # A page ending beyond the engine's cap is refused, also when
@@ -315,24 +315,6 @@ def _batches[I: "Index"](
     if len({hit.id for hit in hits}) != len(hits):
         return None
     return replace(first, hits=tuple(hits), from_cache=from_cache)
-
-
-def _uncounted(spec: "SearchSpec") -> "SearchSpec":
-    """``spec`` for the batches after the first, which counted its facets,
-    finding the same hits."""
-    if spec.native:
-        # A hook may read or change the part of the request facets make.
-        return spec
-    if spec.query is not None and any(
-        isinstance(node, Nearest | NearestText | Hybrid) for node in spec.query.walk()
-    ):
-        # Filters narrow the candidates the nearest are picked from, while
-        # a facet's selection narrows the nearest themselves.
-        chosen = tuple(f for f in spec.facets if selection_filters((f,)))
-        return replace(spec, facets=chosen)
-    return replace(
-        spec, facets=(), filters=(*spec.filters, *selection_filters(spec.facets))
-    )
 
 
 def _execute[I: "Index"](
