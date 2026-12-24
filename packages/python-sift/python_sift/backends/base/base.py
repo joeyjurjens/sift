@@ -360,14 +360,12 @@ class BaseBackend:
         return Call(work, lambda: self.run_blocking(work))
 
     def _run[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        return range_selection.execute(lambda one: self._execute(index, one), spec)
+        return run(range_selection.search(self, index, spec))
 
     async def _arun[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> "Results[I]":
-        return await range_selection.aexecute(
-            lambda one: self._aexecute(index, one), spec
-        )
+        return await arun(range_selection.search(self, index, spec))
 
     def invalidate(self, index: type["Index"]) -> None:
         """Drop cached results of ``index``; writes do this themselves."""

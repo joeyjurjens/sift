@@ -91,6 +91,29 @@ class ESFamilyConformance(BackendConformance):
         assert [hit.id for hit in results] == ["3"]
         assert "hits" in results.raw
 
+    @pytest.mark.usefixtures("changes_places")
+    def test_selected_range_counts_follow_the_snapshot_cursor(self, backend, search):
+        index = ConformancePlaceIndex
+        prices = index.price.ranges([(None, 150), (150, None)], multi=True)
+        paged = (
+            search.facet(prices.select((150, None)))
+            .order_by(index.price.asc())
+            .snapshot()
+            .page(1, size=1)
+        )
+        found = paged.execute()
+        try:
+            assert found.next_cursor
+            backend.delete(index, ["3"]).wait()
+            found = paged.after(found.next_cursor).execute()
+            assert [hit.id for hit in found] == ["2"]
+            assert [bucket.count for bucket in found.facets[index.price].buckets] == [
+                2,
+                2,
+            ]
+        finally:
+            backend.close_snapshot(found.spec.snapshot)
+
     def test_closed_snapshot_cursor_is_refused(self, backend, search) -> None:
         paged = search.order_by(ConformancePlaceIndex.price.asc()).snapshot()
         first = paged.page(1, size=2).execute()
