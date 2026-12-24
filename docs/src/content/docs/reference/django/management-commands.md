@@ -28,6 +28,7 @@ python manage.py sift ACTION [--index NAME] [--backend ALIAS]
 | [`flush`](#flush) | Writes task mode's pending changes now. |
 | [`check`](#check) | Checks that each backend would accept the project's searches. |
 | [`relevance`](#relevance) | Runs relevance cases against indexed documents. |
+| [`popularity`](#popularity) | Refreshes the popularity of documents from what visitors clicked and bought. |
 
 ### `relevance`
 
@@ -52,6 +53,16 @@ python manage.py sift relevance cases.json --index news.article --baseline-file 
 ```
 
 `--save-report` creates a new file with the candidate rankings even when the checks fail. It won't overwrite a file. `--baseline-file` replaces the live baseline options. The command checks the case names, queries and cutoffs before searching, then judges both rankings with the current expectations.
+
+### `popularity`
+
+Works out the popularity of the documents of every index with a [`PopularityField`](../../django/popularity.md), and writes the documents whose score changed. It needs the [analytics app](../../django/analytics.md) in `INSTALLED_APPS`, and says so when it isn't. Run it after adding a `PopularityField` and rebuilding the index. After that, `prune_search_analytics` does the same each day.
+
+```bash
+python manage.py sift popularity --index shop.product
+```
+
+It prints the number of documents it wrote for each index. It exits with a non-zero status if an index failed, after trying the others. `--index` limits it to the indexes named, and one without a `PopularityField` is an error. It takes no `--backend`, because an index's backends share its scores.
 
 ### `status`
 
@@ -101,7 +112,7 @@ Checks that each backend would accept the searches the project runs, without sen
 
 ## `prune_search_analytics`
 
-With the [analytics app](../../django/analytics.md) installed, `python manage.py prune_search_analytics` removes the recorded searches, clicks, conversions and search pairs of days older than `SEARCH_ANALYTICS["retention_days"]`. Run it daily. See [Retention](../../django/analytics.md#retention).
+With the [analytics app](../../django/analytics.md) installed, `python manage.py prune_search_analytics` removes the recorded searches, clicks, conversions and search pairs of days older than `SEARCH_ANALYTICS["retention_days"]`. It then refreshes the [popularity](../../django/popularity.md) of documents in indexes with a `PopularityField`, like `sift popularity`. Run it daily. See [Retention](../../django/analytics.md#retention).
 
 ## Examples
 

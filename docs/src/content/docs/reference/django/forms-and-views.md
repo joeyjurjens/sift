@@ -355,7 +355,7 @@ Accepts the click and settled beacons that [sift.js](../../django/sift-js.md#cli
 | Beacon field | Signal |
 |---|---|
 | `sift_click` (position, from 1 to 1000) and `sift_hit` (document id) | `result_clicked` |
-| `sift_convert` (kind) as well | `conversion_recorded`, for kinds in `conversion_kinds` |
+| `sift_convert` (kind) as well | `conversion_recorded` with `reported=False`, for kinds in `conversion_kinds` |
 | `sift_settled` | `search_performed`, for a search typed into a live search box |
 
 Click beacons count against the `click` rate limit. Settled beacons count as searches. A view with `send_search_signals = False` answers every beacon with 204 and sends no signal.

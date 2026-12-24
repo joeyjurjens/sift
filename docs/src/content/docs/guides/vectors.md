@@ -214,7 +214,7 @@ Pinned documents come before the nearest ones, as long as they pass the filters.
 | Elasticsearch | `dense_vector` and the `knn` query |
 | OpenSearch | `knn_vector` (Lucene HNSW) and the `knn` query |
 | Meilisearch | A `userProvided` embedder per field. Cosine only. |
-| Typesense | A `float[]` field. Cosine or inner product. |
+| Typesense | A `float[]` field with an approximate index. Cosine or inner product. Set [`vector_ef`](../reference/backends/typesense.md#options) to trade speed for accuracy. A document that was written again can now and then be missing from the nearest ones until the next rebuild. |
 | Solr | `DenseVectorField` and the `knn` query parser |
 
 ## See also

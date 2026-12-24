@@ -29,6 +29,16 @@ The first write to an index sets up its storage on each backend, once per proces
 
 Each function has an async version: `asetup()`, `aupdate()`, `arefresh()`, `arebuild()`, `adelete()` and `aclear()`.
 
+### Refreshing unchanged objects
+
+`indexing.refresh(index, ids, unchanged=True)` is for objects that nobody edited, whose documents get other values all the same. A popularity score is one. It writes whole documents, with these differences from a plain `refresh()`:
+
+- Vectors that sift made are read back from the index when their text is the same, so nothing is embedded again. This holds for vector fields with `embed_from`. Text from a `prepare_<vector>()` hook is embedded again for each document, so use `embed_from` where you can. Fields that the engine embeds itself are the engine's: see [Vectors](vectors.md). A rebuild embeds everything.
+- If an object changes while its document is written, the document is written once more. A refresh never leaves an older document in place of a newer one.
+- As in a plain `refresh()`, the documents of ids that no longer load are deleted.
+
+`arefresh()` takes the same argument.
+
 ## Indexing many objects
 
 `update()` and `rebuild()` don't need all objects in memory. They take any iterable, prepare `batch_size` objects at a time, and write each batch before reading the next. A generator therefore streams:

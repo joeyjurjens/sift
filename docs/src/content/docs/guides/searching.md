@@ -415,7 +415,7 @@ Cursors are signed, so a forged cursor is refused. Call `python_sift.query.curso
 
 Cursors work on every backend. Typesense can't continue after a hit's sort values, and Meilisearch can't for a relevance order. There the cursor holds the hit's position instead, signed the same way, and sift fetches the pages that cover it. A cost of positions is that a document added or removed above that position between two pages shifts the next page by one. Meilisearch also stops at its `max_total_hits`, 1,000 by default.
 
-A cursor continues from the index as it is now. Documents added or removed between two pages can appear or go missing. Use a snapshot if that matters.
+A cursor continues from the index as it is now. Documents added or removed between two pages can appear or go missing. Use a snapshot if that matters. The same goes for rules: when a ranking rule or curation starts or ends between two pages, the cursor carries on, but a document can appear twice or go missing.
 
 ### Snapshots
 

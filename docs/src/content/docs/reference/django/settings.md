@@ -117,12 +117,16 @@ Default: `{}`.
 
 Options of the analytics app, `django_sift.contrib.analytics`. Searches are recorded when the app is in `INSTALLED_APPS`. See [Analytics](../../django/analytics.md#settings).
 
-| Key | Default | Meaning |
-|---|---|---|
-| `retention_days` | `90` | How many days of counts `prune_search_analytics` keeps. Suggestions look this far back. |
-| `suggest_min_visitors` | `10` | How many different visitors must make a search before autocomplete suggests it to others. |
-| `attribution_hours` | `24` | How long after a click a conversion still counts for the search that led to it. |
-| `remember_clicks` | `True` | Whether clicks are kept in the visitor's session, so conversions can be credited to searches. |
+| Key | Default | Allowed | Meaning |
+|---|---|---|---|
+| `retention_days` | `90` | A whole number from 1 to 36,500 | How many days of counts `prune_search_analytics` keeps. Suggestions look this far back. |
+| `suggest_min_visitors` | `10` | A whole number from 0 to 1,000,000,000 | How many different visitors must make a search before autocomplete suggests it to others. |
+| `attribution_hours` | `24` | A number above 0, up to 876,000 | How long after a click a conversion still counts for the search that led to it. |
+| `remember_clicks` | `True` | `True` or `False` | Whether clicks are kept in the visitor's session, so conversions can be credited to searches. |
+| `popularity_half_life` | `30` | A number of days above 0, up to 36,500 | Days until a click or conversion counts for half in [popularity](../../django/popularity.md). |
+| `popularity_weights` | `{}` | A dictionary of kinds and numbers from 0 to 1,000,000 | How many clicks a conversion of each kind is worth in popularity, such as `{"purchase": 20}`. A kind is lowercase letters, digits, `_` and `-`, up to 40 characters. A kind that isn't listed is worth 10. |
+
+`SEARCH_ANALYTICS` itself must be a dictionary. A value that isn't allowed counts as its default, so a typo never breaks a page. In `popularity_weights`, an entry that isn't allowed is left out. `manage.py check` reports each one as [`django_sift.E040`](system-checks.md).
 
 ### `SEARCH_TRANSLATIONS`
 

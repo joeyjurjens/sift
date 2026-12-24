@@ -35,10 +35,10 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 | `facet(*facets)` | Count values. A search holds one facet per field, and a later one replaces an earlier one. |
 | `pick_within(*nested_fields)` | Facet selections on these nested fields hold within one element |
 | `order_by(*sorts)` | Sort. `sift.score.desc()` is relevance. |
-| `boost(field, *, weight=1.0, half_life=None)` | Raise scores by a number field, or by a date field with `half_life` |
-| `boost_distance(field, origin, *, half_life_km, weight=1.0)` | [Promote nearby matches](../guides/distance-ranking.md) without filtering out distant ones. |
-| `boost_if(condition, *, factor)` | [Multiply the score](../guides/conditional-ranking.md) of hits that match a filter. A factor below 1 demotes them. |
-| `boost_exact(field, *, factor=2.0)` | [Multiply the score for an exact match](../guides/conditional-ranking.md#reward-an-exact-title) between the query and a filterable keyword. |
+| `boost(field, *, weight=1.0, half_life=None)` | Raise scores by a number field, or by a date field with `half_life`. Typesense takes one per search and orders by the value, and Meilisearch [refuses it](../guides/relevance.md#boosts-on-meilisearch-and-typesense). |
+| `boost_distance(field, origin, *, half_life_km, weight=1.0)` | [Promote nearby matches](../guides/distance-ranking.md) without filtering out distant ones. Same limits as `boost()`. |
+| `boost_if(condition, *, factor)` | [Multiply the score](../guides/conditional-ranking.md) of hits that match a filter. A factor below 1 demotes them. On Typesense it orders equally good matches instead. At most 5 different conditions on Meilisearch and Typesense. |
+| `boost_exact(field, *, factor=2.0)` | [Multiply the score for an exact match](../guides/conditional-ranking.md#reward-an-exact-title) between the query and a filterable keyword. Same limits as `boost_if()`. |
 | `collapse(field)` | Keep one hit per value of `field`. `None` turns it off. |
 | `highlight(*fields, snippets=False)` | Mark matches in these fields. `snippets=True` or `sift.Snippets(size=, count=)` cuts the text into fragments. |
 | `only(*fields)` | Return only these document fields |

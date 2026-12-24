@@ -119,7 +119,7 @@ from django_sift.forms import searchform_factory
 EventSearchForm = searchform_factory(EventIndex)
 ```
 
-The generated form has a text field named `q`, a facet for each facetable field, a range for each filterable number or date field, and a sort over the sortable fields. Pass `facets=`, `ranges=` and `sorts=` to limit each to the fields you name:
+The generated form has a text field named `q`, a facet for each facetable field, a range for each filterable number or date field, and a sort over the sortable fields. A [`PopularityField`](popularity.md) gets one sort option, **Most popular**, instead of two. Pass `facets=`, `ranges=` and `sorts=` to limit each to the fields you name:
 
 ```python
 EventSearchForm = searchform_factory(

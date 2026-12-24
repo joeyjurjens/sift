@@ -79,9 +79,11 @@ The backend reads its options from `self.options`.
 | `supported` | Features the engine does natively. |
 | `emulated` | Features that sift does itself on this backend, usually with extra requests. |
 | `write_visibility` | When writes become searchable, a `sift.WriteVisibility`: `IMMEDIATE`, `REFRESH` or `TASK`. Defaults to `IMMEDIATE`. |
-| `limits` | A `sift.Limits`. `max_total_hits` is the deepest result reachable by page number, and `max_page_size` the largest page. `None`, the default, means no limit. Searches beyond a limit raise `UnsupportedFeature` before they are sent. |
+| `limits` | A `sift.Limits`. `max_total_hits` is the deepest result reachable by page number, and `max_page_size` the largest page. `max_boost_conditions` is how many different conditions one search can boost by, and `max_boost_values` how many numbers, dates and distances. `None`, the default, means no limit. Searches beyond a limit raise `UnsupportedFeature` before they are sent. |
 
 If a search needs a feature that `features` doesn't declare, sift raises `UnsupportedFeature` before your code runs. Your hooks only receive searches they can handle.
+
+Boosts have three features. Declare `RANKING_BOOST` if the backend takes `boost()` and `boost_distance()`, and `RANKING_BOOST_IF` for `boost_if()` and `boost_exact()`. Declare `RANKING_BOOST_SCORE` if boosts multiply the relevance score, so a strong boost can outweigh a better match. Without it, boosts must only order the hits that match equally well, as on Typesense. `backend.can_boost(index, search.spec)` tells whether a search's boosts are within what the backend declares. Override `check_boosts()` for limits the features can't say.
 
 ## Async
 

@@ -122,6 +122,7 @@ export default defineConfig({
             "django/search-console",
             "django/searching-codes",
             "django/analytics",
+            "django/popularity",
             "django/translations",
             "django/security",
             "django/testing",

@@ -22,6 +22,7 @@ Each index has these sections:
 | Fields | Change what visitors can do with each field, and add fields without code |
 | Search pages | Adjust the pages visitors search on, with a live preview |
 | Ranking and synonyms | Set how much each field counts, synonyms and ignored words, and try what a search becomes |
+| Move up or down | Put items that match a condition higher or lower in the results, such as "in stock first" |
 | Pinned results | Pin and hide results for chosen searches |
 | Insights | See what visitors search for and what finds nothing. Shown when the analytics app is installed. See [Analytics](analytics.md). |
 
@@ -213,7 +214,7 @@ Under it are four tabs.
 
 A search's page lists its fields with their importance and how each matches what visitors type: its words in any order, while typing, despite typos, or the words in this order. A field of exact values matches its exact value or the start of it. Meilisearch and Typesense read such fields as words, so there they get the choices of text. Matching despite typos is offered only when one of the index's backends forgives typos. **Compare results** shows the first results as saved and with your changes, side by side, and marks the results that moved. It starts with the search visitors make most often, or with a word from the first item's title when nothing is recorded, and you can type your own. A search's name and description are under **Advanced**.
 
-Under **Words**, **Words a result needs** says how many of the words visitors type a result must contain: any of them (best matches first), all of them, all but one, or three in four. Every option is offered on every backend. Meilisearch and Typesense can't count words, so sift counts them itself. A search with [too many matches to count](../guides/searching.md#how-many-of-the-words-a-result-needs) raises `UnsupportedFeature`. **Leave out words when nothing matches** searches again without the last word when nothing has enough of them, so "blue linen shirt xl" still shows the blue linen shirts. Both apply to fields matched by their words, not to those matched while typing.
+Under **Words**, **Words a result needs** says how many of the words visitors type a result must contain: any of them (best matches first), all of them, all but one, or three in four. The last two aren't offered on Meilisearch and Typesense, which can't count words. **Leave out words when nothing matches** searches again without the last word when nothing has enough of them, so "blue linen shirt xl" still shows the blue linen shirts. Both apply to fields matched by their words, not to those matched while typing.
 
 **Synonyms** lists the rules for this search index and those for all search indexes. A rule shows its words as chips: "tv · television · telly" means each finds the others, and "film → movie" means a search for "film" also finds "movie", but not the other way. **Yes** and **No** turn a rule on and off at once, the pencil edits it, and the trash button deletes it. To add synonyms, type the words that mean the same, pressing Enter or a comma after each. **Only one way?** asks for the words searched and what they also find instead. A rule applies to this search index unless you pick all of them, and, where the index has languages, to every language unless you pick one. It can have a note for other editors.
 
@@ -224,6 +225,50 @@ Under **Words**, **Words a result needs** says how many of the words visitors ty
 **Other kinds of search** lists the index's other searches, such as the one that suggests while visitors type, with their fields and importance. **New kind of search** adds one. Search pages pick which one their search box uses.
 
 Changes apply at once. On Meilisearch, Typesense and Solr, new synonyms and ignored words are pushed to the engine.
+
+## Move up or down
+
+**Move up or down** lists the rules that put some items higher or lower in the results, without pinning them one by one: "in stock first", "sale items lower", "this brand a little higher". Each rule is a sentence, such as "In stock is yes", with how far it moves the items. The list has a **Yes** and **No** switch per rule, a pencil to edit it and a trash button to delete it. **New rule** adds one. Changes apply at once, without a rebuild.
+
+A rule's page has four parts, and a preview beside them:
+
+| Part | What you set |
+|---|---|
+| Which items | One to five conditions that must all be true of an item. Pick a field, how to compare it and the value. |
+| Which way | **Much higher**, **Higher**, **Lower** or **Much lower**. |
+| For which searches | The words visitors type, and **Where** it applies. Leave all empty for every search, category pages included. |
+| When | Whether it's in use, a start and an end date, and a note for other editors |
+
+Conditions look at the fields visitors can narrow results by. How a field is compared depends on what it holds:
+
+| Field holds | Compared as |
+|---|---|
+| Exact values, such as a brand | is, is not, has a value. Type to pick from the values items really have. |
+| Yes or no | is yes, is no |
+| A number | is at least, is at most, is between, has a value |
+| A date | is in the last (a number of days), is before, is after, has a value |
+
+"In the last 30 days" counts whole days, so the search keeps its place in the result cache until midnight. Dates must fall between 1900 and 2200. Write numbers without thousands separators: `1000`, not `1,000`, and a comma or point only for a fraction. The page says what to change when a value doesn't fit.
+
+The four choices of **Which way** multiply the item's relevance by ×5, ×2, ×0.5 and ×0.2. To use another number, open **Advanced** and type an **Exact strength**: above 1 moves items up, below 1 down. ×1 changes nothing, so it's refused. The items move, but a much better match can still come first. On Typesense, a rule only orders the items that match equally well.
+
+**For which searches** works like [pinned results](#pinned-results). **Search** is what visitors type, ignoring capitals and punctuation, and **Exactly** or **Contains** says whether it must be only those words, or those words in order among others. It compares the words as typed, before synonyms. **Where** limits the rule to a category's pages, or to searches with one value of a filter ticked, such as "Section: travel". Leave **Search** empty and the rule applies to every search, and to pages without search text.
+
+All the rules that apply to a search count, and their factors multiply. They apply to searches ordered by relevance. A search that visitors sort by a field, such as price, keeps that order.
+
+**What visitors see** compares real results without the rule and with it as the page stands, saved or not. Type a search to try it on, or leave it empty to try the page without search text. The items the rule moves are marked, and the preview says how many items match, and when the search doesn't use the rule. When the rule moves nothing in the first results, it says so, and you can try another search.
+
+A rule that can't work says so, in the list and at the top of its page, with the reason. It does nothing until fixed, the other rules keep working, and visitors' searches don't fail. If the search engine still refuses a search because of a rule, sift logs it and runs the search without the rules. For example:
+
+- its field is gone from the index, or visitors can no longer narrow results by it,
+- it waits for a rebuild, because the field isn't stored for narrowing yet,
+- the search engine can't move results by this.
+
+Some engines take only a few rules in one search. Meilisearch and Typesense count at most 5, the first in the list that are for the search, and a banner says when more are active.
+
+The section needs an engine that can boost by a condition, and an index with at least one field visitors can narrow by. Viewing it needs `django_sift.view_indexjob` and `django_sift.view_rankingrule`. Changing it needs the add, change and delete permissions of ranking rules (`add_rankingrule`, `change_rankingrule`, `delete_rankingrule`). See [Permissions](#permissions).
+
+In code, the same rules are `ranking_rules.rules.use(...)`. See [Ranking rules](../guides/relevance.md#ranking-rules). Setting a source of your own replaces the console's rules.
 
 ## Pinned results
 
@@ -271,7 +316,8 @@ The console uses Django's permissions:
 | `django_sift.use_search_preview` | **Try a search**, which shows everything stored for every item |
 | `django_sift_analytics.view_searchqueryday` | **Insights**. What people type can be personal, so this permission is separate. |
 | `django_sift.view_analyzer` | The **Word handling** section, together with `view_indexjob` |
-| The add, change and delete permissions of each model | Editing fields, search pages, search suggestions, word handling, kinds of search, synonyms, ignored words and pinned results |
+| `django_sift.view_rankingrule` | The **Move up or down** section, together with `view_indexjob` |
+| The add, change and delete permissions of each model | Editing fields, search pages, search suggestions, word handling, kinds of search, synonyms, ignored words, rules that move items up or down and pinned results |
 
 Superusers have every permission. Other users see the pages they can view but not change as read-only, with a line saying which permission they'd need.
 
@@ -280,6 +326,7 @@ Superusers have every permission. Other users see the pages they can view but no
 - [Searching codes](searching-codes.md)
 - [Languages](../guides/languages.md)
 - [Relevance](../guides/relevance.md)
+- [Popularity](popularity.md)
 - [Analytics](analytics.md)
 - [Search pages](search-pages.md)
 - [Search suggestions](search-suggestions.md)

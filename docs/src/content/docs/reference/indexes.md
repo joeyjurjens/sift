@@ -111,7 +111,7 @@ The functions in `python_sift.indexing` write to every backend in the index's `M
 |---|---|
 | `setup(index, *, using=None)` | Creates the storage and applies new settings in place. Raises `ConfigurationError` when a change needs a rebuild. |
 | `update(index, objs=None, *, using=None, batch_size=500, progress=None)` | Adds or replaces the documents of `objs`, or of `get_documents()`. |
-| `refresh(index, ids, *, using=None, batch_size=500)` | Loads `ids` with `load_objects()`, upserts the objects it finds and deletes the documents of the others. `index` can be a registered name. |
+| `refresh(index, ids, *, using=None, batch_size=500, unchanged=False)` | Loads `ids` with `load_objects()`, upserts the objects it finds and deletes the documents of the others. `index` can be a registered name. `unchanged=True` is for objects nobody edited whose documents get other values all the same, such as a [popularity](../django/popularity.md#refreshing-documents) score. See [Writing documents](../guides/writing-documents.md#refreshing-unchanged-objects). |
 | `rebuild(index, objs=None, *, using=None, batch_size=500, progress=None, force=False)` | Replaces every document and swaps the new set in atomically. Raises `RebuildRunning` while another rebuild runs. `force=True` discards the marker a killed rebuild left. |
 | `delete(index, ids, *, using=None)` | Deletes documents by id. |
 | `clear(index, *, using=None)` | Deletes every document. |

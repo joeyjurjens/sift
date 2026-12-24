@@ -116,13 +116,21 @@ Ranking uses BM25, the engine's default. sift doesn't change it. To use another 
 | `boost()` | `function_score`, with `field_value_factor` (`ln1p`) for numbers and an `exp` decay for dates |
 | `nearest()` | The `knn` query, with the search's filters inside it |
 
+## OpenSearch embeddings
+
+For a vector field that OpenSearch embeds, sift creates an ingest pipeline per index. It embeds each document's text with the field's model.
+
+From OpenSearch 3 on, a document that is written again with the same text keeps its vector, as when [popularity](../../django/popularity.md#refreshing-documents) refreshes documents. sift compares the text, not the model, so it only turns this on for an index that has recorded the model that made its vectors. A rebuild records it, and `sift setup` then updates the pipeline. Until then, and on OpenSearch 2, every written document is embedded again.
+
+After you change the model, everything is embedded again until a rebuild has made an index with vectors of the new model alone.
+
 ## Filters, facets and highlighting
 
 - Filters go in the `filter` context of the `bool` query, so they never affect scores.
 - Multi-select facets use `post_filter` and a filtered aggregation per facet.
 - Facets map to `terms`, `histogram`, `date_histogram`, `range` and `stats` aggregations.
 - Highlighting uses the default highlighter over whole fields. sift cuts the snippets itself.
-- Collapsing uses `collapse`. The number of groups comes from a `cardinality` aggregation, so it is approximate. Documents without a value form one group.
+- Collapsing uses `collapse`. The number of groups comes from a `cardinality` aggregation, so it is approximate. A document without a value is a group of its own. On a field that can be empty, sift finds those with a second request, `results.raw` holds both responses, and deep pages cost more, because both requests read from the first hit.
 - "Did you mean" uses the term suggester.
 
 ## Limits and visibility

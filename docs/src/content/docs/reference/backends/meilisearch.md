@@ -41,8 +41,8 @@ Meilisearch keeps both limits with the index, so run `sift setup` after changing
 | `searchableAttributes` | The searchable fields, ordered by boost, highest first |
 | `filterableAttributes` | The filterable and facetable fields, searchable keyword fields, plus `sift_key`, `_geo`, `_geojson` and, for nested fields, `sift_c_<field>`, `sift_v_<field>` and `sift_e_<field>.<sub-field>` |
 | `sortableAttributes` | The sortable fields, plus `sift_key` and `_geo` |
-| `rankingRules` | The default rules, with `sort` moved to the front and `exactness` moved before `wordPosition` |
-| `synonyms`, `stopWords` | Your synonym and stopword rules |
+| `rankingRules` | The default rules, with `sort` moved to the front and `exactness` moved before `wordPosition`, and `<field>:desc` last for each [`PopularityField`](../../django/popularity.md) |
+| `synonyms`, `stopWords` | Your synonym and stopword rules. Stopwords are left out however visitors capitalise them. |
 | `localizedAttributes` | The fields that have a `language` |
 | `embedders` | One embedder per vector field |
 
@@ -101,7 +101,15 @@ sift maps its ranking onto these rules:
 - `exactness` comes before `wordPosition`, so a whole word ranks above words it only starts, wherever it stands in the field. Meilisearch's default ranks by word position first, so "Training runs" would come before "The night train" for "train". Servers with a single `attribute` rule instead of `attributeRank` and `wordPosition` keep their default order.
 - Typo tolerance is always on. To tune or disable it, set `typoTolerance` in `index_settings`.
 
-Meilisearch can't change a score per query, so `boost()` and the other boosts raise `UnsupportedFeature`. To let a sortable field such as popularity decide between equally good matches, add it to the ranking rules. This works over all matches and costs no extra request:
+### Boosts
+
+`boost_if()` and `boost_exact()` multiply the ranking score of the documents that match a condition. sift sends one query for each factor the conditions can multiply to, over documents that no other query has, with that factor as the query's weight, and merges the hits. This is a federated search of its own, sent together with the queries that count facets.
+
+This takes no extra round of requests, with three exceptions that each add one: conditions with `match()`, nearest-vector searches, and later pages without search words on an index that ranks by a field, such as a `PopularityField`. Boosting a nearest-vector search needs a `k` of at most `max_total_hits`.
+
+A search takes at most 5 different conditions, which makes at most 32 queries. More raise `UnsupportedFeature`. Without text there is no score to multiply, so on an index whose ranking rules read a field (below), `boost_if()` without text can't be combined with `collapse()` or follow another `order_by()` field. sift raises `UnsupportedFeature` for that. Search for text, or drop `collapse()` or `order_by()`.
+
+`boost()` and `boost_distance()` raise `UnsupportedFeature`: Meilisearch ranks by a number or a date through the ranking rules of the index, not per search. To let a sortable field such as popularity decide between equally good matches, add it to the ranking rules. This works over all matches and costs no extra request:
 
 ```python
 "OPTIONS": {
@@ -110,6 +118,10 @@ Meilisearch can't change a score per query, so `boost()` and the other boosts ra
     },
 }
 ```
+
+An index with a [`PopularityField`](../../django/popularity.md) gets this rule without settings: sift adds `<field>:desc` as the last ranking rule. Rules you set in `index_settings["rankingRules"]` replace sift's, popularity included, so add the field there yourself. Existing indexes get the rule when you run `sift setup`.
+
+### Overriding the settings
 
 Take care when you override the settings that sift generates: `searchableAttributes`, `filterableAttributes`, `sortableAttributes` and `rankingRules`. Searches can fail if they don't match what sift expects. Keep `sort` as the first ranking rule.
 
@@ -132,7 +144,7 @@ Take care when you override the settings that sift generates: `searchableAttribu
 
 On nested fields, one value must be within both edges of a bucket. Empty lists and nulls don't count even when both ends are open.
 
-These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
+These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, `boost_if()` and `boost_exact()` (see [Boosts](#boosts)), synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
 
 Facets of a collapsed search count documents, not groups. Grouping and facets use the same [string comparisons](#string-filters).
 
@@ -142,7 +154,7 @@ For `nearest()` and `nearest_text()` with facets or `collapse()`, sift reads the
 
 These features are unsupported:
 
-- `boost()`, `boost_if()`, `boost_exact()` and `boost_distance()`;
+- `boost()` and `boost_distance()`;
 - `Match(at_least=...)`, and text queries combined with `&`, `|` or `~`;
 - phrases in a field with an analyzer;
 - snapshots;

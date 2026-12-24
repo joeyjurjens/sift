@@ -25,6 +25,7 @@ SEARCH_BACKENDS = {
 | `index_prefix` | `""` | A prefix for collection names. |
 | `collection_settings` | `{}` | Extra [collection options](https://typesense.org/docs/latest/api/collections.html), such as `token_separators` and `symbols_to_index`. Used when a collection is created. |
 | `client` | `{}` | Extra client configuration, such as `{"connection_timeout_seconds": 5}`. |
+| `vector_ef` | `100` | How many candidates a vector search looks at. Higher finds more of the true nearest documents and takes longer. |
 | `model_timeout` | `600` | How many seconds to wait for an embedding model to download. |
 
 ## How your index is stored
@@ -72,11 +73,27 @@ Typo tolerance is on by default, with `num_typos: 2`. This also applies to `Matc
 
 Typesense keeps a pinned position for an id even when it doesn't return the document. sift therefore first looks up which pinned documents exist and pass the filters, and pins only those. This takes one extra request.
 
-Typesense can't change a score per query, so `boost()` and the other boosts raise `UnsupportedFeature`. Many matches get the same score, so let a field decide between them:
+### Boosts
+
+Typesense packs how well a document matches into one number, so sift can't multiply it. A boost orders the documents that match equally well instead, and never lifts a weaker match over a better one. A search then sorts by these keys, in this order:
+
+| Sort key | Made from |
+|---|---|
+| Relevance | The text match, when the search has text |
+| The conditions | `boost_if()` and `boost_exact()`. A document gets the product of the factors of the conditions it meets, and a higher product comes first. |
+| The value | One `boost()` or `boost_distance()`, ordered by the value or by distance itself. Its `weight` and `half_life` make no difference. |
+
+Typesense sorts by at most 3 keys, and every other `order_by()` field takes one. A search takes at most 5 different conditions, with 50 comparisons in all (an `any_of()` counts as one), and one boost by value, and `startswith()` can't be a condition, because Typesense only tests a few of the values a prefix stands for when it sorts. sift raises `UnsupportedFeature` for these before it sends anything. Without text, the boosts order all results. For `nearest()`, the `k` nearest vectors are ordered by the boosts first and by distance after that.
+
+A search sorted by fields alone, without relevance, doesn't use its boosts.
+
+Many matches get the same score, so a field can also decide between them without a boost:
 
 ```python
 ProductIndex.search("shirt").order_by(sift.score.desc(), ProductIndex.popularity.desc())
 ```
+
+An index with a [`PopularityField`](../../django/popularity.md) does this for text searches: it orders matches that are equally good by popularity.
 
 ## Native, emulated and unsupported features
 
@@ -93,17 +110,17 @@ ProductIndex.search("shirt").order_by(sift.score.desc(), ProductIndex.popularity
 | Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |
 
-These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
+These features are native: pinned results, ordering by boosts (see [Boosts](#boosts)), range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
 
 A page holds at most 250 hits. Paging depth has no limit.
 
-The facets of a collapsed search are counted in separate queries. They count documents, not groups, as on other backends.
+sift counts the groups of a collapsed search itself, in the same round of requests, so totals are exact. The exception is `nearest()` with a `native()` hook. A document without a value is a group of its own. The facets of a collapsed search are counted in separate queries. They count documents, not groups, as on other backends.
 
 Typesense can't run range facets on arrays. For ranges and histograms on list and nested fields, sift counts each bucket with a filter, in the same multi-search request. A document counts once per bucket, even if several elements match.
 
 ### Unsupported features
 
-- `boost()`, `boost_if()`, `boost_exact()` and `boost_distance()`.
+- More than one `boost()` or `boost_distance()` in a search, more than 5 conditions, and `startswith()` as a condition.
 - `Match(at_least=...)`, and text queries combined with `&`, `|` or `~`.
 - Phrases in a field with an analyzer.
 - Snapshots.

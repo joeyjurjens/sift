@@ -27,6 +27,8 @@ python manage.py check --tag search
 | `django_sift.E102` | Error | An index has a vector field, but its backend has no vector search. |
 | `django_sift.E103` | Error | An index has a filterable geo point field, but its backend can't filter by distance. |
 | `django_sift.E104` | Error | Building an index's searches for checking failed. |
+| `django_sift.E105` | Error | An index has a `PopularityField` that nothing measures, so its documents can't be indexed. Add `django_sift.contrib.analytics` to `INSTALLED_APPS` after `django_sift` and migrate, give the field a `prepare_<field>()`, or give [`popularity.use()`](../../django/popularity.md#your-own-numbers) a source. |
+| `django_sift.E040` | Error | A value in [`SEARCH_ANALYTICS`](settings.md#search_analytics) isn't allowed. The message names the key and says what it has to be. Until it's fixed, the default is used, or for a wrong entry of `popularity_weights`, the entry is ignored. |
 | `django_sift.W101` | Warning | A field has an analyzer, but the backend can't apply analyzers per field. |
 | `django_sift.W102` | Warning | A field has a `language`, but the backend doesn't stem words in that language. |
 | `django_sift.W010` | Warning | With `--deploy` only: an engine doesn't answer. |
@@ -34,7 +36,7 @@ python manage.py check --tag search
 | `django_sift.E031` | Error | `SEARCH_THROTTLE` counts requests in a dummy cache, so nothing is throttled. |
 | `django_sift.W031` | Warning | `SEARCH_THROTTLE` counts requests in a local-memory cache, so each process counts on its own. |
 
-The search checks, `E101` to `E104`, build the searches the project runs and ask each backend whether it would accept them, without sending anything. They cover each index's text search, search profiles and autocomplete, every search form, the search views in the URLconf and the console's search preview. A backend with `behave_like` is also checked as the engine it imitates.
+The search checks, `E101` to `E104`, build the searches the project runs and ask each backend whether it would accept them, without sending anything. They cover each index's text search, search profiles and autocomplete, every search form, the search views in the URLconf and the console's search preview. A backend with `behave_like` is also checked as the engine it imitates. `E105` doesn't build a search. It is reported with the same `search` checks, and without Django as `sift.E105`.
 
 For `W010`, every built-in backend except the memory backend asks its engine. Elasticsearch and OpenSearch ask the cluster for its info, Meilisearch and Typesense ask for their health, Solr asks for its system info, and PostgreSQL and SQLite run `SELECT 1`. Messages leave out user names and passwords, and the SQL backends name their alias rather than their database URL.
 

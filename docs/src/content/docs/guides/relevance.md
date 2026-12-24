@@ -1,6 +1,6 @@
 ---
 title: Relevance
-description: Control what ranks first with field boosts, search profiles, ranking boosts, synonyms, stopwords and curations.
+description: Control what ranks first with field boosts, search profiles, ranking boosts, ranking rules, popularity, synonyms, stopwords and curations.
 ---
 
 This page covers the ways to influence which results rank first. They range from simple to specific:
@@ -10,11 +10,13 @@ This page covers the ways to influence which results rank first. They range from
 | Field boosts | Make a match in one field count more than in another | A match in the title beats a match in the body |
 | Search profiles | Give each kind of search its own fields, weights and matching | The search page matches words, a code lookup matches exactly |
 | Ranking boosts | Raise the score by a number or a date | Popular and recent articles rank higher |
+| Ranking rules | Move documents that match a condition up or down, for all searches or for some | In-stock products come first |
+| Popularity | Rank what visitors click and buy higher | A product people keep buying comes first among equal matches |
 | Synonyms | Make one term also find others | "tv" finds "television" |
 | Stopwords | Leave common words out of queries | "the cabin" searches for "cabin" |
 | Curations | Put chosen documents first for a query, or hide them | "summer sale" shows the campaign page first |
 
-In Django, admins can edit profiles, synonyms, stopwords and curations in the search console without a deploy. See [Search console](../django/search-console.md#ranking-and-synonyms).
+In Django, admins can edit profiles, ranking rules, synonyms, stopwords and curations in the search console without a deploy. See [Search console](../django/search-console.md#ranking-and-synonyms).
 
 ## Field boosts
 
@@ -155,7 +157,20 @@ Several boosts add up. Missing values and negative numbers give no lift. Future 
 
 Elasticsearch and OpenSearch use `function_score`, and Solr uses a function query. PostgreSQL, SQLite and the memory backend compute the same formula in SQL or Python.
 
-Meilisearch and Typesense can't multiply a score, so `boost()`, `boost_if()`, `boost_exact()` and `boost_distance()` raise `UnsupportedFeature` there. Let a field decide between equally good matches instead, as described below.
+### Boosts on Meilisearch and Typesense
+
+Both engines take `boost_if()` and `boost_exact()`. Only Typesense takes `boost()` and `boost_distance()`. A boost does something different on each:
+
+| | Meilisearch | Typesense |
+|---|---|---|
+| `boost_if()`, `boost_exact()` | Multiplies the ranking score, so a strong boost can put a weaker match first | Orders hits that match equally well, those with a condition first. Never lifts a weaker match. |
+| `boost()`, `boost_distance()` | Raise `UnsupportedFeature`. Rank by a field through `rankingRules` in the backend's `index_settings`. | One per search. It orders by the value itself, so `weight` and `half_life` have no effect. |
+| Conditions in one search | At most 5 | At most 5 |
+| Also refused | `boost_if()` without text, together with `collapse()` or after another sort field, on an index that ranks by a field | More than 3 sort keys, and `startswith()` as a condition |
+
+Typesense sorts by at most 3 keys: relevance, the conditions, the value and every other `order_by()` field take one each. Join conditions that get the same factor with `|` to use fewer.
+
+Boosts take no extra round of requests, however many documents match, so what works in development works in production. On Meilisearch, conditions with `match()`, nearest-vector searches, and later pages without search words on an index that ranks by a field (such as a `PopularityField`) each add a round. `backend.can_boost(index, search.spec)` says whether a backend takes the boosts of a search, and `backend.features.limits.max_boost_conditions` and `max_boost_values` are the limits. The features are `RANKING_BOOST` (`boost()`, `boost_distance()`), `RANKING_BOOST_IF` (`boost_if()`, `boost_exact()`) and `RANKING_BOOST_SCORE` (boosts multiply the score). See [Features per backend](../reference/backends/index.md).
 
 ## Order equally good matches by a field
 
@@ -167,7 +182,51 @@ ProductIndex.search("shirt").order_by(sift.score.desc(), ProductIndex.sales.desc
 
 This never puts a weaker match above a better one, unlike a boost. It works over all matches, in a single request.
 
-It is most useful on Typesense, where many matches get the same score. Elasticsearch, OpenSearch, Solr, PostgreSQL and SQLite compute finer scores that rarely tie, so use [`boost()`](#ranking-boosts) there. Meilisearch only takes relevance last in `order_by()`. There, add the field to the index's [ranking rules](../reference/backends/meilisearch.md#ranking).
+It is most useful on Typesense, where many matches get the same score. Elasticsearch, OpenSearch, Solr, PostgreSQL and SQLite compute finer scores that rarely tie, so use [`boost()`](#ranking-boosts) there. Meilisearch only takes relevance last in `order_by()`. There, add the field to the index's [ranking rules](../reference/backends/meilisearch.md#ranking), or give the index a [`PopularityField`](../django/popularity.md), which does it for you.
+
+## Ranking rules
+
+A ranking rule moves the documents that match a condition up or down, for every search or for some. Use it for what a site owner wants, such as "in stock first" or "sale items lower". It is a [`boost_if()`](conditional-ranking.md) that you set once instead of on each search.
+
+```python
+from python_sift.query import ranking_rules
+from python_sift.query.ranking_rules import RankingRule
+
+ranking_rules.rules.use(
+    lambda index, language: [
+        RankingRule(ProductIndex.in_stock == True, factor=5),
+        RankingRule(ProductIndex.on_sale == True, factor=0.5, query="gift"),
+    ]
+)
+```
+
+The function receives the index and the language of the search, as for [synonyms](#synonyms). Calling `use()` again replaces the rules.
+
+| Option | Meaning |
+|---|---|
+| `condition` | The documents it moves: a filter such as `ProductIndex.in_stock == True`. It can't contain text. |
+| `factor` | What their score is multiplied by, from 0.001 to 1000. Above 1 moves them up, below 1 down. |
+| `query` | The words the rule is for. Empty means every search, with or without text. |
+| `match` | `MatchType.EXACT` (the default) when the visitor typed exactly these words, `MatchType.CONTAINS` when they typed them in order among others. |
+| `when` | A `(field, value)` pair. The rule then only applies where the search is narrowed to that value, as for a [curation](#curations). |
+
+Like curations, `query` is compared with the words as typed, before synonyms.
+
+Every rule that applies to a search counts, and their factors multiply. A document that is in stock (×5) and on sale in a "gift" search (×0.5) is multiplied by 2.5.
+
+A rule moves documents, but a much better match can still come first. On Typesense, which can't multiply a score, a rule only orders the documents that match equally well.
+
+Rules apply where relevance decides the order. They don't apply to a search sorted by a field, to a search with `without_rewrites()`, or to a `scan()` without text.
+
+The people who write rules can't always see what an engine or an index allows, so a rule that can't work is left out of the search and logged once, and never raises. `ranking_rules.problem(index, backend, rule)` says why a rule is left out, or returns `""`. A rule is left out when:
+
+- its field is gone or isn't stored for filtering,
+- the engine can't filter by its condition,
+- the engine counts no more conditions in one search. Meilisearch and Typesense use the first 5 rules, in the order given. See [Boosts on Meilisearch and Typesense](#boosts-on-meilisearch-and-typesense).
+
+If an engine still refuses a search because of the rules, or because of [popularity](../django/popularity.md), sift logs why and runs the search again without them. A search that fails for another reason, such as a timeout, fails as usual.
+
+In Django, admins write these rules in the search console, without a deploy. See [Move up or down](../django/search-console.md#move-up-or-down).
 
 ## Synonyms
 
@@ -260,9 +319,12 @@ Before a search reaches its backend, sift passes it through rewriters. Curations
 
 The rules always apply in this order, whichever `rules.use()` you call first:
 
-1. Curations
-2. Stopwords
-3. Synonyms
+1. Ranking rules
+2. Curations
+3. Stopwords
+4. Synonyms
+
+Ranking rules come first because a curation wraps the query. Their words are matched as typed, like a curation's.
 
 Rewriters you register yourself with `sift.register_rewriter` run before these rules, in the order you register them.
 

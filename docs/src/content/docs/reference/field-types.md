@@ -17,6 +17,7 @@ This page lists every field type with its options and operations. The type decid
 | `BooleanField` | `bool` | `==`, `!=`, `any_of()`, `exists()` | `terms()` | `asc()`, `desc()` |
 | `GeoPointField` | `sift.GeoPoint(lat, lon)` | `within(point, km=)`, `within_box()`, `within_polygon()`, `exists()` | none | `by_distance(point)` |
 | `VectorField` | `tuple[float, ...]` | `exists()` | none | none. Search with `nearest()` or `nearest_text()`. |
+| [`PopularityField`](../django/popularity.md) | `float` from 0 to 1, read from what visitors click and buy | as numbers, with `filterable=True` | none | `asc()`, `desc()` |
 | `ListField(inner)` | `list` | The inner type's. A filter matches when any element does. | `terms()` | `min()`, `max()` on numbers and dates |
 | [`HierarchyField`](../guides/facets.md#hierarchical-facets) | `list[str]` of paths and their ancestors | `==`, `any_of()` | `hierarchy()`, `terms()` | none |
 | `ObjectField(Object)` | an `Object` | through its sub-fields | through its sub-fields | through its sub-fields |
@@ -56,6 +57,8 @@ Every field takes these options. They are all keyword-only.
 | | `similarity` | `Similarity.COSINE` | `COSINE`, `DOT_PRODUCT` or `L2` |
 | | `embedder` | `None` | Embeds text in Python |
 | | `embed_from` | `()` | Fields whose text is embedded |
+| `PopularityField` | `boost` | `0.5` | How much popularity counts in text searches, from 0 to 1000. A text search multiplies its score by `1 + boost × ln(1 + popularity)`, and 0 leaves searches alone. |
+| | `filterable` | `False` | Allow filters on the value. The field is always sortable. |
 | `ListField` | `inner` | | The element field. Positional, as in `ListField(sift.KeywordField())`. |
 | `ObjectField`, `NestedField` | the `Object` class | | Positional, as in `NestedField(Variant)`. |
 

@@ -47,6 +47,8 @@ The list of the most frequent searches shows each search's trend, click-through 
 
 The page also lists what people searched for next in the period. A pair such as "couch" followed by "sofa" suggests a missing synonym, and you can add one in a click. These pairs come from pages that use [sift.js](sift-js.md), which sends the visitor's previous search along with the next one. The previous search is kept in the browser tab for ten minutes and never appears in the URL.
 
+**Most popular items** lists the documents visitors click and buy most in the retention period, with their clicks, conversions and popularity from 0 to 100. If the index has no `PopularityField`, it says how to add one. See [Popularity](popularity.md).
+
 Viewing Insights needs the `django_sift_analytics.view_searchqueryday` permission ("Can view recorded search"). See [Permissions](search-console.md#permissions). The recorded searches are also listed, read-only, in the Django admin.
 
 ## What is recorded
@@ -151,6 +153,10 @@ Report purchases and other conversions you need to trust from your own code with
 
 Insights shows the conversion rate, what each search led to, and frequent searches that convert at less than half the usual rate.
 
+## Popularity
+
+The same clicks and conversions make [popularity](popularity.md): an index with a `PopularityField` ranks the documents that visitors click and buy higher. The app counts them per document and per day, with `popularity_half_life` and `popularity_weights` as [settings](#settings), and `prune_search_analytics` refreshes the scores each day.
+
 ## Signals
 
 The search views send three signals from `django_sift.signals`. The analytics app is one receiver of them. They are sent whether or not the app is installed, by every view that doesn't set [`send_search_signals = False`](#leaving-a-view-out).
@@ -159,9 +165,9 @@ The search views send three signals from `django_sift.signals`. The analytics ap
 |---|---|---|
 | `search_performed` | A visitor made a search with text: its first page, not while typing | `query`, `total`, `previous` |
 | `result_clicked` | sift.js reported a click on a search result | `query`, `document_id`, `position` |
-| `conversion_recorded` | A `data-sift-convert` button was clicked, or `conversions.record()` credited a search | `query`, `document_id`, `kind`, `value` |
+| `conversion_recorded` | A `data-sift-convert` button was clicked, or `conversions.record()` credited a search | `query`, `document_id`, `kind`, `value`, `reported` |
 
-Every signal also has `sender`, the index class, and `request`, Django's `HttpRequest`. `query` is the search text as the visitor typed it. `previous` is the visitor's search before this one when sift.js sent it, otherwise `""`. `value` is a `Decimal` or `None`.
+Every signal also has `sender`, the index class, and `request`, Django's `HttpRequest`. `query` is the search text as the visitor typed it. `previous` is the visitor's search before this one when sift.js sent it, otherwise `""`. `value` is a `Decimal` or `None`. `reported` is `True` when your own code recorded the conversion with `conversions.record()`, and `False` when it came from the browser, where anyone can send made-up ones. [Popularity](popularity.md) counts the second kind for a fifth.
 
 To send searches to another tool, connect a receiver, for example in your app's `AppConfig.ready()`:
 
@@ -188,6 +194,8 @@ What visitors type can include personal data, such as names, email addresses or 
 
 The counts are kept for `retention_days`, 90 days by default. [`prune_search_analytics`](#retention) removes older days.
 
+For [popularity](popularity.md), the app also counts clicks and conversions per document and per day. It stores the document's id, the day, the kind, how many visitors and how much they were worth, and never who they were or what they searched. A document's current popularity is one more row.
+
 To tell visitors apart, the app keeps a keyed hash of the visitor's IP address or user id, together with the search, in the cache until the end of the day. The hash can't be turned back into the address.
 
 Conversions need the visitor's recent clicks, which are kept in Django's session. For anonymous visitors this sets the session cookie. Under EU rules this is likely a cookie that needs the visitor's consent, because it isn't needed to show the page. To turn click memory off, set `"remember_clicks": False`. Clicks are then still counted, but conversions can't be credited to searches through `conversions.record()`.
@@ -196,7 +204,7 @@ To stop recording entirely, remove the app from `INSTALLED_APPS`.
 
 ## Retention
 
-`python manage.py prune_search_analytics` removes the counts of days older than `retention_days`, including clicks, conversions and search pairs. Run it daily from cron. If you use Django's tasks framework, you can enqueue the `django_sift.contrib.analytics.tasks.prune_search_analytics` task instead.
+`python manage.py prune_search_analytics` removes the counts of days older than `retention_days`, including clicks, conversions and search pairs. It then refreshes the [popularity](popularity.md) of the documents of every index with a `PopularityField`. Run it daily from cron. If you use Django's tasks framework, you can enqueue the `django_sift.contrib.analytics.tasks.prune_search_analytics` task instead.
 
 ## Settings
 
@@ -208,9 +216,14 @@ All keys of `SEARCH_ANALYTICS` are optional:
 | `suggest_min_visitors` | `10` | How many different visitors must make a search before autocomplete suggests it to others |
 | `attribution_hours` | `24` | How long after a click a conversion still counts for the search |
 | `remember_clicks` | `True` | Keep clicks in the visitor's session, so conversions can be credited to searches |
+| `popularity_half_life` | `30` | Days until a click or conversion counts for half in [popularity](popularity.md) |
+| `popularity_weights` | `{}` | How many clicks a conversion of each kind is worth in popularity. A kind that isn't listed is worth 10. |
+
+The allowed values are in the [settings reference](../reference/django/settings.md#search_analytics). A value that isn't allowed counts as its default, and `manage.py check` reports it as `django_sift.E040`.
 
 ## See also
 
+- [Popularity](popularity.md)
 - [Search console](search-console.md)
 - [Suggested searches](search-pages.md#suggested-searches)
 - [Relevance](../guides/relevance.md)

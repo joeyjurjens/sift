@@ -49,7 +49,7 @@ Boosts: multiply by 2 if section eq
 Order: views desc
 ```
 
-The title has weight 3, the filter excludes a section, and the boost is present. But `views desc` orders by views alone. To let relevance decide, use `search` without that `order_by()`. To use views only to break ties, try `search.order_by(sift.score.desc(), ArticleIndex.views.desc())` on a backend that supports that combination.
+The title has weight 3, the filter excludes a section, and the boost is present. But `views desc` orders by views alone. To let relevance decide, use `search` without that `order_by()`. To use views only to break ties, try `search.order_by(sift.score.desc(), ArticleIndex.views.desc())` on a backend that supports that combination. Relevance doesn't decide a search sorted by a field alone, so its boosts change nothing there, and [ranking rules](relevance.md#ranking-rules) aren't added to it.
 
 `fields=` on `explain()` chooses **which names and hit evidence to show**. It doesn't change the search. Without it, fields have labels like `field#1`. For translated or varying fields, pass the declared field, not a stored name such as `title_nl` or `price_wholesale`. A title and its fallback can appear twice under `title`, with different weights. Words get labels like `w1`, consistent within one report. Filter values, document ids, snippets, vectors, coordinates and native requests are left out.
 
@@ -68,7 +68,7 @@ The first word disappeared. Here it's a [stopword](relevance.md#stopwords). Comp
 
 `plan.after.filters` includes selected facets. `plan.features` shows backend support for the features involved: `native`, `emulated` or `None` for unsupported. For example, an emulated hybrid search combines text and vector rankings in sift. When sift counts words for a minimum match, it also handles dropping words and trying changed word boundaries, even on engines that usually do those themselves. For registered synonym and stopword sources this tells you who handles the rules, not whether one matched.
 
-Check `plan.limits` for the backend's page size and result window and `plan.notes` for warnings. This isn't validation: a backend may still reject a combination, and native hooks can change the request.
+Check `plan.limits` for the backend's page size and result window and `plan.notes` for warnings. A note says how many [ranking rules](relevance.md#ranking-rules) the search left out, because the index or the backend can't apply them. This isn't validation: a backend may still reject a combination, and native hooks can change the request.
 
 ## Inspect the hits
 

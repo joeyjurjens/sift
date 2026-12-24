@@ -90,10 +90,22 @@ Some searches need extra explanation:
 | By vector | The nearest documents are picked first. Conditions then reorder them, and never add others. |
 | Hybrid, merged by sift | Conditions apply to the text ranking and the vector ranking, before they are merged by position. |
 
-A factor doesn't guarantee a place. A promoted document with a weak match can still rank below a strong match. To put chosen documents first, use a curation.
+A factor doesn't guarantee a place. A promoted document with a weak match can still rank below a strong match. To put chosen documents first, use a curation. To set conditions for every search at once, use [ranking rules](relevance.md#ranking-rules).
 
 ## Per backend
 
 Elasticsearch, OpenSearch, Solr, PostgreSQL, SQLite and the memory backend apply conditions as part of the search.
 
-Meilisearch and Typesense can't multiply a score, so `boost_if()` raises `UnsupportedFeature` there. To put some documents first on these engines, sort by a field: `order_by(ProductIndex.in_stock.desc(), sift.score.desc())` shows everything in stock before the rest, each by relevance.
+Meilisearch and Typesense take `boost_if()` and `boost_exact()` too, without extra rounds of requests in most searches, and never more when more documents match. They do it differently:
+
+| Backend | What a condition does |
+|---|---|
+| Meilisearch | Multiplies the ranking score by its factor, so a strong factor can put a weaker match first. |
+| Typesense | Orders the hits that match equally well, those with a condition before those without. It never lifts a weaker match over a better one, so a factor says which hits come first, not by how much. |
+
+Both take at most 5 different conditions in one search, and raise `UnsupportedFeature` for more. Join conditions that get the same factor with `|`. Two more limits:
+
+- Typesense sorts by at most 3 keys: relevance, the conditions, a `boost()` value and every other `order_by()` field take one each. It also refuses `startswith()` as a condition.
+- Meilisearch refuses `boost_if()` without text when it is combined with `collapse()` or comes after another sort field, on an index that ranks by a field. That is the case for an index with a [`PopularityField`](../django/popularity.md), or with your own field in `rankingRules`.
+
+`backend.can_boost(index, search.spec)` tells whether a backend takes the boosts of a search. To put some documents first with no limit on conditions, sort by a field: `order_by(ProductIndex.in_stock.desc(), sift.score.desc())` shows everything in stock before the rest, each by relevance.

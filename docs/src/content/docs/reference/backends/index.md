@@ -41,7 +41,9 @@ Notes after a mark describe limits, such as "one geo field". PostgreSQL's `fuzzy
 | Nested `match()` | ✓ | ✓ | ✓ | ✓ | ✓ | E | ✓ (limited negation) | ✓ |
 | Geo radius, box, polygon | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (one geo field) | ✓ (no excluding) | ✓ |
 | Sort by distance | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Ranking boosts (`boost()`, `boost_if()`, `boost_exact()`, `boost_distance()`) | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
+| Boost by a number, date or distance (`boost()`, `boost_distance()`) | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ (one per search) | ✓ |
+| Boost by a condition (`boost_if()`, `boost_exact()`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (5 conditions) | ✓ (5 conditions) | ✓ |
+| Boosts multiply the relevance score | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – (they order equal matches) | ✓ |
 | Pinned results | ✓ | ✓ | ✓ | ✓ | E | E | ✓ | E |
 | Collapse | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
@@ -123,6 +125,19 @@ These features cost extra on every backend, including those where they are nativ
 | `sift.in_queryset()` on a search engine | One database query for the ids, and no result cache |
 | `MultiSearch` page `n` | Each search fetches its first `n × size` hits |
 
+### Boosts on Meilisearch and Typesense
+
+Both engines count boosts as native, and the number of requests never grows with the number of matches. They do it within limits that sift checks before it sends anything:
+
+| | Meilisearch | Typesense |
+|---|---|---|
+| `boost_if()`, `boost_exact()` | One query for each factor the conditions can multiply to, so the engine multiplies the score | A sort key. It orders hits that match equally well and never lifts a weaker match. |
+| `boost()`, `boost_distance()` | Unsupported. Use ranking rules in `index_settings`. | One per search, ordered by the value itself, so `weight` and `half_life` have no effect |
+| Different conditions in a search | At most 5 | At most 5 |
+| Other limits | `boost_if()` without text, with `collapse()` or after another sort field, on an index that ranks by a field | At most 3 sort keys, and no `startswith()` as a condition |
+
+See [Boosts on Meilisearch and Typesense](../../guides/relevance.md#boosts-on-meilisearch-and-typesense).
+
 ### When hybrid search is native
 
 Typesense and OpenSearch run hybrid searches natively only in some cases. In every other case, sift runs the two searches and fuses them.
@@ -145,7 +160,10 @@ backend = sift.search_backends["default"]
 backend.features.has(sift.Feature.TEXT_FUZZY)  # True or False
 backend.features.support(sift.Feature.RANKING_PINNED)  # NATIVE, EMULATED or None
 backend.features.as_dict()  # {"text": {"fuzzy": ...}, ...}
+backend.features.limits.max_boost_conditions  # 5 on Meilisearch and Typesense
 ```
+
+The three boost rows map to `Feature.RANKING_BOOST`, `Feature.RANKING_BOOST_IF` and `Feature.RANKING_BOOST_SCORE`. `backend.can_boost(index, search.spec)` says whether a backend takes the boosts of one search, within its `max_boost_conditions` and `max_boost_values`.
 
 The search console shows the same information for each index and backend.
 

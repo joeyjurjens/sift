@@ -54,4 +54,8 @@ nearest_first = search.order_by(VenueIndex.location.by_distance(visitor))
 
 PostgreSQL, SQLite, Solr, Elasticsearch and OpenSearch compute the lift during the search. Engines can round coordinates and distances differently, so very close scores can tie or change order.
 
-The memory backend uses the haversine formula on the stored points. Meilisearch and Typesense can't add to a score, so `boost_distance()` raises `UnsupportedFeature` there. Sort by distance instead.
+The memory backend uses the haversine formula on the stored points.
+
+Typesense takes one `boost_distance()` or `boost()` per search. It orders the hits that match equally well by distance, nearest first, so `weight` and `half_life_km` have no effect there, and a nearby weak match never passes a distant strong one.
+
+Meilisearch can't add to a score, so `boost_distance()` raises `UnsupportedFeature` there. Sort by distance instead.
