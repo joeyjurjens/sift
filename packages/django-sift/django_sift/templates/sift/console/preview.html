@@ -126,6 +126,7 @@
       </div>
       {% endif %}
 
+      {% if plan %}{% include "sift/console/search_plan.html" %}{% endif %}
       {% if request_json or response_json %}
       <details class="sift-dev">
         <summary>{% translate "For developers: what the search engine got and gave" %}</summary>

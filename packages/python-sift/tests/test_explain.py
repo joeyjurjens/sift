@@ -10,7 +10,7 @@ import pytest
 import python_sift as sift
 from python_sift import indexing
 from python_sift.backends.esfamily.query import RawQuery
-from python_sift.explain import aexplain, explain
+from python_sift.explain import aexplain, explain, explain_results
 from python_sift.query import stopwords, synonyms
 from python_sift.schema import dimensions
 from python_sift.testing import (
@@ -141,6 +141,42 @@ def test_hit_evidence_comes_from_one_execution_and_preserves_returned_scores():
     assert "secret" not in repr(report)
     assert asyncio.run(aexplain(search, fields=fields, hits=True)) == report
     assert len(calls) == 2
+
+
+def test_results_are_explained_without_rewriting_or_searching_again(monkeypatch):
+    indexing.update(Story, STORIES)
+    calls = []
+
+    def expand(index, spec, backend):
+        calls.append(spec)
+        rules = synonyms.parse(["brook => river"])
+        return replace(spec, query=synonyms.expand(spec.query, rules))
+
+    sift.register_rewriter(expand)
+    search = (
+        Story.search("brook").boost(Story.views).highlight(Story.title).cache(False)
+    )
+    fields = [Story.title, Story.views]
+    expected = explain(search, fields=fields, hits=True)
+    results = search.execute()
+    calls.clear()
+    monkeypatch.setattr(
+        search.get_backend(), "execute", lambda *args: pytest.fail("executed")
+    )
+    report = explain_results(search, results, fields=fields)
+    assert report == expected
+    assert report.before.query != report.after.query
+    assert report.hits and report.hits[0].highlighted == ("title",)
+    assert calls == []
+
+
+def test_explaining_results_leaves_their_snapshot_open():
+    indexing.update(Story, STORIES)
+    search = Story.search().page(1, size=1).snapshot()
+    results = search.execute()
+    assert explain_results(search, results).hits
+    following = Story.search().page(1, size=1).snapshot().after(results.next_cursor)
+    assert len(following.execute()) == 1
 
 
 def test_hidden_missing_and_time_dependent_boosts_are_not_estimated():

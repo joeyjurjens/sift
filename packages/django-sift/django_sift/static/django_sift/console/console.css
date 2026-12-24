@@ -1331,6 +1331,21 @@ html[data-theme="dark"] .sift-console,
 .sift-dev h4 {
   margin: 0.75rem 0 0.3rem;
 }
+.sift-dev + .sift-dev {
+  margin-top: 0.5rem;
+}
+.sift-plan .sift-list th,
+.sift-plan .sift-list td {
+  padding: 0.4rem 0.75rem 0.4rem 0;
+  vertical-align: top;
+}
+.sift-plan td code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.sift-plan .sift-kv {
+  margin-top: 0.75rem;
+}
 
 /* How values look: one row per value, a label and an optional colour. */
 .sift-display th[scope="row"] {

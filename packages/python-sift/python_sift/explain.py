@@ -31,7 +31,14 @@ from python_sift.schema.index import Index
 from python_sift.schema.objects import Object
 from python_sift.text.words import words
 
-__all__ = ["Explanation", "HitExplanation", "SearchPlan", "aexplain", "explain"]
+__all__ = [
+    "Explanation",
+    "HitExplanation",
+    "SearchPlan",
+    "aexplain",
+    "explain",
+    "explain_results",
+]
 
 
 @dataclass(frozen=True)
@@ -343,7 +350,16 @@ def _explain(search: Search[Any], fields: _Fields, hits: bool) -> Steps[Explanat
         picked = picking.plan(search)
         main = picked.main if picked else search
         spec = yield Call(main.rewritten, main.arewritten)
+    return _report(search, spec, results, fields)
 
+
+def _report(
+    search: Search[Any],
+    spec: SearchSpec,
+    results: Results[Any] | None,
+    fields: _Fields,
+) -> Explanation:
+    backend = search.get_backend()
     index = results.index if results is not None else search.stored_index()
     describe = _Describe(index, search.spec, fields)
     features = _features(backend, index, search.spec, spec)
@@ -417,3 +433,12 @@ async def aexplain(
     search: Search[Any], *, fields: _Fields = (), hits: bool = False
 ) -> Explanation:
     return await arun(_explain(search, fields, hits))
+
+
+def explain_results(
+    search: Search[Any], results: Results[Any], *, fields: _Fields = ()
+) -> Explanation:
+    """What ``explain(search, hits=True)`` reports, for the ``results`` that
+    ``search`` already gave: nothing is rewritten or searched again, and a
+    snapshot stays open."""
+    return _report(search, results.spec, results, fields)

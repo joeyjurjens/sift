@@ -242,6 +242,8 @@ A search sent to a page, for example "returns" to `/help/returns/`, makes search
 
 **Try a search** and Insights can also pin or hide a result for a search in one click. In **Try a search**, each result shows its title, a snippet and up to four of its values, with buttons to pin it to the top or hide it. **More, and why it ranks here** shows the rest of its values, its match score and everything stored for it. The results come 20 at a time, so you can pin a result that comes further down. A pinned result shows "Pinned" instead of its match score.
 
+Under the results, **For developers: how this search ran** opens the plan of the search on the page: what it looks for, its filters, boosts and order as the page built them and as they ran, after synonyms, ignored words and other rules. It also says which engine ran it, what the engine did itself, what sift did for it, and anything to know about the ranking or the engine's limits. Words show as `w1`, `w2`, and filter values are left out. The plan comes from the search that already ran, so opening it searches nothing. It needs the same [permission](#permissions) as the rest of **Try a search**. [Explaining searches](../guides/explaining-searches.md) tells how to read it, and how to get it in code.
+
 ## Word handling
 
 Word handling decides which searches find which text: whether "running" finds "run", "Zoë" finds "zoe", or "e-mail" finds "email". In code and in the engines it's an analyzer. Each text field uses one, and you pick it on the field's page in **Fields**. Changing it needs a rebuild.

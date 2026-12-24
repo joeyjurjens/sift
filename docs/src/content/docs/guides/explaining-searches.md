@@ -100,6 +100,21 @@ On memory both titles match once, at weight 3. The first article matches the tra
 - `contributions` follows `report.after.boosts`. On memory and when sift [reranks matches](conditional-ranking.md) itself, a numeric or distance boost contributes an **addition** to a multiplier starting at 1. A conditional boost gives a **multiplier**, 1 if it didn't match. Several conditional factors multiply before the combined cap.
 - `None` means there's no reliable contribution to show. Examples include pinned hits, date boosts measured at search time, fields withheld by `fields=` or `only()`, and hybrid or native scoring. sift doesn't reconstruct an engine's score from the document.
 
+## Explain results you already have
+
+`explain_results()` gives the same report as `hits=True` for a search you ran yourself. It doesn't rewrite or search again:
+
+```python
+from python_sift.explain import explain_results
+
+results = search.execute()
+report = explain_results(search, results, fields=fields)
+```
+
+Pass the search that gave the results. It's an ordinary function, for async code too, and leaves an open snapshot open. Django's search console shows this plan under the results of [**Try a search**](../django/search-console.md#pinned-results).
+
+## Async code and snapshots
+
 For async code use `await aexplain(search, fields=fields, hits=True)` from `python_sift.explain`. A snapshot opened to inspect hits is closed afterwards. Use the default plan-only mode for a cursor over an already open snapshot.
 
 Keep explanations in trusted tools. A score or a boost factor can reveal something about a document even without its text. See [Security and limits](security.md). Once the order is right, [test it](testing-relevance.md).

@@ -107,6 +107,20 @@ def test_the_search_preview_drops_down_the_pages_suggestions(
     expect(page.locator(".sift-result-title").first).to_have_text("Gardening")
 
 
+def test_the_search_previews_plan_follows_the_search(page: Page, site: str) -> None:
+    log_in(page, site, INDEX + "search/?q=search")
+    plan = page.locator(".sift-plan")
+    summary = plan.locator("summary")
+    expect(plan.get_by_role("table")).to_be_hidden()
+    summary.press("Enter")
+    expect(plan.get_by_role("row", name="Order")).to_contain_text("score desc")
+    results = Axe().run(page, context=".sift-console")
+    assert not results.response["violations"], results.generate_report()
+    page.fill("#sift-preview-q", "")
+    expect(plan).to_contain_text("all")
+    expect(plan.get_by_text("Order", exact=True)).to_have_count(0)
+
+
 def test_a_line_can_show_its_fields_name(page: Page, site: str) -> None:
     from django_sift.configuration import changes
     from django_sift.forms import managed

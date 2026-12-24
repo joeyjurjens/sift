@@ -32,6 +32,7 @@ from django_sift.console.base import (
     partition_choices,
 )
 from django_sift.console.capabilities import stored_in
+from django_sift.console.previews.plan import run_plan
 from django_sift.forms import FacetField, SortField
 from django_sift.forms.managed import forms_for
 from django_sift.searching import facet_values_json
@@ -174,7 +175,7 @@ class Preview(IndexPage):
             return HttpResponseRedirect(f"{request.path}?{clean.urlencode()}")
         text = str(data.get("q", "")).strip()
         number = page_number(request)
-        results, error, request_json, raw = None, "", "", ""
+        results, plan, error, request_json, raw = None, None, "", "", ""
         try:
             search = (
                 form.apply_to(console_search(self.index, request))
@@ -186,10 +187,11 @@ class Preview(IndexPage):
             )
             results = search.execute()
             form.update_from(results)
+            plan = run_plan(search, results)
             build = getattr(backends[backend], "request", None)
             if callable(build):
                 request_json = json.dumps(
-                    build(self.index, search.rewritten()), indent=2, default=str
+                    build(results.index, results.spec), indent=2, default=str
                 )
             raw = json.dumps(results.raw, indent=2, default=str)[:20000]
         except (SiftError, ValueError, TypeError) as exc:
@@ -241,6 +243,7 @@ class Preview(IndexPage):
             error=error,
             rules=rules,
             suggestion=suggestion,
+            plan=plan,
             request_json=request_json,
             response_json=raw,
             can_curate=access.has_perm(request, *access.CURATE),

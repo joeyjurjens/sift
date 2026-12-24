@@ -1,0 +1,22 @@
+{% load i18n %}<details class="sift-dev sift-plan">
+  <summary>{% translate "For developers: how this search ran" %}</summary>
+  <p class="sift-sub">{% translate "What rules, languages and dropped words made of the search. w1, w2 and so on stand for its words, and values are left out." %}</p>
+  <div class="sift-scroll" role="region" tabindex="0" aria-label="{% translate 'Search plan' %}"><table class="sift-list">
+    <thead><tr><th scope="col">{% translate "Part" %}</th><th scope="col">{% translate "As built" %}</th><th scope="col">{% translate "As it ran" %}</th></tr></thead>
+    <tbody>
+      {% for row in plan.rows %}
+      <tr>
+        <th scope="row">{{ row.label }}</th>
+        <td{% if not row.changed %} colspan="2"{% endif %}>{% for line in row.before %}<code>{{ line }}</code>{% empty %}{% translate "None" %}{% endfor %}</td>
+        {% if row.changed %}<td>{% for line in row.after %}<code>{{ line }}</code>{% empty %}{% translate "None" %}{% endfor %}</td>{% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  <dl class="sift-kv">
+    <dt>{% translate "Engine" %}</dt><dd>{{ plan.engine }} <code>{{ plan.alias }}</code></dd>
+    {% if plan.by_engine %}<dt>{% translate "Done by the engine" %}</dt><dd class="sift-chips">{% for feature in plan.by_engine %}<code class="sift-chip">{{ feature.value }}</code>{% endfor %}</dd>{% endif %}
+    {% if plan.by_sift %}<dt>{% translate "Done by sift" %}</dt><dd><div class="sift-chips">{% for feature in plan.by_sift %}<code class="sift-chip">{{ feature.value }}</code>{% endfor %}</div><span class="sift-sub">{% translate "This can take extra work or searches." %}</span></dd>{% endif %}
+    {% if plan.notes %}<dt>{% translate "Notes" %}</dt><dd lang="en">{% for note in plan.notes %}<div>{{ note }}</div>{% endfor %}</dd>{% endif %}
+  </dl>
+</details>
