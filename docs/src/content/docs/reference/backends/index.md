@@ -53,7 +53,7 @@ Notes after a mark describe limits, such as "one geo field". PostgreSQL's `fuzzy
 | Multi-select | ✓ | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
 | Ranges, stats | ✓ | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
 | Histograms | ✓ | ✓ | ✓ | ✓ | ✓ | E | E | E |
-| Facet value search | E | E | E | ✓ | ✓ | ✓ | ✓ | E |
+| Facet value search | E | E | E | ✓ | ✓ | E | E | E |
 
 ## Paging and results
 
@@ -108,6 +108,8 @@ This table describes how sift emulates each feature, and what it costs. You can'
 | Histograms | Meilisearch, Typesense | The field's bounds with the search, then a count per bucket | A second request; at most 100 buckets |
 | Histograms | Solr | The field's min and max, then a `range` facet | A second request; numeric histograms at most 100 buckets |
 | Facet value search | Memory, PostgreSQL, SQLite, Solr | Looks for a word starting with the typed text in order of frequency | Memory filters before sorting. SQL streams counts in batches of 1,000. Solr makes one request per 1,000 values examined. |
+| Facet value search | Meilisearch | Checks word starts against the facet's counts. If the index's facet limit cuts those off, counts the values in the matching documents. | Two requests, one of them for the limit. Four when cut off, fetching every match. Refuses more than 10,000 matches, or as many as `max_total_hits`. |
+| Facet value search | Typesense | Checks word starts against exhaustive facet counts | One request for the 1,000 most frequent values, and a second for up to 10,001 when those don't settle the order. Refuses searches that stay uncertain. |
 | [Ranking boosts](../../guides/relevance.md#ranking-boosts) | Meilisearch, Typesense | Ranks all matches before paging | Fetches up to 10,000 hits per page requested. Refuses larger or incomplete searches. |
 | Text variants | Memory, PostgreSQL, SQLite, Meilisearch, Typesense; keyword and normalized variants everywhere | Copies the field's value into the variant when indexing | Larger documents |
 | Hybrid search | Memory, PostgreSQL, SQLite, Elasticsearch, Solr; others in some cases | Runs the text and the vector search with the same filters, and merges them with reciprocal rank fusion | Two searches. Facets and highlights come from the text side. |

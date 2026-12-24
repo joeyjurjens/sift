@@ -1,7 +1,7 @@
 import re
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -11,7 +11,7 @@ from meilisearch.errors import MeilisearchApiError
 from meilisearch.models.task import TaskInfo
 
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.facet_values import TEXT_TYPES, value_matches
+from python_sift.backends.base.facet_values import value_matches
 from python_sift.backends.base.features import (
     Feature,
     Features,
@@ -75,6 +75,9 @@ _MATCH_ATTRIBUTE = re.compile(
 REBUILD_TIMEOUT = 12 * 60 * 60
 """Seconds a rebuild waits for each of its writes: Meilisearch takes them in
 together, so one can last as long as indexing everything does."""
+MAX_COUNTED_DOCUMENTS = 10_000
+"""The most documents read to count a facet with more values than Meilisearch
+returns."""
 
 
 class MeilisearchRebuild(Rebuild):
@@ -164,6 +167,24 @@ def _refused(message: str) -> BackendError:
     return BackendError(f"Meilisearch: {message}")
 
 
+def _read[T](setting: Callable[[], T]) -> T:
+    try:
+        return setting()
+    except MeilisearchApiError as error:
+        raise _refused(str(error.message)) from error
+
+
+def _count_values(found: "Results[Any]", field: str, prefix: str) -> list[Bucket]:
+    """The values matching ``prefix``, most frequent first, counted once per
+    document as facets are."""
+    counts: Counter[Any] = Counter()
+    for hit in found:
+        values = set(stored_values(hit.doc._data.get(field)))
+        counts.update(value for value in values if value_matches(value, prefix))
+    ranked = sorted(counts.items(), key=lambda pair: (-pair[1], str(pair[0])))
+    return [Bucket(value, count) for value, count in ranked]
+
+
 class MeilisearchBackend(BaseBackend):
     family = "meilisearch"
     field_options = True
@@ -223,7 +244,10 @@ class MeilisearchBackend(BaseBackend):
         self.api_key: str | None = self.options.get("api_key")
         self.index_prefix: str = self.options.get("index_prefix", "")
         self.index_settings: Json = dict(self.options.get("index_settings", {}))
-        self.max_total_hits = int(self.options.get("max_total_hits", 1000))
+        pagination = self.index_settings.get("pagination", {})
+        self.max_total_hits = int(
+            pagination.get("maxTotalHits", self.options.get("max_total_hits", 1000))
+        )
         faceting = self.index_settings.get("faceting", {})
         self.max_values_per_facet = int(
             faceting.get(
@@ -302,8 +326,11 @@ class MeilisearchBackend(BaseBackend):
             **settings_for(index, self.ranking_rules()),
             "synonyms": synonyms.pairs(synonyms.rules.for_index(index)),
             "stopWords": sorted(stopwords.rules.for_index(index)),
-            "pagination": {"maxTotalHits": self.max_total_hits},
             **self.index_settings,
+            "pagination": {
+                **self.index_settings.get("pagination", {}),
+                "maxTotalHits": self.max_total_hits,
+            },
             "faceting": {
                 **self.index_settings.get("faceting", {}),
                 "maxValuesPerFacet": self.max_values_per_facet,
@@ -523,45 +550,52 @@ class MeilisearchBackend(BaseBackend):
         size: int,
     ) -> list[Bucket]:
         """Native facet search can miss prefixes after the first word and
-        limits candidates before checking their frequencies."""
-        if index.get_field(field).element.type_name not in TEXT_TYPES:
-            return super()._facet_values(index, spec, field, prefix, size)
-        cap = self.max_values_per_facet
-        assert cap is not None
+        limits candidates before checking their frequencies.
+
+        The limits come from the server. It keeps its own until ``setup()``
+        applies changed options, and a facet cut off below the configured
+        limit would look complete.
+        """
+        live = self.client.index(self.index_uid(index))
+        cap = _read(live.get_faceting_settings).max_values_per_facet
+        reachable: int | None = None
         plain = replace(spec, collapse=None)
-        counted = self.execute(
-            index, replace(plain, facets=(TermsFacet(field, size=cap),))
-        )
-        buckets = counted.facets[field].buckets
-        if len(buckets) < cap:
-            return [b for b in buckets if value_matches(b.value, prefix)][:size]
-        limit = min(10_000, self.max_total_hits)
-        if counted.total_is_exact and counted.total <= limit:
-            page = replace(plain, page_size=max(1, counted.total), fields=(field,))
+        # Counts and documents cached or read at different moments can disagree.
+        for attempt in (plain, replace(plain, cache=False)):
+            # The size is part of the cache key, so counts cached under
+            # another limit aren't taken for complete ones.
+            counted = self.execute(
+                index, replace(attempt, facets=(TermsFacet(field, size=cap),))
+            )
+            buckets = counted.facets[field].buckets
+            if len(buckets) < cap:
+                return [b for b in buckets if value_matches(b.value, prefix)][:size]
+            if reachable is None:
+                reachable = _read(live.get_pagination_settings).max_total_hits
+            if (
+                not counted.total_is_exact
+                or counted.total >= reachable
+                or counted.total > MAX_COUNTED_DOCUMENTS
+            ):
+                if counted.from_cache:
+                    continue
+                break
+            page = replace(attempt, page_size=max(1, counted.total), fields=(field,))
             found = self.execute(index, page)
             if (
                 found.total_is_exact
-                and len({h.id for h in found}) == len(found) == found.total
+                and len({hit.id for hit in found}) == len(found) == found.total
             ):
-                counts: Counter[str] = Counter()
-                for hit in found:
-                    counts.update(
-                        {
-                            v
-                            for v in stored_values(hit.doc._data.get(field))
-                            if value_matches(v, prefix)
-                        }
-                    )
-                return [
-                    Bucket(value, count)
-                    for value, count in sorted(
-                        counts.items(), key=lambda pair: (-pair[1], pair[0])
-                    )[:size]
-                ]
+                return _count_values(found, field, prefix)[:size]
         raise UnsupportedFeature(
             "searching a capped facet without all matching documents",
             backend=self.alias,
-            hint="Raise max_values_per_facet or narrow the search with filters.",
+            hint=(
+                f"The index returns at most {cap} values per facet and counts "
+                f"fewer than {reachable} documents exactly. Raise "
+                "max_values_per_facet or max_total_hits and apply it with "
+                "sift setup, or narrow the search with filters."
+            ),
         )
 
     def _spelling_candidates(

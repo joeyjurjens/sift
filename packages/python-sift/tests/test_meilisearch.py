@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+from collections import Counter
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -391,6 +392,171 @@ def test_a_range_is_met_by_one_value():
     assert between == 'sift_n_options.price "12.0" TO "18.0"'
 
 
+class LiveIndex:
+    """An index of shirts by brand, with limits of its own: a facet keeps its
+    first values by name, and totals stop at the most hits it counts."""
+
+    def __init__(self, brands, *, max_values, max_hits=1000):
+        self.brands = list(brands)
+        self.max_values = max_values
+        self.max_hits = max_hits
+        self.asked = []
+        self.written_after_counting = []
+
+    def index(self, uid):
+        return self
+
+    def get_faceting_settings(self):
+        self.asked.append("faceting")
+        return SimpleNamespace(max_values_per_facet=self.max_values)
+
+    def get_pagination_settings(self):
+        self.asked.append("pagination")
+        return SimpleNamespace(max_total_hits=self.max_hits)
+
+    def answer(self, queries):
+        (query,) = queries
+        counting = "facets" in query
+        self.asked.append("counts" if counting else "documents")
+        brands = Counter(self.brands)
+        hits = [
+            {"sift_id": str(n), "sift_key": str(n), "brand": brand}
+            for n, brand in enumerate(self.brands)
+        ]
+        response = {
+            "hits": hits[: min(query["hitsPerPage"], self.max_hits)],
+            "totalHits": min(len(hits), self.max_hits),
+            "facetDistribution": {
+                "brand": {b: brands[b] for b in sorted(brands)[: self.max_values]}
+            },
+        }
+        if counting and self.written_after_counting:
+            self.brands.append(self.written_after_counting.pop())
+        return [response]
+
+
+BRANDS = ["acme", "bolt", "core", "zeta", "zeta", "zinc"]
+
+
+@pytest.fixture
+def live(monkeypatch):
+    def connect(options=None, *, brands=BRANDS, **limits):
+        backend = MeilisearchBackend("meili", {"OPTIONS": options or {}})
+        index = LiveIndex(brands, **limits)
+        monkeypatch.setattr(backend, "_client", index)
+        monkeypatch.setattr(backend, "_multi", index.answer)
+        return backend, index
+
+    return connect
+
+
+def brands_with(backend, prefix, size=10):
+    spec = ShirtIndex.search().spec
+    found = backend.facet_values(ShirtIndex, spec, "brand", prefix, size)
+    return [(bucket.value, bucket.count) for bucket in found]
+
+
+def test_a_raised_facet_limit_the_server_lacks_doesnt_hide_values(live):
+    backend, index = live({"max_values_per_facet": 1000}, max_values=3)
+    assert brands_with(backend, "z") == [("zeta", 2), ("zinc", 1)]
+    assert brands_with(backend, "z", size=1) == [("zeta", 2)]
+    assert index.asked[:4] == ["faceting", "counts", "pagination", "documents"]
+    # A complete distribution takes no further requests, and a search none of these.
+    backend, index = live({"max_values_per_facet": 3}, max_values=1000)
+    assert brands_with(backend, "z") == [("zeta", 2), ("zinc", 1)]
+    assert index.asked == ["faceting", "counts"]
+    index.asked.clear()
+    backend.execute(ShirtIndex, ShirtIndex.search().spec)
+    assert index.asked == ["documents"]
+
+
+def test_a_raised_total_the_server_lacks_isnt_taken_for_every_document(live):
+    backend, index = live({"max_total_hits": 5000}, max_values=3, max_hits=6)
+    with pytest.raises(UnsupportedFeature, match="sift setup"):
+        brands_with(backend, "z")
+    assert index.asked == ["faceting", "counts", "pagination"]
+    index.max_hits = 7
+    assert brands_with(backend, "z") == [("zeta", 2), ("zinc", 1)]
+
+
+def test_facet_values_are_counted_again_once_when_documents_change(live):
+    backend, index = live(max_values=3)
+    index.written_after_counting = ["zinc"]
+    assert brands_with(backend, "zi") == [("zinc", 2)]
+    assert index.asked.count("counts") == index.asked.count("documents") == 2
+    index.asked.clear()
+    index.written_after_counting = ["zinc"] * 3
+    with pytest.raises(UnsupportedFeature):
+        brands_with(backend, "zi")
+    assert index.asked.count("counts") == index.asked.count("documents") == 2
+
+
+class CountsOnly:
+    """A store that has evicted every page of documents."""
+
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def set(self, key, value, timeout):
+        if not isinstance(value, sift.Results) or value.spec.facets:
+            self.data[key] = value
+
+    async def aget(self, key):
+        return self.get(key)
+
+    async def aset(self, key, value, timeout):
+        self.set(key, value, timeout)
+
+
+def test_cached_facet_counts_are_checked_against_the_documents(live):
+    backend, index = live(max_values=3)
+    backend.cache = sift.ResultCache(store=CountsOnly())
+    assert brands_with(backend, "zi") == [("zinc", 1)]
+    index.brands.append("zinc")
+    index.asked.clear()
+    assert brands_with(backend, "zi") == [("zinc", 2)]
+    assert index.asked == ["faceting", "pagination", "documents", "counts", "documents"]
+    # Counts cached under the old limit aren't complete under a new one.
+    index.max_values = 1000
+    index.asked.clear()
+    assert brands_with(backend, "zi") == [("zinc", 2)]
+    assert index.asked == ["faceting", "counts"]
+
+
+def test_a_cached_total_past_the_limit_is_counted_again(live):
+    backend, index = live(max_values=3, max_hits=6)
+    backend.cache = sift.ResultCache(store=CountsOnly())
+    for _ in range(2):
+        with pytest.raises(UnsupportedFeature):
+            brands_with(backend, "z")
+    del index.brands[0]
+    assert brands_with(backend, "z") == [("zeta", 2), ("zinc", 1)]
+
+
+def test_index_settings_decide_the_limits(monkeypatch):
+    own = {
+        "pagination": {"maxTotalHits": 5000},
+        "faceting": {"maxValuesPerFacet": 300, "sortFacetValuesBy": {"*": "count"}},
+    }
+    options = {"max_total_hits": 20, "max_values_per_facet": 10, "index_settings": own}
+    backend = MeilisearchBackend("meili", {"OPTIONS": options})
+    assert backend.features.limits.max_total_hits == backend.max_total_hits == 5000
+    assert backend.max_values_per_facet == 300
+    sent = []
+    server = FakeServer()
+    applied = SimpleNamespace(
+        update_settings=lambda settings: sent.append(settings) or server._task()
+    )
+    monkeypatch.setattr(server, "index", lambda uid: applied)
+    monkeypatch.setattr(backend, "_client", server)
+    monkeypatch.setattr(backend, "_ranking_rules", [])
+    backend.create_index(ShirtIndex, "sift_meili_shirts")
+    assert {name: sent[0][name] for name in own} == own
+
+
 def red_medium():
     options = ShirtIndex.options
     return options.match((options.color == "red") & (options.size == "M"))
@@ -490,6 +656,23 @@ class TestMatchingOneElement:
         assert [(b.value, b.count) for b in matching.facet_values(brand, "z")] == [
             ("zeta", 1)
         ]
+
+    def test_facet_values_follow_the_limits_the_server_has(self, shirts) -> None:
+        backend = shirts.get_backend()
+        live = backend.client.index(backend.index_uid(ShirtIndex))
+        backend.wait(live.update_faceting_settings({"maxValuesPerFacet": 1}))
+        for field, prefix, expected in (
+            (ShirtIndex.brand, "z", [("zeta", 2)]),
+            (ShirtIndex.options.size, "s", [("S", 3)]),
+        ):
+            found = shirts.facet_values(field, prefix)
+            assert [(b.value, b.count) for b in found] == expected
+        backend.wait(live.update_pagination_settings({"maxTotalHits": 5}))
+        with pytest.raises(UnsupportedFeature, match="sift setup"):
+            shirts.facet_values(ShirtIndex.brand, "z")
+        backend.setup(ShirtIndex)
+        found = shirts.facet_values(ShirtIndex.brand, "z")
+        assert [(b.value, b.count) for b in found] == [("zeta", 2)]
 
     def test_pinned_documents_have_to_match_too(self, shirts) -> None:
         pinned = shirts.query(sift.Pinned(("2", "3"), sift.Match("linen")))

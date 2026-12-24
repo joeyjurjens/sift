@@ -23,10 +23,12 @@ SEARCH_BACKENDS = {
 | `url` | `"http://localhost:7700"` | The server URL. |
 | `api_key` | None | An API key with rights to manage indexes and documents. |
 | `index_prefix` | `""` | A prefix for index names. |
-| `max_total_hits` | `1000` | How deep paging by page number can go. Sets `pagination.maxTotalHits`. |
-| `max_values_per_facet` | `100` | The most values returned per facet. Sets `faceting.maxValuesPerFacet`. |
+| `max_total_hits` | `1000` | How deep paging by page number can go. Sets `pagination.maxTotalHits`, unless `index_settings` does. |
+| `max_values_per_facet` | `100` | The most values returned per facet. Sets `faceting.maxValuesPerFacet`, unless `index_settings` does. |
 | `index_settings` | `{}` | Extra [index settings](https://www.meilisearch.com/docs/reference/api/settings), applied after sift's own. |
 | `task_timeout` | `30` | How many seconds `WriteResult.wait()` waits for a write task. |
+
+Meilisearch keeps both limits with the index, so run `sift setup` after changing them. Until then the index has its old limits. Searching facet values reads the limits from the server and never treats a list cut off by an old limit as complete.
 
 ## How your index is stored
 
@@ -116,7 +118,7 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | Feature | State | What sift does | Cost |
 |---|---|---|---|
 | Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request |
-| Facet value search | Emulated | Checks word starts against the distribution, then counts matching documents if capped | [One or two searches](../../guides/facets.md#searching-within-a-facets-values) |
+| Facet value search | Emulated | Reads the index's facet limit, then checks word starts against the distribution. If that is capped, reads the total limit and counts the values in the matching documents. [Limits](../../guides/facets.md#searching-within-a-facets-values). | Two requests. Four when capped, fetching every match, up to 10,000 and below `max_total_hits`. If documents change meanwhile, it searches once more, then raises `UnsupportedFeature`. |
 | Pinned results | Emulated | Fetches the pinned documents that pass the filters, then searches | One extra request, before the search |
 | `match()` on nested fields | Emulated | Stores each element by position, and filters every position. See [Nested fields](#nested-fields). | One extra request, before the search. A larger index, and a filter that grows with the longest document. |
 | Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request. At most 100 buckets. |
