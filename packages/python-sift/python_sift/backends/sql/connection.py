@@ -8,9 +8,10 @@ framework's transactions.
 """
 
 import asyncio
+import threading
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -18,6 +19,7 @@ from typing import Any, Protocol
 from sqlalchemy import Connection, Engine, event
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.pool import StaticPool
 from sqlalchemy.sql.expression import Executable
 
 
@@ -52,6 +54,11 @@ class SqlConnection(Protocol):
         ...
 
 
+_single_connections: weakref.WeakKeyDictionary[StaticPool, threading.RLock] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 class EngineConnection:
     """Statements on a SQLAlchemy ``Engine``, each in its own transaction unless
     inside ``atomic()``."""
@@ -66,6 +73,13 @@ class EngineConnection:
         self.engine = engine
         self.async_engines = async_engines
         self.dialect = engine.dialect
+        # A StaticPool hands concurrent workers the very same DB-API connection.
+        # SQLite callbacks can deadlock against the GIL if two workers enter it.
+        self._guard = (
+            _single_connections.setdefault(engine.pool, threading.RLock())
+            if isinstance(engine.pool, StaticPool)
+            else nullcontext()
+        )
         self._setups: list[Callable[[Any], None]] = []
         self._prepared: weakref.WeakSet[AsyncEngine] = weakref.WeakSet()
         self._current: ContextVar[Connection | None] = ContextVar(
@@ -78,7 +92,7 @@ class EngineConnection:
         if current is not None:
             yield current
             return
-        with self.engine.begin() as connection:
+        with self._guard, self.engine.begin() as connection:
             yield connection
 
     def execute(self, statement: Executable) -> Executed:
@@ -116,7 +130,7 @@ class EngineConnection:
             with current.begin_nested():
                 yield
             return
-        with self.engine.begin() as connection:
+        with self._connection() as connection:
             token = self._current.set(connection)
             try:
                 yield
