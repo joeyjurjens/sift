@@ -1,5 +1,7 @@
 """The queries a search becomes, sent together in multi-search requests."""
 
+import math
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -26,6 +28,7 @@ from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, UnsupportedFeature
 from python_sift.query.nodes import DocumentIds, FieldNode, Nearest, NearestText, Within
 from python_sift.query.sorting import SCORE
+from python_sift.schema.fields import ListField
 
 if TYPE_CHECKING:
     from python_sift.query.search import SearchSpec
@@ -440,7 +443,20 @@ class RangeCounting:
                     else []
                 ),
             ]
-            bounded = " AND ".join(parts) or f"{name} EXISTS"
+            if (
+                span.lower is not None
+                and span.upper is not None
+                and isinstance(self.index.get_field(field), ListField)
+            ):
+                # Two comparisons can match different elements. TO checks one
+                # stored double and includes its upper bound.
+                last = math.nextafter(span.upper, -math.inf)
+                bounded = f"{name} {literal(span.lower)} TO {literal(last)}"
+            else:
+                # EXISTS also accepts nulls and empty lists.
+                bounded = (
+                    " AND ".join(parts) or f"{name} >= {literal(-sys.float_info.max)}"
+                )
             queries.append(
                 {
                     **self.source,

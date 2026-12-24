@@ -37,7 +37,7 @@ from python_sift.testing import (
 class Option(sift.Object):
     color = sift.KeywordField(filterable=True, facetable=True, null=True)
     size = sift.KeywordField(filterable=True, facetable=True)
-    price = sift.DecimalField(filterable=True, null=True)
+    price = sift.DecimalField(filterable=True, facetable=True, null=True)
     from_day = sift.DateField(filterable=True, null=True)
     note = sift.TextField(null=True)
 
@@ -872,6 +872,20 @@ class TestMatchingOneElement:
         assert [(b.value, b.count) for b in matching.facet_values(brand, "z")] == [
             ("zeta", 1)
         ]
+
+    def test_one_nested_value_must_meet_both_bucket_edges(self, shirts):
+        price = ShirtIndex.options.price
+        ranges = price.ranges([(None, 10), (10, 15), (15, 20), (20, 30), (30, None)])
+        found = shirts.facet(ranges).execute()
+        assert [b.count for b in found.facets[price].buckets] == [0, 2, 0, 3, 1]
+        found = shirts.facet(price.histogram(interval=5)).execute()
+        assert [(b.value, b.count) for b in found.facets[price].buckets] == [
+            (10, 2),
+            (20, 3),
+            (30, 1),
+        ]
+        any_price = shirts.facet(price.ranges([(None, None)])).execute()
+        assert any_price.facets[price].buckets[0].count == 3
 
     def test_facet_values_follow_the_limits_the_server_has(self, shirts) -> None:
         backend = shirts.get_backend()
