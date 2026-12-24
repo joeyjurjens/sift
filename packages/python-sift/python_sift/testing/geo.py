@@ -1,7 +1,12 @@
 """Geo filters and sorting by distance."""
 
+import asyncio
+
+import pytest
+
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.features import Feature
+from python_sift.backends.base.features import Feature, Support
+from python_sift.query.nodes import Match
 from python_sift.query.search import Search
 from python_sift.schema.fields import GeoPoint
 from python_sift.testing.base import ConformanceBase, ids, requires
@@ -9,6 +14,36 @@ from python_sift.testing.documents import ConformancePlaceIndex
 
 
 class GeoConformance(ConformanceBase):
+    def test_combined_matches_follow_engine_text_and_distance_order_across_batches(
+        self,
+        backend: BaseBackend,
+        search: Search[ConformancePlaceIndex],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from python_sift.query import minimum
+
+        requires(backend, Feature.SORT_GEO_DISTANCE, Feature.TEXT_MINIMUM_MATCH)
+        if backend.features.support(Feature.TEXT_MINIMUM_MATCH) is not Support.EMULATED:
+            return
+        index = ConformancePlaceIndex
+        monkeypatch.setattr(minimum, "MAX_IDS", 2)
+        for order in (
+            index.location.by_distance(GeoPoint(52.09, 5.12)),
+            index.kind.desc(),
+        ):
+            expected = ids(search.order_by(order))
+            ranked = (
+                search.query(Match("sea forest", at_least=1))
+                .order_by(order)
+                .only(index.title)
+            )
+            first = ranked.page(1, size=2).execute()
+            assert first.next_cursor
+            second = asyncio.run(
+                ranked.page(1, size=2).after(first.next_cursor).aexecute()
+            )
+            assert [hit.id for hit in (*first.hits, *second.hits)] == expected
+
     def test_geo_distance_finds_places_within_a_radius(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

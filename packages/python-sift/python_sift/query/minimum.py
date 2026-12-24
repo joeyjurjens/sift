@@ -60,7 +60,7 @@ from python_sift.query.nodes import (
     TextNode,
     ValueMatch,
 )
-from python_sift.query.sorting import SCORE, Sort
+from python_sift.query.sorting import SCORE, Sort, merge_order
 from python_sift.results import Bucket, FacetResult, FacetResults, Hit, Results, Stats
 from python_sift.text.words import WORD
 
@@ -845,15 +845,6 @@ def _count[I: "Index"](
     )
     result = Results(index=index, spec=spec, hits=(), total=len(ordered))
     in_engine = len(ordered) <= _ids_at_once(backend)
-    if not in_engine and not all(
-        item.origin is None and index.get_field(item.field).type_name in _ORDERED_ALIKE
-        for item in fields
-    ):
-        raise UnsupportedFeature(
-            f"sorting over {_ids_at_once(backend)} combined matches by text or distance",
-            backend=backend.alias,
-            hint="Narrow the search with filters, or sort by a number or date.",
-        )
     if spec.facets or (fields and in_engine):
         # Let the engine apply selections, count facets and compare sort
         # values only after the minimum has been met.
@@ -876,7 +867,36 @@ def _count[I: "Index"](
                 else [key for key in ordered if key in present]
             )
     if fields and not in_engine:
-        ordered = _sorted(index, hits, ordered, fields)
+        if all(
+            item.origin is None
+            and index.get_field(item.field).type_name in _ORDERED_ALIKE
+            for item in fields
+        ):
+            ordered = _sorted(index, hits, ordered, fields)
+        elif len(ordered) > 1:
+            size = _ids_at_once(backend)
+            if size < 2:
+                raise UnsupportedFeature(
+                    "comparing two matches within the engine's result window",
+                    backend=backend.alias,
+                )
+
+            def order(batch: tuple[str, ...]) -> Steps[list[str]]:
+                request = replace(
+                    probe,
+                    query=None,
+                    filters=(*probe.filters, DocumentIds(batch)),
+                    fields=(),
+                    sort=fields,
+                    highlight=(),
+                )
+                found = yield from _complete(backend, index, request)
+                return [hit.id for hit in found]
+
+            merged = yield from merge_order(ordered, size, order)
+            if merged is None:
+                return None
+            ordered = merged
     for position, item in enumerate(spec.sort):
         if item.field == SCORE:
             # Keep the engine's order outside ties, and as the tie-break

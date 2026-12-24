@@ -408,10 +408,17 @@ def test_numbers_and_dates_sort_every_match(requests):
     assert most_ids(requests) <= minimum.MAX_IDS
 
 
-def test_text_sorts_as_many_matches_as_one_filter_holds():
-    hosted()
+@pytest.mark.parametrize("size", [2, 5, 10, 59, 60])
+def test_text_sort_uses_engine_order_across_id_batches(requests, monkeypatch, size):
+    monkeypatch.setattr(minimum, "MAX_IDS", size)
     by_code = PlantIndex.code.desc()
-    refused(words("plant", 1).order_by(by_code), "sorting over 10")
+    search = words("plant", 1).order_by(by_code).only(PlantIndex.title)
+    expected = ids(search.using(NATIVE).page(1, size=100).execute())
+    assert ids(search.page(1, size=100).execute()) == expected
+    assert ids(search.page(3, size=11).execute()) == expected[22:33]
+    chosen = search.facet(PlantIndex.family.terms(multi=True).select("fern"))
+    assert ids(chosen.execute()) == ids(chosen.using(NATIVE).execute())
+    assert most_ids(requests) <= size
     few = words("climbing", 1).order_by(by_code)
     assert ids(few.execute()) == ids(few.using(NATIVE).execute())
 
