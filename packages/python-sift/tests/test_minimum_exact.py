@@ -875,6 +875,32 @@ def test_words_past_meilisearchs_limit_are_searched_apart(one_query):
     assert (composed.prepared(backend, PlantIndex, ~typed) == ~typed) is not apart
 
 
+def test_long_standalone_queries_keep_their_final_word_and_relax_only_on_a_miss(
+    one_query,
+):
+    if backends["default"].family != "meilisearch":
+        return
+    words = "plant " * 10
+    strict = text(words + "climbing", operator=Operator.AND)
+    expected = ["00", "10", "20", "30", "40", "50"]
+    assert sorted(ids(plants_for(strict).execute())) == expected
+    assert (
+        sorted(ids(asyncio.run(plants_for(replace(strict, relax=True)).aexecute())))
+        == expected
+    )
+    absent = replace(strict, text=words + "absent")
+    assert not plants_for(absent).execute().total
+    assert (
+        plants_for(replace(absent, relax=True)).execute().total
+        == PlantIndex.search().execute().total
+    )
+    for query in (
+        text("missing " * 10 + "climbing"),
+        Fuzzy("missing " * 10 + "climbing", TITLE),
+    ):
+        assert sorted(ids(plants_for(query).execute())) == expected
+
+
 @pytest.mark.usefixtures("one_query")
 def test_combined_queries_relax_together():
     strict = text("climbing rose bark", operator=Operator.AND)

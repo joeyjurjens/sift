@@ -191,6 +191,8 @@ Facets, selections and sorting cover all the results. The ids of the results go 
 
 When combining batches, sift rereads the matching field for each capped terms facet (every terms facet on Meilisearch), so values that are rare in each batch can still rank first overall. [Searching facet values](facets.md#searching-within-a-facets-values) counts directly on up to 10,000 combined matches and refuses larger sets.
 
+Meilisearch reads only the first ten words of an ordinary query. For longer `Match`, `Fuzzy` and `Autocomplete` searches, sift combines word searches under the same limits so later words still count. A quoted phrase stays together.
+
 When `at_least` and `relax=True` are combined on these engines, sift searches again without the last word only when nothing qualifies. Without `at_least`, Meilisearch and Typesense relax natively. They then also fill the page with results for fewer words, where sift's own relaxing stops at the first search that finds something.
 
 A search profile sets both for the text searches that use it. See [Search profiles](relevance.md#search-profiles).

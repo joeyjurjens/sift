@@ -49,6 +49,35 @@ from python_sift.text.analysis import PRESETS, Analyzer, Step
 
 
 class TextConformance(ConformanceBase):
+    def test_words_past_the_tenth_still_affect_matches(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        if backend.family != "meilisearch":
+            return
+
+        class LongTitles(Index):
+            title = TextField(autocomplete=True)
+
+            class Meta:
+                name = "sift_long_titles"
+
+        first = "amber blue crimson denim ebony forest gold hazel indigo jade"
+        full = f"{first} magenta"
+        search = loaded.ensure(
+            backend,
+            LongTitles,
+            [
+                {"id": 1, "title": first},
+                {"id": 2, "title": full},
+                {"id": 3, "title": "magenta"},
+            ],
+        )
+        assert ids(search.query(Phrase(full))) == ["2"]
+        assert ids(search.query(Match(full, operator=Operator.AND))) == ["2"]
+        assert ids(search.query(Autocomplete(f"{first} magen"))) == ["2"]
+        assert sorted(ids(search.query(full))) == ["1", "2", "3"]
+        assert ids(search.query(UserQuery(full))) == ["2"]
+
     def test_infixes_find_compound_parts_and_keep_whole_words(
         self, backend: BaseBackend, loaded: Loaded
     ) -> None:

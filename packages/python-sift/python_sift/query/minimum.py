@@ -630,8 +630,9 @@ def _relaxed[I: "Index"](
     # prefix needs another word search. Keep the probes for this call.
     probes: _Probes[I] = {}
     query = spec.query.query if isinstance(spec.query, Pinned) else spec.query
-    combines = False
-    if isinstance(query, And | Or | Not):
+    assert query is not None
+    combines = composed.exceeds_word_limit(backend, query)
+    if not combines and isinstance(query, And | Or | Not):
         combined = query
         # Rules can come from a database.
         combines = yield backend.blocking(lambda: composed.combines(index, combined))

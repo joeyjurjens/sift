@@ -60,13 +60,23 @@ MEILISEARCH_WORDS = 10
 """Meilisearch ignores the words of a query after these."""
 
 
+def exceeds_word_limit(backend: "BaseBackend", query: Node) -> bool:
+    # A quoted phrase occupies a single slot. Typed syntax has its own
+    # item count in _typed_syntax(), before keyword fields are expanded.
+    return backend.family == "meilisearch" and any(
+        isinstance(part, Match | Fuzzy | Autocomplete)
+        and _too_long(part, MEILISEARCH_WORDS)
+        for part in query.walk()
+    )
+
+
 def needed(backend: "BaseBackend", query: Node) -> bool:
     """Whether ``query`` combines queries that the engine can't.
 
     Goes by the engine itself, not by ``Features``: a backend that only
     stands in for one (``behave_like``) combines them natively.
     """
-    return (
+    return exceeds_word_limit(backend, query) or (
         backend.family in _ENGINES
         and isinstance(query, And | Or | Not)
         and not served_together(query)
