@@ -32,6 +32,7 @@ from django_sift.contrib.analytics.models import (
 from django_sift.models import Curation, SuggestedSearch
 from django_sift.suggestions.searches import normalise
 from python_sift.exceptions import SiftError
+from python_sift.fallback import first_match
 from python_sift.text.words import words
 
 REFORMULATIONS_MIN = 2
@@ -39,9 +40,8 @@ REFORMULATIONS_MIN = 2
 PERIODS = (7, 30, 90)
 """The periods to choose from, in days."""
 FIXES_CHECKED = 10
-"""How many searches that found nothing are searched again on each visit:
-each takes up to three engine requests (the search, a "did you mean" and
-the search it suggests), so the page stays quick however many there are."""
+"""How many searches to check on each visit. Each may also need a spelling
+lookup, the corrected search and evidence for each replacement."""
 SHOWN = 20
 WELL_SEARCHED = 20
 """Searches in the period before a low conversion rate is pointed out."""
@@ -537,26 +537,19 @@ class Insights(IndexPage):
             if explained["curations"]:
                 row.rules.append(_("curated"))
             try:
-                results = (
+                search = (
                     console_search(self.index, self.request)
                     .query(row.query)
                     .page(1, size=1)
                     .cache(False)
-                    .execute()
                 )
-                row.finds_now = results.total
-                if not results.total:
-                    suggestion = results.suggest()
-                    if suggestion is not None:
-                        row.did_you_mean = suggestion.text
-                        row.did_you_mean_finds = (
-                            console_search(self.index, self.request)
-                            .query(suggestion.text)
-                            .page(1, size=1)
-                            .cache(False)
-                            .execute()
-                            .total
-                        )
+                chosen = first_match(search, spelling=True)
+                if chosen.suggestion is None:
+                    row.finds_now = chosen.results.total
+                else:
+                    row.finds_now = 0
+                    row.did_you_mean = chosen.suggestion.text
+                    row.did_you_mean_finds = chosen.results.total
             except (SiftError, ValueError, TypeError):
                 row.finds_now = None
         nexts = (

@@ -483,6 +483,24 @@ def test_insights_flag_clicks_moving_down_the_ranking(admin_client):
     assert not admin_client.get(INSIGHTS).context["deeper_clicks"]
 
 
+def test_insights_reuse_verified_spelling_results(admin_client, monkeypatch):
+    from python_sift.query.search import Search
+
+    execute = Search.execute
+    queries = []
+
+    def recorded(search):
+        found = execute(search)
+        queries.append(found.query_text)
+        return found
+
+    monkeypatch.setattr(Search, "execute", recorded)
+    day("serch", 1, 4, zero=4)
+    page = admin_client.get(INSIGHTS).content.decode()
+    assert "Did you mean “search”? Finds 3." in page
+    assert queries.count("search") == 1
+
+
 def test_insights_offer_fixes_for_searches_that_found_nothing(admin_client):
     day("serch", 1, 4, zero=4)
     day("tipz", 1, 3, zero=3)
