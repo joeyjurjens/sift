@@ -59,6 +59,12 @@ class Command(BaseCommand):
                 )
                 action.add_argument("--profile", help="Candidate search profile.")
                 action.add_argument(
+                    "--language", help="Search language for both configurations."
+                )
+                action.add_argument(
+                    "--partition", help="Index partition for both configurations."
+                )
+                action.add_argument(
                     "--baseline-backend", help="Compare against this backend."
                 )
                 action.add_argument(
@@ -140,6 +146,10 @@ class Command(BaseCommand):
 
         def configuration(using: str, name: str | None) -> SearchFor:
             search = index.search().using(using)
+            if options["partition"]:
+                search = search.partition(options["partition"])
+            if options["language"]:
+                search = search.language(options["language"])
             return lambda text: search.query(text, profile=name)
 
         try:
@@ -164,7 +174,8 @@ class Command(BaseCommand):
                         f"{len(report.failures)} relevance cases failed."
                     )
         except (OSError, ValueError, SiftError) as error:
-            raise CommandError(str(error)) from error
+            message = "\n".join([str(error), *getattr(error, "__notes__", ())])
+            raise CommandError(message) from error
 
     def check_searches(self, options: dict[str, Any]) -> None:
         from django_sift.checks import find_issues

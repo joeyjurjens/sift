@@ -217,11 +217,11 @@ Each case that changed is listed under one of these words:
 
 | Word | Meaning |
 |---|---|
-| `WORSE` | An expected document dropped out of the top, a forbidden one came in, or nDCG fell, even if it still meets the minimum. This counts even if another document in the same case improved. |
-| `BETTER` | An expected document came into the top, a forbidden one left it, or nDCG rose, and nothing got worse. |
+| `WORSE` | An expected document dropped out of the top, a forbidden one came in, `has_results` stopped matching, or nDCG fell, even if it still meets the minimum. This counts even if another document in the same case improved. |
+| `BETTER` | An expected document came into the top, a forbidden one left it, `has_results` started matching, or nDCG rose, and nothing got worse. |
 | `MOVED` | Documents changed position within the top. |
 
-To fail a test when the candidate makes a case worse, call `assert_no_regressions()`. Cases that already failed with the baseline don't count, so you can use it before every case passes:
+To fail a test when the candidate makes a case worse, call `assert_no_regressions()`. A case that already failed with the baseline counts only if it gets worse:
 
 ```python
 comparison.assert_no_regressions()

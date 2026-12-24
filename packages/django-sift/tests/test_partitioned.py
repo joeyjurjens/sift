@@ -5,6 +5,7 @@ the console counting every partition."""
 import json
 from typing import Any
 
+from django.core.management import CommandError, call_command
 from django.test import RequestFactory
 from django.utils import translation
 
@@ -61,6 +62,33 @@ def test_each_language_is_prepared_with_it_active():
     assert [hit.doc.title for hit in found] == ["Koperen ketel"]
     with translation.override("en"):
         assert Brochures.search().query("koperen").execute().total == 0
+
+
+def test_relevance_command_uses_the_requested_language_and_partition(
+    registered, tmp_path
+):
+    from python_sift.registry import registry
+
+    path = tmp_path / "cases.json"
+    args = ("sift", "relevance", str(path), "--index")
+    path.write_text('[{"name":"catalog","query":"widget","expected":1}]')
+    with pytest.raises(CommandError, match="In relevance case catalog"):
+        call_command(*args, "partitioned_catalog")
+    call_command(
+        *args,
+        "partitioned_catalog",
+        "--partition",
+        "globex",
+        "--baseline-backend",
+        "default",
+    )
+    path.write_text('[{"name":"kettle","query":"koperen","expected":1}]')
+    registry.register(Brochures)
+    try:
+        with translation.override("en"):
+            call_command(*args, "partitioned_brochures", "--language", "nl")
+    finally:
+        registry.unregister(Brochures)
 
 
 def test_a_view_picks_the_customers_catalog():

@@ -31,7 +31,7 @@ python manage.py sift ACTION [--index NAME] [--backend ALIAS]
 
 ### `relevance`
 
-Select one index and one backend. The command reads [JSON relevance cases](../../guides/testing-relevance.md#keep-cases-in-a-json-file) and runs the queries against existing data. It prints a report and exits non-zero if any case fails.
+Select one index and one backend. The command reads [JSON relevance cases](../../guides/testing-relevance.md#keep-cases-in-a-json-file) and runs the queries against existing data. It prints a report and exits non-zero if any case fails. Use `--language nl` for a language or `--partition acme` for a separate catalog. Both options apply to both sides of a comparison.
 
 ```bash
 python manage.py sift relevance cases.json --index news.article --backend default
