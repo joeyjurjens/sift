@@ -16,6 +16,7 @@ vector hits the text didn't find.
 
 import asyncio
 import math
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -97,6 +98,18 @@ def split(spec: "SearchSpec", batch: int) -> tuple["SearchSpec", "SearchSpec"]:
     return text, vector
 
 
+def collapsed[I: "Index"](
+    backend: "BaseBackend", hits: Iterable[Hit[I]], field: str
+) -> list[Hit[I]]:
+    """The first hit of each value of ``field``; without one, a hit is its
+    own group."""
+    groups: dict[tuple[Any, str | None], Hit[I]] = {}
+    for hit in hits:
+        value = backend.bucket_identity(hit.doc._data.get(field))
+        groups.setdefault((value, hit.id if value is None else None), hit)
+    return list(groups.values())
+
+
 def fuse[I: "Index"](
     backend: "BaseBackend", spec: "SearchSpec", text: "Results[I]", vector: "Results[I]"
 ) -> "Results[I]":
@@ -118,11 +131,8 @@ def fuse[I: "Index"](
         key=lambda doc_id: (pinned.get(doc_id, len(pinned)), -scores[doc_id]),
     )
     if spec.collapse is not None:
-        groups = {}
-        for key in ordered:
-            value = backend.bucket_identity(hits[key].doc._data.get(spec.collapse))
-            groups.setdefault((value, key if value is None else None), key)
-        ordered = list(groups.values())
+        leaders = collapsed(backend, (hits[key] for key in ordered), spec.collapse)
+        ordered = [hit.id for hit in leaders]
     start = (spec.page - 1) * spec.page_size
     page = tuple(
         replace(hits[doc_id], score=scores[doc_id], sort_key=None)
@@ -154,13 +164,18 @@ async def aexecute[I: "Index"](
     return await arun(_search(backend, index, spec))
 
 
-def _search[I: "Index"](
-    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
-) -> Steps["Results[I]"]:
+def window(backend: "BaseBackend") -> tuple[int, int]:
+    """The page size a whole ranking is read in, and the hits it can reach."""
     limits = backend.features.limits
     limit = min(MAX_HITS, limits.max_total_hits or MAX_HITS)
     batch = limits.page_size(min(250, limit))
-    batch = limit // -(-limit // batch)
+    return limit // -(-limit // batch), limit
+
+
+def _search[I: "Index"](
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+) -> Steps["Results[I]"]:
+    batch, limit = window(backend)
     text, vector = split(spec, batch)
     hybrid = find_hybrid(spec)
     assert hybrid is not None
@@ -174,8 +189,8 @@ def _search[I: "Index"](
     words, near = yield Call(
         lambda: (backend.execute(index, text), backend.execute(index, vector)), both
     )
-    near = yield from _collect(backend, index, vector, near, k, limit)
-    words = yield from _collect(
+    near = yield from collect(backend, index, vector, near, k, limit)
+    words = yield from collect(
         backend,
         index,
         text,
@@ -187,7 +202,7 @@ def _search[I: "Index"](
     return fuse(backend, spec, words, near)
 
 
-def _collect[I: "Index"](
+def collect[I: "Index"](
     backend: "BaseBackend",
     index: type[I],
     page: "SearchSpec",
@@ -197,6 +212,8 @@ def _collect[I: "Index"](
     *,
     overlap: set[str] | None = None,
 ) -> Steps[Results[I]]:
+    """``first``, the first page of a ranking, with the hits of the pages
+    after it: ``depth`` of them, or as many as it takes to find ``overlap``."""
     hits: list[Hit[I]] = []
     seen: set[str] = set()
     found = first
@@ -229,7 +246,7 @@ def _collect[I: "Index"](
             lambda: backend.aexecute(index, page),
         )
     raise UnsupportedFeature(
-        f"hybrid ranking with incomplete or changing candidates, or requiring more than {limit} hits per side",
+        f"vector or hybrid ranking with incomplete or changing candidates, or requiring more than {limit} hits per side",
         backend=backend.alias,
         hint="Narrow the search with filters or reduce the number of neighbours.",
     )

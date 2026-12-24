@@ -32,6 +32,7 @@ from python_sift.query import (
     hybrid,
     minimum,
     picking,
+    pinned_neighbours,
     positions,
     range_selection,
     ranking,
@@ -335,6 +336,12 @@ class BaseBackend:
                     lambda: relax.aexecute(self, index, spec),
                 )
             )
+        if pinned_neighbours.needed(self, spec):
+            self.validate(spec, index)
+            pinned_neighbours.check(self, spec)
+            # Embedded once, for all the rankings the facets take.
+            spec = yield from self._embedded(index, spec)
+            return (yield from pinned_neighbours.search(self, index, spec))
         if rerank.reranking(self, spec):
             # Boosts the engine can't apply: sift re-ranks the top hits.
             return (
@@ -349,11 +356,7 @@ class BaseBackend:
         # Embedding only turns nearest_text() into nearest(), which needs the
         # same features: validate first, so a refused search costs no model call.
         self.validate(spec, index)
-        engine_embedded = self.engine_embedded(index)
-        if embedding.needs_embedding(spec, engine_embedded):
-            spec = yield Offload(
-                lambda: embedding.resolve(index, spec, engine_embedded)
-            )
+        spec = yield from self._embedded(index, spec)
         searched = Call(lambda: self._run(index, spec), lambda: self._arun(index, spec))
         cache = self._cache_for(spec)
         if cache is None:
@@ -366,6 +369,14 @@ class BaseBackend:
         results = yield searched
         yield cache.set(key, cache.entry(results), cache.timeout_for(spec))
         return results
+
+    def _embedded(
+        self, index: type["Index"], spec: "SearchSpec"
+    ) -> Steps["SearchSpec"]:
+        engine_embedded = self.engine_embedded(index)
+        if not embedding.needs_embedding(spec, engine_embedded):
+            return spec
+        return (yield Offload(lambda: embedding.resolve(index, spec, engine_embedded)))
 
     def blocking[T](self, work: Callable[[], T]) -> Call[T]:
         """``work`` as a step: called directly, or through ``run_blocking``."""
@@ -586,6 +597,12 @@ class BaseBackend:
         if grouped:
             return picking.facet_values(
                 self, index, spec, narrowed, field, prefix, size
+            )
+        if pinned_neighbours.needed(self, narrowed):
+            pinned_neighbours.check(self, narrowed)
+            narrowed = run(self._embedded(index, narrowed))
+            return pinned_neighbours.facet_values(
+                self, index, narrowed, field, prefix, size
             )
         if minimum.needed(self, narrowed):
             return minimum.facet_values(self, index, narrowed, field, prefix)[:size]

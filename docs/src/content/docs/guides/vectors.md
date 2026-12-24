@@ -159,7 +159,9 @@ RentalIndex.search().query(
 ).filter(RentalIndex.city == "Zandvoort")
 ```
 
-Filters are applied first, so a filtered search still finds up to `k` hits.
+Filters are applied first, so a filtered search still finds up to `k` hits. The same goes for values and ranges selected on a facet: with "Zandvoort" selected, the search returns the `k` closest documents in Zandvoort.
+
+A multi-select facet counts its own values without its own selection. In a vector search, those counts come from the `k` closest documents without that selection, so the visitor can see what else is nearby. Each multi-select facet with a selection takes one extra search, and more if a selected value is too rare for the facet's list.
 
 A vector search returns at most `k` hits, closest first. `total` is at most `k`, and pages go through those hits.
 
@@ -185,7 +187,7 @@ RentalIndex.search().hybrid(
 )
 ```
 
-`semantic_ratio` sets the balance. At 0 sift runs just the text search. At 1 it runs just the vector search, including its limit of `k` neighbours. The unused side adds no hits or facet counts. The default is 0.5.
+`semantic_ratio` sets the balance. At 0 sift runs just the text search. At 1 it runs just the vector search, including its limit of `k` neighbours. The unused side adds no hits or facet counts, also when results are pinned. The default is 0.5.
 
 | Backend | How |
 |---|---|
@@ -201,6 +203,8 @@ This can require several requests. If fusion needs more than 10,000 hits on eith
 Scores and the exact order differ per engine, but the ratio means the same everywhere.
 
 Hybrid searches always rank by relevance, so `order_by()` and cursors raise `InvalidSearch`. Synonyms expand the text side, and curations can pin results on top.
+
+Pinned documents come before the nearest ones, as long as they pass the filters. They come on top of the `k` neighbours, and a pinned document that is also a neighbour appears once. Meilisearch can't pin results of a vector search itself, and Typesense counts pinned neighbours twice and leaves pins out of some facet counts. On both, sift looks up the pinned documents, reads all `k` neighbours and counts the facets from those documents. These searches refuse `native()` hooks, because a hook on the vector query wouldn't apply to the pinned documents. Use `filter()` instead.
 
 ## Backends
 

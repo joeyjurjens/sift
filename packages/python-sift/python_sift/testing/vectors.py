@@ -6,7 +6,9 @@ import pytest
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
+from python_sift.query.nodes import Pinned
 from python_sift.query.search import Search
+from python_sift.results import Bucket
 from python_sift.schema.fields import TextField, VectorField
 from python_sift.schema.index import Index
 from python_sift.testing.base import ConformanceBase, Loaded, ids, requires, run_async
@@ -107,6 +109,164 @@ class VectorConformance(ConformanceBase):
         index = ConformancePlaceIndex
         nearest = search.query(index.embedding.nearest((1, 0, 0), k=2))
         assert ids(nearest.filter(index.kind == "apartment")) == ["4", "2"]
+
+    @pytest.mark.parametrize("hybrid", [False, True])
+    @pytest.mark.parametrize("multi", [False, True])
+    def test_the_nearest_are_picked_among_the_selected_values(
+        self,
+        backend: BaseBackend,
+        search: Search[ConformancePlaceIndex],
+        multi: bool,
+        hybrid: bool,
+    ) -> None:
+        requires(backend, Feature.VECTOR_NEAREST, Feature.FACET_DISJUNCTIVE)
+        index = ConformancePlaceIndex
+        # The nearest of all is a cottage.
+        vector = index.embedding.nearest((1, 0, 0), k=1)
+        ranked = search.query(vector)
+        if hybrid:
+            requires(backend, Feature.VECTOR_HYBRID)
+            ranked = search.hybrid("forest", vector, semantic_ratio=1)
+        kinds = index.kind.terms(multi=multi).select("apartment")
+        selected = ranked.facet(kinds, index.amenities.terms())
+        for found in (selected.execute(), run_async(backend, selected.aexecute())):
+            assert [hit.id for hit in found] == ["4"]
+            assert found.total == 1
+            assert list(found.facets) == ["kind", "amenities"]
+            assert found.facets[index.amenities].buckets == ()
+            assert set(found.facets[index.kind].buckets) == (
+                {Bucket("cottage", 1), Bucket("apartment", 0, True)}
+                if multi
+                else {Bucket("apartment", 1, True)}
+            )
+
+    def test_each_multi_select_facet_counts_its_own_nearest(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(
+            backend,
+            Feature.VECTOR_NEAREST,
+            Feature.FACET_DISJUNCTIVE,
+            Feature.FACET_RANGES,
+            Feature.FACET_STATS,
+        )
+        index = ConformancePlaceIndex
+        low, high = (None, 180), (180, None)
+        selected = search.query(index.embedding.nearest((1, 0, 0), k=2)).facet(
+            index.kind.terms(size=1, multi=True).select("apartment"),
+            index.price.ranges([low, high], multi=True).select(high),
+            index.listed.stats(),
+        )
+        found = selected.execute()
+        assert [hit.id for hit in found] == ["2"]
+        assert found.total == 1
+        assert found.facets[index.kind].buckets == (Bucket("apartment", 1, True),)
+        # The nearest two apartments, whatever they cost.
+        assert found.facets[index.price].buckets == (
+            Bucket(low, 1),
+            Bucket(high, 1, True),
+        )
+        stats = found.facets[index.listed].stats
+        assert stats is not None and stats.min == stats.max
+
+    def test_a_rare_selected_value_is_counted_among_the_nearest(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.VECTOR_NEAREST, Feature.FACET_DISJUNCTIVE)
+        index = ConformancePlaceIndex
+        kinds = index.kind.terms(size=1, multi=True).select("cabin")
+        found = search.query(index.embedding.nearest((1, 0, 0), k=4)).facet(kinds)
+        assert found.execute().facets[index.kind].buckets == (
+            Bucket("apartment", 2),
+            Bucket("cabin", 1, True),
+        )
+
+    def test_mixed_hybrid_searches_pick_neighbours_among_the_selected_values(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.VECTOR_HYBRID, Feature.FACET_DISJUNCTIVE)
+        index = ConformancePlaceIndex
+        mixed = search.hybrid("forest", index.embedding.nearest((1, 0, 0), k=1))
+        kinds = index.kind.terms(multi=True).select("apartment")
+        assert "4" in ids(mixed.facet(kinds))
+
+    def test_pins_lead_a_vector_only_hybrid_without_its_text_matches(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.VECTOR_HYBRID, Feature.RANKING_PINNED)
+        index = ConformancePlaceIndex
+        # "city" matches only 2, which is neither pinned nor among the nearest.
+        nearest = index.embedding.nearest((1, 0, 0), k=2)
+        hybrid = search.hybrid("city", nearest, semantic_ratio=1)
+
+        def pinned(*pins: str) -> Search[ConformancePlaceIndex]:
+            assert hybrid.spec.query is not None
+            return search.query(Pinned(pins, hybrid.spec.query))
+
+        for ranked, expected in (
+            (pinned("3", "missing"), ["3", "1", "4"]),
+            # A pinned neighbour takes one place.
+            (pinned("4", "3"), ["4", "3", "1"]),
+            # A pin has to pass the filters.
+            (pinned("3", "2").filter(index.kind == "apartment"), ["2", "4"]),
+        ):
+            for size in (1, 2, 10):
+                for number in range(1, len(expected) + 1):
+                    page = ranked.page(number, size=size).execute()
+                    start = (number - 1) * size
+                    assert [hit.id for hit in page] == expected[start : start + size]
+                    assert page.total == len(expected)
+            assert [hit.id for hit in ranked.scan(size=1)] == expected
+
+    def test_pinned_neighbours_are_counted_with_the_facets(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(
+            backend,
+            Feature.VECTOR_NEAREST,
+            Feature.RANKING_PINNED,
+            Feature.FACET_DISJUNCTIVE,
+            Feature.FACET_STATS,
+        )
+        index = ConformancePlaceIndex
+        nearest = index.embedding.nearest((1, 0, 0), k=1)
+        ranked = search.query(Pinned(("3",), nearest)).only(index.title)
+        prices = index.price.stats()
+        found = ranked.facet(index.kind.terms(), prices).execute()
+        assert [hit.id for hit in found] == ["3", "1"]
+        assert set(found.facets[index.kind].buckets) == {
+            Bucket("cabin", 1),
+            Bucket("cottage", 1),
+        }
+        stats = found.facets[index.price].stats
+        assert stats is not None and (stats.min, stats.max) == (90, 120)
+        kinds = index.kind.terms(multi=True).select("apartment")
+        found = ranked.facet(kinds, prices).execute()
+        assert [hit.id for hit in found] == ["4"]
+        assert set(found.facets[index.kind].buckets) == {
+            Bucket("cabin", 1),
+            Bucket("cottage", 1),
+            Bucket("apartment", 0, True),
+        }
+
+    def test_facet_value_lookups_count_pinned_neighbours(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(
+            backend,
+            Feature.VECTOR_NEAREST,
+            Feature.RANKING_PINNED,
+            Feature.FACET_SEARCH,
+        )
+        index = ConformancePlaceIndex
+        nearest = index.embedding.nearest((1, 0, 0), k=1)
+        ranked = search.query(Pinned(("3",), nearest))
+        assert ranked.facet_values(index.kind, "c") == [
+            Bucket("cabin", 1),
+            Bucket("cottage", 1),
+        ]
+        selected = ranked.facet(index.price.ranges([(100, None)]).select((100, None)))
+        assert selected.facet_values(index.kind, "c") == [Bucket("cottage", 1)]
 
     def test_hybrid_fuses_text_and_vector_rankings(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

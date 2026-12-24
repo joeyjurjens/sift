@@ -459,15 +459,18 @@ def test_a_selection_narrows_the_nearest_hits_in_every_batch(monkeypatch):
             BookIndex.price.stats(),
         )
     )
-    # Among the six nearest are three of the four in this series.
-    assert ids(search.execute()) == ["01", "02", "03"]
+    # The fourth book ranks outside the first six before filtering by series.
+    expected = ["01", "02", "03", "07"]
+    assert ids(search.execute()) == expected
     limited(max_page_size=2)
     ran = recording(monkeypatch)
     found = group_hits(search, BookIndex.series)
-    assert shape(found) == [("dune", 3, ["01", "02", "03"])]
+    assert shape(found) == [("dune", 4, expected[:3])]
     assert set(found.results.facets) == {"series", "price"}
-    assert [len(spec.facets) for spec in ran] == [2, 1]
-    assert ids(diversify(search, BookIndex.series)) == ["01", "02", "03"]
+    series = found.results.facets[BookIndex.series]
+    assert next(b.count for b in series.buckets if b.selected) == 3
+    assert all(spec.filters for spec in ran if spec.page == 2)
+    assert ids(diversify(search, BookIndex.series)) == expected
 
 
 def test_native_hooks_get_the_same_request_for_every_batch(monkeypatch):
