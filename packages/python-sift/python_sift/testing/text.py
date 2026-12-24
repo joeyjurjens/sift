@@ -151,8 +151,9 @@ class TextConformance(ConformanceBase):
         assert found("sea garden") == ["1"], "all words"
         assert found("sea -apartment") == ["1", "2"], "-word excludes"
         assert found('"sea view"') == ["4"], "quotes make a phrase"
-        if backend.features.support(Feature.TEXT_USER_SYNTAX) is not Support.NATIVE:
-            assert found("cabin or loft") == ["2", "3"], "or joins neighbours"
+        assert found("cabin or loft") == ["2", "3"], "or joins neighbours"
+        assert found("sea cabin or loft") == ["2"], "sea is still required"
+        assert found('sea "sea view" or cottage -garden') == ["4"]
 
     def test_a_phrase_matches_its_words_in_order(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

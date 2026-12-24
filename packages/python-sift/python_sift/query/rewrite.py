@@ -146,7 +146,7 @@ class RuleSource[R]:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
-    from python_sift.query import keywords, localize, ranking, relax, spacing
+    from python_sift.query import composed, keywords, localize, ranking, relax, spacing
 
     if any(
         isinstance(b, ranking.ExactBoost | ranking.ProximityBoost) for b in spec.boosts
@@ -163,6 +163,10 @@ def rewrite(
         for rewriter in rewriters:
             spec = rewriter(index, spec, backend)
     # Last, so rules (synonyms, curations) still see the text as typed.
+    if spec.query is not None:
+        expanded = composed.expand_syntax(backend, spec.query)
+        if expanded is not spec.query:
+            spec = replace(spec, query=expanded)
     spec = keywords.whole_values(index, spec, backend)
     if (
         spec.query is not None

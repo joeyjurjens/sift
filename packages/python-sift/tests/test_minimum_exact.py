@@ -841,6 +841,29 @@ def test_words_are_split_without_stopwords_and_keep_their_terms_together(one_que
     assert not one_query
 
 
+def test_hosted_syntax_preserves_required_groups_and_exclusions(one_query):
+    backend = backends["default"]
+    backend.features = replace(
+        backend.features,
+        supported=backend.features.supported | {Feature.TEXT_USER_SYNTAX},
+    )
+    typed = UserQuery("white rose or climbing -absent", TITLE)
+    ranked = plants_for(typed).without_rewrites()
+    assert sorted(ids(ranked.execute())) == ["00", "10", "20", "30", "40", "50"]
+    assert sorted(ids(asyncio.run(ranked.aexecute()))) == [
+        "00",
+        "10",
+        "20",
+        "30",
+        "40",
+        "50",
+    ]
+    assert isinstance(
+        plants_for(UserQuery("plant -rose", TITLE)).rewritten().query, UserQuery
+    )
+    assert not any(isinstance(spec.query, UserQuery) for spec in one_query)
+
+
 def test_words_past_meilisearchs_limit_are_searched_apart(one_query):
     backend = backends["default"]
     long = " ".join(f"w{number}" for number in range(11))

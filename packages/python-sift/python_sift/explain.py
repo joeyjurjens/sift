@@ -340,7 +340,11 @@ def _features(
             support[Feature.PAGINATION_CURSOR_BY_RELEVANCE] = Support.EMULATED
     counting = minimum.needed(backend, spec)
     if counting:
-        for feature in (Feature.TEXT_RELAX, Feature.TEXT_SPLIT_JOIN):
+        for feature in (
+            Feature.TEXT_RELAX,
+            Feature.TEXT_SPLIT_JOIN,
+            Feature.TEXT_USER_SYNTAX,
+        ):
             if feature in support:
                 support[feature] = Support.EMULATED
     if support.get(Feature.VECTOR_HYBRID) is Support.NATIVE and (
@@ -400,6 +404,8 @@ def _report(
         notes.append("Requested page extends beyond the backend result window.")
     if features.get(Feature.VECTOR_HYBRID) is Support.EMULATED:
         notes.append("sift fuses text and vector rankings by reciprocal rank.")
+    if minimum.needed(backend, spec):
+        notes.append("sift combines separate match sets before sorting and paging.")
     # A position cursor reads ordinary numbered pages, each reranked in full.
     page = (
         replace(spec, after=None, after_sort="")

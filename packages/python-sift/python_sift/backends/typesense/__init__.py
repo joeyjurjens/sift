@@ -27,9 +27,8 @@ How sift maps onto Typesense:
   leaves (``!=``, ``:!=[...]``, opposite comparisons). Negated ``startswith``
   and geo filters raise ``UnsupportedFeature``.
 - Field boosts become ``query_by_weights`` (integers, boost x 10).
-- Typesense has one query string per search, so text queries must be a
-  single ``Match``/``Phrase``/``Fuzzy``/``Autocomplete`` (optionally
-  ``Pinned``, which uses native ``pinned_hits``).
+- Typesense has one query string per search. sift combines separate
+  searches for Boolean text queries and typed ``or`` alternatives.
 - Multi-select, histogram, range and stats facets are emulated with extra
   searches, sent with the search in one multi-search request; histogram
   buckets take a second one, once the field's bounds are known.

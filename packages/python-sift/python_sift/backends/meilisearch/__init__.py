@@ -27,9 +27,8 @@ How sift maps onto Meilisearch:
 - Nested fields' elements are stored a second time in ``sift_e_<field>``, one
   key per sub-field and position, so ``match()`` can filter the positions one by one. How
   many there are is asked first, in a request of its own.
-- Meilisearch has one query string per search, so text queries must be a
-  single ``Match``/``Phrase``/``Fuzzy``/``Autocomplete`` (optionally
-  ``Pinned``); ``And``/``Or`` of text raises ``UnsupportedFeature``. Every
+- Meilisearch has one query string per search. sift combines separate
+  searches for Boolean text queries and typed ``or`` alternatives. Every
   word is typo-tolerant, so ``Fuzzy`` is a plain query here.
 - Pinned results, disjunctive facets and histogram, range and stats facets
   are emulated with extra queries, sent together in multi-search requests:

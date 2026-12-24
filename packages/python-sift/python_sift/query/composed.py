@@ -37,6 +37,7 @@ from python_sift.query.nodes import (
     TextNode,
     UserQuery,
     ValueMatch,
+    transform,
 )
 from python_sift.text.words import WORD, words
 
@@ -257,11 +258,34 @@ def _exact_fuzzy(backend: "BaseBackend", node: Fuzzy, left_out: frozenset[str]) 
     return Or((*others, last))
 
 
-def _typed_syntax(node: UserQuery, most: int | None) -> Node:
+def expand_syntax(backend: "BaseBackend", query: Node) -> Node:
+    """Keep the original input for rules, but never send an approximation of
+    typed alternatives to an engine with only one query string."""
+    if backend.family not in _ENGINES or not any(
+        isinstance(node, UserQuery) for node in query.walk()
+    ):
+        return query
+    most = MEILISEARCH_WORDS if backend.family == "meilisearch" else None
+
+    def expand(node: Node) -> Node:
+        if isinstance(node, UserQuery):
+            return _typed_syntax(node, most, standalone=True)
+        return node
+
+    return transform(query, expand)
+
+
+def _typed_syntax(
+    node: UserQuery, most: int | None, *, standalone: bool = False
+) -> Node:
     """``node`` as a tree where the engine doesn't read its syntax in full."""
     parsed = syntax.parse(node.text)
     items = len(parsed.groups) + len(parsed.excluded)
-    if parsed.groups and not parsed.has_or and (most is None or items <= most):
+    if (
+        (standalone or parsed.groups)
+        and not parsed.has_or
+        and (most is None or items <= most)
+    ):
         return node
     tree = syntax.to_node(
         replace(parsed, excluded=()), node.fields, prefix_last=node.prefix_last

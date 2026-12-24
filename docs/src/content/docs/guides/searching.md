@@ -245,7 +245,7 @@ ArticleIndex.search(sift.UserQuery('climate "carbon tax" -opinion'))
 | `-opinion`, `-"press release"` | Not this word or phrase |
 | `cabin or cottage` | Either word |
 
-Anything else is read as plain words, so no input can make a search fail. Meilisearch and Typesense read quotes and `-` themselves. They can't express `or`, so on those engines a query with `or` matches any of the words.
+Anything else is read as plain words. Meilisearch and Typesense read quotes and `-` themselves. For `or`, sift [combines the alternatives](#combining-text-queries) on those engines, with the same limits as an explicit combination. For example, `forest cabin or cottage` requires “forest” and either “cabin” or “cottage”.
 
 Search parameters turn this on with `python_sift.params.Query(syntax=True)`.
 
