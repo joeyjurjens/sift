@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.db.models import F, Max, Q, Sum
 from django.db.models.functions import NullIf
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -58,6 +58,7 @@ class QueryRow:
     previous: int = 0
     """Searches in the period before."""
     previous_zero: int = 0
+    visitors: int = 0
     finds_now: int | None = None
     """For searches that found nothing: how many results they find today."""
     rules: list[str] = field(default_factory=list)
@@ -217,9 +218,31 @@ class Insights(IndexPage):
         rows = SearchQueryDay.objects.filter(index_name=name)
         current = rows.filter(day__gte=start, day__lte=today)
         previous = rows.filter(day__gte=before, day__lt=start)
+        top = self._rows(current, previous, "-total", SHOWN)
+        minimum = recording.suggest_min_visitors()
+        cases = [
+            {
+                "name": f"Search {number}",
+                "query": row.query,
+                "has_results": True,
+                "top": 1,
+            }
+            for number, row in enumerate(top, 1)
+            if row.visitors >= minimum and row.searches and not row.zero_results
+        ]
+        if request.GET.get("download") == "cases" and cases:
+            return JsonResponse(
+                cases,
+                safe=False,
+                json_dumps_params={"indent": 2, "ensure_ascii": False},
+                headers={
+                    "Content-Disposition": 'attachment; filename="relevance-cases.json"',
+                    "Cache-Control": "private, no-store",
+                },
+            )
+        context["case_count"] = len(cases)
         totals, earlier = _totals(current), _totals(previous)
         daily = _days(current, start, days)
-        top = self._rows(current, previous, "-total", SHOWN)
         empty = self._rows(current, previous, "-zero", SHOWN)
         regressions = _regressions(rows.filter(day__range=(before, today)), start)
         self._check_fixes(empty[:FIXES_CHECKED], start)
@@ -420,6 +443,7 @@ class Insights(IndexPage):
                 ),
                 clicked=Sum("clicks"),
                 positions=Sum("click_positions"),
+                audience=Sum("visitors"),
             )
             .order_by(order, "query")
         )
@@ -433,6 +457,7 @@ class Insights(IndexPage):
                 item["last"],
                 item["clicked"] or 0,
                 item["positions"] or 0,
+                visitors=item["audience"],
             )
             for item in grouped[:limit]
         ]

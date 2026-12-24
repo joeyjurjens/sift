@@ -35,6 +35,8 @@ At the top it shows the number of searches, the number of distinct searches, the
 
 **Searches finding nothing more often** flags queries whose share of searches without results rose by at least 10 percentage points compared with the previous period. Each query needs at least 20 searches in both periods. The list shows up to 20 queries, starting with those where the higher rate accounts for the most extra searches without results. Use **Try it** to check what the query finds today.
 
+Under **Most searched**, download [relevance cases](../guides/testing-relevance.md#keep-cases-in-a-json-file) to check that popular searches still find something after a change. The download includes queries from the top 20 that always returned results in the selected period and met `suggest_min_visitors` across those days. It contains visitor text, so review it before sharing. Run `python manage.py sift relevance relevance-cases.json --index news.article` with your index name. For stricter checks, add expected document ids or grades.
+
 The list of searches that found nothing has the most frequent first. Each one is run again when you open the page, so you can see whether it finds results now and which rules already apply to it. **Try it** opens the search in the console's **Try a search**. **Pin results** starts pinned results for it. **Add synonyms** starts a synonym rule for it.
 
 The list of the most frequent searches shows each search's trend, click-through rate, and the positions of the results people clicked. A low click-through rate, or clicks far down the list, suggests the best results aren't at the top.

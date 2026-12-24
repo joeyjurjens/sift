@@ -161,6 +161,9 @@
 <section class="sift-card" aria-labelledby="sift-top-title">
   <header>
     <h2 id="sift-top-title">{% translate "Most searched" %}</h2>
+    {% if case_count %}
+    <p><a href="?days={{ days }}&amp;download=cases">{% blocktranslate count count=case_count %}Download {{ count }} relevance case{% plural %}Download {{ count }} relevance cases{% endblocktranslate %}</a> · {% translate "Check that popular searches that always found something still do. Review visitor text before sharing." %}</p>
+    {% endif %}
     <div class="sift-intro">{% translate "Worth checking that their first results are the right ones." %}{% include "sift/console/help.html" with label=_("most searched") text=_("A low click-through, or clicks far down the results, says the best results aren't on top. Curate the search to pin them.") %}</div>
   </header>
   {% if top %}

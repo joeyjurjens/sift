@@ -199,6 +199,29 @@ def test_insights_compare_periods_and_check_what_found_nothing(admin_client):
     assert "ancient" in longer
 
 
+def test_insights_export_successful_popular_searches_as_cases(
+    admin_client, tmp_path, settings
+):
+    from python_sift.relevance import load_relevance_cases
+
+    settings.SEARCH_ANALYTICS = {"suggest_min_visitors": 10}
+    day("café", 1, 8, visitors=6)
+    day("café", 6, 8, visitors=4)
+    day("private", 2, 20, visitors=1)
+    day("miss", 1, 30, visitors=15)
+    day("miss", 3, 1, zero=1)
+    day("old", 7, 40, visitors=40)
+    page = admin_client.get(INSIGHTS, {"days": 7})
+    assert "Download 1 relevance case" in page.content.decode()
+    result = admin_client.get(INSIGHTS, {"days": 7, "download": "cases"})
+    assert "no-store" in result["Cache-Control"]
+    assert "attachment" in result["Content-Disposition"]
+    path = tmp_path / "cases.json"
+    path.write_bytes(result.content)
+    (case,) = load_relevance_cases(path)
+    assert case.query == "café" and case.has_results and case.top == 1
+
+
 def test_insights_compare_miss_rates_across_all_days(admin_client):
     day("desk", 7, 20, zero=2)
     day("desk", 6, 10, zero=4)
@@ -239,6 +262,10 @@ def test_insights_need_permission_to_see_queries(client):
     client.force_login(viewer)
     page = client.get(INSIGHTS).content.decode()
     assert "Can view recorded search" in page and "zzz" not in page
+    day("private", 1, 50, visitors=50)
+    denied = client.get(INSIGHTS, {"download": "cases"})
+    assert "Content-Disposition" not in denied
+    assert "private" not in denied.content.decode()
 
 
 def test_insights_and_its_section_need_analytics_installed(admin_client, settings):
