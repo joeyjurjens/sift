@@ -131,6 +131,28 @@ def test_a_form_the_engine_would_refuse_is_an_error():
     assert message.id == "django_sift.E101" and message.is_serious()
 
 
+def test_checks_catch_invalid_query_filters_without_typing_the_phrase(monkeypatch):
+    from django_sift.forms import QueryField, SearchForm
+    from python_sift.interpret import QueryFilters
+    from python_sift.testing import ConformancePlaceIndex
+
+    class Misconfigured(SearchForm):
+        q = QueryField(
+            extract=QueryFilters(
+                {"apartments": ConformancePlaceIndex.kind == "apartment"}
+            )
+        )
+
+        class Meta:
+            index = _article_index()
+
+    monkeypatch.setattr(
+        django_checks, "search_forms", lambda index, views: [("invalid", Misconfigured)]
+    )
+    issues = django_checks.find_issues([_article_index()])
+    assert any(i.id == "sift.E104" and "apartments" in i.message for i in issues)
+
+
 def test_the_command_fails_ci_when_a_search_would():
     out = StringIO()
     call_command("sift", "check", stdout=out)

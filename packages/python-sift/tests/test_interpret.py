@@ -38,6 +38,26 @@ class SyntaxParams(Params):
     q = Query(extract=RULES, syntax=True)
 
 
+def test_inherited_filter_rules_are_checked_against_the_target_index():
+    class Base(sift.SearchParams):
+        q = Query(extract=RULES)
+
+    class Other(sift.Index):
+        kind = sift.KeywordField()
+
+        class Meta:
+            name = "other_places"
+
+    with pytest.raises(sift.ConfigurationError, match="apartments.*kind.*filterable"):
+
+        class OtherParams(Base):
+            class Meta:
+                index = Other
+
+    with pytest.raises(sift.ConfigurationError, match="under.*price"):
+        QueryFilters({"under": Bound(Place.price, "lt")}).validate(Other)
+
+
 def ids(search) -> list[str]:
     return [hit.id for hit in search.execute()]
 

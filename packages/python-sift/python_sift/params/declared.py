@@ -49,8 +49,15 @@ class SearchParams:
             if isinstance(value, Param):
                 collected[name] = value
         cls.params = collected
+        index = getattr(getattr(cls, "Meta", None), "index", None)
         seen: dict[str, str] = {}
         for name, param in collected.items():
+            if (
+                isinstance(param, Query)
+                and param.extract is not None
+                and index is not None
+            ):
+                param.extract.validate(index)
             for key in param.keys():
                 if key in seen:
                     raise ConfigurationError(

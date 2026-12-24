@@ -211,6 +211,9 @@ def form_searches(
     """Each search form's search, with nothing typed and with text."""
     found: Named = []
     for what, form_class in search_forms(index, views):
+        for field in form_class.base_fields.values():
+            if isinstance(field, QueryField) and field.param.extract is not None:
+                field.param.extract.validate(index)
         found.append((what, form_class(data={}).apply_to(index.search())))
         if texts := _texts(form_class):
             typed = dict.fromkeys(texts, sift_checks.SAMPLE)

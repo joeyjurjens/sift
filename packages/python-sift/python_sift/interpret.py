@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from python_sift.backends.base.steps import Steps
-from python_sift.exceptions import ConfigurationError
+from python_sift.exceptions import ConfigurationError, FieldError
 from python_sift.query import corrections
 from python_sift.query.nodes import (
     Compare,
@@ -165,7 +165,8 @@ class QueryFilters:
 
     def __init__(self, rules: Mapping[str, Node | Bound]) -> None:
         self._root = _Branch()
-        for phrase, rule in rules.items():
+        self._entries = tuple(rules.items())
+        for phrase, rule in self._entries:
             if not isinstance(rule, Node | Bound):
                 raise ConfigurationError(f"Expected a filter or Bound for {phrase!r}.")
             if isinstance(rule, Node) and any(
@@ -189,6 +190,27 @@ class QueryFilters:
             if branch.rule is not None:
                 raise ConfigurationError(f"Duplicate filter phrase: {phrase!r}.")
             branch.rule = rule
+
+    def validate(self, index: type["Index"]) -> None:
+        """Check every rule against the index, including rarely typed phrases."""
+        search = index.search()
+        for phrase, rule in self._entries:
+            try:
+                if isinstance(rule, Bound):
+                    target = index.get_field(rule.field.name)
+                    if (
+                        not target.filterable
+                        or target.type_name != rule.field.type_name
+                    ):
+                        raise FieldError(
+                            f"{rule.field.name!r} must be a filterable {rule.field.type_name} field."
+                        )
+                else:
+                    search.filter(rule)
+            except FieldError as error:
+                raise ConfigurationError(
+                    f"Invalid filter phrase {phrase!r} on {index._meta.name}: {error}"
+                ) from error
 
     def parse(self, text: str) -> Interpretation:
         tokens = list(_TOKEN.finditer(text))

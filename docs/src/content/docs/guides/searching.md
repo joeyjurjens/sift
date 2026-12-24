@@ -279,7 +279,7 @@ Matching goes from left to right, ignoring case and choosing the longest matchin
 
 `Bound` reads the next token as the field's number or date. Use `lt`, `lte`, `gt` or `gte` for less than, at most, greater than or at least. Invalid values such as "under many" stay text.
 
-A rule must be a filter. `QueryFilters` raises `ConfigurationError` for text queries such as `Match` and for vector queries.
+A rule must be a filter. `QueryFilters` raises `ConfigurationError` for text queries such as `Match` and for vector queries. `rules.validate(PlaceIndex)` checks all phrases against the index without running a search. `SearchParams` does this when you declare the class, and Django checks search forms with `manage.py check`.
 
 For [search parameters](../reference/search-params.md), declare `q = Query(extract=rules)`. A Django search form takes `q = QueryField(extract=rules)`. Both keep the original input and apply the configured profile, prefix matching or syntax to the remaining text. If the input ends in a filter phrase, as in "quiet apartments", the visitor has finished typing "quiet", so it only matches as a whole word.
 
