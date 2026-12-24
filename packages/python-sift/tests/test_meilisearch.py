@@ -1094,6 +1094,26 @@ class TestMeilisearchBackend(BackendConformance):
         ordered = pinned.order_by(index.price.asc()).execute()
         assert [hit.id for hit in ordered] == ["2", "3", "1", "4"]
 
+    @pytest.mark.parametrize("pins", [("4",), ("4", "2")])
+    def test_pins_lead_their_group_only_once(self, search, pins, backend, monkeypatch):
+        index = ConformancePlaceIndex
+        ranked = (
+            search.query(sift.Pinned(pins, sift.Everything()))
+            .order_by(index.price.desc())
+            .collapse(index.kind)
+            .facet(index.kind.terms())
+            .only(index.title)
+        )
+        found = ranked.execute()
+        assert [hit.id for hit in found] == ["4", "1", "3"]
+        assert found.total == 3
+        assert all(hit.doc.kind is None for hit in found)
+        assert sum(bucket.count for bucket in found.facets[index.kind].buckets) == 4
+        assert [hit.id for hit in ranked.scan(size=1)] == ["4", "1", "3"]
+        monkeypatch.setattr(backend, "_hit_limit", lambda index: 4)
+        with pytest.raises(UnsupportedFeature, match="without all matches"):
+            ranked.execute()
+
     def test_distance_and_pinned_sorts_continue_by_position(self, search) -> None:
         index = ConformancePlaceIndex
         nearby = search.order_by(index.location.by_distance(sift.GeoPoint(52.37, 4.9)))

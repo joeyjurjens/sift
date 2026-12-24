@@ -146,6 +146,8 @@ With `native()` the hook can change which documents match. In that case sift cou
 
 These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
 
+When you combine `collapse()` with pins, sift groups the merged ranking so a pinned document and another from the same group never occupy two slots. This needs every match, up to 10,000 and fewer than the live `max_total_hits`. Facets still count the uncollapsed search.
+
 These features are unsupported:
 
 - text queries combined with vector queries, except through `hybrid()`;

@@ -66,7 +66,7 @@ from python_sift.exceptions import BackendError, DocumentError, UnsupportedFeatu
 from python_sift.query import stopwords, synonyms
 from python_sift.query.evaluate import stored_values
 from python_sift.query.facets import TermsFacet
-from python_sift.query.nodes import AnyOf, DocumentIds, Hybrid, TextNode
+from python_sift.query.nodes import AnyOf, DocumentIds, Hybrid, Pinned, TextNode
 from python_sift.query.synonyms import Synonyms
 from python_sift.query.typos import Typos
 from python_sift.results import Bucket, Results
@@ -531,6 +531,45 @@ class MeilisearchBackend(BaseBackend):
             raise _refused(message or response.text[:500])
         return response.json()["results"]
 
+    def _pinned_groups[I: "Index"](
+        self, index: type[I], spec: "SearchSpec", field: str
+    ) -> Steps[Results[I]]:
+        from python_sift.query.search import stored_names
+
+        # Pins are fetched separately, so native distinct would still return
+        # another document from a pinned group. Group the merged ranking.
+        limit = min(
+            self.max_total_hits, (yield self.blocking(lambda: self._hit_limit(index)))
+        )
+        fields = spec.fields
+        if fields is not None:
+            fields = stored_names(index, (*fields, field))
+        batch = replace(
+            spec,
+            collapse=None,
+            fields=fields,
+            page=1,
+            page_size=min(limit, MAX_COUNTED_DOCUMENTS),
+        )
+        found = yield from self._search(index, batch)
+        if (
+            found.total >= limit
+            or len(found) != found.total
+            or len({hit.id for hit in found}) != found.total
+        ):
+            raise UnsupportedFeature(
+                "collapsing pinned results without all matches",
+                backend=self.alias,
+                hint="Narrow the search or increase max_total_hits and run sift setup.",
+            )
+        groups = {}
+        for item in found:
+            value = facet_key(item.doc._data.get(field))
+            groups.setdefault((value, item.id if value is None else None), item)
+        start = (spec.page - 1) * spec.page_size
+        page = tuple(groups.values())[start : start + spec.page_size]
+        return replace(found, spec=spec, hits=page, total=len(groups))
+
     def _search[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> Steps["Results[I]"]:
@@ -538,6 +577,8 @@ class MeilisearchBackend(BaseBackend):
         to look at; pinned documents, when pinning (they shift the page);
         then the search with its facet queries; then histogram buckets, once
         their bounds are known."""
+        if spec.collapse is not None and isinstance(spec.query, Pinned):
+            return (yield from self._pinned_groups(index, spec, spec.collapse))
         elements = yield from self._elements(index, spec)
         search_plan = self.plan(index, spec, elements)
         ranges = RangeCounting(index, search_plan, backend=self.alias)
