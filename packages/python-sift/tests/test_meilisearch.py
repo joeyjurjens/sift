@@ -949,6 +949,40 @@ class TestMeilisearchBackend(BackendConformance):
     def alias(self, meilisearch_backend: str) -> str:
         return meilisearch_backend
 
+    def test_sparse_hybrid_keeps_only_matching_unembedded_documents(
+        self, backend, loaded
+    ):
+        class Images(sift.Index):
+            title = sift.TextField()
+            embedding = sift.VectorField(dims=3, null=True)
+
+            class Meta:
+                name = "sift_sparse_hybrid"
+
+        search = loaded.ensure(
+            backend,
+            Images,
+            [
+                {"id": 1, "title": "first", "embedding": (1, 0, 0)},
+                {"id": 2, "title": "missing", "embedding": None},
+                {"id": 3, "title": "other", "embedding": None},
+            ],
+        )
+        near = Images.embedding.nearest((1, 0, 0), k=5)
+        semantic = search.hybrid("absent", near, semantic_ratio=1).execute()
+        assert [hit.id for hit in semantic] == ["1"]
+        mixed = search.hybrid("missing", near).execute()
+        assert sorted(hit.id for hit in mixed) == ["1", "2"]
+        backend.setup(Images)
+        live = backend.client.index(backend.index_uid(Images))
+        legacy = {"sift_key": "legacy", "_vectors": {"sift_embedding": None}}
+        backend.wait(live.add_documents([legacy]))
+        with pytest.raises(ConfigurationError, match="sift rebuild"):
+            backend.setup(Images)
+        backend.wait(live.update_filterable_attributes(["sift_key"]))
+        with pytest.raises(ConfigurationError, match="sift rebuild"):
+            backend.setup(Images)
+
     def test_hybrid_pages_keep_the_raw_engine_window(self, search):
         near = ConformancePlaceIndex.embedding.nearest((1, 0, 0), k=2)
         found = search.hybrid("forest", near).page(2, size=1).execute()

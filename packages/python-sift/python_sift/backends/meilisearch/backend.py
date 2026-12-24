@@ -49,6 +49,8 @@ from python_sift.backends.meilisearch.schema import (
     settings_for,
     to_meili,
     typo_tolerance,
+    vector_presence,
+    vectors_of,
 )
 from python_sift.backends.meilisearch.values import (
     COUNT_PREFIX,
@@ -64,7 +66,12 @@ from python_sift.backends.meilisearch.values import (
     facet_key,
     keyable,
 )
-from python_sift.exceptions import BackendError, DocumentError, UnsupportedFeature
+from python_sift.exceptions import (
+    BackendError,
+    ConfigurationError,
+    DocumentError,
+    UnsupportedFeature,
+)
 from python_sift.query import stopwords, synonyms
 from python_sift.query.evaluate import stored_values
 from python_sift.query.facets import TermsFacet, selection_filters
@@ -173,7 +180,12 @@ def staging_uid(uid: str) -> str:
 
 
 def _refused(message: str) -> BackendError:
-    if "sift_tokens_" in message:
+    if "sift_has_vector_" in message:
+        message += (
+            " Rebuild the index (sift rebuild) for nullable vectors. If you set "
+            "filterableAttributes, include each sift_has_vector_<field> attribute."
+        )
+    elif "sift_tokens_" in message:
         message += (
             " Rebuild the index (sift rebuild) after adding a custom analyzer. "
             "If you set filterableAttributes, include the analyzer's token attribute."
@@ -356,10 +368,38 @@ class MeilisearchBackend(BaseBackend):
         self.create_index(index, uid)
 
     def _check_covered(self, index: type["Index"], uid: str) -> None:
-        """Raise when the index holds documents without the positions
-        ``match()`` filters by, before anything is written among them."""
+        """Check derived attributes before mixing new and old documents."""
         fields = matchable(index)
-        if not fields or not self.index_exists(uid):
+        flags = [
+            vector_presence(name)
+            for name, field in vectors_of(index).items()
+            if field.null
+        ]
+        if not (fields or flags) or not self.index_exists(uid):
+            return
+        if flags:
+            query = {
+                "indexUid": uid,
+                "q": "",
+                "filter": " OR ".join(f"{flag} NOT EXISTS" for flag in flags),
+                "page": 1,
+                "hitsPerPage": 0,
+            }
+            try:
+                (coverage,) = self._multi([query])
+                missing = coverage["totalHits"]
+            except BackendError as error:
+                if not any(
+                    f"attribute `{flag}`" in str(error).lower() for flag in flags
+                ):
+                    raise
+                missing = self.client.index(uid).get_stats().number_of_documents
+            if missing:
+                raise ConfigurationError(
+                    f"{uid} lacks nullable vector flags ({', '.join(flags)}); "
+                    "rebuild it (sift rebuild) and include these flags if you set filterableAttributes."
+                )
+        if not fields:
             return
         try:
             (response,) = self._multi([uncovered_query(uid, fields)])
@@ -899,6 +939,8 @@ class MeilisearchBackend(BaseBackend):
         return (
             isinstance(spec.query, Hybrid)
             and isinstance(spec.query.text, TextNode)
+            # Only the semantic side should exclude documents without vectors.
+            and not index.get_field(spec.query.vector.field).null
             and not spec.sort
             and spec.after is None
         )
