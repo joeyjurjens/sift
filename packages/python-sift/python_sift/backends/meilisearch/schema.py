@@ -28,6 +28,7 @@ from python_sift.query import typos
 from python_sift.query.typos import Typos
 from python_sift.schema.fields import Field, VectorField
 from python_sift.schema.index import Document
+from python_sift.schema.popularity import ranking_fields
 from python_sift.text import languages
 
 if TYPE_CHECKING:
@@ -156,6 +157,19 @@ def _ranked(rules: list[str]) -> list[str]:
     return ["sort", *ranked]
 
 
+def _popularity_rules(index: type["Index"]) -> list[str]:
+    """Popular documents first among equal matches. As the last rules, in
+    every search by relevance: boosts change the score before them."""
+    return [f"{attribute(index, field.name)}:desc" for field in ranking_fields(index)]
+
+
+def ranks_by_field(index: type["Index"], settings: Json) -> bool:
+    """Whether the index's ranking rules read fields; ``settings`` are the
+    project's own, whose rules replace sift's."""
+    rules = settings.get("rankingRules", _popularity_rules(index))
+    return any(rule.endswith((":asc", ":desc")) for rule in rules)
+
+
 def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     fields = index.get_fields()
     # Meilisearch ranks matches in earlier attributes higher; a stable sort
@@ -186,7 +200,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
         "searchableAttributes": [boost.field for boost in searchable] or ["*"],
         "filterableAttributes": sorted(filterable),
         "sortableAttributes": sorted(sortable),
-        "rankingRules": _ranked(ranking_rules),
+        "rankingRules": [*_ranked(ranking_rules), *_popularity_rules(index)],
     }
     localized = [
         {"attributePatterns": [name], "locales": [language.iso3]}

@@ -8,6 +8,7 @@ import python_sift as sift
 from python_sift import indexing
 from python_sift.backends.base.features import Feature, Limits
 from python_sift.backends.base.handler import backends
+from python_sift.query import picking
 from python_sift.query.cursor import Snapshot
 from python_sift.query.search import Search
 from python_sift.results import Bucket
@@ -104,6 +105,13 @@ def test_boosts_do_not_change_which_nearest_product_counts():
     search = shirts(3).query(nearest).boost(ShirtIndex.popularity)
     colors = search.execute().facets[ShirtIndex.variants.color].buckets
     assert colors == (Bucket("red", 1, True), Bucket("green", 0, True))
+
+
+def test_ranking_rules_only_reach_the_search_for_the_hits():
+    plan = picking.plan(shirts(3))
+    assert plan is not None
+    assert plan.main.spec.ranked
+    assert not plan.counting.spec.ranked
 
 
 @pytest.fixture

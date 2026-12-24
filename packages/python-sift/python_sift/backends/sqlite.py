@@ -28,6 +28,7 @@ a Django database instead.
 import datetime as dt
 import json
 import math
+import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -85,6 +86,9 @@ _FIELDS = 64
 _DELETE_BATCH = 500
 # SQLite caps the selects in one compound select (SQLITE_MAX_COMPOUND_SELECT).
 _COMPOUND_SELECTS = 500
+_CANT_RUN = re.compile(
+    "too (many|large|big|long|complex)|syntax error|no such|overflow"
+)
 _TYPO_SHARE = 0.5
 """What a word with typos counts for against one spelled right."""
 
@@ -583,6 +587,8 @@ class SQLiteBackend(SqlBackend):
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
+                Feature.RANKING_BOOST_IF,
+                Feature.RANKING_BOOST_SCORE,
                 Feature.RESULTS_COLLAPSE,
                 Feature.TEXT_SUGGEST,
                 Feature.FACET_TERMS,
@@ -654,6 +660,15 @@ class SQLiteBackend(SqlBackend):
             sa.UniqueConstraint("index_name", "doc_id"),
             sqlite_autoincrement=True,
         )
+
+    def refused(self, error: Exception) -> bool:
+        # SQLite has one kind of error for a statement it can't run and for
+        # a database that's locked.
+        kinds = {kind.__name__ for kind in type(error).__mro__}
+        message = str(getattr(error, "orig", None) or error)
+        if "OperationalError" in kinds and _CANT_RUN.search(message):
+            return True
+        return super().refused(error)
 
     def scalar(self, name: str) -> Expr:
         return sa.func.json_extract(self.table.c.data, _path(name))

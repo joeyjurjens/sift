@@ -2,17 +2,34 @@
 
 import asyncio
 import datetime as dt
+import math
 import pickle
+from collections.abc import Iterable
 
 import pytest
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query.nodes import Fuzzy, Phrase
+from python_sift.query.nodes import (
+    DocumentIds,
+    Everything,
+    Fuzzy,
+    Match,
+    Phrase,
+    Pinned,
+)
 from python_sift.query.search import Search
-from python_sift.schema.fields import GeoPoint
-from python_sift.testing.base import ConformanceBase, requires, run_async
+from python_sift.schema.fields import GeoPoint, KeywordField, TextField, VectorField
+from python_sift.schema.index import Index
+from python_sift.testing.base import (
+    ConformanceBase,
+    Loaded,
+    aids,
+    ids,
+    requires,
+    run_async,
+)
 from python_sift.testing.documents import ConformancePlaceIndex
 
 
@@ -115,6 +132,91 @@ class SearchingConformance(ConformanceBase):
         self, backend: BaseBackend
     ) -> None:
         assert backend.check() == []
+
+    def test_documents_without_a_value_are_groups_of_their_own(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        requires(backend, Feature.RESULTS_COLLAPSE)
+
+        class Prints(Index):
+            title = TextField(searchable=True)
+            series = KeywordField(filterable=True, facetable=True, null=True)
+            at = VectorField(dims=2)
+
+            class Meta:
+                name = "sift_conformance_prints"
+
+        def series(number: int) -> str | None:
+            return None if number % 4 == 0 else f"series {number % 7}"
+
+        def groups(numbers: Iterable[int]) -> int:
+            found = [series(number) for number in numbers]
+            return found.count(None) + len(set(found) - {None})
+
+        rows = [
+            {
+                "id": n,
+                "title": "blue print" if n % 2 else "print",
+                "series": series(n),
+                "at": (math.cos(n / 40), math.sin(n / 40)),
+            }
+            for n in range(40)
+        ]
+        search = loaded.ensure(backend, Prints, rows)
+        near = Prints.at.nearest((1, 0), k=25)
+        cases: dict[str, tuple[Search[Prints], int]] = {
+            "everything": (search, groups(range(40))),
+            "few": (search.filter(DocumentIds(("0", "4", "1", "8"))), 4),
+            "without any": (search.filter(~Prints.series.exists()), 10),
+        }
+        if backend.features.has(Feature.TEXT_MATCH):
+            cases["text"] = (search.query("blue"), groups(range(1, 40, 2)))
+            cases["nothing"] = (search.query("green"), 0)
+        if backend.features.has(Feature.VECTOR_NEAREST):
+            cases["nearest"] = (search.query(near), groups(range(25)))
+        if backend.features.has(Feature.VECTOR_HYBRID):
+            cases["hybrid"] = (
+                search.query("blue").hybrid("blue", near),
+                groups({*range(25), *range(1, 40, 2)}),
+            )
+        if backend.features.has(Feature.RANKING_PINNED):
+            # Two of one group, one without a group and one that isn't there.
+            pins = ("8", "9", "2", "missing")
+            cases["pins"] = (
+                search.query(Pinned(pins, Everything())),
+                groups(range(40)),
+            )
+            if backend.features.has(Feature.TEXT_MATCH):
+                cases["pins on text"] = (
+                    search.query(Pinned(pins, Match("blue"))),
+                    groups({8, 9, 2, *range(1, 40, 2)}),
+                )
+            if backend.features.has(Feature.VECTOR_NEAREST):
+                cases["pins on the nearest"] = (
+                    search.query(Pinned(("38", "9"), near)),
+                    groups({38, *range(25)}),
+                )
+        for name, (ranked, expected) in cases.items():
+            grouped = ranked.collapse(Prints.series)
+            whole = grouped.page(1, size=50).execute()
+            assert (len(whole), whole.total) == (expected, expected), name
+            found = [hit.id for hit in whole]
+            pages = max(1, -(-expected // 6))
+            walked = [ids(grouped.page(n, size=6)) for n in range(1, pages + 1)]
+            assert [key for page in walked for key in page] == found, name
+            assert all(walked) or not expected, "no page on offer is empty"
+            assert grouped.page(1, size=6).execute().num_pages == pages, name
+            assert run_async(backend, aids(grouped.page(1, size=50))) == found
+            named = [series(int(key)) for key in found if series(int(key))]
+            assert len(named) == len(set(named)), name
+            # Facets of a hybrid search are the text's where sift ranks it, and
+            # an engine that does so itself may not while collapsing.
+            if name != "hybrid" and backend.features.has(Feature.FACET_TERMS):
+                facet = Prints.series.terms(size=10)
+                counted = grouped.facet(facet).execute()
+                plain = ranked.facet(facet).execute()
+                assert counted.total == expected, name
+                assert counted.facets == plain.facets, name
 
     def test_undeclared_features_raise(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

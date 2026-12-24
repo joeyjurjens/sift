@@ -1,6 +1,8 @@
 """Elasticsearch-family responses as sift results."""
 
 import datetime as dt
+from dataclasses import replace
+from functools import cmp_to_key
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base import variants
@@ -82,6 +84,40 @@ def parse_response[I: "Index"](
         total_is_exact=total["relation"] == "eq",
         facets=FacetResults(facets),
         raw=body,
+    )
+
+
+def joined[I: "Index"](
+    spec: "SearchSpec", groups: Results[I], alone: Results[I]
+) -> Results[I]:
+    """One page of the groups and of the documents that are one by themselves,
+    both from the first hit on, in the order the engine gave each."""
+    descending = [item.descending for item in spec.sort] or [True] * by_score(spec)
+
+    def compare(one: Hit[I], other: Hit[I]) -> int:
+        assert one.sort_key is not None and other.sort_key is not None
+        # The id comes last, ascending.
+        for a, b, down in zip(
+            one.sort_key, other.sort_key, [*descending, False], strict=False
+        ):
+            if a == b:
+                continue
+            if a is None or b is None:
+                return 1 if a is None else -1
+            # A missing distance is "Infinity", between numbers.
+            if isinstance(a, str) != isinstance(b, str):
+                a, b = float(a), float(b)
+            return -1 if (a > b if down else a < b) else 1
+        return 0
+
+    hits = sorted((*groups.hits, *alone.hits), key=cmp_to_key(compare))
+    start = (spec.page - 1) * spec.page_size
+    return replace(
+        groups,
+        hits=tuple(hits[start : start + spec.page_size]),
+        total=groups.total + alone.total,
+        facets=alone.facets,
+        raw=[groups.raw, alone.raw],
     )
 
 

@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     from python_sift.schema.dimensions import Varying
     from python_sift.schema.embedders import Embedder
     from python_sift.schema.grouping import Grouping
+    from python_sift.schema.index import Index
     from python_sift.schema.objects import Composite
     from python_sift.schema.translations import Translate, Translation
     from python_sift.text.analysis import Analyzer
@@ -175,6 +176,9 @@ class Field[V]:
     summary_of: "Field[Any] | None" = None
     """For a nested sub-field's smallest or largest value per document
     (``ListField.min()``): that sub-field; filled from the elements."""
+    batched: ClassVar[bool] = False
+    """Whether values come from ``read_many()`` rather than each document's
+    source object."""
 
     def __init__(
         self,
@@ -280,6 +284,11 @@ class Field[V]:
         if self.reader is not None:
             return self.reader(obj)
         return read_path(obj, self.source or self.name)
+
+    def read_many(self, index: type["Index"], ids: Sequence[str]) -> Mapping[str, Any]:
+        """For a ``batched`` field: the values of the documents ``ids``, by
+        id, read at once. A document left out has none."""
+        raise NotImplementedError
 
     def normalize(self, value: Any) -> Any:
         """Shape a prepared value before it's stored; runs after ``prepare_*``."""

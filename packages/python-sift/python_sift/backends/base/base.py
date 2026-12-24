@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from python_sift.backends.base import lifts
 from python_sift.backends.base.cache import ResultCache
 from python_sift.backends.base.facet_values import ValuePage, value_matches
 from python_sift.backends.base.features import (
@@ -21,6 +22,7 @@ from python_sift.backends.base.writes import (
     WriteResult,
 )
 from python_sift.exceptions import (
+    BackendError,
     InvalidCursor,
     InvalidSearch,
     RebuildRunning,
@@ -83,6 +85,11 @@ class BaseBackend:
     field_options: ClassVar[bool] = False
     """Whether a field's ``options[family]`` reach the engine, merged into
     its mapping or schema. Engines without settings per field ignore them."""
+    feature_hints: ClassVar[Mapping[Feature, str]] = {}
+    """What to do instead of a feature this engine lacks, for its refusal."""
+    query_errors: ClassVar[tuple[type[Exception], ...]] = ()
+    """What the engine's client raises for a request the engine refuses,
+    besides ``BackendError``."""
     request_kind: ClassVar[str] = ""
     """What ``native()`` hooks are handed, when backends share it (the SQL
     backends' ``SqlRequest``); by default each family builds its own."""
@@ -99,6 +106,7 @@ class BaseBackend:
         once a subclass's ``__init__`` has settled its features."""
         self._rebuild_checks: dict[str, tuple[float, str | None]] = {}
         self._set_up: set[str] = set()
+        self.lift_memory = lifts.Memory()
 
     def behave_like(self, other: "BaseBackend") -> None:
         """Refuse what ``other`` can't do, as well as what this one can't:
@@ -122,7 +130,7 @@ class BaseBackend:
             raise UnsupportedFeature(
                 feature.value,
                 backend=self.alias,
-                hint=hint,
+                hint=hint or (self.like or self).feature_hints.get(feature, ""),
                 like=self._imitated(self._own_features.has(feature)),
             )
 
@@ -179,8 +187,7 @@ class BaseBackend:
             self._require_hookable_like_engine()
         if any(sort.origin is not None for sort in spec.sort):
             self.require(Feature.SORT_GEO_DISTANCE)
-        if spec.boosts:
-            self.require(Feature.RANKING_BOOST)
+        self.check_boosts(spec, index)
         if spec.collapse is not None:
             self.require(Feature.RESULTS_COLLAPSE)
             if spec.after is not None:
@@ -229,6 +236,44 @@ class BaseBackend:
                 hint=f"The maximum is {limits.max_page_size}.",
             )
 
+    def check_boosts(
+        self, spec: "SearchSpec", index: type["Index"] | None = None
+    ) -> None:
+        """Refuse the boosts of ``spec`` this backend can't rank by, however
+        many documents match."""
+        values = len(ranking.by_value(spec.boosts))
+        if values:
+            self.require(Feature.RANKING_BOOST)
+        if len(spec.boosts) > values:
+            self.require(Feature.RANKING_BOOST_IF)
+        limits = self.features.limits
+        conditions = len(set(ranking.conditions(spec.boosts)))
+        most = limits.max_boost_conditions
+        if most is not None and conditions > most:
+            raise UnsupportedFeature(
+                f"boosting by {conditions} conditions in one search",
+                backend=self.alias,
+                hint=f"The maximum is {most}. Join conditions that get the same "
+                "factor with |.",
+            )
+        most = limits.max_boost_values
+        if most is not None and values > most:
+            raise UnsupportedFeature(
+                f"boosting by {values} values in one search",
+                backend=self.alias,
+                hint=f"The maximum is {most}. Store one number that combines them.",
+            )
+
+    def can_boost(self, index: type["Index"], spec: "SearchSpec") -> bool:
+        """Whether a search can have the boosts of ``spec``, for code that
+        adds some by itself: it leaves out what would make the search fail."""
+        try:
+            self.require_nodes(ranking.conditions(spec.boosts))
+            self.check_boosts(spec, index)
+        except UnsupportedFeature:
+            return False
+        return True
+
     def _cache_for(self, spec: "SearchSpec") -> "ResultCache | None":
         # Native hooks are code, which can't be part of a cache key.
         # Snapshot searches see a point in time, not the index as cached.
@@ -273,7 +318,22 @@ class BaseBackend:
         self, index: type[I], spec: "SearchSpec"
     ) -> Steps["Results[I]"]:
         """One search, from the spec to results: the logic both ``execute``
-        and ``aexecute`` run, cheapest checks first."""
+        and ``aexecute`` run."""
+        spec = lifts.resumed(self, spec)
+        if spec.lifts and spec.boosts:
+            return (yield from lifts.search(self, index, spec))
+        return (yield from self._whole_search(index, spec))
+
+    def refused(self, error: Exception) -> bool:
+        """Whether a search failed because of what it asks, not because the
+        engine couldn't be reached or ran out of time."""
+        kinds = (UnsupportedFeature, BackendError, *self.query_errors)
+        return isinstance(error, kinds) and not isinstance(error, lifts.Unfinished)
+
+    def _whole_search[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> Steps["Results[I]"]:
+        """A search as it is, cheapest checks first."""
         if spec.snapshot is not None and hybrid.find_hybrid(spec) is not None:
             # Hybrid rankings have no cursor to carry a snapshot to the next page.
             raise UnsupportedFeature(
@@ -576,6 +636,7 @@ class BaseBackend:
             highlight=(),
             snippets=None,
             sort=(),
+            boosts=(),
             page=1,
             page_size=1,
             after=None,

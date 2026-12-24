@@ -771,6 +771,8 @@ class PostgresBackend(SqlBackend):
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
+                Feature.RANKING_BOOST_IF,
+                Feature.RANKING_BOOST_SCORE,
                 Feature.RESULTS_COLLAPSE,
                 Feature.TEXT_ANALYZE,
                 Feature.FACET_TERMS,

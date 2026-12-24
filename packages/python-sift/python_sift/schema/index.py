@@ -436,15 +436,34 @@ class Index(Record):
         if base is not None and base._meta.partitions is not None:
             assert cls.partition is not None
             with base._meta.partitions.preparing(cls.partition):
-                fields = cls.get_fields()
-                docs = [cls._prepare_one(obj, fields) for obj in objs]
+                docs = cls._prepare_batch(objs)
         else:
-            fields = cls.get_fields()
-            docs = [cls._prepare_one(obj, fields) for obj in objs]
+            docs = cls._prepare_batch(objs)
         return embedders.embed_documents(cls, docs) if embed else docs
 
     @classmethod
-    def _prepare_one(cls, obj: Any, fields: Mapping[str, Field[Any]]) -> Document:
+    def _prepare_batch(cls, objs: Iterable[Any]) -> list[Document]:
+        fields = cls.get_fields()
+        batched = [
+            field
+            for name, field in fields.items()
+            if field.batched and not hasattr(cls, f"prepare_{name}")
+        ]
+        read: dict[str, Mapping[str, Any]] = {}
+        if batched:
+            objs = list(objs)
+            ids = [cls.get_document_id(obj) for obj in objs]
+            index = cls._partition_of or cls
+            read = {field.name: field.read_many(index, ids) for field in batched}
+        return [cls._prepare_one(obj, fields, read) for obj in objs]
+
+    @classmethod
+    def _prepare_one(
+        cls,
+        obj: Any,
+        fields: Mapping[str, Field[Any]],
+        read: Mapping[str, Mapping[str, Any]],
+    ) -> Document:
         doc = cls(id=cls.get_document_id(obj))
         label = f"{cls._meta.name} document {doc._id!r}"
         attribute_values: dict[str, Mapping[str, Any]] = {}
@@ -472,7 +491,11 @@ class Index(Record):
             embed_from = getattr(field, "embed_from", ())
             if hook is None and embed_from:
                 continue  # needs the other fields; filled in below
-            value = field.normalize(hook(obj) if hook else field.extract(obj))
+            if name in read:
+                raw = read[name].get(doc._id)
+            else:
+                raw = hook(obj) if hook else field.extract(obj)
+            value = field.normalize(raw)
             check_value(value, null=field.null, field=name, document=label)
             doc._data[name] = value
         for name, field in fields.items():

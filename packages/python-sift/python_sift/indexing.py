@@ -9,7 +9,7 @@ a backend sees it (``BaseBackend.ensure_setup()``); ``setup()`` and
 a database that belongs to the thread using it.
 """
 
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Executor, ThreadPoolExecutor
 from itertools import batched
 from typing import Any
@@ -19,6 +19,7 @@ from python_sift.backends.base.steps import Call, Offload, Steps, arun, run
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.registry import registry
 from python_sift.schema.index import Document, Index
+from python_sift.stored_vectors import StoredVectors
 
 __all__ = [
     "Progress",
@@ -37,6 +38,9 @@ __all__ = [
 ]
 
 type Progress = Callable[[int], None]
+
+MAX_REWRITES = 4
+"""How often one refresh writes documents that change while it writes them."""
 
 
 def setup(index: type[Index], *, using: Sequence[str] | None = None) -> None:
@@ -130,6 +134,7 @@ def refresh(
     *,
     using: Sequence[str] | None = None,
     batch_size: int = 500,
+    unchanged: bool = False,
 ) -> list[WriteResult]:
     """Bring the documents ``ids`` in line with their source objects.
 
@@ -138,9 +143,17 @@ def refresh(
     in the index. This is what a background worker runs for objects that
     changed. ``index`` may be a registered index's name, so a task's
     arguments can be plain strings.
+
+    ``unchanged=True`` is for objects nobody edited, whose documents get
+    other values all the same (their popularity). Texts made of stored fields
+    (``embed_from``) that are still what they were keep their vector instead
+    of being embedded again (``python_sift.stored_vectors``), and objects that did change while
+    their documents were written are written once more, so that this never
+    leaves an older document in place of a newer one.
     """
     target = _index(index)
-    return run(_refresh(target, ids, _aliases(target, using), batch_size))
+    aliases = _aliases(target, using)
+    return run(_refresh(target, ids, aliases, batch_size, unchanged))
 
 
 async def arefresh(
@@ -149,11 +162,14 @@ async def arefresh(
     *,
     using: Sequence[str] | None = None,
     batch_size: int = 500,
+    unchanged: bool = False,
 ) -> list[WriteResult]:
     target = _index(index)
     with _preparing() as executor:
         return await arun(
-            _refresh(target, ids, _aliases(target, using), batch_size, executor)
+            _refresh(
+                target, ids, _aliases(target, using), batch_size, unchanged, executor
+            )
         )
 
 
@@ -331,16 +347,58 @@ def _refresh(
     ids: Sequence[str],
     aliases: tuple[str, ...],
     batch_size: int,
+    unchanged: bool,
     executor: Executor | None = None,
 ) -> Steps[list[WriteResult]]:
     results: list[WriteResult] = []
     for chunk in batched(ids, batch_size):
+        if unchanged:
+            results += yield from _rewrite(index, chunk, aliases, executor)
+            continue
         objs = yield Call(
             lambda: index.load_objects(chunk), lambda: index.aload_objects(chunk)
         )
         found = {index.get_document_id(obj) for obj in objs}
         gone = [doc_id for doc_id in chunk if doc_id not in found]
         results += yield from _write(index, objs, gone, aliases, executor)
+    return results
+
+
+def _rewrite(
+    index: type[Index],
+    ids: Sequence[str],
+    aliases: tuple[str, ...],
+    executor: Executor | None,
+) -> Steps[list[WriteResult]]:
+    """Write the documents ``ids`` until they say what their objects do: one
+    saved after it was read here may have been written before this wrote."""
+    yield from _ensure_setup(index, aliases)
+    partitions = index.partitions()
+    vectors = {target: StoredVectors(target) for target in partitions}
+    written: dict[tuple[type[Index], str], Document] = {}
+    removed: set[str] = set()
+    results: list[WriteResult] = []
+    for _ in range(MAX_REWRITES):
+        objs = yield Call(
+            lambda: index.load_objects(ids), lambda: index.aload_objects(ids)
+        )
+        docs = yield from _prepare(partitions, objs, executor)
+        found = {index.get_document_id(obj) for obj in objs}
+        missing = set(ids) - found
+        gone = [doc_id for doc_id in ids if doc_id in missing and doc_id not in removed]
+        changed = {
+            target: [doc for doc in documents if written.get((target, doc.id)) != doc]
+            for target, documents in docs.items()
+        }
+        if not gone and not any(changed.values()):
+            break
+        results += yield from _put(changed, gone, aliases, vectors)
+        written = {
+            (target, doc.id): doc
+            for target, documents in docs.items()
+            for doc in documents
+        }
+        removed = missing
     return results
 
 
@@ -354,18 +412,36 @@ def _write(
     """Upsert ``objs`` and delete the documents ``gone``, in each partition
     on each backend. Shared with django-sift's change tracking."""
     yield from _ensure_setup(index, aliases)
-    partitions = index.partitions()
-    docs = yield Offload(
-        lambda: {
-            target: target.prepare_many(objs, embed=False) for target in partitions
-        },
-        executor,
+    docs = yield from _prepare(index.partitions(), objs, executor)
+    return (yield from _put(docs, gone, aliases))
+
+
+def _prepare(
+    partitions: Sequence[type[Index]], objs: Sequence[Any], executor: Executor | None
+) -> Steps[dict[type[Index], list[Document]]]:
+    return (
+        yield Offload(
+            lambda: {
+                target: target.prepare_many(objs, embed=False) for target in partitions
+            },
+            executor,
+        )
     )
+
+
+def _put(
+    docs: Mapping[type[Index], list[Document]],
+    gone: Sequence[str],
+    aliases: tuple[str, ...],
+    vectors: Mapping[type[Index], StoredVectors] | None = None,
+) -> Steps[list[WriteResult]]:
     results: list[WriteResult] = []
     for target, documents in docs.items():
         for alias in aliases:
             backend = backends[alias]
-            if documents:
+            if documents and vectors is not None:
+                results += yield from vectors[target].write(backend, documents)
+            elif documents:
                 results.append(
                     (
                         yield Call(

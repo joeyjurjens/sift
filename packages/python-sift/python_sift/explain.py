@@ -16,6 +16,7 @@ from python_sift.query import (
     picking,
     positions,
     ranking,
+    ranking_rules,
     relax,
     rewrite,
     tiers,
@@ -304,8 +305,11 @@ def _features(
             needed.add(Feature.FACET_DISJUNCTIVE)
     if spec.native:
         needed.add(Feature.REQUEST_HOOKS)
-    if spec.boosts:
+    values = ranking.by_value(spec.boosts)
+    if values:
         needed.add(Feature.RANKING_BOOST)
+    if len(spec.boosts) > len(values):
+        needed.add(Feature.RANKING_BOOST_IF)
     if spec.highlight:
         needed.add(Feature.RESULTS_HIGHLIGHT)
     if spec.collapse:
@@ -373,6 +377,14 @@ def _report(
         notes.append("Native hooks may change the request after this plan.")
     if not search.spec.rewrite:
         notes.append("Registered rewriters disabled; resolvers still run.")
+    else:
+        asked = ranking_rules.as_run(index, search.spec)
+        applied = ranking_rules.rules.applied(index, asked, backend)
+        if applied.left_out:
+            notes.append(
+                "Ranking rules left out, as the index or the backend can't apply "
+                f"them: {len(applied.left_out)}."
+            )
     if spec.sort and all(item.field != SCORE for item in spec.sort):
         notes.append("The explicit sort does not use relevance.")
     if limits.max_page_size is not None and spec.page_size > limits.max_page_size:

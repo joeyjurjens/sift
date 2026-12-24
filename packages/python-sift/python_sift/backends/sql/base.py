@@ -9,7 +9,7 @@ tables and says how to read a field, cast it and compare it.
 import json
 import operator
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from functools import reduce
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self
@@ -76,6 +76,12 @@ type Expr = ColumnElement[Any]
 type Condition = ColumnElement[bool]
 
 NUMERIC = frozenset({"integer", "float", "decimal"})
+_OPPOSITE = {
+    Comparison.GT: Comparison.LTE,
+    Comparison.GTE: Comparison.LT,
+    Comparison.LT: Comparison.GTE,
+    Comparison.LTE: Comparison.GT,
+}
 _OPERATORS: dict[Comparison, Callable[[Expr, Expr], Condition]] = {
     Comparison.EQ: lambda a, b: a == b,
     Comparison.NE: lambda a, b: a != b,
@@ -184,8 +190,18 @@ def cursor_values(values: Sequence[Any]) -> tuple[Any, ...]:
     )
 
 
+def negated(condition: Condition) -> Condition:
+    """The rows ``condition`` isn't true for. SQL's own NOT leaves out those
+    it's null for, which lack the value it compares."""
+    return sa.not_(sa.func.coalesce(condition, sa.false()))
+
+
 class FilterCompiler(Compiler[Condition]):
-    """Filter nodes as conditions; the backend says how fields read and compare."""
+    """Filter nodes as conditions; the backend says how fields read and compare.
+
+    A condition on a missing value can be null. In a WHERE, and joined by AND
+    and OR, that's as good as false; ``not_`` sees to negations.
+    """
 
     def __init__(self, backend: "SqlBackend", index: type["Index"]) -> None:
         self.backend = backend
@@ -224,14 +240,41 @@ class FilterCompiler(Compiler[Condition]):
 
     @handles(Not)
     def not_(self, node: Not) -> Condition:
-        return sa.not_(self.compile(node.child))
+        child = node.child
+        if isinstance(child, Not):
+            return self.compile(child.child)
+        if isinstance(child, And):
+            parts = (self.not_(Not(part)) for part in child.children)
+            return sa.or_(sa.false(), *parts)
+        if isinstance(child, Or):
+            parts = (self.not_(Not(part)) for part in child.children)
+            return sa.and_(sa.true(), *parts)
+        if (
+            isinstance(child, Compare)
+            and child.op in _OPPOSITE
+            and not isinstance(self.index.get_field(child.field), ListField)
+        ):
+            return self._not_ordered(child)
+        return negated(self.compile(child))
+
+    def _not_ordered(self, node: Compare) -> Condition:
+        """The opposite comparison, or no value: unlike a negation, an index
+        on the field can serve both."""
+        opposite = _OPERATORS[_OPPOSITE[node.op]]
+        backend = self.backend
+
+        def outside(expr: Expr, declared: Field[Any]) -> Condition:
+            stored = backend.cast(expr, declared)
+            bound = backend.value(declared, node.value)
+            return sa.or_(opposite(stored, bound), stored.is_(None))
+
+        return self.on_values(node.field, outside)
 
     @handles(Compare)
     def compare(self, node: Compare) -> Condition:
         if node.op is Comparison.NE:
             # Missing values count as "not equal", as in the search engines.
-            equal = self.compare(Compare(node.field, Comparison.EQ, node.value))
-            return sa.not_(sa.func.coalesce(equal, sa.false()))
+            return negated(self.compare(replace(node, op=Comparison.EQ)))
         if node.op is Comparison.EQ:
             fast = self.fast_equals(node)
             if fast is not None:
@@ -471,7 +514,7 @@ class SqlTextCompiler[B: "SqlBackend"](Compiler[TextPart]):
     @handles(Not)
     def not_(self, node: Not) -> TextPart:
         inner = self.compile(node.child)
-        return TextPart(sa.not_(inner.condition), no_rank())
+        return TextPart(negated(inner.condition), no_rank())
 
 
 REBUILDING = "__sift_rebuilding__"
@@ -526,6 +569,17 @@ class SqlBackend(BaseBackend):
     (``async_url``/``async_engine``); else async work runs in a thread."""
     number_type: ClassVar[type[sa.types.TypeEngine[Any]]] = sa.Numeric
     """The SQL type numbers compare and sort as."""
+    refusals: ClassVar[frozenset[str]] = frozenset(
+        {
+            "DataError",
+            "NotSupportedError",
+            "ProgrammingError",
+            # PostgreSQL's own names for a statement past its limits.
+            "ProgramLimitExceeded",
+            "StatementTooComplex",
+        }
+    )
+    """The DB-API errors that are about the statement, not the connection."""
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
@@ -613,6 +667,17 @@ class SqlBackend(BaseBackend):
         if isinstance(connection, EngineConnection) and "engine" not in self.options:
             connection.engine.dispose()
         self._connection = None
+
+    def refused(self, error: Exception) -> bool:
+        # By name: frameworks wrap the driver's errors in their own classes.
+        inner = getattr(error, "orig", None) or error.__cause__
+        kinds = {
+            kind.__name__
+            for one in (error, inner)
+            if one is not None
+            for kind in type(one).__mro__
+        }
+        return bool(kinds & self.refusals) or super().refused(error)
 
     def run(self, statement: sa.Executable) -> list[tuple[Any, ...]]:
         return self.connection.execute(statement).rows

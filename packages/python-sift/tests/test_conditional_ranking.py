@@ -287,7 +287,7 @@ def test_factors_out_of_bounds_are_refused(factor: float):
 def test_conditions_are_filters():
     search = LampIndex.search()
     for query in (Match("lamp"), Everything(), ~Match("lamp")):
-        with pytest.raises(TypeError, match="takes a filter"):
+        with pytest.raises(TypeError, match="take a filter"):
             search.boost_if(query, factor=2)
     with pytest.raises(TypeError, match="nearest"):
         search.boost_if(LampIndex.look.nearest((1, 0)), factor=2)

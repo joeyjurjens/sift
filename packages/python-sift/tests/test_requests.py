@@ -109,6 +109,8 @@ def test_searches_take_a_few_rounds_and_count_every_match(
         variants.size.terms(multi=True).select("S"),
         variants.stock.ranges([(None, 3), (3, None)]),
     )
+    cheap = price < 50
+    boosted = text.boost_if(cheap, factor=3).boost_if(brand == "brand7", factor=0.5)
     searches: dict[str, tuple[Any, int]] = {
         "everything": (plain, COUNT),
         "text": (text, COUNT),
@@ -136,6 +138,36 @@ def test_searches_take_a_few_rounds_and_count_every_match(
         "nearest": (plain.query(near), 20),
         "nearest and facets": (plain.query(near).facet(brand.terms()), 20),
         "picked variants": (picked, COUNT),
+        "boosted text": (boosted, COUNT),
+        "boosted browsing": (plain.boost_if(cheap, factor=3), COUNT),
+        "a deep boosted page": (boosted.page(30, size=24), COUNT),
+        "boosted codes": (plain.query("AB-7").boost_if(cheap, factor=3), 1),
+        "boosted facets": (boosted.facet(brand.terms(), ranges), COUNT),
+        "boosted selections": (
+            boosted.facet(
+                brand.terms(multi=True).select("brand1"), ranges.select((50, None))
+            ),
+            sum(n % 150 == 1 and n % 100 >= 50 for n in range(COUNT)),
+        ),
+        "boosted pins": (
+            plain.query(Pinned(("5", "4"), sift.Match("red")))
+            .boost_if(cheap, factor=3)
+            .facet(brand.terms()),
+            half + 1,
+        ),
+        "boosted by a variant": (
+            text.boost_if(variants.match(variants.stock == 3), factor=3),
+            COUNT,
+        ),
+        "boosted neighbours": (plain.query(near).boost_if(cheap, factor=3), 20),
+        "boosted neighbours and facets": (
+            plain.query(near).boost_if(cheap, factor=3).facet(brand.terms(), ranges),
+            20,
+        ),
+        "boosted neighbours and pins": (
+            plain.query(Pinned(("2400",), near)).boost_if(cheap, factor=3),
+            21,
+        ),
     }
     for name, (search, total) in searches.items():
         rounds.clear()

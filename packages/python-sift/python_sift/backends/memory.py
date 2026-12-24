@@ -389,6 +389,8 @@ class MemoryBackend(BaseBackend):
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
+                Feature.RANKING_BOOST_IF,
+                Feature.RANKING_BOOST_SCORE,
                 Feature.TEXT_SUGGEST,
                 Feature.RESULTS_COLLAPSE,
                 Feature.FACET_TERMS,

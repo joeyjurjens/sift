@@ -1,8 +1,8 @@
 """Query rewriting: transforms applied to every search before it runs.
 
 Rewriters receive the index, the ``SearchSpec`` and the backend that will run
-it, and return a (possibly) new spec; synonyms and curations are built on
-this. Because rewriting happens before the backend sees the search, it works
+it, and return a (possibly) new spec; synonyms, curations and ranking rules
+are built on this. Because rewriting happens before the backend sees the search, it works
 the same on every backend (a rewriter may leave out what a backend does
 natively, like synonyms on Meilisearch), and the result cache keys on the
 rewritten search, so changing a rule changes which entries are used.
@@ -44,7 +44,7 @@ resolvers: list[Rewriter] = []
 """Run on every search, ``without_rewrites()`` too: they make nodes the
 backend can't take into ones it can (an integration's own filter, such as
 django-sift's queryset, into document ids on a search engine). Unlike
-rewriters (synonyms, curations), the search means the same afterwards."""
+rewriters (synonyms, curations, ranking rules), the search means the same afterwards."""
 
 checking: ContextVar[bool] = ContextVar("checking", default=False)
 """True while ``python_sift.checks`` resolves a search it only builds and
@@ -55,7 +55,8 @@ check may run before there's anything to read."""
 
 def register_rewriter(rewriter: Rewriter) -> Rewriter:
     """Run ``rewriter`` on every search, after the rewriters registered
-    before it and before sift's own rules (curations, stopwords, synonyms)."""
+    before it and before sift's own rules (ranking rules, curations,
+    stopwords, synonyms)."""
     if rewriter not in rewriters:
         rewriters.append(rewriter)
         rewriters.sort(key=_order)  # stable: equal orders keep registration order
@@ -75,7 +76,7 @@ def register_resolver(resolver: Rewriter) -> Rewriter:
 
 
 class RuleSource[R]:
-    """Where one kind of rule (synonyms, stopwords, curations) comes from,
+    """Where one kind of rule (synonyms, stopwords, curations, …) comes from,
     and the rewriter applying them: a ``Rewriter`` itself.
 
     ``source(index, language)`` gives an index's rules for searches in
@@ -86,10 +87,12 @@ class RuleSource[R]:
     ``use()`` sets it and registers the rewriter once, so using it again
     replaces the rules instead of applying two sets. ``order`` places it
     among the other kinds, whichever is used first: curations match the
-    words as typed, so they come before stopwords and synonyms change them. Backends that do this
-    kind of rule themselves (``native``) are left to it: they get the rules
-    through ``for_index()`` when they set an index up. ``apply_native`` is
-    what sift still does to searches on those engines.
+    words as typed, so they come before stopwords and synonyms change them,
+    and ranking rules come first because a curation wraps the query.
+    Backends that do this kind of rule themselves (``native``) are left to
+    it: they get the rules through ``for_index()`` when they set an index
+    up. ``apply_native`` is what sift still does to searches on those
+    engines.
     """
 
     def __init__(
@@ -145,7 +148,14 @@ class RuleSource[R]:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
-    from python_sift.query import keywords, localize, ranking, relax, spacing
+    from python_sift.query import (
+        keywords,
+        localize,
+        popularity,
+        ranking,
+        relax,
+        spacing,
+    )
 
     if any(isinstance(b, ranking.ExactBoost) for b in spec.boosts):
         spec = replace(spec, boosts=ranking.resolve_input(spec.boosts, spec.query))
@@ -159,6 +169,7 @@ def rewrite(
     if spec.rewrite:
         for rewriter in rewriters:
             spec = rewriter(index, spec, backend)
+    spec = popularity.lift(index, spec, backend)
     # Last, so rules (synonyms, curations) still see the text as typed.
     spec = keywords.whole_values(index, spec, backend)
     if (

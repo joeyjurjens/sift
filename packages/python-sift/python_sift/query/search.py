@@ -25,7 +25,6 @@ from python_sift.query.lookups import Q
 from python_sift.query.nodes import (
     And,
     Autocomplete,
-    Everything,
     FieldBoost,
     FieldNode,
     Hybrid,
@@ -39,7 +38,6 @@ from python_sift.query.nodes import (
     SimilarTo,
     TextNode,
     UserQuery,
-    ValueMatch,
     transform,
     typed_text,
 )
@@ -50,6 +48,7 @@ from python_sift.query.ranking import (
     ConditionalBoost,
     DistanceBoost,
     ExactBoost,
+    checked_condition,
     checked_factor,
     checked_weight,
 )
@@ -128,7 +127,18 @@ class SearchSpec:
     )
     cache: bool = field(default=True, compare=False, repr=False)
     rewrite: bool = field(default=True, compare=False, repr=False)
+    ranked: bool = field(default=True, compare=False, repr=False)
+    """Whether ranking rules apply (``python_sift.query.ranking_rules``). Not to
+    searches whose order nobody sees: a walk through every hit, a count."""
     cache_timeout: float | None = field(default=None, compare=False, repr=False)
+    lifts: tuple[AnyBoost, ...] = field(default=(), compare=False, repr=False)
+    """The boosts sift added itself, for ranking rules and popularity: the
+    last ones of ``boosts``, which hold them too. The search works without
+    them; those before them are the caller's own."""
+
+    def lifted(self, *added: AnyBoost) -> Self:
+        """With boosts the caller didn't ask for (``lifts``)."""
+        return replace(self, boosts=(*self.boosts, *added), lifts=(*self.lifts, *added))
 
 
 @dataclass(frozen=True)
@@ -344,14 +354,7 @@ class Search[I: "Index"]:
         ``python_sift.query.ranking``.
         """
         (node,) = self._as_nodes((condition,), {}, "boost_if")
-        if any(
-            isinstance(
-                n, TextNode | ValueMatch | SimilarTo | Hybrid | Pinned | Everything
-            )
-            for n in node.walk()
-        ):
-            raise TypeError("boost_if() takes a filter; put text in query().")
-        boost = ConditionalBoost(node, checked_factor(factor))
+        boost = ConditionalBoost(checked_condition(node), checked_factor(factor))
         return self._with(boosts=(*self.spec.boosts, boost))
 
     def boost_exact(self, field: Field[Any], *, factor: float = 2.0) -> Self:
@@ -578,6 +581,9 @@ class Search[I: "Index"]:
             snippets=None,
             after=None,
             after_sort="",
+            # Ranking a walk without an order of its own would only put it
+            # under the limits engines have on paging by relevance.
+            ranked=self.spec.ranked and by_score(self.spec),
         )
         limits = backend.features.limits
         size = limits.page_size(min(size, limits.max_total_hits or size))
@@ -747,7 +753,8 @@ class Search[I: "Index"]:
         return self._with(language=code)
 
     def without_rewrites(self) -> Self:
-        """Skip registered rewriters (synonyms, curations) for this search."""
+        """Skip registered rewriters (synonyms, curations, ranking rules) for
+        this search."""
         return self._with(rewrite=False)
 
     def rewritten(self) -> SearchSpec:

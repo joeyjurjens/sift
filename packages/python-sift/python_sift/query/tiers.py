@@ -18,7 +18,8 @@ own fields the same way: words are only dropped when all of them find nothing.
 
 No document is in two tiers, so totals and facet counts add up exactly and a
 page is cut from the tiers in order. That takes as many requests with ten
-matches as with ten million.
+matches as with ten million. Boosts order the documents within a tier, except
+the pinned ones; they never move one to another tier.
 
 An order by a field is merged from the tops of the tiers, and so goes as deep
 as the page does. Collapsing needs one ranking of everything the engine
@@ -35,7 +36,7 @@ from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Steps, lockstep, run
 from python_sift.backends.hosted import analysis
 from python_sift.exceptions import BackendError, UnsupportedFeature
-from python_sift.query import fusion, relax
+from python_sift.query import fusion, hybrid, relax
 from python_sift.query.evaluate import comparable, haversine_km
 from python_sift.query.facets import (
     FACET_SCAN,
@@ -95,15 +96,17 @@ def needed(backend: "BaseBackend", spec: "SearchSpec") -> bool:
         query = query.text
     if any(_filtered(backend, part) for part in _parts(query)):
         return True
+    if not isinstance(query, Pinned) or isinstance(query.query, Nearest | NearestText):
+        return False
+    if spec.collapse is not None:
+        # Neither counts the groups of pins right.
+        return backend.family in {"meilisearch", "typesense"}
     # Meilisearch gets pins from a search of their own, which leaves its
-    # facets and groups without them.
+    # facets without them.
     return (
         backend.family == "meilisearch"
-        and isinstance(query, Pinned)
-        and not isinstance(query.query, Nearest | NearestText)
-        and bool(
-            spec.collapse or (spec.facets and isinstance(query.query, TextNode | Or))
-        )
+        and bool(spec.facets)
+        and isinstance(query.query, TextNode | Or)
     )
 
 
@@ -224,11 +227,16 @@ def _tiers(
         query=None,
         highlight=(),
         snippets=None,
-        sort=tuple(item for item in spec.sort if item.field != SCORE),
+        # Every match of a filter is as relevant, until boosts tell them apart.
+        sort=tuple(i for i in spec.sort if i.field != SCORE or spec.boosts),
     )
     pins = tuple(key for key in pins if backend.can_filter(index, DocumentIds((key,))))
     for some in batched(pins, backend.features.limits.page_size(max(1, len(pins)))):
-        add(replace(plain, sort=()), DocumentIds(some), pins=some)
+        add(replace(plain, sort=(), boosts=()), DocumentIds(some), pins=some)
+    if plain.boosts and not backend.can_boost(index, plain):
+        # Without words, some engines can't order by both boosts and fields.
+        fields = tuple(item for item in plain.sort if item.field != SCORE)
+        plain = replace(plain, boosts=(), sort=fields)
     for node in _conditions(backend, index, filtered, loose):
         add(plain, node)
     if text:
@@ -544,7 +552,7 @@ def _counting(
     if not conditions or not all(backend.can_filter(index, c) for c in conditions):
         return None
     counts = (ConditionsFacet(field, conditions),)
-    return replace(spec, facets=counts, fields=(), page=1, page_size=1)
+    return replace(spec, facets=counts, fields=(), boosts=(), page=1, page_size=1)
 
 
 def _fields_sorted(spec: "SearchSpec") -> tuple[Sort, ...]:
@@ -668,7 +676,13 @@ def _grouped[I: "Index"](
         )
         for tier in lead_tiers
     ]
-    pinned = yield from lockstep(backend._search_steps(index, one) for one in lookups)
+    asked: list[Steps[Any]] = [backend._search_steps(index, one) for one in lookups]
+    if spec.facets:
+        # Facets count documents, not groups, pins included.
+        every = replace(spec, collapse=None, boosts=(), page=1, page_size=1)
+        asked.append(_ranked(backend, index, every))
+    answers = yield from lockstep(asked)
+    pinned = answers[: len(lookups)]
     leaders: dict[Any, Hit[I]] = {}
     for tier, found in zip(lead_tiers, pinned, strict=True):
         _require_pins(backend, tier, found)
@@ -680,11 +694,8 @@ def _grouped[I: "Index"](
         value = hit.doc._data.get(field)
         key = ("", hit.id) if value is None else (backend.bucket_identity(value), "")
         leaders.setdefault(key, hit)
-    values = [hit.doc._data.get(field) for hit in leaders.values()]
-    groups = (Compare(field, Comparison.EQ, v) for v in values if v is not None)
-    # A blank value that the engine can't filter by is like a missing one,
-    # which is a group of its own.
-    taken = tuple(Not(group) for group in groups if backend.can_filter(index, group))
+    values = (hit.doc._data.get(field) for hit in leaders.values())
+    taken = hybrid.without_groups(backend, index, field, values)
     others = replace(
         rest.spec,
         collapse=field,
@@ -700,13 +711,7 @@ def _grouped[I: "Index"](
     pages = _Pages(backend, index, [_Tier(others)])
     yield from pages.read(_covering(0, begin, end, size) or [(0, 1, size)])
     counted = next(iter(pages.pages.values()))
-    facets = counted.facets
-    if spec.facets:
-        # Facets count documents, not groups, pins included.
-        counts, _ = yield from _ranked(
-            backend, index, replace(spec, collapse=None, page=1, page_size=1)
-        )
-        facets = counts.facets
+    facets = answers[-1][0].facets if spec.facets else counted.facets
     return replace(
         counted,
         spec=spec,

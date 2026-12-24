@@ -64,6 +64,14 @@ class Feature(StrEnum):
     """Points inside a polygon (``within_polygon()``)."""
     SORT_GEO_DISTANCE = "sort.geo_distance"
     RANKING_BOOST = "ranking.boost"
+    """A number, date or distance lifts a hit (``boost()``,
+    ``boost_distance()``)."""
+    RANKING_BOOST_IF = "ranking.boost_if"
+    """A condition lifts or lowers a hit (``boost_if()``, ``boost_exact()``)."""
+    RANKING_BOOST_SCORE = "ranking.boost_score"
+    """Boosts multiply the relevance score, so a strong one outweighs a better
+    match. Without it (Typesense) they order the hits that match equally
+    well, those by condition before those by value."""
     RANKING_PINNED = "ranking.pinned"
     """Documents pinned on top of the results (curation)."""
     FACET_TERMS = "facet.terms"
@@ -129,6 +137,10 @@ class Limits:
     """How deep paging can go: page x page size may not exceed it."""
     max_page_size: int | None = None
     """The most hits one page may ask for."""
+    max_boost_conditions: int | None = None
+    """How many different conditions one search can boost by."""
+    max_boost_values: int | None = None
+    """How many numbers, dates and distances one search can boost by."""
 
     def page_size(self, wanted: int) -> int:
         """``wanted``, or the largest page if that's smaller: for code that
@@ -204,6 +216,13 @@ class Features:
                 max_page_size=_stricter(
                     self.limits.max_page_size, other.limits.max_page_size
                 ),
+                max_boost_conditions=_stricter(
+                    self.limits.max_boost_conditions,
+                    other.limits.max_boost_conditions,
+                ),
+                max_boost_values=_stricter(
+                    self.limits.max_boost_values, other.limits.max_boost_values
+                ),
             ),
         )
 
@@ -216,6 +235,8 @@ class Features:
         groups["limits"] = {
             "max_total_hits": self.limits.max_total_hits,
             "max_page_size": self.limits.max_page_size,
+            "max_boost_conditions": self.limits.max_boost_conditions,
+            "max_boost_values": self.limits.max_boost_values,
         }
         return groups
 

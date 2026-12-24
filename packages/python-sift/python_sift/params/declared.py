@@ -18,6 +18,7 @@ from python_sift.params.paging import Cursor, Page, Sort
 from python_sift.query import picking, sorting
 from python_sift.query.sorting import score
 from python_sift.schema.fields import Field, Filterable, Numeric, Temporal
+from python_sift.schema.popularity import PopularityField
 
 if TYPE_CHECKING:
     from python_sift.query.search import Search
@@ -163,6 +164,13 @@ class SearchParams:
             "relevance": ("Relevance", score.desc()),
         }
         for name in chosen(sorts, lambda f: f.sortable):
+            if isinstance(fields[name], PopularityField):
+                # Nobody looks for what others left alone.
+                options[f"-{name}"] = (
+                    fields[name].label or "Most popular",
+                    sorting.Sort(name, descending=True),
+                )
+                continue
             up, down = _sort_labels(fields[name])
             options[name] = (up, sorting.Sort(name))
             options[f"-{name}"] = (down, sorting.Sort(name, descending=True))

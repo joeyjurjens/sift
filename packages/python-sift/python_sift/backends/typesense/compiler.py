@@ -75,7 +75,11 @@ _SYMBOLS = {
 }
 # Typesense reads the id "*" as every document.
 NOTHING = "id:!=*"
-_EVERYTHING = "id:*"
+VECTOR_EF = 100
+"""How many candidates Typesense weighs to find the nearest vectors. Left to
+itself it takes about as many as it returns, and then finds 86% of the nearest
+20 among 100,000 vectors; with 100 it finds 99.7% as fast."""
+EVERYTHING = "id:*"
 
 
 def negate(node: Node, alias: str, index: type["Index"]) -> Node:
@@ -100,10 +104,6 @@ def negate(node: Node, alias: str, index: type["Index"]) -> Node:
         if node.op in (Comparison.EQ, Comparison.NE):
             return flipped  # != already keeps documents without the field
         return Or((flipped, Not(Exists(node.field))))
-    if isinstance(node, AnyOf):
-        return And(
-            tuple(Compare(node.field, Comparison.NE, value) for value in node.values)
-        )
     if isinstance(node, Range):
         node = node.for_type(index.get_field(node.field).element.type_name)
         parts: list[Node] = [Not(Exists(node.field))]
@@ -114,7 +114,7 @@ def negate(node: Node, alias: str, index: type["Index"]) -> Node:
         if node.lt is not None:
             parts.append(Compare(node.field, Comparison.GTE, node.lt))
         return Or(tuple(parts))
-    if isinstance(node, Exists | DocumentIds | StartsWith | analysis.Token):
+    if isinstance(node, AnyOf | Exists | DocumentIds | StartsWith | analysis.Token):
         return Not(node)  # compiled directly
     if isinstance(node, Within):
         return Not(node)
@@ -161,11 +161,11 @@ class FilterCompiler(Compiler[str]):
             return f"{PRESENT_FIELD}:!={literal(child.field)}"
         if isinstance(child, DocumentIds):
             if not child.ids:
-                return _EVERYTHING
+                return EVERYTHING
             return f"id:!=[{', '.join(id_literal(i) for i in child.ids)}]"
         if (
             isinstance(child, Within)
-            and (compiled := self._by_keys(child, ":!=", _EVERYTHING)) is not None
+            and (compiled := self._by_keys(child, ":!=", EVERYTHING)) is not None
         ):
             return compiled
         if isinstance(child, Within):
@@ -174,6 +174,8 @@ class FilterCompiler(Compiler[str]):
                 backend=self.alias,
                 hint="Typesense can't negate a filter on nested elements.",
             )
+        if isinstance(child, AnyOf):
+            return self._listed(child, ":!=", " && ") or EVERYTHING
         if isinstance(child, StartsWith | analysis.Token):
             return self.compile(child).replace(":=", ":!=", 1)
         return self.compile(negate(child, self.alias, self.index))
@@ -210,15 +212,17 @@ class FilterCompiler(Compiler[str]):
 
     @handles(AnyOf)
     def any_of(self, node: AnyOf) -> str:
+        return self._listed(node, ":=", " || ") or NOTHING
+
+    def _listed(self, node: AnyOf, symbol: str, joint: str) -> str:
+        """All values in one comparison: Typesense takes a limited number."""
         name = self.name_of(node.field)
         listed = [self._value(node.field, value) for value in node.values]
-        apart = [value for value in listed if not listable(value)]
-        listed = [value for value in listed if listable(value)]
         # Values a list would misread are compared one by one.
-        clauses = [f"{name}:={value}" for value in apart]
-        if listed or not clauses:
-            clauses.insert(0, f"{name}:=[{', '.join(listed)}]")
-        return " || ".join(f"({clause})" for clause in clauses)
+        clauses = [f"{name}{symbol}{value}" for value in listed if not listable(value)]
+        if listed := [value for value in listed if listable(value)]:
+            clauses.insert(0, f"{name}{symbol}[{', '.join(listed)}]")
+        return joint.join(f"({clause})" for clause in clauses)
 
     @handles(Range)
     def range(self, node: Range) -> str:
@@ -245,7 +249,7 @@ class FilterCompiler(Compiler[str]):
             for symbol, value in ((":>=", node.gte), (":<=", node.lte), (":<", node.lt))
             if value is not None
         ]
-        return " && ".join(bounds) or _EVERYTHING
+        return " && ".join(bounds) or EVERYTHING
 
     def span(self, field: str, lower: float | None, upper: float | None) -> str:
         """One stored number from ``lower`` up to, not including, ``upper``."""
@@ -256,7 +260,7 @@ class FilterCompiler(Compiler[str]):
         )
 
         def number(value: float) -> str:
-            return str(math.ceil(value)) if whole else repr(float(value))
+            return literal(math.ceil(value) if whole else float(value))
 
         if lower is not None and upper is not None:
             last = math.ceil(upper) - 1 if whole else math.nextafter(upper, -math.inf)
@@ -366,7 +370,9 @@ class ElementFilterCompiler(FilterCompiler):
         raise self.refuse("startswith()")
 
 
-def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
+def text_params(
+    index: type["Index"], node: Node | None, alias: str, vector_ef: int = VECTOR_EF
+) -> Json:
     """Search parameters for a spec's text query."""
     if node is None or isinstance(node, Everything):
         return {"q": "*", "query_by": _query_by(index.searchable_fields())}
@@ -381,7 +387,7 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
             )
         pins = ",".join(f"{doc_id}:{n}" for n, doc_id in enumerate(node.ids, 1))
         return {
-            **text_params(index, node.query, alias),
+            **text_params(index, node.query, alias, vector_ef),
             "pinned_hits": pins,
             "filter_curated_hits": True,
         }
@@ -390,19 +396,21 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         return {
             "q": node.text,
             "query_by": node.field,
-            "vector_query": f"{node.field}:([], k:{node.k})",
+            "vector_query": f"{node.field}:([], k:{node.k}, ef:{vector_ef})",
             "exclude_fields": node.field,
             "prefix": "false",
         }
     if isinstance(node, Hybrid):
         # Typesense's hybrid search: keywords and the embedded query, fused
         # with alpha as the vector side's weight.
-        text = text_params(index, node.text, alias)
+        text = text_params(index, node.text, alias, vector_ef)
         field = node.vector.field
         text["query_by"] = f"{text['query_by']},{field}"
         if "query_by_weights" in text:
             text["query_by_weights"] = f"{text['query_by_weights']},10"
-        text["vector_query"] = f"{field}:([], alpha:{node.semantic_ratio!r})"
+        text["vector_query"] = (
+            f"{field}:([], alpha:{node.semantic_ratio!r}, ef:{vector_ef})"
+        )
         text["exclude_fields"] = field
         return text
     if isinstance(node, Nearest):
@@ -418,7 +426,7 @@ def text_params(index: type["Index"], node: Node | None, alias: str) -> Json:
         values = ",".join(repr(x) for x in node.vector)
         return {
             "q": "*",
-            "vector_query": f"{node.field}:([{values}], k:{node.k})",
+            "vector_query": f"{node.field}:([{values}], k:{node.k}, ef:{vector_ef})",
             "exclude_fields": node.field,
         }
     mixed = _profile_params(node)

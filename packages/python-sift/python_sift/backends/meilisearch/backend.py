@@ -1,6 +1,8 @@
+import asyncio
 import re
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -19,10 +21,11 @@ from python_sift.backends.base.features import (
     WriteVisibility,
 )
 from python_sift.backends.base.health import Issue, unreachable, without_credentials
+from python_sift.backends.base.lifts import Unfinished, overloaded
 from python_sift.backends.base.loops import PerLoop
-from python_sift.backends.base.steps import Round, Steps, arun, run
+from python_sift.backends.base.steps import Round, Steps, arun, lockstep, run
 from python_sift.backends.base.writes import Rebuild, WriteResult
-from python_sift.backends.hosted import apply_hooks
+from python_sift.backends.hosted import apply_hooks, boosts
 from python_sift.backends.hosted.facets import NumericFacets
 from python_sift.backends.hosted.numbers import facet_value
 from python_sift.backends.hosted.text import matched_words
@@ -30,14 +33,18 @@ from python_sift.backends.meilisearch.compiler import FilterCompiler
 from python_sift.backends.meilisearch.planning import (
     Plan,
     RangeCounting,
+    Turns,
     check_covered,
     elements_queries,
     keyset,
     matched_fields,
+    merged,
     most_elements,
     plan,
+    takes_turns,
     total_of,
     uncovered_query,
+    weights,
 )
 from python_sift.backends.meilisearch.results import (
     MissingSelection,
@@ -48,6 +55,7 @@ from python_sift.backends.meilisearch.results import (
 from python_sift.backends.meilisearch.schema import (
     engine_embedded,
     matchable,
+    ranks_by_field,
     settings_for,
     to_meili,
     typo_tolerance,
@@ -177,7 +185,9 @@ def staging_uid(uid: str) -> str:
     return f"{uid}__rebuild"
 
 
-def _refused(message: str) -> BackendError:
+def _refused(message: str, status: int) -> BackendError:
+    if overloaded(status):
+        return Unfinished(f"Meilisearch: {message}")
     if "sift_has_vector_" in message:
         message += (
             " Rebuild the index (sift rebuild) for nullable vectors. If you set "
@@ -197,11 +207,31 @@ def _refused(message: str) -> BackendError:
     return BackendError(f"Meilisearch: {message}")
 
 
+def _requests(queries: Sequence[Json]) -> list[Json]:
+    """Multi-search takes any number of queries, or one federated search."""
+    plain = [query for query in queries if "federation" not in query]
+    apart = [query for query in queries if "federation" in query]
+    return [*([{"queries": plain}] if plain else []), *apart]
+
+
+def _answers(queries: Sequence[Json], responses: list[Json]) -> list[Json]:
+    """The answer to each of ``queries``, from those to ``_requests()``."""
+    plain = any("federation" not in query for query in queries)
+    results = iter(responses[0]["results"] if plain else ())
+    apart = iter(responses[1:] if plain else responses)
+    return [
+        merged(query["queries"][0]["indexUid"], next(apart))
+        if "federation" in query
+        else next(results)
+        for query in queries
+    ]
+
+
 def _read[T](setting: Callable[[], T]) -> T:
     try:
         return setting()
     except MeilisearchApiError as error:
-        raise _refused(str(error.message)) from error
+        raise _refused(str(error.message), error.status_code) from error
 
 
 class MeilisearchBackend(BaseBackend):
@@ -225,6 +255,8 @@ class MeilisearchBackend(BaseBackend):
                 Feature.FILTER_GEO,
                 Feature.FILTER_GEO_POLYGON,
                 Feature.SORT_GEO_DISTANCE,
+                Feature.RANKING_BOOST_IF,
+                Feature.RANKING_BOOST_SCORE,
                 Feature.FACET_TERMS,
                 Feature.RESULTS_HIGHLIGHT,
                 Feature.REQUEST_HOOKS,
@@ -253,7 +285,13 @@ class MeilisearchBackend(BaseBackend):
             }
         ),
         write_visibility=WriteVisibility.TASK,
+        limits=Limits(max_boost_conditions=boosts.MAX_CONDITIONS),
     )
+    feature_hints = {
+        Feature.RANKING_BOOST: "Meilisearch ranks by a number or date in every "
+        "search of an index, not per search: add it to rankingRules in the "
+        "backend's index_settings. boost_if() works, also on a range or distance."
+    }
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
         super().__init__(alias, params)
@@ -274,7 +312,10 @@ class MeilisearchBackend(BaseBackend):
         self.max_values_per_facet = self.values_listed
         self.task_timeout = float(self.options.get("task_timeout", 30))
         self.features = replace(
-            type(self).features, limits=Limits(max_total_hits=self.max_total_hits)
+            type(self).features,
+            limits=replace(
+                type(self).features.limits, max_total_hits=self.max_total_hits
+            ),
         )
         self._client: meilisearch.Client | None = None
         self._async_clients: PerLoop[httpx.AsyncClient] = PerLoop(
@@ -418,6 +459,11 @@ class MeilisearchBackend(BaseBackend):
             response = {"totalHits": documents}
         check_covered(uid, fields, response)
 
+    def _stopwords(self, index: type["Index"]) -> Collection[str]:
+        if "stopWords" in self.index_settings:
+            return frozenset(self.index_settings["stopWords"] or ())
+        return stopwords.rules.for_index(index)
+
     def set_stopwords(self, index: type["Index"], words: frozenset[str]) -> None:
         self.wait(
             self.client.index(self.index_uid(index)).update_stop_words(sorted(words))
@@ -522,6 +568,8 @@ class MeilisearchBackend(BaseBackend):
             self.index_uid(index),
             self.alias,
             elements,
+            ranks_by_field=ranks_by_field(index, self.index_settings),
+            stopwords=self._stopwords(index),
         )
         if spec.native:
             if result.counts is not None:
@@ -555,9 +603,13 @@ class MeilisearchBackend(BaseBackend):
 
     def request(self, index: type["Index"], spec: "SearchSpec") -> Json:
         """The multi-search request a spec becomes, for search previews. With
-        ``match()`` filters this asks Meilisearch how many elements there are."""
+        ``match()`` filters this asks Meilisearch how many elements there are.
+        A boosted search is a request of its own, next to those that count."""
         elements = run(self._elements(index, spec))
-        return {"queries": self.plan(index, spec, elements).queries()}
+        main, *others = self.plan(index, spec, elements).sent()
+        if "federation" not in main:
+            return {"queries": [main, *others]}
+        return {**main, "counting": {"queries": others}} if others else main
 
     def _elements(
         self, index: type["Index"], spec: "SearchSpec"
@@ -612,23 +664,49 @@ class MeilisearchBackend(BaseBackend):
             return False
         return True
 
+    def check_boosts(
+        self, spec: "SearchSpec", index: type["Index"] | None = None
+    ) -> None:
+        super().check_boosts(spec, index)
+        if boosts.ordering(spec) and spec.query is not None:
+            for node in spec.query.walk():
+                if isinstance(node, Nearest | NearestText):
+                    self._require_reach(node.k, "boosting")
+        if index is not None and spec.boosts:
+            elements = dict.fromkeys(index.nested_fields(), 1)
+            filters = FilterCompiler(index, self.alias, elements)
+            if weights(filters, spec) and ranks_by_field(index, self.index_settings):
+                takes_turns(spec, self.alias)
+
     def _multi(self, queries: list[Json]) -> list[Json]:
-        try:
-            return self.client.multi_search(queries)["results"]
-        except MeilisearchApiError as error:
-            raise _refused(str(error.message)) from error
+        requests = _requests(queries)
+        if len(requests) == 1:
+            found = [self._send(requests[0])]
+        else:
+            with ThreadPoolExecutor(len(requests)) as pool:
+                found = list(pool.map(self._send, requests))
+        return _answers(queries, found)
 
     async def _amulti(self, queries: list[Json]) -> list[Json]:
-        response = await self.async_client.post(
-            "/multi-search", json={"queries": queries}
-        )
+        requests = _requests(queries)
+        found = await asyncio.gather(*map(self._asend, requests))
+        return _answers(queries, list(found))
+
+    def _send(self, request: Json) -> Json:
+        try:
+            return self.client.multi_search(**request)
+        except MeilisearchApiError as error:
+            raise _refused(str(error.message), error.status_code) from error
+
+    async def _asend(self, request: Json) -> Json:
+        response = await self.async_client.post("/multi-search", json=request)
         if response.is_error:
             try:
                 message = response.json().get("message")
             except ValueError:
                 message = None
-            raise _refused(message or response.text[:500])
-        return response.json()["results"]
+            raise _refused(message or response.text[:500], response.status_code)
+        return response.json()
 
     def _nearest_facets[I: "Index"](
         self, index: type[I], spec: "SearchSpec", k: int
@@ -638,12 +716,7 @@ class MeilisearchBackend(BaseBackend):
         and the engine counts and returns documents by their ids."""
         from python_sift.query.search import stored_names
 
-        if k > self.max_total_hits:
-            raise UnsupportedFeature(
-                f"counting facets over {k} neighbours",
-                backend=self.alias,
-                hint=f"Ask for at most max_total_hits ({self.max_total_hits}).",
-            )
+        self._require_reach(k, "counting facets over")
         fields = stored_names(index, (spec.collapse,)) if spec.collapse else ()
         ranking = replace(
             spec,
@@ -660,33 +733,32 @@ class MeilisearchBackend(BaseBackend):
             spec,
             query=None,
             sort=(),
+            boosts=(),
             collapse=None,
             highlight=(),
             native=(),
             page=1,
         )
-        counted: dict[str, FacetResult] = {}
-        hits: tuple[Hit[I], ...] = ()
-        for omit in (None, *separate):
-            filters = selection_filters(terms, leaving_out=omit.field if omit else None)
-            nearest = replace(ranking, filters=(*spec.filters, *filters))
-            found = yield from self._search(index, nearest)
-            if omit is None:
-                hits = found.hits
-            facets = (
-                tuple(f for f in spec.facets if f not in separate)
-                if omit is None
-                else (omit,)
-            )
-            if facets:
-                ids = DocumentIds(tuple(hit.id for hit in found))
-                counts = yield from self._search(
-                    index,
-                    replace(
-                        plain, filters=(ids,), facets=facets, fields=(), page_size=1
+        asked = [(None, tuple(f for f in spec.facets if f not in separate))]
+        asked += [(facet, (facet,)) for facet in separate]
+        rankings = yield from lockstep(
+            self._search(
+                index,
+                replace(
+                    ranking,
+                    filters=(
+                        *spec.filters,
+                        *selection_filters(
+                            terms, leaving_out=omit.field if omit else None
+                        ),
                     ),
-                )
-                counted.update(counts.facets)
+                    # Only the order of the hits needs them, not what's counted.
+                    boosts=spec.boosts if omit is None else (),
+                ),
+            )
+            for omit, _ in asked
+        )
+        hits: tuple[Hit[I], ...] = rankings[0].hits
         if spec.collapse:
             hits = tuple(collapsed(self, hits, spec.collapse))
         start = (spec.page - 1) * spec.page_size
@@ -697,7 +769,23 @@ class MeilisearchBackend(BaseBackend):
             facets=(),
             page_size=max(1, len(page)),
         )
-        documents = yield from self._search(index, visible)
+        counting = [
+            replace(
+                plain,
+                filters=(DocumentIds(tuple(hit.id for hit in found)),),
+                facets=facets,
+                fields=(),
+                page_size=1,
+            )
+            for (_, facets), found in zip(asked, rankings, strict=True)
+            if facets
+        ]
+        documents, *counts = yield from lockstep(
+            self._search(index, one) for one in (visible, *counting)
+        )
+        counted: dict[str, FacetResult] = {}
+        for found in counts:
+            counted.update(found.facets)
         by_id = {hit.id: hit.doc for hit in documents}
         return replace(
             documents,
@@ -714,14 +802,44 @@ class MeilisearchBackend(BaseBackend):
     def _search[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> Steps["Results[I]"]:
+        if isinstance(spec.query, Nearest | NearestText):
+            if spec.facets or spec.collapse:
+                return (yield from self._nearest_facets(index, spec, spec.query.k))
+            if boosts.ordering(spec):
+                return (yield from self._nearest_boosted(index, spec, spec.query.k))
+        return (yield from self._planned(index, spec))
+
+    def _nearest_boosted[I: "Index"](
+        self, index: type[I], spec: "SearchSpec", k: int
+    ) -> Steps["Results[I]"]:
+        """The ``k`` nearest in their boosted order. Which those are doesn't
+        depend on the boosts, so they're found first, by id."""
+        self._require_reach(k, "boosting")
+        plain = replace(
+            spec, boosts=(), highlight=(), fields=(), page=1, page_size=max(1, k)
+        )
+        found = yield from self._planned(index, plain)
+        ids = DocumentIds(tuple(hit.id for hit in found))
+        ranked = yield from self._planned(
+            index, replace(spec, filters=(*spec.filters, ids))
+        )
+        return replace(ranked, spec=spec, total=len(found))
+
+    def _require_reach(self, k: int, what: str) -> None:
+        if k > self.max_total_hits:
+            raise UnsupportedFeature(
+                f"{what} {k} neighbours",
+                backend=self.alias,
+                hint=f"Ask for at most max_total_hits ({self.max_total_hits}).",
+            )
+
+    def _planned[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> Steps["Results[I]"]:
         """A search as multi-search rounds: how many elements ``match()`` has
         to look at; pinned documents, when pinning (they shift the page);
         then the search with its facet queries; then histogram buckets, once
         their bounds are known."""
-        if (spec.facets or spec.collapse) and isinstance(
-            spec.query, Nearest | NearestText
-        ):
-            return (yield from self._nearest_facets(index, spec, spec.query.k))
         elements = yield from self._elements(index, spec)
         search_plan = self.plan(index, spec, elements)
         ranges = RangeCounting(
@@ -750,10 +868,21 @@ class MeilisearchBackend(BaseBackend):
                     hint="Pin fewer documents or increase max_total_hits and run sift setup.",
                 )
             search_plan.after_pins(spec, len(shown))
-        queries = search_plan.queries()
+        turns = (
+            Turns(search_plan.main, search_plan.weights)
+            if search_plan.in_turn
+            else None
+        )
+        queries = search_plan.sent()
         if spec.native:
             ranges.source = apply_hooks(spec, ranges.source)
         responses = yield self._round([*queries, *numeric.first()])
+        if turns is not None:
+            asked = len(turns.weights)
+            later = turns.then(responses[:asked])
+            found = (yield self._round(later)) if later else []
+            responses = [turns.finish(found), *responses[asked:]]
+            queries = search_plan.queries()
         missing = missing_selections(
             index, spec, search_plan, responses, self.values_listed
         )

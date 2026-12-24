@@ -9,6 +9,7 @@
                 "index_prefix": "myproject_",
                 "collection_settings": {"token_separators": ["-"]},
                 "client": {"connection_timeout_seconds": 5},
+                "vector_ef": 100,            # candidates per vector search
             },
         },
     }
@@ -30,6 +31,22 @@ How sift maps onto Typesense:
   each element's values in ``sift_match_<field>_...`` (``elements``), which
   ``match()`` filters by where it can.
 - Field boosts become ``query_by_weights`` (integers, boost x 10).
+- Typesense can't multiply its score, so a boost doesn't weigh against how
+  well a document matches: it orders the documents that match equally well,
+  and never lifts a weaker match over a better one. ``boost_if()`` and
+  ``boost_exact()`` come first, by the product of their factors
+  (``_eval``), then one ``boost()`` or ``boost_distance()``, by the value
+  itself, so its weight and half-life make no difference. Without text they
+  order all results; the ``k`` nearest vectors are ordered by boosts first
+  and distance after that.
+- The nearest vectors come from an approximate index. ``vector_ef`` is how
+  many candidates it weighs: more finds the nearest more surely and takes
+  longer, mostly with filters that leave few documents. That index can lose
+  documents that were deleted and added again; a rebuild brings them back.
+- A search takes five conditions, of 50 comparisons together, one boost by value and three sort keys:
+  relevance, the conditions, the value and every other ``order_by()`` field
+  take one each. Conditions can't use ``startswith()``, which Typesense
+  only tests for a few values when it sorts.
 - Typesense has one query string per search. Whole keyword values and
   analyzed fields are searches of their own (``query.tiers``); Boolean text
   queries raise ``UnsupportedFeature`` and a typed ``or`` is a plain word.

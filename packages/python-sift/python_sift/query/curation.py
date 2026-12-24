@@ -39,6 +39,17 @@ class MatchType(StrEnum):
     """The query contains these words, in this order."""
 
 
+def words_match(query: str, match: MatchType, typed: tuple[str, ...]) -> bool:
+    """Whether a rule for ``query`` is for the words ``typed``."""
+    wanted = words(query)
+    if not wanted or match is MatchType.EXACT:
+        return typed == wanted
+    return any(
+        typed[i : i + len(wanted)] == wanted
+        for i in range(len(typed) - len(wanted) + 1)
+    )
+
+
 @dataclass(frozen=True)
 class Curation:
     query: str
@@ -52,13 +63,7 @@ class Curation:
     "shoes")`` for the shoe pages."""
 
     def matches(self, typed: tuple[str, ...]) -> bool:
-        wanted = words(self.query)
-        if not wanted or self.match is MatchType.EXACT:
-            return typed == wanted
-        return any(
-            typed[i : i + len(wanted)] == wanted
-            for i in range(len(typed) - len(wanted) + 1)
-        )
+        return words_match(self.query, self.match, typed)
 
     def applies(self, typed: tuple[str, ...], narrowed: set[tuple[str, str]]) -> bool:
         return self.matches(typed) and (self.when is None or self.when in narrowed)
@@ -85,13 +90,15 @@ def narrowed_to(
     found: set[tuple[str, str]] = set()
     for node in required((*spec.filters, *selection_filters(spec.facets))):
         if isinstance(node, Compare) and node.op is Comparison.EQ:
-            found.add((_declared(index, node.field), str(node.value)))
+            found.add((declared_name(index, node.field), str(node.value)))
         elif isinstance(node, AnyOf):
-            found |= {(_declared(index, node.field), str(v)) for v in node.values}
+            found |= {(declared_name(index, node.field), str(v)) for v in node.values}
     return found
 
 
-def _declared(index: "type[Index] | None", name: str) -> str:
+def declared_name(index: "type[Index] | None", name: str) -> str:
+    """The name code gives the stored field ``name``: a translated or
+    varying field's own."""
     if index is None:
         return name
     field = index.get_fields().get(name) or index._translated.get(name)
@@ -127,7 +134,7 @@ def apply(
 
 
 rules = RuleSource[Iterable[Curation]](
-    (), lambda index, spec, curations: apply(spec, curations, index), order=1
+    (), lambda index, spec, curations: apply(spec, curations, index), order=2
 )
 """Curations for every search, without Django:
 ``curation.rules.use(lambda index, language: [Curation(...)])``."""

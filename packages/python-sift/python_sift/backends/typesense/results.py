@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from python_sift.backends.base.lifts import Unfinished, overloaded
 from python_sift.backends.hosted import facets
 from python_sift.backends.typesense.planning import Plan
 from python_sift.backends.typesense.values import Json
@@ -28,9 +29,10 @@ def checked(response: Any) -> list[Json]:
                 message += (
                     " Rebuild the index (sift rebuild) after adding a custom analyzer."
                 )
-            raise BackendError(message)
+            busy = overloaded(int(result.get("code") or 0))
+            raise (Unfinished if busy else BackendError)(message)
         if result.get("search_cutoff"):
-            raise BackendError("Typesense timed out before completing the search.")
+            raise Unfinished("Typesense timed out before completing the search.")
     return results
 
 
@@ -45,6 +47,12 @@ def parse_results[I: "Index"](
 ) -> "Results[I]":
     """``responses`` answer ``search_plan.queries()``."""
     main, *facet_responses = responses
+    groups: int | None = None
+    if search_plan.groups:
+        counted, valued, *facet_responses = facet_responses
+        (entry,) = counted["facet_counts"]
+        # A document without a value is a group of its own.
+        groups = entry["stats"]["total_values"] + counted["found"] - valued["found"]
     counts: dict[str, list[Json]] = {
         entry["field_name"]: entry["counts"] for entry in main.get("facet_counts", [])
     }
@@ -74,10 +82,9 @@ def parse_results[I: "Index"](
         index=index,
         spec=spec,
         hits=tuple(hit(index, spec, raw) for raw in raws),
-        total=main.get("found", 0),
-        # Typesense estimates distinct group cardinality, even when every
-        # returned group is complete.
-        total_is_exact=spec.collapse is None,
+        # Typesense only estimates how many groups it found.
+        total=main.get("found", 0) if groups is None else groups,
+        total_is_exact=spec.collapse is None or groups is not None,
         facets=FacetResults(found),
         raw=list(responses) if len(responses) > 1 else main,
     )

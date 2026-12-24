@@ -32,7 +32,8 @@ from python_sift.backends.base.features import (
     WriteVisibility,
 )
 from python_sift.backends.base.health import Issue, unreachable, without_credentials
-from python_sift.backends.base.steps import Call, Offload, Steps, arun, run
+from python_sift.backends.base.lifts import Unfinished
+from python_sift.backends.base.steps import Call, Offload, Steps, arun, lockstep, run
 from python_sift.backends.base.writes import (
     AliasRebuild,
     Rebuild,
@@ -43,7 +44,9 @@ from python_sift.backends.esfamily import analysis
 from python_sift.backends.esfamily.compiler import (
     FilterCompiler,
     TextCompiler,
+    apart,
     build_body,
+    may_lack,
     word_prefix_pattern,
 )
 from python_sift.backends.esfamily.mapping import (
@@ -55,9 +58,12 @@ from python_sift.backends.esfamily.mapping import (
     merge,
     sources,
 )
-from python_sift.backends.esfamily.results import expired_snapshot, parse_response
+from python_sift.backends.esfamily.results import (
+    expired_snapshot,
+    joined,
+    parse_response,
+)
 from python_sift.exceptions import (
-    BackendError,
     ConfigurationError,
     DocumentError,
 )
@@ -194,6 +200,8 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
+                Feature.RANKING_BOOST_IF,
+                Feature.RANKING_BOOST_SCORE,
                 Feature.RESULTS_COLLAPSE,
                 Feature.TEXT_SUGGEST,
                 Feature.TEXT_ANALYZE,
@@ -606,11 +614,11 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
 
     def _check_search(self, response: Json) -> None:
         if response.get("timed_out"):
-            raise BackendError(f"{self.alias}: search timed out.")
+            raise Unfinished(f"{self.alias}: search timed out.")
         if failed := response.get("_shards", {}).get("failed"):
-            raise BackendError(f"{self.alias}: {failed} shards failed during search.")
+            raise Unfinished(f"{self.alias}: {failed} shards failed during search.")
         if response.get("terminated_early"):
-            raise BackendError(f"{self.alias}: search terminated early.")
+            raise Unfinished(f"{self.alias}: search terminated early.")
 
     def _execute[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
         return run(self._searched(index, spec))
@@ -629,14 +637,45 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         if find_text(spec.query):
             # Text the engine embeds needs its model's id, which may be looked
             # up on the engine the first time; keep that off the loop.
-            body = yield Offload(lambda: self.request(index, spec))
+            bodies = yield Offload(lambda: self._bodies(index, spec))
         else:
-            body = self.request(index, spec)
-        response = yield Call(
-            lambda: self.search(alias, body), lambda: self.asearch(alias, body)
+            bodies = self._bodies(index, spec)
+
+        def ask(body: Json) -> Steps[Json]:
+            return (
+                yield Call(
+                    lambda: self.search(alias, body), lambda: self.asearch(alias, body)
+                )
+            )
+
+        responses = yield from lockstep(map(ask, bodies))
+        return self._answer(index, spec, responses)
+
+    def _bodies(self, index: type["Index"], spec: "SearchSpec") -> list[Json]:
+        """The requests one search takes: one, but two to collapse by a field
+        that documents can lack (``compiler.apart``)."""
+        if spec.collapse is None or not may_lack(index, spec.collapse):
+            return [self.request(index, spec)]
+        whole = replace(spec, page=1, page_size=spec.page * spec.page_size)
+        return apart(
+            spec.collapse,
+            self.request(index, whole),
+            self.request(index, replace(whole, collapse=None)),
         )
-        self._check_search(response)
-        return parse_response(index, spec, response)
+
+    def _answer[I: "Index"](
+        self, index: type[I], spec: "SearchSpec", responses: list[Json]
+    ) -> "Results[I]":
+        for response in responses:
+            self._check_search(response)
+        if len(responses) == 1:
+            return parse_response(index, spec, responses[0])
+        groups, alone = responses
+        return joined(
+            spec,
+            parse_response(index, replace(spec, facets=()), groups),
+            parse_response(index, replace(spec, collapse=None), alone),
+        )
 
     def _snapshot_searched[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
@@ -661,18 +700,19 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
             if snapshot.id is None:
                 yield self._completing(open_new)
             spec = replace(spec, snapshot=replace(snapshot, id=pit))
-            body = self.request(index, spec)
-            # A point-in-time search names no index: the point in time does.
-            body["pit"] = {"id": pit, "keep_alive": keep_alive}
-            response = yield Call(
-                lambda: self._search_snapshot(body),
-                lambda: self._asearch_snapshot(body),
-            )
-            # The engine may hand out a new id; later pages must use it.
-            pit = response.get("pit_id") or pit
+            responses = []
+            for body in self._bodies(index, spec):
+                # A point-in-time search names no index: the point in time does.
+                body["pit"] = {"id": pit, "keep_alive": keep_alive}
+                response = yield Call(
+                    lambda body=body: self._search_snapshot(body),
+                    lambda body=body: self._asearch_snapshot(body),
+                )
+                # The engine may hand out a new id; later requests must use it.
+                pit = response.get("pit_id") or pit
+                responses.append(response)
             spec = replace(spec, snapshot=replace(snapshot, id=pit))
-            self._check_search(response)
-            results = parse_response(index, spec, response)
+            results = self._answer(index, spec, responses)
             # Elasticsearch appends an implicit _shard_doc tiebreaker to the
             # sort values; sift_id already makes the order exact, so cursors
             # leave it.

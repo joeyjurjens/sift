@@ -1,13 +1,28 @@
 """Filters: ids, comparisons, lists, composition and lookups."""
 
 import datetime as dt
+from decimal import Decimal
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
+from python_sift.exceptions import UnsupportedFeature
 from python_sift.params import Range, SearchParams
-from python_sift.query.nodes import DocumentIds
+from python_sift.query.nodes import DocumentIds, Node
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, ids, requires
+from python_sift.schema.fields import (
+    BooleanField,
+    DateField,
+    DecimalField,
+    GeoPoint,
+    GeoPointField,
+    IntegerField,
+    KeywordField,
+    ListField,
+    TextField,
+)
+from python_sift.schema.index import Index
+from python_sift.schema.objects import NestedField, Object
+from python_sift.testing.base import ConformanceBase, Loaded, ids, requires
 from python_sift.testing.documents import ConformanceEventIndex, ConformancePlaceIndex
 
 
@@ -98,3 +113,152 @@ class FilterConformance(ConformanceBase):
             ["3", "2"],
         )
         assert sorted(ids(search.filter(index.amenities != "wifi"))) == ["3", "4"]
+
+    def test_a_negation_finds_exactly_the_other_documents(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        search = loaded.ensure(backend, Rooms, ROOMS)
+        everything = {str(row["id"]) for row in ROOMS}
+        dear, small = Rooms.price >= 100, Rooms.beds < 2
+        cases: dict[str, tuple[Node, set[str]]] = {
+            "at least": (dear, {"suite"}),
+            "less": (Rooms.price < 100, {"single"}),
+            "decimal": (Rooms.rating > Decimal("8.5"), {"suite"}),
+            "day": (Rooms.opened <= dt.date(2026, 1, 1), {"single"}),
+            "range": (Rooms.price.range(50, 150), {"single", "suite"}),
+            "equal": (Rooms.kind == "suite", {"suite"}),
+            "not equal": (Rooms.kind != "suite", {"single", "bare", "unpriced"}),
+            "any of": (Rooms.kind.any_of(["suite", "single"]), {"suite", "single"}),
+            "exists": (Rooms.price.exists(), {"suite", "single"}),
+            "list": (Rooms.tags == "sea", {"suite", "unpriced"}),
+            "flag": (Rooms.free == True, {"single"}),  # noqa: E712 - a query expression
+            "and": (dear & (Rooms.kind == "suite"), {"suite"}),
+            "and, one missing": ((Rooms.kind == "attic") & dear, set()),
+            "or": (dear | small, {"suite", "single"}),
+            "negated part": (~dear & (Rooms.tags == "sea"), {"unpriced"}),
+            "negated either": (~(dear | small), {"bare", "unpriced"}),
+            "negated both": (~(dear & small), everything),
+            "deep": (~(~dear | (Rooms.kind == "attic")), {"suite"}),
+        }
+        if backend.features.has(Feature.FILTER_STARTSWITH):
+            cases["starts with"] = (Rooms.kind.startswith("s"), {"suite", "single"})
+        for name, (condition, matching) in cases.items():
+            others = everything - matching
+            assert set(ids(search.filter(condition))) == matching, name
+            assert set(ids(search.filter(~condition))) == others, name
+            assert set(ids(search.exclude(condition))) == others, name
+            assert set(ids(search.filter(~~condition))) == matching, name
+
+    def test_negated_places_and_elements_keep_documents_without_any(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        search = loaded.ensure(backend, Rooms, ROOMS)
+        everything = {str(row["id"]) for row in ROOMS}
+        beds = Rooms.furniture
+        corners = [
+            GeoPoint(lat, lon) for lat, lon in ((52, 4), (52, 6), (53, 6), (53, 4))
+        ]
+        cases: list[tuple[Feature, Node, set[str]]] = [
+            (
+                Feature.FILTER_GEO,
+                Rooms.place.within(GeoPoint(52.37, 4.89), km=20),
+                {"suite"},
+            ),
+            (
+                Feature.FILTER_GEO_POLYGON,
+                Rooms.place.within_polygon(corners),
+                {"suite"},
+            ),
+            (
+                Feature.FILTER_NESTED,
+                beds.match((beds.kind == "bed") & (beds.width >= 160)),
+                {"suite"},
+            ),
+            # The single's bed has no width, so it isn't at least 160 wide.
+            (
+                Feature.FILTER_NESTED,
+                beds.match((beds.kind == "bed") & ~(beds.width >= 160)),
+                {"single"},
+            ),
+            (
+                Feature.FILTER_NESTED,
+                beds.match(~((beds.kind == "bed") & (beds.width >= 160))),
+                {"suite", "single"},
+            ),
+        ]
+        for feature, condition, matching in cases:
+            if not backend.features.has(feature):
+                continue
+            for one, expected in (
+                (condition, matching),
+                (~condition, everything - matching),
+                (~(condition & (Rooms.price >= 1)), everything - matching),
+            ):
+                try:
+                    found = ids(search.filter(one))
+                except UnsupportedFeature:
+                    # Typesense filters have no NOT for these.
+                    assert backend.family == "typesense"
+                    continue
+                assert set(found) == expected, one
+
+
+class Furniture(Object):
+    kind = KeywordField(filterable=True)
+    width = IntegerField(filterable=True, null=True)
+
+
+class Rooms(Index):
+    """Rooms that each lack other values."""
+
+    title = TextField()
+    kind = KeywordField(filterable=True, null=True)
+    price = IntegerField(filterable=True, sortable=True, null=True)
+    beds = IntegerField(filterable=True, null=True)
+    rating = DecimalField(filterable=True, null=True)
+    opened = DateField(filterable=True, null=True)
+    free = BooleanField(filterable=True, null=True)
+    tags = ListField(KeywordField(), filterable=True)
+    place = GeoPointField(filterable=True, null=True)
+    furniture = NestedField(Furniture)
+
+    class Meta:
+        name = "sift_rooms"
+
+
+ROOMS: list[dict[str, object]] = [
+    {
+        "id": "suite",
+        "title": "Suite",
+        "kind": "suite",
+        "price": 150,
+        "beds": 2,
+        "rating": Decimal("9.1"),
+        "opened": dt.date(2026, 3, 1),
+        "free": False,
+        "tags": ["sea", "bath"],
+        "place": GeoPoint(52.37, 4.89),
+        "furniture": [{"kind": "bed", "width": 180}, {"kind": "desk", "width": 90}],
+    },
+    {
+        "id": "single",
+        "title": "Single",
+        "kind": "single",
+        "price": 60,
+        "beds": 1,
+        "rating": Decimal("7.5"),
+        "opened": dt.date(2025, 3, 1),
+        "free": True,
+        "tags": [],
+        "place": GeoPoint(48.85, 2.35),
+        "furniture": [{"kind": "bed", "width": None}],
+    },
+    {"id": "bare", "title": "Bare", "tags": [], "furniture": []},
+    {
+        "id": "unpriced",
+        "title": "Unpriced",
+        "kind": "attic",
+        "tags": ["sea"],
+        "furniture": [],
+    },
+]

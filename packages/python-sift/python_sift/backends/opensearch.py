@@ -81,6 +81,10 @@ DEFAULT_MODEL: Json = {
 pretrained models, registered and deployed by sift on first use."""
 
 
+MODELS_META = "sift_models"
+"""Where an index's mapping says which model embedded each vector field."""
+
+
 def text_attribute(name: str) -> str:
     """The source field the ingest pipeline embeds into vector field ``name``."""
     return f"sift_text_{name}"
@@ -151,6 +155,7 @@ class OpenSearchBackend(ESFamilyBackend[OpenSearch, AsyncOpenSearch]):
     search_class = Search
     not_found = NotFoundError
     bad_request = RequestError
+    query_errors = (RequestError,)
     text_compiler = OpenSearchTextCompiler
     # Pins are emulated with constant scores; hybrid search is the engine's.
     features = replace(
@@ -349,29 +354,61 @@ class OpenSearchBackend(ESFamilyBackend[OpenSearch, AsyncOpenSearch]):
         return f"{self.alias_name(index)}-sift-embed"
 
     def ensure_pipeline(self, index: type["Index"]) -> None:
-        """The ingest pipeline that embeds each document's text."""
+        """The ingest pipeline that embeds each document's text.
+
+        A document written again with the same text keeps its vector, from
+        OpenSearch 3 on. That compares the text, not the model: after a change
+        of model everything is embedded again, until a rebuild has made an
+        index with vectors of the new one alone.
+        """
         models = {
             name: self.model_id(spec, deploy=True)
             for name, spec in self.model_fields(index).items()
         }
         if not models:
             return
-        processors = [
-            {
-                "text_embedding": {
-                    "model_id": model,
-                    "field_map": {text_attribute(name): name},
-                }
+        kept = self._embedded_with(index, models) if self._can_skip() else {}
+        processors = []
+        for name, model in models.items():
+            embedding: Json = {
+                "model_id": model,
+                "field_map": {text_attribute(name): name},
             }
-            for name, model in models.items()
-        ]
+            if kept.get(name) == model:
+                embedding["skip_existing"] = True
+            processors.append({"text_embedding": embedding})
         self.client.ingest.put_pipeline(
             id=self.pipeline_name(index), body={"processors": processors}
         )
 
+    def _can_skip(self) -> bool:
+        """Whether the server knows ``skip_existing``; older ones refuse a
+        pipeline with it."""
+        version = self.client.info()["version"]["number"]
+        return int(version.partition(".")[0]) >= 3
+
+    def _embedded_with(
+        self, index: type["Index"], models: dict[str, str]
+    ) -> dict[str, str]:
+        """The model that made the vectors of each field in the live index;
+        ``models`` where there is no index yet."""
+        try:
+            found = self.client.indices.get_mapping(index=self.alias_name(index))
+        except NotFoundError:
+            return models
+        (live,) = found.values()
+        return live["mappings"].get("_meta", {}).get(MODELS_META, {})
+
     def create_physical_index(self, index: type["Index"]) -> str:
         self.ensure_pipeline(index)
-        return super().create_physical_index(index)
+        name = super().create_physical_index(index)
+        if models := self.embedding_models(index):
+            # Not in mapping_for(): setup() sends that to the live index too,
+            # whose vectors a change of model leaves as they are.
+            self.client.indices.put_mapping(
+                index=name, body={"_meta": {MODELS_META: models}}
+            )
+        return name
 
     def setup(self, index: type["Index"]) -> None:
         self.ensure_pipeline(index)

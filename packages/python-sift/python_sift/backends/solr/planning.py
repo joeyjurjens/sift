@@ -64,9 +64,9 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
             filter_list.append({f"#{SELECTION_TAG}{facet.field}": selection})
             narrowing.append(selection)
     if spec.collapse is not None:
-        filter_list.append(
-            {f"#{COLLAPSE_TAG}": f"{{!collapse field={solr_name(spec.collapse)}}}"}
-        )
+        # Solr leaves out documents without a value, unless told otherwise.
+        collapse = f"field={solr_name(spec.collapse)} nullPolicy=expand"
+        filter_list.append({f"#{COLLAPSE_TAG}": f"{{!collapse {collapse}}}"})
     queries: Json = {}
     query: Any = "*:*"
     if spec.boosts or (

@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlsplit
 
 import typesense
-from typesense.exceptions import ObjectNotFound
+from typesense.exceptions import (
+    ObjectNotFound,
+    ObjectUnprocessable,
+    RequestMalformed,
+)
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.facet_values import TEXT_TYPES, value_matches
@@ -23,13 +27,19 @@ from python_sift.backends.base.steps import (
     converse,
 )
 from python_sift.backends.base.writes import Rebuild, WriteResult
-from python_sift.backends.hosted import apply_hooks
+from python_sift.backends.hosted import apply_hooks, boosts
 from python_sift.backends.hosted.facets import NumericFacets
 from python_sift.backends.hosted.numbers import facet_value
 from python_sift.backends.hosted.text import matched_words
 from python_sift.backends.typesense import elements
-from python_sift.backends.typesense.compiler import FilterCompiler
-from python_sift.backends.typesense.planning import Plan, RangeCounting, plan
+from python_sift.backends.typesense.compiler import VECTOR_EF, FilterCompiler
+from python_sift.backends.typesense.planning import (
+    Plan,
+    RangeCounting,
+    plan,
+    sort_by,
+    valued,
+)
 from python_sift.backends.typesense.results import (
     checked,
     matched_tokens,
@@ -109,6 +119,7 @@ def rebuild_marker(alias: str) -> str:
 
 class TypesenseBackend(BaseBackend):
     family = "typesense"
+    query_errors = (RequestMalformed, ObjectUnprocessable)
     field_options = True
     features = Features(
         supported=frozenset(
@@ -123,6 +134,8 @@ class TypesenseBackend(BaseBackend):
                 Feature.TEXT_AUTOCOMPLETE,
                 Feature.TEXT_LANGUAGE,
                 Feature.TEXT_STEMMING,
+                Feature.RANKING_BOOST,
+                Feature.RANKING_BOOST_IF,
                 Feature.RANKING_PINNED,
                 Feature.FILTER_STARTSWITH,
                 Feature.FILTER_GEO,
@@ -155,7 +168,11 @@ class TypesenseBackend(BaseBackend):
                 Feature.TEXT_SUGGEST,
             }
         ),
-        limits=Limits(max_page_size=MAX_PAGE_SIZE),
+        limits=Limits(
+            max_page_size=MAX_PAGE_SIZE,
+            max_boost_conditions=boosts.MAX_CONDITIONS,
+            max_boost_values=1,
+        ),
     )
 
     def __init__(self, alias: str, params: Mapping[str, Any]) -> None:
@@ -169,6 +186,7 @@ class TypesenseBackend(BaseBackend):
         )
         self.client_options: Json = dict(self.options.get("client", {}))
         self.model_timeout: float = float(self.options.get("model_timeout", 600))
+        self.vector_ef: int = int(self.options.get("vector_ef", VECTOR_EF))
         self._client: typesense.Client | None = None
         self._model_client: typesense.Client | None = None
         self._async_clients: PerLoop[typesense.AsyncClient] = PerLoop(
@@ -383,10 +401,14 @@ class TypesenseBackend(BaseBackend):
         return TypesenseRebuild(self, index)
 
     def plan(self, index: type["Index"], spec: "SearchSpec") -> Plan:
-        result = plan(index, spec, self.alias_name(index), self.alias)
+        result = plan(index, spec, self.alias_name(index), self.alias, self.vector_ef)
         result.main = apply_hooks(spec, result.main)
         for field, query in result.facets.items():
             result.facets[field] = apply_hooks(spec, query)
+        if spec.native and result.groups and spec.collapse is not None:
+            values = apply_hooks(spec, result.groups[0])
+            filters = FilterCompiler(index, self.alias)
+            result.groups = [values, valued(filters, spec.collapse, values)]
         if spec.native and any(not isinstance(f, TermsFacet) for f in spec.facets):
             result.common = apply_hooks(spec, result.counting())
             result.narrowed = result.common.pop("filter_by", None)
@@ -508,7 +530,13 @@ class TypesenseBackend(BaseBackend):
                     "filter_by": joined([query.get("filter_by"), clause]),
                     "per_page": 0,
                 }
-                for name in ("facet_by", "max_facet_values", "group_by", "group_limit"):
+                for name in (
+                    "facet_by",
+                    "max_facet_values",
+                    "group_by",
+                    "group_limit",
+                    "group_missing_values",
+                ):
                     search.pop(name, None)
                 listed.setdefault(facet.field, list(counts))
                 asked.append((facet.field, inner.to_json(value)))
@@ -535,6 +563,13 @@ class TypesenseBackend(BaseBackend):
         except UnsupportedFeature:
             return False
         return True
+
+    def check_boosts(
+        self, spec: "SearchSpec", index: type["Index"] | None = None
+    ) -> None:
+        super().check_boosts(spec, index)
+        if index is not None and spec.boosts:
+            sort_by(index, spec, FilterCompiler(index, self.alias))
 
     def _shown_pins(
         self, index: type["Index"], spec: "SearchSpec", pinned: Pinned
@@ -649,6 +684,7 @@ class TypesenseBackend(BaseBackend):
             and isinstance(query.vector, NearestText)
             and query.vector.field in engine_embedded(index)
             and not spec.sort
+            and not spec.boosts
             and spec.after is None
         )
 

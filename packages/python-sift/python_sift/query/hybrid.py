@@ -26,6 +26,7 @@ from python_sift.exceptions import InvalidSearch, UnsupportedFeature
 from python_sift.query import fusion
 from python_sift.query.facets import selection_filters
 from python_sift.query.nodes import (
+    AnyOf,
     Compare,
     Comparison,
     DocumentIds,
@@ -150,6 +151,21 @@ def fuse[I: "Index"](
     return ordered
 
 
+def without_groups(
+    backend: "BaseBackend", index: type["Index"], field: str, values: Iterable[Any]
+) -> tuple[Node, ...]:
+    """Filters that leave out the groups of ``values``. One condition for all
+    of them: engines take a limited number. A missing value is no group, nor
+    is a blank one that the engine can't filter by."""
+    groups = tuple(
+        value
+        for value in dict.fromkeys(values)
+        if value is not None
+        and backend.can_filter(index, Compare(field, Comparison.EQ, value))
+    )
+    return (Not(AnyOf(field, groups)),) if groups else ()
+
+
 def _below[I: "Index"](
     backend: "BaseBackend",
     index: type[I],
@@ -162,13 +178,8 @@ def _below[I: "Index"](
     query = text.query.query if isinstance(text.query, Pinned) else text.query
     left_out: list[Node] = [Not(DocumentIds(tuple(sorted(seen))))]
     if spec.collapse is not None:
-        values = dict.fromkeys(hit.doc._data.get(spec.collapse) for hit in ranked)
-        groups = (Compare(spec.collapse, Comparison.EQ, v) for v in values)
-        left_out += [
-            Not(group)
-            for group in groups
-            if group.value is not None and backend.can_filter(index, group)
-        ]
+        values = (hit.doc._data.get(spec.collapse) for hit in ranked)
+        left_out += without_groups(backend, index, spec.collapse, values)
     return replace(
         text,
         query=query,

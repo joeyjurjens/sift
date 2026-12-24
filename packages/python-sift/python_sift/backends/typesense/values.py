@@ -1,5 +1,6 @@
 """Names and values as Typesense filters and sorts them."""
 
+import math
 import string
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,13 @@ if TYPE_CHECKING:
     from python_sift.schema.index import Index
 
 type Json = dict[str, Any]
+
+MAX_OPERATIONS = 100
+"""How many comparisons, and ``&&`` and ``||`` between them, Typesense takes in
+one expression (``--filter-by-max-ops``)."""
+_WHOLE = 2**63 - 1
+_LARGEST_FLOAT = 3.4028234663852886e38
+_SMALLEST_FLOAT = 1.1754943508222875e-38
 
 GEO_PREFIX = "sift_geo_"
 PRESENT_FIELD = "sift_present"
@@ -38,7 +46,7 @@ def literal(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int | float):
-        return repr(value)
+        return repr(_storable(value))
     text = str(value).replace("`", "")
     if not text.strip():
         raise UnsupportedFeature(
@@ -47,6 +55,23 @@ def literal(value: Any) -> str:
             hint="Typesense matches string filters by their words, and this has none.",
         )
     return f"`{text}`"
+
+
+def _storable(value: float) -> float:
+    """The nearest number a field can hold. Typesense never answers a filter
+    with a whole number past 64 bits, and refuses one that isn't a 32-bit
+    float."""
+    if isinstance(value, int):
+        return max(-_WHOLE - 1, min(value, _WHOLE))
+    if abs(value) > _LARGEST_FLOAT:
+        return math.copysign(math.inf, value)
+    return 0.0 if abs(value) < _SMALLEST_FLOAT else value
+
+
+def operations(compiled: str) -> int:
+    """What a filter counts for in ``MAX_OPERATIONS``."""
+    outside = "".join(compiled.split("`")[::2])
+    return 2 * (outside.count("&&") + outside.count("||")) + 1
 
 
 def listable(compiled: str) -> bool:

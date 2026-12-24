@@ -12,6 +12,7 @@ from python_sift.backends.meilisearch.values import ID_FIELD, Json, facet_key
 from python_sift.display import highlight
 from python_sift.query.facets import TermsFacet
 from python_sift.query.nodes import NearestText
+from python_sift.query.sorting import by_score
 from python_sift.results import FacetResult, FacetResults, Hit, Results
 from python_sift.schema.hierarchy import HierarchyField
 from python_sift.schema.index import Document
@@ -178,7 +179,7 @@ def hit[I: "Index"](
     return Hit(
         id=doc_id,
         doc=index.from_document(Document(doc_id, index.from_json(data))),
-        score=None if pinned or spec.query is None else raw.get("_rankingScore"),
+        score=None if pinned or not by_score(spec) else raw.get("_rankingScore"),
         highlights=highlights,
         sort_key=tuple(raw.get(name) for name, _ in keys) if keys else None,
     )

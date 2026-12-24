@@ -2,14 +2,18 @@
 
 import math
 import sys
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from python_sift.backends.hosted import facets
+from python_sift.backends.hosted import boosts, facets
 from python_sift.backends.hosted.numbers import Span
-from python_sift.backends.hosted.text import finds_nothing
-from python_sift.backends.meilisearch.compiler import FilterCompiler, text_query
+from python_sift.backends.hosted.text import finds_nothing, profile_parts
+from python_sift.backends.meilisearch.compiler import (
+    FilterCompiler,
+    stopwords_as_listed,
+    text_query,
+)
 from python_sift.backends.meilisearch.schema import vector_presence
 from python_sift.backends.meilisearch.values import (
     ALL_FIELD,
@@ -27,17 +31,22 @@ from python_sift.backends.meilisearch.values import (
 )
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, UnsupportedFeature
+from python_sift.query import ranking, syntax
 from python_sift.query.facets import ConditionsFacet
 from python_sift.query.nodes import (
     DocumentIds,
     FieldNode,
+    Match,
     Nearest,
     NearestText,
     Node,
+    Phrase,
+    UserQuery,
     Within,
 )
-from python_sift.query.sorting import SCORE
+from python_sift.query.sorting import SCORE, by_score
 from python_sift.schema.fields import ListField
+from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
     from python_sift.query.search import SearchSpec
@@ -45,6 +54,11 @@ if TYPE_CHECKING:
 
 type SortKey = tuple[str, bool]
 """An attribute, and whether it's sorted descending."""
+type Weight = tuple[str, float]
+"""A filter, and what the scores of the documents that pass it are multiplied by."""
+
+_OF_FEDERATION = ("page", "hitsPerPage", "offset", "limit", "distinct")
+"""Parameters of the merged results, not of the queries they come from."""
 
 
 def sort_for(index: type["Index"], spec: "SearchSpec", alias: str) -> list[SortKey]:
@@ -115,7 +129,8 @@ def matched_fields(spec: "SearchSpec") -> dict[str, set[str]]:
         if isinstance(facet, ConditionsFacet)
         for condition in facet.conditions
     )
-    for root in (*spec.filters, *counted):
+    ranked = ranking.conditions(boosts.ordering(spec))
+    for root in (*spec.filters, *counted, *ranked):
         for node in root.walk():
             if isinstance(node, Within):
                 found.setdefault(node.path, set()).update(
@@ -149,6 +164,171 @@ def check_covered(uid: str, fields: Iterable[str], response: Json) -> None:
             f"{uid} holds documents stored without what match() needs on "
             f"{', '.join(sorted(fields))}; rebuild it (sift rebuild)."
         )
+
+
+def weights(filters: FilterCompiler, spec: "SearchSpec") -> list[Weight]:
+    """A filter for every factor the conditional boosts can add up to. Each
+    document passes exactly one of them, so none is found or counted twice."""
+    factors = boosts.factors(boosts.ordering(spec), filters.compile)
+    if not factors:
+        return []
+    found: dict[float, list[str]] = {}
+    for met, factor in boosts.combined(factors):
+        only = all_of(
+            clause if clause in met else f"NOT ({clause})" for clause in factors
+        )
+        assert only is not None
+        # 2 x 3 and 6 are one weight, whatever the rounding.
+        found.setdefault(float(f"{factor:.12g}"), []).append(only)
+    return [
+        (" OR ".join(f"({clause})" for clause in clauses), factor)
+        for factor, clauses in found.items()
+    ]
+
+
+def federated(query: Json, weights: Sequence[Weight]) -> Json:
+    """``query`` once for each weight, as a federated search: Meilisearch
+    multiplies the scores and merges the hits, and cuts the page and counts
+    the facets from all of them together."""
+    federation = {name: query[name] for name in _OF_FEDERATION if name in query}
+    if query.get("facets"):
+        federation["facetsByIndex"] = {query["indexUid"]: query["facets"]}
+    left_out = {*_OF_FEDERATION, "facets", "showRankingScore"}
+    one = {name: value for name, value in query.items() if name not in left_out}
+    return {
+        "federation": federation,
+        "queries": [
+            {**narrowed(one, clause), "federationOptions": {"weight": weight}}
+            for clause, weight in weights
+        ],
+    }
+
+
+def _wordless(query: Node, stopwords: Collection[str]) -> bool:
+    """Whether typed text leaves no word to score matches by. Meilisearch
+    drops stopwords, but not a last word that can be the start of another."""
+
+    def dropped(text: str) -> bool:
+        listed = stopwords_as_listed(text, stopwords)
+        return all(word in stopwords for word in WORD.findall(listed))
+
+    if isinstance(query, UserQuery):
+        parsed = syntax.parse(query.text)
+        if query.prefix_last and parsed.ends_in_word:
+            return False
+        items = (item for group in parsed.groups for item in group)
+        return all(dropped(word) for item in items for word in item.words)
+    parts = profile_parts(query) or [query]
+    return all(
+        (isinstance(part, Phrase) or (isinstance(part, Match) and not part.prefix_last))
+        and dropped(part.text)
+        for part in parts
+    )
+
+
+def takes_turns(
+    spec: "SearchSpec", alias: str, stopwords: Collection[str] = ()
+) -> bool:
+    """Whether a boosted search on an index whose ranking rules read a field
+    has to be put together by ``Turns``. In groups or after another sort field
+    that can't be done. What a visitor types never makes a search fail,
+    though: typed text without words then has those rules before the boosts."""
+    _, query = ranking.without_pins(spec.query)
+    apart = spec.collapse is not None or any(item.field != SCORE for item in spec.sort)
+    if query is not None and not ranking.unscored(query):
+        return not apart and _wordless(query, stopwords)
+    if apart:
+        raise UnsupportedFeature(
+            "boosting by a condition without text, in groups or after another "
+            "sort field, on an index that ranks by a field",
+            backend=alias,
+            hint="Meilisearch puts the index's own ranking rules, such as a "
+            "PopularityField's, first there. Search for text, or drop collapse() "
+            "or order_by().",
+        )
+    return True
+
+
+class Turns:
+    """A boosted search without words on an index whose ranking rules read a
+    field. There a federated search puts those rules before the weights. But
+    every match scores 1, so the weights alone tell which hits come first:
+    all those of the highest one, then the next, each in the index's order."""
+
+    def __init__(self, query: Json, weights: Sequence[Weight]) -> None:
+        self.weights = sorted(weights, key=lambda weight: -weight[1])
+        size = query.get("hitsPerPage")
+        if size is None:
+            self.start, self.size = query["offset"], query["limit"]
+        else:
+            self.start, self.size = (query["page"] - 1) * size, size
+        self.query = {
+            name: value
+            for name, value in query.items()
+            if name not in ("page", "hitsPerPage")
+        }
+
+    def _of(self, turn: int, offset: int, limit: int) -> Json:
+        clause, _ = self.weights[turn]
+        query = {**self.query, "facets": [ALL_FIELD], "offset": offset, "limit": limit}
+        return narrowed(query, clause)
+
+    def first(self) -> list[Json]:
+        """Counts every weight, with the hits of the first page, or those of
+        a later one if it's still in the first turn."""
+        return [
+            self._of(
+                turn,
+                0 if turn else self.start,
+                self.size if not turn or not self.start else 0,
+            )
+            for turn in range(len(self.weights))
+        ]
+
+    def then(self, responses: Sequence[Json]) -> list[Json]:
+        """The queries for the hits of the page the first ones don't have."""
+        self.hits: dict[int, list[Json]] = {}
+        self.missing: list[int] = []
+        queries = []
+        passed = 0
+        for turn, response in enumerate(responses):
+            total = total_of({"totalHits": response["estimatedTotalHits"], **response})
+            begin = max(0, self.start - passed)
+            end = min(total, self.start + self.size - passed)
+            passed += total
+            if begin >= end:
+                continue
+            if not turn or not self.start:
+                self.hits[turn] = response["hits"][: end - begin]
+            else:
+                self.missing.append(turn)
+                queries.append(self._of(turn, begin, end - begin))
+        return queries
+
+    def finish(self, responses: Sequence[Json]) -> Json:
+        for turn, response in zip(self.missing, responses, strict=True):
+            self.hits[turn] = response["hits"]
+        return {
+            "hits": [
+                {**hit, "_rankingScore": self.weights[turn][1]}
+                for turn in sorted(self.hits)
+                for hit in self.hits[turn]
+            ]
+        }
+
+
+def merged(uid: str, response: Json) -> Json:
+    """The response to a federated search in the form of any other."""
+    found = (response.get("facetsByIndex") or {}).get(uid) or {}
+    return {
+        **response,
+        "facetDistribution": found.get("distribution") or {},
+        "facetStats": found.get("stats") or {},
+        "hits": [
+            {**hit, "_rankingScore": hit["_federation"]["weightedRankingScore"]}
+            for hit in response["hits"]
+        ],
+    }
 
 
 def elements_queries(uid: str, fields: Mapping[str, Iterable[str]]) -> list[Json]:
@@ -211,10 +391,22 @@ class Plan:
     (the main query leaves the pinned documents out)."""
     facets: dict[str, Json] = field(default_factory=dict)
     cursor_keys: list[SortKey] = field(default_factory=list)
+    weights: list[Weight] = field(default_factory=list)
+    """What boosts multiply the scores of the main query's hits by."""
+    in_turn: bool = False
+    """Whether the hits of each weight follow those of a higher one."""
 
     def queries(self) -> list[Json]:
         counts = [self.counts] if self.counts is not None else []
         return [self.main, *counts, *self.facets.values()]
+
+    def sent(self) -> list[Json]:
+        """``queries()`` as Meilisearch takes them: a boosted main query is a
+        federated search."""
+        main, *others = self.queries()
+        if self.in_turn:
+            return [*Turns(main, self.weights).first(), *others]
+        return [federated(main, self.weights) if self.weights else main, *others]
 
     def counting(self) -> Json:
         return {
@@ -258,10 +450,17 @@ def plan(
     uid: str,
     alias: str,
     elements: Mapping[str, int] | None = None,
+    *,
+    ranks_by_field: bool = False,
+    stopwords: Collection[str] = (),
 ) -> Plan:
-    """``elements`` is what ``most_elements`` found, for ``match()`` filters."""
+    """``elements`` is what ``most_elements`` found, for ``match()`` filters.
+    ``ranks_by_field`` says whether the index's ranking rules read fields, and
+    ``stopwords`` which words Meilisearch leaves out."""
     filters = FilterCompiler(index, alias, elements)
     text = text_query(index, spec.query, alias)
+    if text.k is None:
+        text = replace(text, q=stopwords_as_listed(text.q, stopwords))
     base = [filters.compile(node) for node in spec.filters]
     if (
         isinstance(spec.query, Nearest | NearestText)
@@ -276,13 +475,20 @@ def plan(
     main: Json = {
         **common,
         "filter": narrowed,
-        "showRankingScore": text.q != "" or text.k is not None,
+        "showRankingScore": text.q != ""
+        or text.k is not None
+        or bool(boosts.ordering(spec)),
     }
     if spec.collapse is not None:
         main["distinct"] = attribute(index, spec.collapse)
-    result = Plan(main, common=common, narrowed=narrowed)
+    result = Plan(
+        main, common=common, narrowed=narrowed, weights=weights(filters, spec)
+    )
     keys = sort_for(index, spec, alias)
-    if keys or spec.query is None:
+    ranked = by_score(spec) and (
+        not spec.sort or any(item.field == SCORE for item in spec.sort)
+    )
+    if not ranked:
         # A total order, for cursors; by relevance there is none.
         keys.append((KEY_FIELD, False))
     by_distance = any(item.origin is not None for item in spec.sort)
@@ -306,7 +512,7 @@ def plan(
         )
     if keys:
         main["sort"] = sort_param(keys)
-    if keys and not by_distance and not text.pinned:
+    if keys and not ranked and not by_distance and not text.pinned:
         result.cursor_keys = keys
         if spec.after is not None:
             main["filter"] = all_of([narrowed, keyset(keys, spec.after)])
@@ -318,6 +524,18 @@ def plan(
         main["attributesToHighlight"] = list(spec.highlight)
         main["highlightPreTag"] = highlight.START
         main["highlightPostTag"] = highlight.END
+    if result.weights and ranks_by_field and takes_turns(spec, alias, stopwords):
+        result.in_turn = True
+        result.counts = result.counting()
+    elif spec.collapse is not None and result.weights:
+        # A federated search counts a group once for each weight in it.
+        result.counts = {
+            **common,
+            "filter": narrowed,
+            "distinct": main["distinct"],
+            "page": 1,
+            "hitsPerPage": 0,
+        }
     plain, separate = facets.split_terms(spec)
     for facet in separate:
         result.facets[facet.field] = {
@@ -334,7 +552,9 @@ def plan(
         return result
     if not text.pinned:
         main.update(page=spec.page, hitsPerPage=spec.page_size)
-        (result.counts if result.counts is not None else main)["facets"] = plain_facets
+        if spec.collapse is None or not result.weights:
+            counting = result.counts if result.counts is not None else main
+            counting["facets"] = plain_facets
         return result
     pinned_filter = filters.compile(DocumentIds(text.pinned))
     chosen_fields = {} if retrieved is None else {"attributesToRetrieve": retrieved}

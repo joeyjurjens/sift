@@ -29,6 +29,7 @@ from python_sift.exceptions import SiftError
 from python_sift.query import rewrite
 from python_sift.query.nodes import Autocomplete
 from python_sift.query.profiles import MAIN
+from python_sift.schema import popularity
 
 if TYPE_CHECKING:
     from python_sift.query.search import Search
@@ -116,6 +117,25 @@ def check_index(index: type["Index"], backend: BaseBackend) -> list[Issue]:
     return issues
 
 
+def check_popularity(index: type["Index"]) -> list[Issue]:
+    """Popularity fields without anything to read their values from."""
+    if popularity.source is not None:
+        return []
+    return [
+        Issue(
+            Level.ERROR,
+            f"{index._meta.name}.{field.name} has nothing measuring popularity, so "
+            "its documents can't be indexed.",
+            hint='In Django, add "django_sift.contrib.analytics" to INSTALLED_APPS, '
+            'after "django_sift", and migrate; elsewhere, give '
+            "python_sift.schema.popularity.use() a source.",
+            id="sift.E105",
+        )
+        for field in popularity.fields_of(index)
+        if not hasattr(index, f"prepare_{field.name}")
+    ]
+
+
 def index_searches(index: type["Index"]) -> list[tuple[str, "Search[Any]"]]:
     """The searches every index runs: text as each profile reads it, and
     autocomplete when the index has fields for it."""
@@ -195,6 +215,7 @@ def check(
     each of ``searches``. ``backends`` gives a backend by alias."""
     issues: list[Issue] = []
     for index in indexes:
+        issues.extend(check_popularity(index))
         known: list[tuple[str, Search[Any]]] = []
         for source in searches:
             try:

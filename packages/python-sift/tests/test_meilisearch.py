@@ -25,12 +25,17 @@ from python_sift.exceptions import (
     DocumentError,
     UnsupportedFeature,
 )
-from python_sift.query import cursor
+from python_sift.query import cursor, stopwords
+from python_sift.schema import popularity
 from python_sift.testing import (
     PLACES,
+    TRICKY,
     BackendConformance,
     ConformancePlaceIndex,
+    ConformanceTrickyIndex,
 )
+from python_sift.testing.base import aids, ids
+from python_sift.testing.ranking import GOODS, Goods
 
 
 class Option(sift.Object):
@@ -916,9 +921,10 @@ class TestMeilisearchBackend(BackendConformance):
         index = ConformancePlaceIndex
         pinned = search.query(sift.Pinned(("2",), sift.Everything()))
         ordered = pinned.order_by(index.price.asc()).page(1, size=2)
+        # A cursor from before the pins: the pages before it had none.
         fingerprint = cursor.sort_fingerprint(ordered.spec.sort, True)
-        with pytest.raises(UnsupportedFeature, match="pinned"):
-            ordered.after(cursor.encode([90, "3"], fingerprint)).execute()
+        rest = ordered.after(cursor.encode([90, "3"], fingerprint)).execute()
+        assert [hit.id for hit in rest] == ["1", "4"]
         nearest = search.query(index.embedding.nearest((0, 1, 0), k=2))
         with pytest.raises(UnsupportedFeature, match="nearest"):
             nearest.order_by(index.price.asc()).execute()
@@ -961,3 +967,261 @@ class TestMeilisearchBackend(BackendConformance):
         assert rules.index("exactness") < rules.index("wordPosition")
         assert "sift_n_listed" in settings["sortableAttributes"]
         assert "_geo" in settings["filterableAttributes"]
+
+    def test_boosts_multiply_the_ranking_score_and_order_equal_values(
+        self, search
+    ) -> None:
+        index = ConformancePlaceIndex
+        ranked = search.query("sea").boost_if(index.kind == "apartment", factor=0.5)
+        found = ranked.boost_if(index.price == 200, factor=4).execute()
+        plain = {hit.id: hit.score for hit in search.query("sea").execute()}
+        factors = {"1": 1, "2": 2, "4": 0.5}
+        scores = {hit.id: hit.score for hit in found}
+        assert scores == pytest.approx(
+            {key: plain[key] * factor for key, factor in factors.items()}
+        )
+
+    def test_boosts_by_value_name_the_alternative(self, backend, search) -> None:
+        index = ConformancePlaceIndex
+        by_price = search.boost(index.price)
+        with pytest.raises(UnsupportedFeature, match="rankingRules"):
+            by_price.execute()
+        assert not backend.can_boost(index, by_price.spec)
+        assert backend.can_boost(index, search.boost_if(index.price > 1, factor=2).spec)
+
+    def test_documents_without_a_value_are_outside_a_condition(self, backend, loaded):
+        search = loaded.ensure(backend, Goods, GOODS).page(1, size=len(GOODS))
+        unsized = {str(row["id"]) for row in GOODS if row["size"] is None}
+        assert set(ids(search.boost_if(Goods.size >= 0, factor=0.5))[:11]) == unsized
+        assert set(ids(search.boost_if(~(Goods.size >= 0), factor=2))[:11]) == unsized
+
+    def test_prefixes_blank_text_and_filter_syntax_as_conditions(
+        self, search, tricky
+    ) -> None:
+        kind = ConformancePlaceIndex.kind
+        started = ids(search.boost_if(kind.startswith("c"), factor=2))
+        assert set(started[:2]) == {"1", "3"}
+        assert search.boost_exact(kind).query('"').execute().total == 0
+        label = ConformanceTrickyIndex.label
+        for doc_id, value in TRICKY.items():
+            ranked = tricky.boost_if(label == value, factor=2)
+            assert ids(ranked)[0] in ids(tricky.filter(label == value)), doc_id
+
+    def test_hooks_reach_every_part_of_a_boosted_search(self, search) -> None:
+        index = ConformancePlaceIndex
+
+        def cheap(query):
+            clauses = (query.get("filter"), "price < 160")
+            query["filter"] = [clause for clause in clauses if clause]
+
+        for text in (None, "sea"):
+            boosted = search.query(text).boost_if(index.price == 150, factor=9)
+            found = boosted.native(cheap).facet(index.kind.terms()).execute()
+            assert found.hits[0].id == "4"
+            assert "2" not in {hit.id for hit in found}
+            assert found.total == len(found) == (2 if text else 3)
+            assert sum(b.count for b in found.facets[index.kind].buckets) == found.total
+
+    def test_boosted_totals_go_past_the_engines_limit(self, search, backend) -> None:
+        index = ConformancePlaceIndex
+        live = backend.client.index(backend.index_uid(index))
+        backend.wait(live.update_pagination_settings({"maxTotalHits": 2}))
+        try:
+            boosted = search.boost_if(index.kind == "cabin", factor=3).cache(False)
+            for found in (
+                boosted.page(1, size=1).execute(),
+                asyncio.run(boosted.page(1, size=1).aexecute()),
+            ):
+                assert [hit.id for hit in found] == ["3"]
+                assert found.total == 4 and found.total_is_exact
+        finally:
+            backend.setup(index)
+
+    def test_conditions_come_before_the_indexs_own_ranking_by_a_field(
+        self, backend, loaded, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            popularity,
+            "source",
+            lambda index, keys: {key: int(key) / 100 for key in keys},
+        )
+
+        class Shelf(sift.Index):
+            title = sift.TextField()
+            kind = sift.KeywordField(filterable=True, facetable=True)
+            row = sift.IntegerField(filterable=True, sortable=True)
+            popularity = sift.PopularityField()
+
+            class Meta:
+                name = "sift_meili_shelf"
+
+        rows = [
+            {"id": n, "title": "Vase", "kind": "abc"[n % 3], "row": n // 10}
+            for n in range(30)
+        ]
+        search = loaded.ensure(backend, Shelf, rows)
+        a_then_b = search.boost_if(Shelf.kind == "a", factor=5).boost_if(
+            Shelf.kind == "b", factor=2
+        )
+        expected = [
+            str(n) for kind in range(3) for n in range(29, -1, -1) if n % 3 == kind
+        ]
+        everything = sift.UserQuery("-lamp")
+        for ranked in (a_then_b, a_then_b.query("vase"), a_then_b.query(everything)):
+            whole = ranked.page(1, size=30).facet(Shelf.kind.terms()).execute()
+            assert [hit.id for hit in whole] == expected
+            assert whole.total == 30 and whole.total_is_exact
+            assert {b.count for b in whole.facets[Shelf.kind].buckets} == {10}
+            pages = [ids(ranked.page(n, size=7)) for n in range(1, 6)]
+            assert [key for page in pages for key in page] == expected
+            assert [hit.id for hit in ranked.scan(size=7)] == expected
+        assert asyncio.run(aids(a_then_b.page(3, size=8))) == expected[16:24]
+        pinned = a_then_b.query(sift.Pinned(("2", "9"), sift.Everything()))
+        rest = [key for key in expected if key not in ("2", "9")]
+        assert ids(pinned.page(1, size=30)) == ["2", "9", *rest]
+        assert ids(pinned.page(3, size=6)) == rest[10:16]
+        for grouped in (
+            a_then_b.collapse(Shelf.kind),
+            a_then_b.order_by(Shelf.row.asc(), sift.score.desc()),
+        ):
+            with pytest.raises(UnsupportedFeature, match="ranks by a field"):
+                grouped.execute()
+            assert not backend.can_boost(Shelf, grouped.spec)
+            assert grouped.query("vase").execute().hits
+            # What a visitor types doesn't decide whether a search works.
+            assert grouped.query(everything).execute().hits
+
+        backend.set_stopwords(Shelf, frozenset({"the", "a"}))
+        monkeypatch.setattr(stopwords.rules, "source", lambda *_: {"the", "a"})
+        for typed in (
+            sift.Match("the a"),
+            sift.Match("the", operator=sift.Operator.AND),
+            sift.Phrase("the a"),
+            sift.UserQuery("a -lamp"),
+            sift.Match("The A"),
+            sift.UserQuery("THE -lamp"),
+        ):
+            ranked = a_then_b.query(typed)
+            assert ids(ranked.page(1, size=30)) == expected, typed
+            assert ids(ranked.page(3, size=8)) == expected[16:24], typed
+            assert ranked.collapse(Shelf.kind).execute().total == 3
+        # A last word that may go on is still looked for.
+        assert ids(a_then_b.query(sift.Match("the v", prefix_last=True))) == (
+            ids(a_then_b.query("vase"))
+        )
+
+    def test_popularity_joins_the_ranking_rules_on_setup(self, backend) -> None:
+        def index(**fields):
+            meta = type("Meta", (), {"name": "sift_meili_popular"})
+            return type("Popular", (sift.Index,), {**fields, "Meta": meta})
+
+        title = sift.TextField()
+        plain = index(title=title)
+        popular = index(title=title, popularity=sift.PopularityField())
+        silent = index(title=title, popularity=sift.PopularityField(boost=0))
+        live = backend.client.index(backend.index_uid(plain))
+        backend.setup(plain)
+        rules = live.get_ranking_rules()
+        assert not any(":" in rule for rule in rules)
+        for _ in range(2):
+            backend.setup(popular)
+            assert live.get_ranking_rules() == [*rules, "popularity:desc"]
+        backend.setup(silent)
+        assert live.get_ranking_rules() == rules
+        # The project's own rules replace these.
+        own = ["words", "popularity:desc", "typo"]
+        backend.index_settings["rankingRules"] = own
+        backend.setup(popular)
+        assert live.get_ranking_rules() == own
+
+    def test_stopwords_are_left_out_however_they_are_capitalised(
+        self, backend, loaded, monkeypatch
+    ) -> None:
+        words = {"the", "ile", "nasıl", "i", "daß", "η", "l"}
+        monkeypatch.setattr(stopwords.rules, "source", lambda *_: frozenset(words))
+
+        class Shelf(sift.Index):
+            title = sift.TextField()
+
+            class Meta:
+                name = "sift_meili_stopwords"
+
+        titles = ("lamp", "Kitap", "Buch", "γάτα", "avion", "The Lamp", "Masse")
+        rows = [{"id": n, "title": title} for n, title in enumerate(titles)]
+        search = loaded.ensure(backend, Shelf, rows)
+
+        def found(query):
+            return sorted(ids(search.query(query)))
+
+        for typed, expected in (
+            ("The I lamp", ["0", "5"]),
+            # Turkish has a dotted and a dotless i, each with its own capital.
+            ("İle kitap", ["1"]),
+            ("İLE KİTAP", ["1"]),
+            ("NASIL KİTAP", ["1"]),
+            ("DASS BUCH", ["2"]),
+            ("Daß Buch", ["2"]),
+            ("Η ΓΑΤΑ", ["3"]),
+            ("L'avion", ["4"]),
+            ("MASSE", ["6"]),
+        ):
+            assert found(sift.Match(typed, operator=sift.Operator.AND)) == expected
+        for text in ('"The lamp"', '"the lamp"', "THE lamp", "lamp -Buch The"):
+            assert found(sift.UserQuery(text)) == ["0", "5"], text
+        assert found(sift.Phrase("The Lamp")) == found(sift.Phrase("the lamp"))
+
+    def test_more_neighbours_than_can_be_boosted_leave_rules_out(
+        self, backend, search
+    ) -> None:
+        index = ConformancePlaceIndex
+        far = index.embedding.nearest((1, 0, 0), k=backend.max_total_hits + 1)
+        cheap = index.price < 130
+        for ranked in (search.query(far), search.query("sea").hybrid("sea", far)):
+            boosted = ranked.boost_if(cheap, factor=3)
+            assert not backend.can_boost(index, boosted.spec)
+            with pytest.raises(UnsupportedFeature, match="boosting 1001 neighbours"):
+                boosted.execute()
+            lifted = ranked.spec.lifted(*boosted.spec.boosts)
+            assert [h.id for h in backend.execute(index, lifted)] == ids(ranked)
+        assert backend.can_boost(
+            index,
+            search.query(index.embedding.nearest((1, 0, 0), k=5))
+            .boost_if(cheap, factor=3)
+            .spec,
+        )
+
+    def test_whole_codes_beside_an_order_and_popularity(
+        self, backend, loaded, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            popularity, "source", lambda index, keys: dict.fromkeys(keys, 0.5)
+        )
+
+        class Tools(sift.Index):
+            title = sift.TextField()
+            code = sift.KeywordField(searchable=True, filterable=True)
+            price = sift.IntegerField(filterable=True, sortable=True)
+            popularity = sift.PopularityField()
+
+            class Meta:
+                name = "sift_meili_tools"
+
+        rows = [
+            {"id": n, "title": "Lamp", "code": f"c{n}", "price": n // 2}
+            for n in range(4)
+        ]
+        rows.append({"id": 9, "title": "Saw", "code": "lamp", "price": 0})
+        search = loaded.ensure(backend, Tools, rows).query("lamp")
+        ordered = search.order_by(Tools.price.asc(), sift.score.desc())
+        for ranked in (
+            ordered.boost_if(Tools.code == "c1", factor=5),
+            ordered.boost_if(Tools.code == "c1", factor=5).boost_exact(Tools.code),
+        ):
+            found = ranked.execute()
+            assert found.total == 5
+            assert [hit.doc.price for hit in found] == [0, 0, 0, 1, 1]
+            assert [hit.id for hit in found][:3] == ["9", "1", "0"]
+            assert [hit.id for hit in ranked.scan(size=2)] == [h.id for h in found]
+        # Codes alone, which are found without any words to score.
+        codes = search.boost_if(Tools.price == 0, factor=2)
+        assert ids(codes)[0] == "9"

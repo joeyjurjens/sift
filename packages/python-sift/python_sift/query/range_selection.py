@@ -82,6 +82,7 @@ def _own_counts(spec: "SearchSpec", facet: Selectable) -> "SearchSpec":
         highlight=(),
         snippets=None,
         sort=(),
+        boosts=(),
         collapse=None,
         page=1,
         page_size=1,

@@ -1,7 +1,7 @@
 """Filters as Meilisearch filter expressions, text as its one query string."""
 
 import math
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -55,6 +55,7 @@ from python_sift.query.nodes import (
     Within,
 )
 from python_sift.schema.fields import Field, VectorField
+from python_sift.text.words import WORD
 
 if TYPE_CHECKING:
     from python_sift.schema.index import Index
@@ -312,6 +313,28 @@ def _profile_query(node: Node) -> TextNode | None:
         return Autocomplete(text, fields=fields)
     prefix_last = any(isinstance(part, Match) and part.prefix_last for part in parts)
     return Match(text, fields=fields, prefix_last=prefix_last)
+
+
+_TURKISH_CAPITALS = str.maketrans("Iİ", "ıi")
+
+
+def stopwords_as_listed(text: str, stopwords: Collection[str]) -> str:
+    """``text`` with its stopwords spelled as in the list. Meilisearch looks
+    words up there before it ignores their case, so "The lamp" would only
+    find documents with a capital "The". Other words stay as typed."""
+    return WORD.sub(lambda word: _as_listed(word.group(), stopwords), text)
+
+
+def _as_listed(word: str, stopwords: Collection[str]) -> str:
+    # İ is the capital of i in Turkish, and I that of ı.
+    turkish = word.translate(_TURKISH_CAPITALS)
+    for spelling in (word, word.lower(), turkish.lower()):
+        if spelling in stopwords:
+            return spelling
+    if word.isupper():
+        # Letters without a capital of their own: DASS for daß.
+        return next((listed for listed in stopwords if listed.upper() == word), word)
+    return word
 
 
 def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery:

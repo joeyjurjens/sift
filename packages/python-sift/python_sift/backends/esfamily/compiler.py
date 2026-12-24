@@ -67,6 +67,9 @@ _RANGE_KEYS = {
     Comparison.LT: "lt",
     Comparison.LTE: "lte",
 }
+MOST_PRECISE = 40_000
+"""Up to about this many groups are counted near enough exactly, the most
+Elasticsearch offers."""
 # Stats of these types are read back from strings in these formats.
 STAT_FORMATS = {"date": "yyyy-MM-dd", "datetime": "strict_date_time"}
 
@@ -500,7 +503,14 @@ def build_body(
         # The group count, within the facet selections like the hits.
         body.setdefault("aggs", {})["sift_groups"] = {
             "filter": bool_query(filter=list(selections.values())),
-            "aggs": {"count": {"cardinality": {"field": spec.collapse}}},
+            "aggs": {
+                "count": {
+                    "cardinality": {
+                        "field": spec.collapse,
+                        "precision_threshold": MOST_PRECISE,
+                    }
+                }
+            },
         }
     if spec.facets:
         body.setdefault("aggs", {})
@@ -548,6 +558,25 @@ def build_body(
             },
         }
     return body
+
+
+def may_lack(index: type["Index"], field: str) -> bool:
+    """Whether documents can be without a value of ``field``."""
+    declared = index.get_field(field)
+    return declared.null or "." in field or declared.variant_of is not None
+
+
+def apart(field: str, grouped: Json, plain: Json) -> list[Json]:
+    """A collapsed request for the documents with a value of ``field``, and one
+    for those without: Lucene would make a single group of these. As post
+    filters, so that the nearest vectors stay the same and the second one
+    counts facets over all matches."""
+    exists: Json = {"exists": {"field": field}}
+    grouped["aggs"] = {"sift_groups": grouped["aggs"]["sift_groups"]}
+    for body, clause in ((grouped, exists), (plain, bool_query(must_not=[exists]))):
+        own = [body["post_filter"]] if "post_filter" in body else []
+        body["post_filter"] = bool_query(filter=[*own, clause])
+    return [grouped, plain]
 
 
 def _with_boosts(spec: "SearchSpec", filters: FilterCompiler) -> "SearchSpec":

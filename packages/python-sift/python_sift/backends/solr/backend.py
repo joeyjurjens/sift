@@ -11,6 +11,7 @@ from python_sift.backends.base import variants
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature, Features, WriteVisibility
 from python_sift.backends.base.health import Issue, unreachable, without_credentials
+from python_sift.backends.base.lifts import Unfinished, overloaded
 from python_sift.backends.base.loops import PerLoop
 from python_sift.backends.base.steps import Exchange, aconverse, converse
 from python_sift.backends.base.writes import Rebuild, WriteResult
@@ -134,6 +135,8 @@ class SolrBackend(BaseBackend):
                 Feature.FILTER_GEO_POLYGON,
                 Feature.SORT_GEO_DISTANCE,
                 Feature.RANKING_BOOST,
+                Feature.RANKING_BOOST_IF,
+                Feature.RANKING_BOOST_SCORE,
                 Feature.FACET_TERMS,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_RANGES,
@@ -215,13 +218,14 @@ class SolrBackend(BaseBackend):
         if response.is_error or data.get("error"):
             error = data.get("error", {})
             message = error.get("msg") if isinstance(error, dict) else str(error)
-            raise BackendError(f"Solr: {message or response.text[:500]}")
+            kind = Unfinished if overloaded(response.status_code) else BackendError
+            raise kind(f"Solr: {message or response.text[:500]}")
         if data.get("responseHeader", {}).get("partialResults") in (
             True,
             "true",
             "omitted",
         ):
-            raise BackendError("Solr returned partial results.")
+            raise Unfinished("Solr returned partial results.")
         return data
 
     def _collections(self, **params: Any) -> Json:

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from python_sift.backends.base.facet_values import count_values
 from python_sift.backends.base.steps import Steps, lockstep, run
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query import hybrid
+from python_sift.query import hybrid, ranking
 from python_sift.query.facets import Facet, RangeFacet, TermsFacet, selection_filters
 from python_sift.query.merging import merged
 from python_sift.query.nodes import DocumentIds, Nearest, NearestText, Pinned
@@ -36,10 +36,14 @@ if TYPE_CHECKING:
 
 
 def needed(backend: "BaseBackend", spec: "SearchSpec") -> bool:
+    pins, query = ranking.without_pins(spec.query)
+    if not isinstance(query, Nearest | NearestText):
+        return False
+    if isinstance(spec.query, Pinned):
+        return backend.family in {"meilisearch", "typesense"}
+    # Typesense only estimates how many groups the neighbours are in.
     return (
-        backend.family in {"meilisearch", "typesense"}
-        and isinstance(spec.query, Pinned)
-        and isinstance(spec.query.query, Nearest | NearestText)
+        backend.family == "typesense" and spec.collapse is not None and not spec.native
     )
 
 
@@ -53,9 +57,9 @@ def check(backend: "BaseBackend", spec: "SearchSpec") -> None:
             backend=backend.alias,
             hint="Use filter() to narrow the search, or drop the pins.",
         )
-    assert isinstance(spec.query, Pinned)
+    pins, _ = ranking.without_pins(spec.query)
     _, limit = hybrid.window(backend)
-    if len(spec.query.ids) > limit:
+    if len(pins) > limit:
         raise UnsupportedFeature(
             f"pinning more than {limit} documents on nearest-vector results",
             backend=backend.alias,
@@ -101,11 +105,10 @@ def _ranking[I: "Index"](
     leaving_out: str | None = None,
 ) -> Steps[Results[I]]:
     """The pins and then the other neighbours, within the facets' selections."""
-    query = spec.query
-    assert isinstance(query, Pinned)
-    assert isinstance(query.query, Nearest | NearestText)
+    ids, query = ranking.without_pins(spec.query)
+    assert isinstance(query, Nearest | NearestText)
     batch, limit = hybrid.window(backend)
-    k = query.query.k
+    k = query.k
     plain = replace(
         spec,
         filters=(
@@ -116,9 +119,9 @@ def _ranking[I: "Index"](
         collapse=None,
         page=1,
     )
-    vector = replace(plain, query=query.query, page_size=min(batch, k))
+    vector = replace(plain, query=query, page_size=min(batch, k))
     # A total that reaches the engine's limit may be a larger one, cut off.
-    chunks = list(batched(query.ids, max(1, min(batch, limit - 1))))
+    chunks = list(batched(ids, max(1, min(batch, limit - 1))))
     lookups = [
         replace(
             plain,
@@ -146,14 +149,14 @@ def _ranking[I: "Index"](
             backend=backend.alias,
             hint="Search again, narrow the search with filters or drop the pins.",
         )
-    pins = set(query.ids)
+    pins = set(ids)
     pinned = {hit.id: hit for results in found for hit in results}
     for hit in near:
         # The lookup can miss a pin written just after it.
         if hit.id in pins:
             pinned.setdefault(hit.id, replace(hit, score=None))
     hits = (
-        *(pinned[doc_id] for doc_id in query.ids if doc_id in pinned),
+        *(pinned[doc_id] for doc_id in ids if doc_id in pinned),
         *(hit for hit in near if hit.id not in pinned),
     )
     return replace(near, hits=hits, total=len(hits))
@@ -187,7 +190,11 @@ def search[I: "Index"](
             _ranking(
                 backend,
                 index,
-                _reading(index, replace(spec, fields=(), highlight=()), (facet.field,)),
+                _reading(
+                    index,
+                    replace(spec, fields=(), highlight=(), boosts=()),
+                    (facet.field,),
+                ),
                 facet.field,
             )
             for facet in apart

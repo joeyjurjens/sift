@@ -597,6 +597,39 @@ class TextConformance(ConformanceBase):
             counted = Match("quiet forest garden", at_least=-1)
             assert sorted(ids(search.query(counted))) == ["1", "3"]
 
+    @pytest.mark.usefixtures("synonym_rules")
+    def test_capitals_change_neither_stopwords_nor_synonyms(
+        self,
+        backend: BaseBackend,
+        search: Search[ConformancePlaceIndex],
+        loaded: Loaded,
+    ) -> None:
+        backend.setup(ConformancePlaceIndex)
+        for typed in ("flat", "Flat", "FLAT"):
+            assert ids(search.query(typed)) == ["4"], typed
+        words = frozenset({"the", "één"})
+        stopwords.rules.use(lambda index, language: words)
+
+        class Shed(Index):
+            title = TextField(searchable=True)
+
+            class Meta:
+                name = "sift_conformance_shed"
+
+        titles = ("The Lamp", "the lamp", "lamp", "Één lamp", "shelf")
+        rows = [{"id": n, "title": title} for n, title in enumerate(titles)]
+        shed = loaded.ensure(backend, Shed, rows)
+        for typed in ("the lamp", "The lamp", "THE LAMP", "Lamp The", "Één lamp"):
+            every = shed.query(Match(typed, operator=Operator.AND)).highlight(
+                Shed.title
+            )
+            found = every.execute()
+            assert sorted(hit.id for hit in found) == ["0", "1", "2", "3"], typed
+            assert run_async(backend, aids(every)) == [hit.id for hit in found]
+            assert all(hit.highlights["title"] for hit in found), typed
+            typing = Match(typed, operator=Operator.AND, prefix_last=True)
+            assert sorted(ids(shed.query(typing))) == ["0", "1", "2", "3"], typed
+
     def test_profiles_choose_the_fields_a_search_reads(
         self, backend: BaseBackend, titled: Search[ConformanceTitledIndex]
     ) -> None:

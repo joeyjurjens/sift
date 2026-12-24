@@ -1,7 +1,11 @@
 import pytest
+from opensearchpy import NotFoundError
+from opensearchpy.helpers import BulkIndexError
 
 import python_sift as sift
 from python_sift import indexing
+from python_sift.backends.base.handler import backends
+from python_sift.backends.opensearch import OpenSearchBackend
 from python_sift.exceptions import ConfigurationError
 from python_sift.schema.embedders import (
     CachedEmbedder,
@@ -164,7 +168,6 @@ def test_documents_keep_their_text_until_written():
 def test_opensearch_searches_and_writes_never_deploy_a_model(monkeypatch):
     """Deploying waits up to minutes; only setup() may, never a search or a
     write (or an event loop would block on it)."""
-    from python_sift.backends.opensearch import OpenSearchBackend
     from python_sift.testing import ConformanceStoryIndex
 
     backend = OpenSearchBackend("engine", {})
@@ -183,3 +186,110 @@ def test_opensearch_searches_and_writes_never_deploy_a_model(monkeypatch):
     with pytest.raises(sift.ConfigurationError, match="setup"):
         backend.request(index, nearest)
     assert asked == ["/models/_search"], "looked up, not registered or deployed"
+
+
+class ModelIndex(sift.Index):
+    title = sift.TextField()
+    likes = sift.IntegerField()
+    meaning = sift.VectorField(
+        dims=3, embed_from=["title"], options={"opensearch": {"model": "first"}}
+    )
+
+    class Meta:
+        name = "sift_model_vectors"
+
+
+class ModelServer:
+    """What setup asks an OpenSearch server about its indexes and pipelines."""
+
+    def __init__(self, version, embedded):
+        self.version = version
+        self.embedded = embedded
+        self.pipelines = []
+        self.indices = self.ingest = self
+
+    def info(self):
+        return {"version": {"number": self.version}}
+
+    def get_mapping(self, index):
+        if self.embedded is None:
+            raise NotFoundError(404, "index_not_found_exception")
+        return {f"{index}-1": {"mappings": self.embedded}}
+
+    def put_pipeline(self, id, body):
+        self.pipelines.append(body["processors"])
+
+
+@pytest.mark.parametrize(
+    ("version", "embedded", "skips"),
+    [
+        ("3.0.0", None, True),
+        ("3.9.0", {"_meta": {"sift_models": {"meaning": "first"}}}, True),
+        # Vectors of another model, or of one nobody knows.
+        ("3.9.0", {"_meta": {"sift_models": {"meaning": "before"}}}, False),
+        ("3.9.0", {}, False),
+        ("2.19.1", None, False),
+    ],
+)
+def test_opensearch_keeps_vectors_only_of_the_same_model(
+    monkeypatch, version, embedded, skips
+):
+    backend = OpenSearchBackend("engine", {})
+    server = ModelServer(version, embedded)
+    monkeypatch.setattr(OpenSearchBackend, "client", server)
+    backend.ensure_pipeline(ModelIndex)
+    ((processor,),) = server.pipelines
+    embedding = processor["text_embedding"]
+    assert embedding.pop("skip_existing", False) is skips
+    assert embedding == {
+        "model_id": "first",
+        "field_map": {"sift_text_meaning": "meaning"},
+    }
+
+
+@pytest.mark.containers
+def test_opensearch_embeds_again_only_when_the_text_changes(
+    opensearch_backend, monkeypatch
+):
+    backend = backends[opensearch_backend]
+    assert isinstance(backend, OpenSearchBackend)
+    client, name = backend.client, backend.alias_name(ModelIndex)
+    pipeline = backend.pipeline_name(ModelIndex)
+
+    def skips():
+        (processor,) = client.ingest.get_pipeline(id=pipeline)[pipeline]["processors"]
+        return processor["text_embedding"].get("skip_existing", False)
+
+    def write(title, likes):
+        row = {"id": "1", "title": title, "likes": likes}
+        backend.upsert(ModelIndex, ModelIndex.prepare_many([row], embed=False)).wait()
+
+    backend.setup(ModelIndex)
+    assert skips()
+    # There is no model called "first": a vector has to come from elsewhere.
+    stored = {
+        "title": "sea",
+        "likes": 1,
+        "sift_text_meaning": "sea",
+        "meaning": [1.0, 0.0, 0.5],
+    }
+    client.index(
+        index=name, id="1", body=stored, params={"pipeline": "_none", "refresh": "true"}
+    )
+    write("sea", 2)
+    source = client.get(index=name, id="1")["_source"]
+    assert source["likes"] == 2 and source["meaning"] == [1.0, 0.0, 0.5]
+    with pytest.raises(BulkIndexError):
+        write("forest", 3)
+    # An index filled by one model isn't skipped for another, also not after
+    # setup has run again.
+    options = {"opensearch": {"model": "second"}}
+    monkeypatch.setattr(ModelIndex.meaning, "options", options)
+    for _ in range(2):
+        backend.setup(ModelIndex)
+        assert not skips()
+    with pytest.raises(BulkIndexError):
+        write("sea", 4)
+    backend.start_rebuild(ModelIndex, force=True).promote()
+    backend.setup(ModelIndex)
+    assert skips()

@@ -32,6 +32,9 @@ from python_sift.query.nodes import (
     Not,
     Or,
     Pinned,
+    SimilarTo,
+    TextNode,
+    ValueMatch,
     typed_text,
 )
 from python_sift.schema.fields import GeoPoint
@@ -116,6 +119,18 @@ def checked_factor(factor: float) -> float:
             "promotes, below 1 demotes. To leave documents out, use exclude()."
         )
     return float(factor)
+
+
+def checked_condition(condition: Node) -> Node:
+    """``condition``, when documents can be tested with it."""
+    if not isinstance(condition, Node) or any(
+        isinstance(n, TextNode | ValueMatch | SimilarTo | Hybrid | Pinned | Everything)
+        for n in condition.walk()
+    ):
+        raise TypeError(
+            "Boosts take a filter, e.g. `Index.field == value`; put text in query()."
+        )
+    return condition
 
 
 def resolve_input(

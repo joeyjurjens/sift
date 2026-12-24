@@ -77,7 +77,7 @@ def _apply_native(
 rules = RuleSource(
     frozenset[str](),
     _apply,
-    order=2,
+    order=3,
     native=Feature.TEXT_STOPWORDS,
     apply_native=_apply_native,
 )

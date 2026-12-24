@@ -79,6 +79,7 @@ class ElasticsearchBackend(ESFamilyBackend[Elasticsearch, AsyncElasticsearch]):
     search_class = Search
     not_found = NotFoundError
     bad_request = BadRequestError
+    query_errors = (BadRequestError,)
     text_compiler = ElasticsearchTextCompiler
 
     def json(self, response: Any) -> Json:

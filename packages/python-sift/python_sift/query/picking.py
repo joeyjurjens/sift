@@ -230,6 +230,7 @@ def _counting(spec: "SearchSpec") -> "SearchSpec":
         spec,
         sort=(),
         boosts=(),
+        ranked=False,
         highlight=(),
         snippets=None,
         collapse=None,
