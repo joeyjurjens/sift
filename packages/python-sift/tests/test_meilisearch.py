@@ -1055,6 +1055,26 @@ class TestMeilisearchBackend(BackendConformance):
                 dt.date(2026, 3, 1): 1,
             }
 
+    def test_numeric_buckets_refuse_live_pagination_cap(self, backend, search):
+        index = ConformancePlaceIndex
+        live = backend.client.index(backend.index_uid(index))
+        backend.wait(live.update_pagination_settings({"maxTotalHits": 3}))
+        try:
+            for facet in (
+                index.price.ranges([(None, 500)]),
+                index.price.histogram(interval=500),
+            ):
+                with pytest.raises(UnsupportedFeature, match="capped.*bucket"):
+                    search.facet(facet).cache(False).execute()
+            narrow = search.facet(
+                index.price.ranges([(None, 100), (100, 175), (175, None)])
+            )
+            found = asyncio.run(narrow.cache(False).aexecute())
+            assert not found.total_is_exact
+            assert [b.count for b in found.facets[index.price].buckets] == [1, 2, 1]
+        finally:
+            backend.setup(index)
+
     def test_hybrid_numeric_facets_can_count_beyond_the_hit_window(
         self, backend, search
     ):

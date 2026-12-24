@@ -370,6 +370,7 @@ class RangeCounting:
         self.source = search_plan.counting()
         self.backend = backend
         self.hybrid_limit = search_plan.hybrid_window
+        self.bucket_limit: int | None = None
 
     def among(self, ids: tuple[str, ...]) -> None:
         # A native hook can change which documents match in ways we can't
@@ -453,4 +454,13 @@ class RangeCounting:
     ) -> list[int]:
         for response in responses:
             self.check_hybrid(response, bucket=True)
+            if (
+                self.bucket_limit is not None
+                and response["totalHits"] >= self.bucket_limit
+            ):
+                raise UnsupportedFeature(
+                    "a capped numeric facet bucket",
+                    backend=self.backend,
+                    hint="Increase max_total_hits and run sift setup, or use narrower buckets.",
+                )
         return [response["totalHits"] for response in responses]

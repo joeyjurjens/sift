@@ -74,7 +74,7 @@ from python_sift.exceptions import (
 )
 from python_sift.query import stopwords, synonyms
 from python_sift.query.evaluate import stored_values
-from python_sift.query.facets import TermsFacet, selection_filters
+from python_sift.query.facets import StatsFacet, TermsFacet, selection_filters
 from python_sift.query.nodes import (
     AnyOf,
     DocumentIds,
@@ -776,8 +776,10 @@ class MeilisearchBackend(BaseBackend):
             # Below the live limit a missing value has no matches.
             missing = [item for item in missing if len(item.counts) >= facet_limit]
         reachable = self.max_total_hits
-        if missing or hybrid_numeric:
+        has_buckets = any(not isinstance(f, StatsFacet) for f in numeric.facets)
+        if missing or hybrid_numeric or has_buckets:
             reachable = yield self.blocking(lambda: self._hit_limit(index))
+            ranges.bucket_limit = reachable
         selected_counts = {}
         for item in missing:
             selected_counts[item.field] = yield from self._selected(

@@ -119,11 +119,11 @@ Take care when you override the settings that sift generates: `searchableAttribu
 
 | Feature | State | What sift does | Cost |
 |---|---|---|---|
-| Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request |
+| Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request. Ranges also check the live paging limit. |
 | Facet value search | Emulated | Reads the index's facet limit, then checks word starts against the distribution. If that is capped, reads the total limit and counts the values in the matching documents. [Limits](../../guides/facets.md#searching-within-a-facets-values). | Two requests. Four when capped, fetching every match, up to 10,000 and below `max_total_hits`. If documents change meanwhile, it searches once more, then raises `UnsupportedFeature`. |
 | Pinned results | Emulated | Fetches the pinned documents that pass the filters, then searches | One extra request, before the search |
 | `match()` on nested fields | Emulated | Stores each element by position, and filters every position. See [Nested fields](#nested-fields). | One extra request, before the search. A larger index, and a filter that grows with the longest document. |
-| Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request. At most 100 buckets. |
+| Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request and a check of the live paging limit. At most 100 buckets. |
 | "Did you mean" | Emulated | Runs a typo-tolerant search per word, and reads which words the hits matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
@@ -135,6 +135,8 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each word separately and combines every match. Refuses the search when too many matches qualify on common words alone. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | One request per 1,000 matches of a word, plus a search per 1,000 results for facets or field sorting. Words need fewer than `max_total_hits` matches (999 or fewer by default), or are looked up among those of the other words. |
 | Combined text queries (`a \| b`, `a & b`, `~a`) | Emulated | Searches each query separately, then intersects, adds up or leaves out their matches. Looks up a query with too many matches among those of the others. [Limits](../../guides/searching.md#combining-text-queries). | One or more requests per query, and per word where any of several words may match, plus a search per 1,000 results for facets or field sorting. More than 10 words that must all match also take a request each, because Meilisearch ignores the words after the tenth. |
 | Hybrid search | Native or emulated | Native (`hybrid.semanticRatio`) for text plus a vector, without `order_by()` or a cursor. Otherwise sift fuses two searches. | Native searches request the full ranking window (see below). When fused, two searches. |
+
+Meilisearch caps range and histogram counts at the index's paging limit. If a bucket reaches that limit, sift raises `UnsupportedFeature`. Use narrower buckets or raise `max_total_hits` and run `sift setup`. The whole search can exceed the limit as long as each bucket stays below it.
 
 Meilisearch can leave out semantic matches when asked for fewer hits. Native hybrid searches therefore request `max_total_hits` hits from the first page, even for a short page. Separate facet queries use the same window and return only ids.
 
