@@ -105,11 +105,18 @@ class RelevanceCase:
 
 
 @dataclass(frozen=True)
+class SavedHit:
+    """Only the document id is saved in a relevance baseline."""
+
+    id: str
+
+
+@dataclass(frozen=True)
 class RelevanceOutcome:
     """What a search returned for one case."""
 
     case: RelevanceCase
-    hits: tuple[Hit[Any], ...]
+    hits: tuple[Hit[Any] | SavedHit, ...]
     """The first ``case.top`` hits."""
     total: int
     total_is_exact: bool = True
@@ -228,6 +235,44 @@ class RelevanceReport:
     """Every case's outcome with one configuration; ``str()`` explains it."""
 
     outcomes: tuple[RelevanceOutcome, ...]
+
+    def save(self, path: str | Path) -> None:
+        """Create a JSON baseline without storing documents, labels or scores."""
+        _checked(item.case for item in self.outcomes)
+        rankings = {
+            item.case.name: {
+                "query": item.case.query,
+                "top": item.case.top,
+                "ids": [hit.id for hit in item.hits],
+                "total": item.total,
+                "total_is_exact": item.total_is_exact,
+            }
+            for item in self.outcomes
+        }
+        data = json.dumps(
+            {"version": 1, "rankings": rankings}, indent=2, ensure_ascii=False
+        )
+        with Path(path).open("x", encoding="utf-8") as file:
+            file.write(data + "\n")
+
+    @classmethod
+    def load(
+        cls, path: str | Path, cases: Iterable[RelevanceCase]
+    ) -> "RelevanceReport":
+        """Judge a saved ranking with the supplied cases, in their current order."""
+        cases = _checked(cases)
+        data = _read_json(path)
+        if (
+            not isinstance(data, dict)
+            or type(data.get("version")) is not int
+            or data["version"] != 1
+            or not isinstance(data.get("rankings"), dict)
+        ):
+            raise ValueError("Expected a version 1 relevance baseline.")
+        rankings = data["rankings"]
+        if set(rankings) != {case.name for case in cases}:
+            raise ValueError("The baseline must contain the same named cases.")
+        return cls(tuple(_saved(case, rankings[case.name]) for case in cases))
 
     @property
     def failures(self) -> tuple[RelevanceOutcome, ...]:
@@ -384,6 +429,12 @@ class RelevanceComparison:
     baseline: RelevanceReport
     candidate: RelevanceReport
 
+    def __post_init__(self) -> None:
+        if tuple(item.case for item in self.baseline.outcomes) != tuple(
+            item.case for item in self.candidate.outcomes
+        ):
+            raise ValueError("Compare the same relevance cases in the same order.")
+
     @property
     def changes(self) -> tuple[RelevanceChange, ...]:
         """Every case's two outcomes, in the order of the cases."""
@@ -509,16 +560,41 @@ async def acompare_relevance(
     )
 
 
-def load_relevance_cases(path: str | Path) -> tuple[RelevanceCase, ...]:
-    """Read and validate a JSON array of cases before sending any searches."""
-
+def _read_json(path: str | Path) -> Any:
     def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         values = dict(pairs)
         if len(values) != len(pairs):
             raise ValueError("Duplicate key in relevance cases.")
         return values
 
-    rows = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+    return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+
+def _saved(case: RelevanceCase, row: Any) -> RelevanceOutcome:
+    if (
+        not isinstance(row, dict)
+        or row.get("query") != case.query
+        or type(row.get("top")) is not int
+        or row["top"] != case.top
+    ):
+        raise ValueError(f"{case.name!r}: baseline query or cutoff differs.")
+    ids, total, exact = row.get("ids"), row.get("total"), row.get("total_is_exact")
+    if (
+        not isinstance(ids, list)
+        or not all(isinstance(key, str) for key in ids)
+        or len(set(ids)) != len(ids)
+        or type(total) is not int
+        or total < 0
+        or type(exact) is not bool
+        or len(ids) != (min(total, case.top) if exact else case.top)
+    ):
+        raise ValueError(f"{case.name!r}: invalid or incomplete baseline ranking.")
+    return RelevanceOutcome(case, tuple(SavedHit(key) for key in ids), total, exact)
+
+
+def load_relevance_cases(path: str | Path) -> tuple[RelevanceCase, ...]:
+    """Read and validate a JSON array of cases before sending any searches."""
+    rows = _read_json(path)
     if not isinstance(rows, list):
         raise ValueError("Give a JSON array of relevance cases.")
     cases = []
@@ -617,8 +693,10 @@ def _place(at: int | None) -> str:
     return "not in the top" if at is None else str(at)
 
 
-def _label(hit: Hit[Any]) -> str:
+def _label(hit: Hit[Any] | SavedHit) -> str:
     """The document's first text, to recognise it by next to its id."""
+    if isinstance(hit, SavedHit):
+        return ""
     for boost in type(hit.doc).searchable_fields():
         value = hit.doc._data.get(boost.field)
         if isinstance(value, str) and value:

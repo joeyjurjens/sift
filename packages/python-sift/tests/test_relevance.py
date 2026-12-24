@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import uuid
 from dataclasses import replace
@@ -9,6 +10,7 @@ import pytest
 
 import python_sift as sift
 from python_sift import indexing
+from python_sift.relevance import RelevanceComparison, RelevanceReport
 from python_sift.testing import (
     RelevanceCase,
     aassert_relevant,
@@ -175,6 +177,56 @@ def test_result_presence_cases_detect_new_misses_and_false_matches(recipes):
     assert "Expected no results" in str(comparison.candidate)
     with pytest.raises(ValueError, match="empty search"):
         RelevanceCase("invalid", "x", has_results=False, expected="x")
+
+
+def test_saved_rankings_can_be_rejudged_without_the_original_engine(tmp_path, recipes):
+    path = tmp_path / "before.json"
+    before = evaluate_relevance(lambda text: by_title(recipes, text), CASES)
+    before.save(path)
+    assert "Tomato soup" not in path.read_text()
+    with pytest.raises(FileExistsError):
+        before.save(path)
+
+    cases = [CASES[1], replace(CASES[0], grades={"soup": 3, "stew": 1})]
+    saved = RelevanceReport.load(path, cases)
+    candidate = evaluate_relevance(lambda text: by_method(recipes, text), cases)
+    comparison = RelevanceComparison(saved, candidate)
+    live = compare_relevance(
+        lambda text: by_title(recipes, text),
+        lambda text: by_method(recipes, text),
+        cases,
+    )
+    assert str(comparison) == str(live)
+    assert saved.mean_ndcg == 1
+    assert [change.case.name for change in comparison.regressions] == ["dish name"]
+    with pytest.raises(ValueError, match="same order"):
+        RelevanceComparison(before, candidate)
+    with pytest.raises(ValueError, match="same named"):
+        RelevanceReport.load(path, CASES[:1])
+    with pytest.raises(ValueError, match="dish name"):
+        RelevanceReport.load(path, [replace(CASES[0], query="different"), CASES[1]])
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"ids": []},
+        {"ids": ["a", "a"]},
+        {"ids": [1]},
+        {"total": True},
+        {"total_is_exact": "yes"},
+        {"top": True},
+        {"ids": ["a", "b"], "total": 2},
+    ],
+)
+def test_saved_rankings_must_be_complete(tmp_path, recipes, changes):
+    path = tmp_path / "before.json"
+    evaluate_relevance(recipes.query, CASES).save(path)
+    saved = json.loads(path.read_text())
+    saved["rankings"]["dish name"].update(changes)
+    path.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match="dish name"):
+        RelevanceReport.load(path, CASES)
 
 
 def test_load_cases_for_a_search(tmp_path, recipes):

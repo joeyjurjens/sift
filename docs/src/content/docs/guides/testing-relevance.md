@@ -241,6 +241,24 @@ compare_relevance(
 
 To compare settings that change how documents are indexed, such as a field's language or analyzer, define a second index with another name and load the same documents into both.
 
+## Save a baseline
+
+When only one index is available, save its ranking before a rebuild and compare it with the rebuilt index. Keep the corpus and document ids stable so changes reflect the ranking.
+
+```python
+from python_sift.relevance import RelevanceComparison, RelevanceReport, evaluate_relevance
+
+evaluate_relevance(ArticleIndex.search, CASES).save("before.json")
+
+# After rebuilding:
+baseline = RelevanceReport.load("before.json", CASES)
+candidate = evaluate_relevance(ArticleIndex.search, CASES)
+comparison = RelevanceComparison(baseline, candidate)
+comparison.assert_no_regressions()
+```
+
+`save()` creates a new file and refuses to overwrite an existing one. It stores case names, queries, cutoffs, ranked ids and totals, without document text or engine scores. Saved hits expose only `id`. `load()` matches cases by name, checks the query and cutoff, and scores the saved positions against the **current** expectations. You can reorder cases and revise grades without running the old configuration again.
+
 ## Async
 
 `aassert_relevant`, `aevaluate_relevance` and `acompare_relevance` take the same arguments and are awaited:
