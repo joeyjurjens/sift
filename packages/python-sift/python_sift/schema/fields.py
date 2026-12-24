@@ -864,8 +864,8 @@ class VectorField(Field[_Vector], Present):
         **kwargs: Unpack[FieldOptions],
     ) -> None:
         super().__init__(null=null, **kwargs)
-        if dims is not None and dims < 1:
-            raise ConfigurationError("A vector needs at least one dimension.")
+        if dims is not None and (type(dims) is not int or dims < 1):
+            raise ConfigurationError("Vector dimensions must be a positive integer.")
         self._dims = dims
         self.similarity = similarity
         self.embedder = embedder
@@ -905,6 +905,10 @@ class VectorField(Field[_Vector], Present):
         if isinstance(value, str):
             return value  # text, embedded when written (or by the engine)
         vector = tuple(float(x) for x in value)
+        if not vector or not all(map(math.isfinite, vector)):
+            raise DocumentError(
+                f"{self.name} needs a nonempty vector of finite numbers."
+            )
         if self._dims is not None and len(vector) != self._dims:
             raise DocumentError(
                 f"{self.name} has {self._dims} dimensions; got a vector of {len(vector)}."
@@ -925,8 +929,6 @@ class VectorField(Field[_Vector], Present):
         The text is embedded by the engine where it embeds this field, and
         by the field's Python embedder elsewhere.
         """
-        if k < 1:
-            raise FieldError("k must be at least 1.")
         if not text.strip():
             raise FieldError("nearest_text() needs some text.")
         return NearestText(self.name, text[:MAX_EMBED_TEXT], k)
@@ -948,8 +950,6 @@ class VectorField(Field[_Vector], Present):
             raise FieldError(
                 f"{self.name} has {self._dims} dimensions; got a vector of {len(query)}."
             )
-        if k < 1:
-            raise FieldError("k must be at least 1.")
         return Nearest(self.name, query, k)
 
 

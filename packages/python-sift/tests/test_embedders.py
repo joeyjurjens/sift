@@ -78,6 +78,28 @@ def test_cached_embedder_remembers_queries():
     assert calls == [["sea"]]
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_nonfinite_vectors_are_rejected_before_search_or_indexing(value, monkeypatch):
+    vector = (1, value, 0)
+    with pytest.raises(sift.FieldError, match="finite"):
+        TripIndex.meaning.nearest(vector)
+    monkeypatch.setattr(embedder, "embed", lambda texts: [vector] * len(texts))
+    with pytest.raises(sift.DocumentError, match="finite"):
+        TripIndex.prepare(TRIPS[0])
+    with pytest.raises(sift.FieldError, match="finite"):
+        TripIndex.search().query(TripIndex.meaning.nearest_text("waves")).execute()
+
+
+@pytest.mark.parametrize("size", [0, -1, 1.5, True, float("nan")])
+def test_vector_dimensions_and_neighbour_counts_are_positive_integers(size):
+    with pytest.raises(ConfigurationError, match="positive integer"):
+        sift.VectorField(dims=size)
+    with pytest.raises(sift.FieldError, match="positive integer"):
+        TripIndex.meaning.nearest_text("waves", k=size)
+    with pytest.raises(sift.FieldError, match="positive integer"):
+        TripIndex.meaning.nearest((1, 0, 0), k=size)
+
+
 def test_misconfigurations_fail_early():
     with pytest.raises(ConfigurationError, match="needs dims"):
         sift.VectorField()

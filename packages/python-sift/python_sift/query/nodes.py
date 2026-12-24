@@ -6,12 +6,14 @@ nodes. Backend-specific nodes set ``family`` and are rejected by every other
 backend during validation.
 """
 
+import math
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, fields, is_dataclass, replace
 from enum import StrEnum
 from typing import Any, ClassVar
 
 from python_sift.backends.base.features import Feature
+from python_sift.exceptions import FieldError
 from python_sift.query.typos import Typos
 
 
@@ -364,6 +366,11 @@ class Similarity(StrEnum):
     L2 = "l2"
 
 
+def _check_k(k: int) -> None:
+    if type(k) is not int or k < 1:
+        raise FieldError("k must be a positive integer.")
+
+
 @dataclass(frozen=True)
 class Nearest(FieldNode):
     """The ``k`` documents whose vectors are closest to ``vector``, closest first.
@@ -376,6 +383,13 @@ class Nearest(FieldNode):
     requires = Feature.VECTOR_NEAREST
     vector: tuple[float, ...]
     k: int = 10
+
+    def __post_init__(self) -> None:
+        _check_k(self.k)
+        if not self.vector or not all(map(math.isfinite, self.vector)):
+            raise FieldError(
+                "A query vector needs at least one value and only finite numbers."
+            )
 
 
 @dataclass(frozen=True)
@@ -390,6 +404,9 @@ class NearestText(FieldNode):
     requires = Feature.VECTOR_NEAREST
     text: str
     k: int = 10
+
+    def __post_init__(self) -> None:
+        _check_k(self.k)
 
 
 @dataclass(frozen=True)

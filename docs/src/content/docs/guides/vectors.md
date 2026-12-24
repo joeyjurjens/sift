@@ -34,7 +34,7 @@ RentalIndex.search().query(
 
 An embedding model reads a piece of text and returns a list of numbers, called a vector. A typical model returns 384 numbers between -1 and 1. Texts with a similar meaning get vectors that are close together. "Beach house" and "cottage by the sea" end up near each other, while "tax return" ends up far away.
 
-Vector search stores a vector for each document. At search time, the query text is turned into a vector with the same model. The engine then returns the `k` documents whose vectors are closest to it.
+Vector search stores a vector for each document. At search time, the query text is turned into a vector with the same model. The engine then returns the `k` documents whose vectors are closest to it. `k` and the dimension count must be positive integers. Vectors must contain only finite numbers, including those returned by a Python embedder.
 
 sift doesn't include a model. You plug one in with an embedder, or let the search engine run one.
 
