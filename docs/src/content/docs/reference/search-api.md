@@ -65,6 +65,8 @@ A `Search` is immutable. Every method returns a new `Search`. Nothing is sent to
 | `rewritten()` | The `SearchSpec` the backend will receive |
 | `get_backend()` | The backend the search runs on |
 
+To inspect the plan before running a search, use [`explain(search)`](../guides/explaining-searches.md) from `python_sift.explain`. Pass `hits=True` to run it and inspect the scores on the requested page. `aexplain()` is the async equivalent.
+
 ## Results
 
 | Attribute | Meaning |

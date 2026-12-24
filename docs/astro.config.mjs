@@ -105,6 +105,7 @@ export default defineConfig({
             "guides/security",
             "guides/testing",
             "guides/testing-relevance",
+            "guides/explaining-searches",
             "guides/engine-features",
             "guides/deploying",
           ],
