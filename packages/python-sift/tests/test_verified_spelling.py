@@ -196,6 +196,29 @@ def test_only_words_the_hit_does_not_show_are_searched_for(shirts, path, monkeyp
     assert len(specs) == 2
 
 
+def test_nested_corrections_fetch_the_elements_but_only_check_the_chosen_field(
+    engine, path, monkeypatch
+):
+    class Edition(sift.Object):
+        title = sift.TextField()
+        description = sift.TextField()
+
+    class Book(sift.Index):
+        editions = sift.NestedField(Edition)
+
+        class Meta:
+            name = "verified_editions"
+
+    indexing.update(
+        Book, [{"id": 1, "editions": [{"title": "Lantern", "description": "Linen"}]}]
+    )
+    search = Book.search("lantrn", fields=[Book.editions.title])
+    specs = executed(backends["default"], monkeypatch)
+    assert path.after(search) == "lantern"
+    assert "editions" in specs[-1].fields
+    assert path.after(Book.search("linne", fields=[Book.editions.title])) is None
+
+
 def test_a_synonym_is_no_proof_of_the_word_itself(shirts, path, rules):
     flax = {**SHIRTS[1], "id": "3", "title": "Flax", "brand": "Merlin"}
     indexing.update(ShirtIndex, [flax])

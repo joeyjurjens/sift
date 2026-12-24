@@ -243,6 +243,8 @@ def _cheapest(
     """The cheapest spec that tells whether ``spec``, already rewritten,
     finds anything, returning the text in ``fields``. Rewriters may go by
     the facets, sort or pins, so those are only left out here."""
+    from python_sift.query.search import stored_names
+
     if spec.query is not None:
         # Pinned documents are there whatever the text is, so they say
         # nothing about it.
@@ -262,7 +264,7 @@ def _cheapest(
             collapse=None,
             highlight=(),
             snippets=None,
-            fields=tuple(fields),
+            fields=stored_names(search.index, fields),
         )
     # A hook edits the request it was written for, which may be its facets,
     # sort or highlights: they stay. Boosts the engine can't apply never
