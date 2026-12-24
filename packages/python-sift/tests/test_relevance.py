@@ -1,4 +1,5 @@
 import asyncio
+import math
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -153,6 +154,56 @@ def test_a_report_covers_every_case(recipes: sift.Search[RecipeIndex]) -> None:
     )
     with pytest.raises(AssertionError, match="FAILED dish name"):
         report.assert_passed()
+
+
+def test_graded_cases_weigh_early_hits_and_do_not_average_away_losses(recipes):
+    grades = {"soup": 3, "stew": 1}
+    cases = [
+        RelevanceCase("dish", "tomato", top=2, grades=grades, min_ndcg=0.5),
+        RelevanceCase("method", "tomato", top=2, grades={"stew": 3, "soup": 1}),
+        RelevanceCase("not a dish", "tomato", forbidden="bread"),
+    ]
+    grades.clear()
+
+    def title(text):
+        return by_title(recipes, text)
+
+    def method(text):
+        return by_method(recipes, text)
+
+    comparison = compare_relevance(title, method, cases)
+    discounted = (1 + 7 / math.log2(3)) / (7 + 1 / math.log2(3))
+    assert comparison.candidate.mean_ndcg == pytest.approx((1 + discounted) / 2)
+    assert comparison.baseline.mean_ndcg == comparison.candidate.mean_ndcg
+    assert comparison.candidate.recall is None
+    comparison.candidate.assert_passed()
+    with pytest.raises(AssertionError, match="FAILED method"):
+        comparison.baseline.assert_passed()
+    with pytest.raises(AssertionError, match="WORSE dish"):
+        comparison.assert_no_regressions()
+    assert [change.case.name for change in comparison.improvements] == ["method"]
+    assert comparison.regressions[0].ndcg_change == pytest.approx(discounted - 1)
+    assert "nDCG: 1.0000 ->" in str(comparison)
+    assert str(asyncio.run(acompare_relevance(title, method, cases))) == str(comparison)
+
+
+def test_grades_are_cut_off_at_top_and_unjudged_hits_earn_nothing(recipes):
+    case = RelevanceCase("best", "tomato", grades={"soup": 3, "stew": 1}, top=1)
+    for query, score in (("soup", 1), ("stew", 1 / 7), ("bread", 0), ("absent", 0)):
+        report = evaluate_relevance(recipes.query, [replace(case, query=query)])
+        assert report.outcomes[0].ndcg == pytest.approx(score)
+        assert report.outcomes[0].passed == (score == 1)
+
+
+def test_grades_reject_conflicts_and_invalid_thresholds():
+    for grades in ({"a": 0}, {"a": True}, {"a": 11}, {1: 1, "1": 2}):
+        with pytest.raises(ValueError, match="grade"):
+            RelevanceCase("invalid", "x", grades=grades)
+    with pytest.raises(ValueError, match="forbidden"):
+        RelevanceCase("invalid", "x", forbidden=1, grades={"1": 2})
+    for minimum in (-1, 1.1, float("nan"), True):
+        with pytest.raises(ValueError, match="min_ndcg"):
+            RelevanceCase("invalid", "x", grades={"1": 1}, min_ndcg=minimum)
 
 
 def test_a_prepared_search_is_a_configuration(

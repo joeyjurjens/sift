@@ -121,6 +121,7 @@ FAILED broad topic: 'climate', top 3
 | `pass_rate` | The share of cases that passed, from 0 to 1. |
 | `recall` | The share of all expected documents that were in their case's top results, from 0 to 1. |
 | `mean_reciprocal_rank` | How high the first expected document ranks, averaged over the cases. It is 1 when it always comes first, 0.5 when it always comes second, and 0 when it is never in the top. |
+| `mean_ndcg` | The average ranking quality of cases with grades, or `None` if there are none. |
 | `unwanted_count` | How many forbidden documents were shown. |
 | `failures` | The outcomes of the cases that failed. |
 | `outcomes` | The outcome of every case. |
@@ -136,6 +137,26 @@ report = evaluate_relevance(ArticleIndex.search, CASES)
 
 assert report.pass_rate >= 0.9, str(report)
 ```
+
+## When some results are better than others
+
+Give documents grades when finding the right documents in the wrong order would still disappoint a visitor:
+
+```python
+case = RelevanceCase(
+    "policy overview",
+    "climate policy",
+    grades={"policy-guide": 3, "policy-faq": 2, "news-archive": 1},
+    top=2,
+    min_ndcg=0.9,
+)
+report = evaluate_relevance(ArticleIndex.search, [case])
+report.assert_passed()
+```
+
+Grades are integers from 1 to 10. Ungraded documents earn no credit. You can grade more documents than fit in `top`. Use `expected` as well for documents that must appear regardless of the score.
+
+`outcome.ndcg` compares the order shown with the best possible order at `top`. Each hit earns `(2**grade - 1) / log2(position + 1)`, starting at position 1. The sum divided by the best possible sum is 1 for an ideal ranking and 0 if no graded document appears. `min_ndcg` defaults to 1. Set it to 0 to measure ranking quality without requiring a minimum.
 
 ## Compare two configurations
 
@@ -169,8 +190,8 @@ Each case that changed is listed under one of these words:
 
 | Word | Meaning |
 |---|---|
-| `WORSE` | An expected document dropped out of the top, or a forbidden one came in. This counts even if another document in the same case improved. |
-| `BETTER` | An expected document came into the top, or a forbidden one left it, and nothing got worse. |
+| `WORSE` | An expected document dropped out of the top, a forbidden one came in, or nDCG fell, even if it still meets the minimum. This counts even if another document in the same case improved. |
+| `BETTER` | An expected document came into the top, a forbidden one left it, or nDCG rose, and nothing got worse. |
 | `MOVED` | Documents changed position within the top. |
 
 To fail a test when the candidate makes a case worse, call `assert_no_regressions()`. Cases that already failed with the baseline don't count, so you can use it before every case passes:

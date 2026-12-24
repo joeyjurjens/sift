@@ -9,9 +9,10 @@ Only positions count, never scores: those aren't comparable between engines
 or between configurations.
 """
 
+import math
 import textwrap
 from collections import Counter
-from collections.abc import Callable, Collection, Generator, Iterable, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
@@ -49,15 +50,40 @@ class RelevanceCase:
     expected: DocumentId | Collection[DocumentId] = ()
     forbidden: DocumentId | Collection[DocumentId] = ()
     top: int = 10
+    grades: Mapping[Any, int] | tuple[tuple[DocumentId, int], ...] = ()
+    min_ndcg: float = 1.0
 
     def __post_init__(self) -> None:
         expected, forbidden = _ids(self.expected), _ids(self.forbidden)
         object.__setattr__(self, "expected", expected)
         object.__setattr__(self, "forbidden", forbidden)
-        if self.top < 1:
+        if type(self.top) is not int or self.top < 1:
             raise ValueError(f"{self.name!r}: top must be at least 1.")
-        if not expected and not forbidden:
-            raise ValueError(f"{self.name!r}: give expected or forbidden documents.")
+        grades: dict[str, int] = {}
+        entries = (
+            self.grades.items() if isinstance(self.grades, Mapping) else self.grades
+        )
+        for key, grade in entries:
+            if not isinstance(key, str | int | UUID):
+                raise ValueError(
+                    f"{self.name!r}: grade documents by string, integer or UUID id."
+                )
+            if type(grade) is not int or not 1 <= grade <= 10:
+                raise ValueError(f"{self.name!r}: give an integer grade from 1 to 10.")
+            if str(key) in grades or str(key) in forbidden:
+                raise ValueError(
+                    f"{self.name!r}: duplicate or forbidden graded document {key}."
+                )
+            grades[str(key)] = grade
+        object.__setattr__(self, "grades", tuple(grades.items()))
+        if isinstance(self.min_ndcg, bool) or not 0 <= self.min_ndcg <= 1:
+            raise ValueError(f"{self.name!r}: min_ndcg must be between 0 and 1.")
+        if not grades and self.min_ndcg != 1:
+            raise ValueError(f"{self.name!r}: min_ndcg requires grades.")
+        if not expected and not forbidden and not grades:
+            raise ValueError(
+                f"{self.name!r}: give expected or forbidden documents, or grades."
+            )
         if len(expected) > self.top:
             raise ValueError(
                 f"{self.name!r}: {len(expected)} expected documents don't fit in "
@@ -103,7 +129,28 @@ class RelevanceOutcome:
 
     @property
     def passed(self) -> bool:
-        return not self.missing and not self.unwanted
+        score = self.ndcg
+        return (
+            not self.missing
+            and not self.unwanted
+            and (score is None or score >= self.case.min_ndcg)
+        )
+
+    @property
+    def ndcg(self) -> float | None:
+        """Normalized discounted cumulative gain at the case's cutoff."""
+        if not self.case.grades:
+            return None
+        grades = dict(self.case.grades)
+
+        def gain(values: Iterable[int]) -> float:
+            return math.fsum(
+                (2**grade - 1) / math.log2(rank + 1)
+                for rank, grade in enumerate(values, 1)
+            )
+
+        ideal = sorted(grades.values(), reverse=True)[: self.case.top]
+        return gain(grades.get(hit.id, 0) for hit in self.hits) / gain(ideal)
 
     @property
     def reciprocal_rank(self) -> float | None:
@@ -122,6 +169,8 @@ class RelevanceOutcome:
 
     def __str__(self) -> str:
         lines = [_title(self.case)]
+        if (score := self.ndcg) is not None:
+            lines.append(f"  nDCG: {score:.4f} (minimum {self.case.min_ndcg:g})")
         if self.missing:
             lines.append(f"  Missing: {', '.join(self.missing)} ({self._searched()})")
         if self.unwanted:
@@ -188,6 +237,13 @@ class RelevanceReport:
         return sum(ranks) / len(ranks) if ranks else None
 
     @property
+    def mean_ndcg(self) -> float | None:
+        scores = [
+            score for outcome in self.outcomes if (score := outcome.ndcg) is not None
+        ]
+        return math.fsum(scores) / len(scores) if scores else None
+
+    @property
     def unwanted_count(self) -> int:
         """How many forbidden documents were in their case's top."""
         return sum(len(outcome.unwanted) for outcome in self.outcomes)
@@ -210,6 +266,11 @@ class RelevanceReport:
             "Cases passed": f"{passed} of {len(self.outcomes)}",
             "Expected documents found": f"{found} of {len(positions)}",
             "Mean reciprocal rank": "-" if rank is None else f"{rank:.2f}",
+            **(
+                {"Mean nDCG": f"{score:.4f}"}
+                if (score := self.mean_ndcg) is not None
+                else {}
+            ),
             "Forbidden documents shown": str(self.unwanted_count),
         }
 
@@ -233,12 +294,12 @@ class RelevanceChange:
 
     @property
     def regressed(self) -> bool:
-        """Whether the candidate loses an expected document from the top, or
-        shows a forbidden one, where the baseline didn't. A gain elsewhere in
-        the case doesn't make up for it."""
+        """Whether the candidate loses an expected document, shows a new
+        forbidden one or lowers nDCG. Another gain doesn't make up for it."""
         return bool(
             set(self.candidate.missing) - set(self.baseline.missing)
             or set(self.candidate.unwanted) - set(self.baseline.unwanted)
+            or self.ndcg_change < 0
         )
 
     @property
@@ -247,7 +308,13 @@ class RelevanceChange:
         return not self.regressed and (
             set(self.candidate.missing) != set(self.baseline.missing)
             or set(self.candidate.unwanted) != set(self.baseline.unwanted)
+            or self.ndcg_change > 0
         )
+
+    @property
+    def ndcg_change(self) -> float:
+        """Candidate minus baseline, zero for cases without grades."""
+        return (self.candidate.ndcg or 0.0) - (self.baseline.ndcg or 0.0)
 
     @property
     def moved(self) -> bool:
@@ -255,10 +322,15 @@ class RelevanceChange:
         return (
             self.baseline.expected != self.candidate.expected
             or self.baseline.forbidden != self.candidate.forbidden
+            or self.ndcg_change != 0
         )
 
     def __str__(self) -> str:
         lines = [_title(self.case)]
+        if self.ndcg_change:
+            lines.append(
+                f"  nDCG: {self.baseline.ndcg:.4f} -> {self.candidate.ndcg:.4f}"
+            )
         for kind, before, after in (
             ("Expected", self.baseline.expected, self.candidate.expected),
             ("Forbidden", self.baseline.forbidden, self.candidate.forbidden),
@@ -299,8 +371,7 @@ class RelevanceComparison:
         return tuple(change for change in self.changes if change.improved)
 
     def assert_no_regressions(self) -> None:
-        """Fail with the comparison if the candidate made any case worse.
-        Cases that fail with both configurations don't count."""
+        """Fail with the comparison if the candidate made any case worse."""
         __tracebackhide__ = True
         if self.regressions:
             raise AssertionError(str(self))
@@ -440,6 +511,10 @@ def _first(search: Search[Any], top: int) -> Search[Any]:
 
 
 def _outcome(case: RelevanceCase, results: Results[Any]) -> RelevanceOutcome:
+    if len({hit.id for hit in results.hits[: case.top]}) != len(
+        results.hits[: case.top]
+    ):
+        raise ValueError(f"{_title(case)}: the backend returned duplicate documents.")
     if len(results.hits) < case.top and (
         not results.total_is_exact or len(results.hits) < results.total
     ):
