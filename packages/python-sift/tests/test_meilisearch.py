@@ -1094,11 +1094,22 @@ class TestMeilisearchBackend(BackendConformance):
         ordered = pinned.order_by(index.price.asc()).execute()
         assert [hit.id for hit in ordered] == ["2", "3", "1", "4"]
 
+    def test_distance_and_pinned_sorts_continue_by_position(self, search) -> None:
+        index = ConformancePlaceIndex
+        nearby = search.order_by(index.location.by_distance(sift.GeoPoint(52.37, 4.9)))
+        pinned = search.query(sift.Pinned(("2",), sift.Everything()))
+        for ranked in (nearby, pinned.order_by(index.price.asc())):
+            expected = [hit.id for hit in ranked.execute()]
+            first = ranked.page(1, size=1).execute()
+            assert first.next_cursor
+            rest = ranked.page(1, size=3).after(first.next_cursor).execute()
+            assert [hit.id for hit in (*first.hits, *rest.hits)] == expected
+            assert [hit.id for hit in ranked.scan(size=2)] == expected
+
     def test_combinations_meilisearch_cant_run_are_refused(self, search) -> None:
         index = ConformancePlaceIndex
         pinned = search.query(sift.Pinned(("2",), sift.Everything()))
         ordered = pinned.order_by(index.price.asc()).page(1, size=2)
-        assert ordered.execute().next_cursor is None, "no cursor that can't be used"
         fingerprint = cursor.sort_fingerprint(ordered.spec.sort, True)
         with pytest.raises(UnsupportedFeature, match="pinned"):
             ordered.after(cursor.encode([90, "3"], fingerprint)).execute()

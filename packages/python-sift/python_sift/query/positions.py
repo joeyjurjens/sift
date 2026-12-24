@@ -1,5 +1,5 @@
 """Cursors on engines that can't continue after a hit's sort values: Typesense
-for any order, Meilisearch and Typesense for an order by relevance.
+for any order, Meilisearch for relevance, distance and pinned results.
 
 There the hits' sort key is their position in the results, so the cursor
 says "continue after the 40th hit", signed like any other. sift turns
@@ -19,6 +19,7 @@ from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps
 from python_sift.exceptions import InvalidCursor, UnsupportedFeature
 from python_sift.query import cursor
+from python_sift.query.nodes import Pinned
 from python_sift.query.sorting import SCORE, by_score
 
 if TYPE_CHECKING:
@@ -56,6 +57,11 @@ def position_of(found: Any) -> int | None:
 def needed(backend: "BaseBackend", spec: "SearchSpec") -> bool:
     """Whether this search's cursors are positions on ``backend``."""
     features = backend.features
+    if backend.family == "meilisearch" and (
+        isinstance(spec.query, Pinned)
+        or any(item.origin is not None for item in spec.sort)
+    ):
+        return True
     by_relevance = (by_score(spec) and not spec.sort) or any(
         item.field == SCORE for item in spec.sort
     )

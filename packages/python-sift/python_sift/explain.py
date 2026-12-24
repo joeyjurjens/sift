@@ -334,6 +334,8 @@ def _features(
     if hybrid.find_hybrid(spec):
         needed.add(Feature.VECTOR_HYBRID)
     support = {key: backend.features.support(key) for key in sorted(needed)}
+    if positions.position_of(spec.after) is not None:
+        support[Feature.PAGINATION_CURSOR] = Support.EMULATED
     if ranking.proximity(spec.boosts):
         support[Feature.RANKING_BOOST] = Support.EMULATED
         if Feature.PAGINATION_CURSOR_BY_RELEVANCE in support:
