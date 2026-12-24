@@ -18,9 +18,10 @@ from python_sift.backends.base.features import Feature, Limits
 from python_sift.backends.base.handler import backends
 from python_sift.exceptions import UnsupportedFeature
 from python_sift.query import minimum
-from python_sift.query.nodes import DocumentIds, Hybrid, Match, Pinned
+from python_sift.query.nodes import DocumentIds, Hybrid, Match, Pinned, ValueMatch
 from python_sift.query.search import Search, SearchSpec
 from python_sift.results import Results
+from python_sift.testing.documents import PRODUCTS, ConformanceProductIndex
 
 NATIVE = "secondary"
 _COMBINED = {
@@ -267,6 +268,45 @@ def test_codes_and_words_are_combined_completely():
     typed = PlantIndex.search().query(sift.Autocomplete("gr", tuple(boosted)))
     # Green plants by a word, and all of them by their code.
     assert assert_like_native(typed).total == COUNT
+
+
+@pytest.fixture
+def products(monkeypatch) -> Search[ConformanceProductIndex]:
+    backend = hosted()
+    indexing.update(ConformanceProductIndex, PRODUCTS)
+    execute = backend._execute
+
+    def projected(index: Any, spec: SearchSpec) -> Results[Any]:
+        # Hosted engines send back only the requested attributes as JSON.
+        found = execute(index, spec)
+        if spec.fields is not None:
+            for hit in found:
+                data = index.to_json(hit.doc._data)
+                hit.doc._data = index.from_json(
+                    {name: data[name] for name in spec.fields}
+                )
+        return found
+
+    monkeypatch.setattr(backend, "_execute", projected)
+    return ConformanceProductIndex.search()
+
+
+def test_nested_keywords_match_without_returning_the_elements(products):
+    index = ConformanceProductIndex
+    red = products.query(ValueMatch(index.variants.color.name, "red"))
+    assert sorted(ids(red.only(index.title).execute())) == ["1", "2"]
+    values = red.facet_values(index.author.country, "n")
+    assert [(b.value, b.count) for b in values] == [("nl", 1)]
+
+
+def test_nested_summaries_sort_across_batches_without_returning_the_elements(
+    products, monkeypatch
+):
+    monkeypatch.setattr(minimum, "MAX_IDS", 1)
+    index = ConformanceProductIndex
+    matching = products.query(Match("runner", at_least=1)).only(index.title)
+    ordered = matching.order_by(index.variants.stock.max().desc())
+    assert ids(ordered.execute()) == ["2", "1"]
 
 
 FACETS: list[Callable[[], tuple[Any, ...]]] = [

@@ -328,6 +328,16 @@ def _remember[I: "Index"](
     hits[hit.id] = replace(previous, highlights=marked)
 
 
+def _extended_fields(
+    index: type["Index"], fields: tuple[str, ...] | None, *extra: str
+) -> tuple[str, ...] | None:
+    from python_sift.query.search import stored_names
+
+    if fields is None or not extra:
+        return fields
+    return tuple(dict.fromkeys((*fields, *stored_names(index, extra))))
+
+
 def _values[I: "Index"](
     backend: "BaseBackend",
     index: type[I],
@@ -345,14 +355,11 @@ def _values[I: "Index"](
         if part.prefix
         else Compare(part.field, Comparison.EQ, part.value)
     )
-    fields = probe.fields
-    if fields is not None and part.field not in fields:
-        fields = (*fields, part.field)
     filtered = replace(
         probe,
         query=None,
         filters=(*probe.filters, condition),
-        fields=fields,
+        fields=_extended_fields(index, probe.fields, part.field),
         highlight=(),
     )
     found = yield from _complete(backend, index, filtered)
@@ -385,8 +392,8 @@ def _analyzed[I: "Index"](
     assert analyzer is not None
     search = analysis.FieldSearch(part, analyzer)
     fields = probe.fields
-    if search.from_text and fields is not None and field.field not in fields:
-        fields = (*fields, field.field)
+    if search.from_text:
+        fields = _extended_fields(index, fields, field.field)
     matched: dict[str, dict[str, float]] = {}
     probed = search.probes()
     filtered = replace(probe, query=None, fields=fields, highlight=())
@@ -613,9 +620,14 @@ def _count[I: "Index"](
     fields = tuple(item for item in spec.sort if item.field != SCORE)
     if stored is not None:
         extra = [item.field for item in fields]
+        # Like nested leaves, min/max sort keys are rebuilt from the elements.
+        for item in fields:
+            leaf = index.get_field(item.field).summary_of
+            if leaf is not None:
+                extra.append(leaf.name)
         if spec.collapse:
             extra.append(spec.collapse)
-        stored = tuple(dict.fromkeys((*stored, *extra)))
+        stored = _extended_fields(index, stored, *extra)
     probe = replace(spec, facets=(), sort=(), collapse=None, boosts=(), fields=stored)
     hits: dict[str, Hit[I]] = {}
     scores: defaultdict[str, float] = defaultdict(float)

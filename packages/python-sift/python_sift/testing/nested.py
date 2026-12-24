@@ -1,5 +1,6 @@
 """Object and nested fields, picking within one element, and periods."""
 
+import asyncio
 import datetime as dt
 from typing import Any
 
@@ -8,10 +9,14 @@ import pytest
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query.nodes import Match, Node
+from python_sift.query.nodes import Match, Node, Phrase
 from python_sift.query.search import Search
-from python_sift.testing.base import ConformanceBase, requires
+from python_sift.schema.fields import KeywordField, TextField
+from python_sift.schema.index import Index
+from python_sift.schema.objects import NestedField, Object
+from python_sift.testing.base import ConformanceBase, Loaded, requires
 from python_sift.testing.documents import ConformanceProductIndex
+from python_sift.text.analysis import PRESETS
 
 
 class NestedConformance(ConformanceBase):
@@ -166,6 +171,52 @@ class NestedConformance(ConformanceBase):
         matching = products.query(Match("trail road", at_least=1)).only(index.title)
         values = matching.facet_values(index.variants.color, "r")
         assert [(b.value, b.count) for b in values] == [("red", 2)]
+
+    def test_hosted_search_matches_nested_values_without_returning_them(
+        self, backend: BaseBackend, loaded: Loaded
+    ) -> None:
+        if backend.family not in {"meilisearch", "typesense"}:
+            pytest.skip("Hosted keyword and token filters only")
+
+        class Variant(Object):
+            sku = KeywordField(searchable=True, filterable=True)
+            name = TextField(analyzer=PRESETS["names"])
+
+        class Product(Index):
+            brand = KeywordField(facetable=True)
+            variants = NestedField(Variant)
+
+            class Meta:
+                name = "sift_conformance_nested_search"
+
+        products = loaded.ensure(
+            backend,
+            Product,
+            [
+                {
+                    "id": "1",
+                    "brand": "Acme",
+                    "variants": [{"sku": "AB12", "name": "Desk lamp"}],
+                },
+                {
+                    "id": "2",
+                    "brand": "Atlas",
+                    "variants": [{"sku": "AB13", "name": "Lamp desk"}],
+                },
+            ],
+        )
+        by_code = products.query("AB12", fields=[Product.variants.sku])
+        by_name = products.query(
+            Phrase("desk lamp", (Product.variants.name.boosted(1),))
+        )
+        for search in (by_code, by_name):
+            only = search.only(Product.brand)
+            for result in (only.execute(), asyncio.run(only.aexecute())):
+                (hit,) = result.hits
+                assert (hit.id, hit.doc.brand, hit.doc.variants) == ("1", "Acme", [])
+            values = search.facet_values(Product.brand, "a")
+            assert [(b.value, b.count) for b in values] == [("Acme", 1)]
+            assert asyncio.run(search.afacet_values(Product.brand, "a")) == values
 
     def test_picked_facets_count_with_the_other_facets_selections(
         self, backend: BaseBackend, products: Search[ConformanceProductIndex]
