@@ -77,13 +77,15 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 6371.0 * 2 * math.asin(min(math.sqrt(a), 1.0))
 
 
-def element_test(path: str, node: Node) -> Predicate:
+def element_test(
+    path: str, node: Node, identity: Callable[[Any], Any] | None = None
+) -> Predicate:
     """``node`` as a test of one element of the nested field ``path``.
 
     Elements are stored with their own keys (``color``), while filters name
     sub-fields by their path (``variants.color``).
     """
-    test = PredicateCompiler().compile(node)
+    test = PredicateCompiler(identity).compile(node)
     prefix = f"{path}."
     return lambda element: test({prefix + key: value for key, value in element.items()})
 
@@ -104,6 +106,14 @@ def condition_factor(boosts: Iterable[AnyBoost]) -> Callable[[Data], float]:
 class PredicateCompiler(Compiler[Predicate]):
     """Compiles filter nodes to predicates over a stored document."""
 
+    def __init__(self, identity: Callable[[Any], Any] | None = None) -> None:
+        self.identity = identity
+
+    def _key(self, value: Any) -> Any:
+        if self.identity is not None and isinstance(value, str):
+            return self.identity(value)
+        return comparable(value)
+
     @handles(And)
     def and_(self, node: And) -> Predicate:
         parts = [self.compile(child) for child in node.children]
@@ -121,7 +131,7 @@ class PredicateCompiler(Compiler[Predicate]):
 
     @handles(Within)
     def within(self, node: Within) -> Predicate:
-        test = element_test(node.path, node.child)
+        test = element_test(node.path, node.child, self.identity)
         return lambda data: any(test(element) for element in data.get(node.path) or ())
 
     @handles(Compare)
@@ -129,16 +139,17 @@ class PredicateCompiler(Compiler[Predicate]):
         compare = _COMPARATORS[node.op]
         # For multi-valued fields "!=" must hold for every value, the rest for any.
         quantifier = all if node.op is Comparison.NE else any
-        wanted = comparable(node.value)
+        key = self._key if node.op in (Comparison.EQ, Comparison.NE) else comparable
+        wanted = key(node.value)
         return lambda data: quantifier(
-            compare(comparable(v), wanted) for v in stored_values(data.get(node.field))
+            compare(key(v), wanted) for v in stored_values(data.get(node.field))
         )
 
     @handles(AnyOf)
     def any_of(self, node: AnyOf) -> Predicate:
-        wanted = {comparable(v) for v in node.values}
+        wanted = {self._key(v) for v in node.values}
         return lambda data: any(
-            comparable(v) in wanted for v in stored_values(data.get(node.field))
+            self._key(v) in wanted for v in stored_values(data.get(node.field))
         )
 
     @handles(Range)

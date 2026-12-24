@@ -40,9 +40,14 @@ def annotate(spec: "SearchSpec", results: "Results[Any]") -> "Results[Any]":
     matches = [node for node in required(spec.filters) if isinstance(node, Within)]
     if not matches or not results.hits:
         return results
+    from python_sift.backends.base.handler import backends
+
+    identity = backends[results.alias].bucket_identity
     tests: dict[str, list[Predicate]] = {}
     for node in matches:
-        tests.setdefault(node.path, []).append(element_test(node.path, node.child))
+        tests.setdefault(node.path, []).append(
+            element_test(node.path, node.child, identity)
+        )
     hits = []
     for hit in results.hits:
         matched: dict[str, list[Any]] = {}

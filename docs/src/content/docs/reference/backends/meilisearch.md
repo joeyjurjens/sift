@@ -67,7 +67,7 @@ Meilisearch evaluates that filter itself, so totals, facets, paging and other fi
 
 A document that gains elements between the two requests of a search can be judged without its newest elements in that one search.
 
-Values compare as in [string filters](#string-filters), without regard to case. `hit.matched` is worked out by sift and compares exactly, so it can be empty for a hit whose value differs in case from the filter.
+Values compare as in [string filters](#string-filters), without regard to case. `hit.matched` and `pick_within()` use the same string equality for nested elements. A selection of `red` counts a product with both `Red` and `RED` once, and both matching variants appear in `hit.matched`.
 
 An index filled before sift stored these elements needs a rebuild. So does an index that gains a nested field, or where a sub-field becomes filterable or facetable. This includes a sub-field made filterable in the admin. Until the rebuild, `sift setup` raises `ConfigurationError`, and so does the first write of each process, which runs the setup. Searches keep working, except that a `match()` on a sub-field some document lacks raises an error, so no results go missing silently.
 

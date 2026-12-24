@@ -839,6 +839,27 @@ class TestMatchingOneElement:
     async def _all(self, search):
         return sorted(hit.id for hit in await search.aexecute())
 
+    def test_matching_elements_and_nested_counts_share_string_identity(self, shirts):
+        options = ShirtIndex.options
+        backend = shirts.get_backend()
+        extra = shirt("6", "acme", [("Red", "m", 10, None), ("RED", "M", 20, None)])
+        backend.upsert(ShirtIndex, [ShirtIndex.prepare(extra)]).wait()
+        picked = shirts.pick_within(options).facet(
+            options.color.terms(multi=True).select("RED"),
+            options.size.terms(multi=True).select("m"),
+        )
+        found = asyncio.run(picked.aexecute())
+        assert {item.id: len(item.matched["options"]) for item in found} == {
+            "1": 1,
+            "3": 1,
+            "6": 2,
+        }
+        assert found.facets[options.color].buckets[0] == sift.Bucket("RED", 3, True)
+        assert found.facets[options.size].buckets[0] == sift.Bucket("m", 3, True)
+        assert [b.count for b in picked.facet_values(options.color, "re")] == [3]
+        direct = shirts.filter(options.match(options.color == "RED")).execute()
+        assert all(item.matched["options"] for item in direct)
+
     def test_async_searches_match_too(self, shirts) -> None:
         assert asyncio.run(self._all(shirts.filter(red_medium()))) == ["1", "3"]
 

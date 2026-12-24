@@ -342,11 +342,13 @@ class _Counter:
         means the pages didn't add up, so the search can be tried again."""
         path, _dot, sub = count.counted.field.partition(".")
         test = (
-            element_test(path, count.others.child)
+            element_test(path, count.others.child, self.backend.bucket_identity)
             if isinstance(count.others, Within)
             else (lambda element: True)
         )
         tally: dict[Any, int] = {}
+        identity = self.backend.bucket_identity
+        labels = {identity(value): value for value in count.counted.selected}
         page = replace(count.spec, snapshot=self.snapshot, cache=cache)
         seen: set[str] = set()
         while True:
@@ -374,14 +376,16 @@ class _Counter:
                     if test(element):
                         value = element.get(sub)
                         for item in value if isinstance(value, list) else [value]:
-                            if item is not None and (
-                                not count.prefix or value_matches(item, count.prefix)
-                            ):
-                                values.add(item)
+                            if item is None:
+                                continue
+                            key = identity(item)
+                            values.add(key)
+                            if not count.prefix or value_matches(item, count.prefix):
+                                labels.setdefault(key, item)
                 for value in values:
                     tally[value] = tally.get(value, 0) + 1
             if len(seen) == total:
-                return tally
+                return {labels[key]: n for key, n in tally.items() if key in labels}
             page = _following(self.backend, page, found, len(seen))
 
 
