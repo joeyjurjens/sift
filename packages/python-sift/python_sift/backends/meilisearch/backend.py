@@ -626,7 +626,15 @@ class MeilisearchBackend(BaseBackend):
             MAX_COUNTED_DOCUMENTS,
             (yield self.blocking(lambda: self._hit_limit(index))),
         )
-        fields = spec.fields
+        # A stored vector may be thousands of floats. Fetch full documents
+        # only for the visible page, unless a hook needs the original request.
+        hydrate = (
+            min(limit, k) > spec.page_size
+            and spec.fields is None
+            and not spec.native
+            and not spec.highlight
+        )
+        fields = () if hydrate else spec.fields
         if fields is not None and spec.collapse:
             fields = stored_names(index, (*fields, spec.collapse))
         window = replace(
@@ -687,7 +695,36 @@ class MeilisearchBackend(BaseBackend):
                 )
             counted.update(response.facets)
         assert main is not None
-        return window_page(replace(main, facets=FacetResults(counted)), spec)
+        ordered = FacetResults({f.field: counted[f.field] for f in spec.facets})
+        page = window_page(replace(main, facets=ordered), spec)
+        if not hydrate or not page.hits:
+            return page
+        visible = DocumentIds(tuple(item.id for item in page))
+        if (
+            len(FilterCompiler(index, self.alias).compile(visible).encode())
+            > MAX_FILTER_BYTES
+        ):
+            raise UnsupportedFeature(
+                "retrieving this many neighbour ids",
+                backend=self.alias,
+                hint="Use a smaller page size.",
+            )
+        fetch = replace(
+            window,
+            query=None,
+            filters=(*spec.filters, *selection_filters(terms), visible),
+            fields=spec.fields,
+            page_size=len(page.hits),
+        )
+        documents = yield from self._search(index, fetch)
+        by_id = {item.id: item.doc for item in documents}
+        if set(by_id) != set(visible.ids):
+            raise UnsupportedFeature(
+                "reading a changing vector ranking", backend=self.alias
+            )
+        return replace(
+            page, hits=tuple(replace(item, doc=by_id[item.id]) for item in page)
+        )
 
     def _search[I: "Index"](
         self, index: type[I], spec: "SearchSpec"

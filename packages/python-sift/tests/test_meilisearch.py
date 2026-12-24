@@ -983,6 +983,40 @@ class TestMeilisearchBackend(BackendConformance):
         with pytest.raises(ConfigurationError, match="sift rebuild"):
             backend.setup(Images)
 
+    def test_nearest_facets_fetch_full_documents_only_for_the_page(
+        self, search, backend, monkeypatch
+    ):
+        index = ConformancePlaceIndex
+        ranked = search.query(index.embedding.nearest((1, 0, 0), k=4))
+        expected = (
+            ranked.filter(index.kind == "apartment").page(2, size=1).execute().hits[0]
+        )
+        sent = []
+        multi = backend._multi
+
+        def capture(queries):
+            sent.extend(queries)
+            return multi(queries)
+
+        monkeypatch.setattr(backend, "_multi", capture)
+        result = (
+            ranked.facet(
+                index.kind.terms(multi=True).select("apartment"), index.price.stats()
+            )
+            .page(2, size=1)
+            .execute()
+        )
+        assert list(result.facets) == ["kind", "price"]
+        assert result.hits[0].id == expected.id
+        assert result.hits[0].score == expected.score
+        assert result.hits[0].doc.embedding == expected.doc.embedding
+        assert [
+            q["hitsPerPage"]
+            for q in sent
+            if q.get("hitsPerPage", q.get("limit"))
+            and "embedding" in q.get("attributesToRetrieve", ["embedding"])
+        ] == [1]
+
     def test_hybrid_pages_keep_the_raw_engine_window(self, search):
         near = ConformancePlaceIndex.embedding.nearest((1, 0, 0), k=2)
         found = search.hybrid("forest", near).page(2, size=1).execute()
