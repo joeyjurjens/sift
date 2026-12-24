@@ -8,11 +8,12 @@ from django_sift.configuration import drift
 from python_sift import indexing
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
-from python_sift.exceptions import RebuildRunning, RegistryError
+from python_sift.exceptions import RebuildRunning, RegistryError, SiftError
 from python_sift.registry import registry
 from python_sift.schema.index import Index
 
 ACTIONS = {
+    "relevance": "Run JSON relevance cases against an indexed corpus, optionally comparing a baseline.",
     "status": "Show each index, its backends and document counts.",
     "setup": "Create the storage each index needs (tables, mappings). Idempotent.",
     "update": "Apply the index's settings and index all documents, overwriting existing ones.",
@@ -52,6 +53,17 @@ class Command(BaseCommand):
                 metavar="ALIAS",
                 help="Only this backend alias (repeatable). Default: each index's backends.",
             )
+            if name == "relevance":
+                action.add_argument(
+                    "cases", metavar="FILE", help="JSON relevance cases."
+                )
+                action.add_argument("--profile", help="Candidate search profile.")
+                action.add_argument(
+                    "--baseline-backend", help="Compare against this backend."
+                )
+                action.add_argument(
+                    "--baseline-profile", help="Compare against this profile."
+                )
             if name in ("update", "rebuild"):
                 action.add_argument("--batch-size", type=int, default=500)
             if name == "rebuild":
@@ -86,6 +98,9 @@ class Command(BaseCommand):
                 )
 
     def handle(self, *args: Any, action: str, **options: Any) -> None:
+        if action == "relevance":
+            self.relevance(options)
+            return
         if action == "flush":
             self.flush(options)
             return
@@ -104,6 +119,52 @@ class Command(BaseCommand):
         for index in self.selected_indexes(options["indexes"]):
             aliases = tuple(options["aliases"] or index._meta.backends)
             handlers[action](index, aliases, options)
+
+    def relevance(self, options: dict[str, Any]) -> None:
+        from python_sift.relevance import (
+            SearchFor,
+            compare_relevance,
+            evaluate_relevance,
+            load_relevance_cases,
+        )
+
+        indexes = self.selected_indexes(options["indexes"])
+        if len(indexes) != 1:
+            raise CommandError("Select one index with --index.")
+        index = indexes[0]
+        aliases = options["aliases"] or index._meta.backends
+        if len(aliases) != 1:
+            raise CommandError("Select one backend with --backend.")
+        alias = aliases[0]
+        profile = options["profile"]
+
+        def configuration(using: str, name: str | None) -> SearchFor:
+            search = index.search().using(using)
+            return lambda text: search.query(text, profile=name)
+
+        try:
+            cases = load_relevance_cases(options["cases"])
+            candidate = configuration(alias, profile)
+            if options["baseline_backend"] or options["baseline_profile"]:
+                baseline = configuration(
+                    options["baseline_backend"] or alias,
+                    options["baseline_profile"] or profile,
+                )
+                comparison = compare_relevance(baseline, candidate, cases)
+                self.stdout.write(str(comparison))
+                if comparison.regressions:
+                    raise CommandError(
+                        f"{len(comparison.regressions)} relevance cases regressed."
+                    )
+            else:
+                report = evaluate_relevance(candidate, cases)
+                self.stdout.write(str(report))
+                if report.failures:
+                    raise CommandError(
+                        f"{len(report.failures)} relevance cases failed."
+                    )
+        except (OSError, ValueError, SiftError) as error:
+            raise CommandError(str(error)) from error
 
     def check_searches(self, options: dict[str, Any]) -> None:
         from django_sift.checks import find_issues

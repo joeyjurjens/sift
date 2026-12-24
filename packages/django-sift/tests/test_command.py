@@ -1,3 +1,4 @@
+import json
 from io import StringIO
 
 from django.core.management import CommandError, call_command
@@ -50,6 +51,44 @@ def test_backend_and_index_selection() -> None:
 def test_an_unknown_index_lists_the_registered_ones() -> None:
     with pytest.raises(CommandError, match="Registered: testapp.article"):
         sift("status", "--index", "nope")
+
+
+@pytest.mark.usefixtures("articles")
+def test_relevance_checks_existing_data_and_compares_backends(tmp_path):
+    path = tmp_path / "cases.json"
+    article = Article.objects.get(title="Alpha")
+    path.write_text(
+        json.dumps([{"name": "title", "query": "Alpha", "expected": article.pk}])
+    )
+    args = (
+        "relevance",
+        str(path),
+        "--index",
+        "testapp.article",
+        "--backend",
+        "default",
+    )
+    sift("update", "--backend", "default")
+    sift("setup", "--backend", "secondary")
+    assert "1 of 1" in sift(*args)
+    assert "BETTER title" in sift(*args, "--baseline-backend", "secondary")
+    sift("update", "--backend", "secondary")
+    sift("clear", "--backend", "default")
+    with pytest.raises(CommandError, match="failed"):
+        sift(*args)
+    out = StringIO()
+    with pytest.raises(CommandError, match="regressed"):
+        call_command("sift", *args, "--baseline-backend", "secondary", stdout=out)
+    assert "WORSE title" in out.getvalue()
+
+
+def test_relevance_rejects_bad_cases(tmp_path):
+    path = tmp_path / "cases.json"
+    path.write_text('[{"query":"missing name"}]')
+    with pytest.raises(CommandError, match="Case 1"):
+        sift(
+            "relevance", str(path), "--index", "testapp.article", "--backend", "default"
+        )
 
 
 def test_status_reports_backend_errors(settings) -> None:

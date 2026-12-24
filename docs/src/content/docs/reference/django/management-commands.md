@@ -27,6 +27,21 @@ python manage.py sift ACTION [--index NAME] [--backend ALIAS]
 | [`clear`](#clear) | Removes every document. |
 | [`flush`](#flush) | Writes task mode's pending changes now. |
 | [`check`](#check) | Checks that each backend would accept the project's searches. |
+| [`relevance`](#relevance) | Runs relevance cases against indexed documents. |
+
+### `relevance`
+
+Select one index and one backend. The command reads [JSON relevance cases](../../guides/testing-relevance.md#keep-cases-in-a-json-file) and runs the queries against existing data. It prints a report and exits non-zero if any case fails.
+
+```bash
+python manage.py sift relevance cases.json --index news.article --backend default
+```
+
+Use `--profile NAME` to test a specific search profile. To check for regressions instead, add `--baseline-backend ALIAS`, `--baseline-profile NAME` or both. Unspecified baseline options use the candidate's settings. In comparison mode, a case that fails equally on both sides does not cause a non-zero exit. Use the same documents and ids on both backends.
+
+```bash
+python manage.py sift relevance cases.json --index news.article --backend default --profile experimental --baseline-profile main
+```
 
 ### `status`
 
