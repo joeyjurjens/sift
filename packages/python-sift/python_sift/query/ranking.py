@@ -1,12 +1,12 @@
-"""Ranking boosts: let a number, a date or a condition change the relevance
-score.
+"""Ranking boosts: let a number, date, distance or condition change relevance.
 
-A ``Boost`` multiplies the score by ``1 + weight * f(value)``:
+A boost by value multiplies the score by ``1 + weight * f(value)``:
 
 - numbers: ``f = ln(1 + value)`` (negative values count as 0), so
   popularity, sales or ratings lift matches with diminishing returns;
-- dates: ``f = 0.5 ** (age / half_life)``, so newer documents rank higher
-  and the lift halves every ``half_life``.
+- dates: ``f = 0.5 ** (age / half_life)``, so newer documents rank higher;
+- locations: ``f = 0.5 ** (distance_km / half_life_km)``, so nearby
+  documents rank higher.
 
 Documents without a value aren't lifted, and several of these add up. A
 ``ConditionalBoost`` then multiplies the score by its factor for the
@@ -34,6 +34,7 @@ from python_sift.query.nodes import (
     Pinned,
     typed_text,
 )
+from python_sift.schema.fields import GeoPoint
 
 MIN_FACTOR = 0.001
 MAX_FACTOR = 1000.0
@@ -68,6 +69,22 @@ class Boost:
 
 
 @dataclass(frozen=True)
+class DistanceBoost:
+    field: str
+    origin: GeoPoint
+    half_life_km: float
+    weight: float = 1.0
+
+    def factor(self, value: GeoPoint | None, now: dt.datetime | None = None) -> float:
+        from python_sift.query.evaluate import haversine_km
+
+        if value is None:
+            return 0.0
+        distance = haversine_km(*value, *self.origin)
+        return self.weight * 0.5 ** (distance / self.half_life_km)
+
+
+@dataclass(frozen=True)
 class ConditionalBoost:
     """Multiplies the score by ``factor`` where ``condition``, a filter,
     matches: above 1 promotes, below 1 demotes."""
@@ -82,7 +99,8 @@ class ExactBoost:
     factor: float
 
 
-type AnyBoost = Boost | ConditionalBoost | ExactBoost
+type ValueBoost = Boost | DistanceBoost
+type AnyBoost = ValueBoost | ConditionalBoost | ExactBoost
 
 
 def checked_factor(factor: float) -> float:
@@ -114,8 +132,8 @@ def resolve_exact(
     )
 
 
-def by_value(boosts: Iterable[AnyBoost]) -> tuple[Boost, ...]:
-    return tuple(boost for boost in boosts if isinstance(boost, Boost))
+def by_value(boosts: Iterable[AnyBoost]) -> tuple[ValueBoost, ...]:
+    return tuple(boost for boost in boosts if isinstance(boost, Boost | DistanceBoost))
 
 
 def by_condition(boosts: Iterable[AnyBoost]) -> tuple[ConditionalBoost, ...]:

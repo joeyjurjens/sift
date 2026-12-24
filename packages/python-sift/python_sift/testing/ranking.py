@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+import math
 
 import pytest
 
@@ -9,7 +10,7 @@ from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.query.nodes import Everything, Match, Pinned
 from python_sift.query.search import Search
-from python_sift.schema.fields import KeywordField, TextField
+from python_sift.schema.fields import GeoPoint, KeywordField, TextField
 from python_sift.schema.index import Index
 from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
 from python_sift.testing.documents import (
@@ -123,6 +124,61 @@ class RankingConformance(ConformanceBase):
         ]
         hits = search.boost(index.price).execute().hits
         assert hits[0].score is not None and hits[0].score > (hits[-1].score or 0)
+
+    def test_distance_boosts_rank_nearby_places_without_dropping_missing_points(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST)
+        index = ConformancePlaceIndex
+        origin = GeoPoint(52.37, 4.89)
+        ranked = search.boost_distance(
+            index.location, origin, half_life_km=35, weight=2
+        ).only(index.title)
+        results = ranked.execute()
+        assert [hit.id for hit in results] == ["1", "3", "2", "4"]
+        assert all(hit.doc.location is None for hit in results)
+        # Amsterdam, Utrecht and Rotterdam are 0, 34.85 and 57.33 km away.
+        assert [hit.score for hit in results] == pytest.approx(
+            [3, 2.0029, 1.6426, 1], rel=1e-4
+        )
+        assert asyncio.run(aids(ranked.page(2, size=2))) == ["2", "4"]
+        # At a neighbourhood scale, even the next town can underflow.
+        local = search.boost_distance(index.location, origin, half_life_km=0.01)
+        assert [hit.score for hit in local.execute()] == pytest.approx(
+            [2, 1, 1, 1], rel=1e-3
+        )
+
+    def test_distance_boosts_multiply_text_relevance(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.TEXT_MATCH)
+        query = search.query("sea")
+        plain = {hit.id: hit.score or 0 for hit in query.execute()}
+        ranked = query.boost_distance(
+            ConformancePlaceIndex.location, GeoPoint(52.37, 4.89), half_life_km=35
+        )
+        scores = {hit.id: hit.score for hit in ranked.execute()}
+        assert scores == pytest.approx(
+            {"1": plain["1"] * 2, "2": plain["2"] * 1.3213, "4": plain["4"]},
+            rel=1e-3,
+        )
+
+    def test_distance_lifts_add_to_numbers_before_conditions_and_respect_pins(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.RANKING_BOOST, Feature.RANKING_PINNED)
+        index = ConformancePlaceIndex
+        ranked = (
+            search.query(Pinned(("4",), Everything()))
+            .boost_distance(index.location, GeoPoint(52.37, 4.89), half_life_km=35)
+            .boost(index.price)
+            .boost_if(index.kind == "cottage", factor=2)
+        )
+        results = ranked.execute()
+        assert [hit.id for hit in results] == ["4", "1", "2", "3"]
+        assert results.hits[1].score == pytest.approx(
+            2 * (1 + 1 + math.log1p(120)), rel=1e-4
+        )
 
     def test_conditions_promote_and_demote_without_leaving_out(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

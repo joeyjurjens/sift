@@ -89,6 +89,7 @@ export default defineConfig({
             "guides/autocomplete",
             "guides/relevance",
             "guides/conditional-ranking",
+            "guides/distance-ranking",
             "guides/vectors",
             "guides/languages",
             "guides/multiple-indexes",

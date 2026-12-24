@@ -60,7 +60,7 @@ from python_sift.query.nodes import (
     ValueMatch,
     Within,
 )
-from python_sift.query.ranking import Boost
+from python_sift.query.ranking import ValueBoost
 from python_sift.query.sorting import SCORE
 from python_sift.results import Bucket, FacetResult, FacetResults, Hit, Results, Stats
 from python_sift.schema.fields import Field, ListField
@@ -934,7 +934,7 @@ class SqlBackend(BaseBackend):
         pinned = self.table.c.doc_id.in_(pins)
         return sa.case((pinned, text.rank), else_=score)
 
-    def boost_factor(self, index: type["Index"], boost: Boost) -> Expr:
+    def boost_factor(self, index: type["Index"], boost: ValueBoost) -> Expr:
         """``weight * f(value)`` for one boost (see ``python_sift.query.ranking``)."""
         raise NotImplementedError
 

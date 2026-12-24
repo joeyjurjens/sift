@@ -76,7 +76,7 @@ When a document matches several conditions, their factors multiply. With factors
 [`boost()`](relevance.md#ranking-boosts) can be combined with conditions:
 
 ```text
-score = relevance × (1 + the sum of the boost() values) × the factor of each matching condition
+score = relevance × (1 + the sum of boost() and boost_distance() lifts) × the factor of each matching condition
 ```
 
 Some searches need extra explanation:

@@ -1,7 +1,9 @@
 import asyncio
 import datetime as dt
+import sys
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Self
 
 from python_sift.backends.base.features import Feature, Support
@@ -39,13 +41,14 @@ from python_sift.query.ranking import (
     AnyBoost,
     Boost,
     ConditionalBoost,
+    DistanceBoost,
     ExactBoost,
     checked_factor,
 )
 from python_sift.query.rewrite import arewrite, rewrite
 from python_sift.query.sorting import SCORE, Sort, by_score
 from python_sift.results import Bucket, trimmed
-from python_sift.schema.fields import Field, ListField
+from python_sift.schema.fields import Field, GeoPoint, GeoPointField, ListField
 from python_sift.schema.objects import Object
 
 if TYPE_CHECKING:
@@ -281,6 +284,42 @@ class Search[I: "Index"]:
             weight,
             half_life.total_seconds() if half_life is not None else None,
         )
+        return self._with(boosts=(*self.spec.boosts, boost))
+
+    def boost_distance(
+        self,
+        field: GeoPointField[Any],
+        origin: GeoPoint,
+        *,
+        half_life_km: float,
+        weight: float = 1.0,
+    ) -> Self:
+        """Lift nearby matches without excluding distant ones.
+
+        The lift is ``weight`` at ``origin`` and halves every ``half_life_km``
+        kilometres. It adds to the lifts from ``boost()``.
+        """
+        if not isinstance(self.index.get_field(field.name), GeoPointField):
+            raise FieldError(
+                f"boost_distance() needs a single geo point, not {field.name!r}."
+            )
+        self._require_flag(field.name, "filterable")
+        if not isinstance(origin, GeoPoint):
+            raise TypeError("boost_distance() needs a GeoPoint as its origin.")
+        if any(
+            type(value) not in (int, float, Decimal)
+            or (isinstance(value, Decimal) and not value.is_finite())
+            or not -bound <= value <= bound
+            for value, bound in zip(origin, (90, 180), strict=True)
+        ):
+            raise ValueError("Give a valid latitude and longitude for the origin.")
+        origin = GeoPoint(float(origin.lat), float(origin.lon))
+        for name, value in (("half_life_km", half_life_km), ("weight", weight)):
+            if type(value) not in (int, float) or not 0 < value <= sys.float_info.max:
+                raise ValueError(f"{name} must be positive and finite.")
+        if weight > 1000:
+            raise ValueError("weight must be at most 1000.")
+        boost = DistanceBoost(field.name, origin, float(half_life_km), float(weight))
         return self._with(boosts=(*self.spec.boosts, boost))
 
     def boost_if(self, condition: Node, *, factor: float) -> Self:

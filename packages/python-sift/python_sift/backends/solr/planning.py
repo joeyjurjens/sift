@@ -27,7 +27,7 @@ from python_sift.query.facets import (
     TermsFacet,
 )
 from python_sift.query.nodes import AnyOf, Pinned
-from python_sift.query.ranking import Boost
+from python_sift.query.ranking import DistanceBoost, ValueBoost
 from python_sift.query.sorting import SCORE, by_score
 
 if TYPE_CHECKING:
@@ -146,9 +146,15 @@ def _factor(spec: "SearchSpec") -> str:
     return parts[0] if len(parts) == 1 else f"product({','.join(parts)})"
 
 
-def boost_function(boost: Boost) -> str:
+def boost_function(boost: ValueBoost) -> str:
     """``weight * f(value)`` as a Solr function; 0 without a value."""
     field = solr_name(boost.field)
+    if isinstance(boost, DistanceBoost):
+        # LatLonPoint's geodist is positive infinity without a point, so
+        # the decay is zero. Solr can't read a spatial field with exists().
+        lat, lon = boost.origin
+        distance = f"geodist({field},{lat!r},{lon!r})"
+        return f"mul({boost.weight!r},pow(0.5,div({distance},{boost.half_life_km!r})))"
     if boost.half_life is None:
         return f"mul({boost.weight!r},ln(sum(1,max(def({field},0),0))))"
     half_life_ms = boost.half_life * 1000

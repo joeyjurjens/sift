@@ -55,6 +55,7 @@ from python_sift.backends.sql.connection import SqlConnection
 from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError
 from python_sift.query import spelling, typos
+from python_sift.query.evaluate import haversine_km
 from python_sift.query.facets import CalendarInterval, HistogramFacet
 from python_sift.query.nodes import (
     Autocomplete,
@@ -67,7 +68,7 @@ from python_sift.query.nodes import (
     Phrase,
     Similarity,
 )
-from python_sift.query.ranking import Boost
+from python_sift.query.ranking import Boost, DistanceBoost, ValueBoost
 from python_sift.schema.fields import Field, VectorField
 from python_sift.schema.index import Document
 from python_sift.text import stemming
@@ -91,13 +92,7 @@ _TYPO_SHARE = 0.5
 def _distance_km(lat1: Any, lon1: Any, lat2: float, lon2: float) -> float | None:
     if lat1 is None or lon1 is None:
         return None
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi, dlambda = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
-    a = (
-        math.sin(dphi / 2) ** 2
-        + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    )
-    return 6371.0 * 2 * math.asin(math.sqrt(a))
+    return haversine_km(lat1, lon1, lat2, lon2)
 
 
 def _floor_bucket(value: Any, interval: float) -> float | None:
@@ -113,6 +108,9 @@ def _vector_score(similarity: str, stored: str | None, query: str) -> float | No
 def _boost(value: Any, weight: float, half_life: float | None, kind: str) -> float:
     if value is None:
         return 0.0
+    if kind == "geo_point":
+        assert half_life is not None
+        return weight * 0.5 ** (value / half_life)
     if kind == "date":
         value = dt.date.fromisoformat(value)
     elif kind == "datetime":
@@ -701,7 +699,12 @@ class SQLiteBackend(SqlBackend):
     def distance_km(self, name: str, lat: float, lon: float) -> Expr:
         return sa.func.sift_distance_km(*self.coordinates(name), lat, lon)
 
-    def boost_factor(self, index: type["Index"], boost: Boost) -> Expr:
+    def boost_factor(self, index: type["Index"], boost: ValueBoost) -> Expr:
+        if isinstance(boost, DistanceBoost):
+            distance = self.distance_km(boost.field, *boost.origin)
+            return sa.func.sift_boost(
+                distance, boost.weight, boost.half_life_km, "geo_point"
+            )
         kind = index.get_field(boost.field).type_name
         return sa.func.sift_boost(
             self.scalar(boost.field), boost.weight, boost.half_life, kind

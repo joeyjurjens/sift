@@ -71,7 +71,7 @@ from python_sift.query.nodes import (
     Similarity,
     TextNode,
 )
-from python_sift.query.ranking import Boost
+from python_sift.query.ranking import DistanceBoost, ValueBoost
 from python_sift.results import Results
 from python_sift.schema.fields import Field, ListField, VectorField
 from python_sift.schema.index import Document
@@ -924,18 +924,15 @@ class PostgresBackend(SqlBackend):
     def distance_km(self, name: str, lat: float, lon: float) -> Expr:
         point_lat, point_lon = self.coordinates(name)
         f = sa.func
-        return (
-            6371.0
-            * 2
-            * f.asin(
-                f.sqrt(
-                    f.power(f.sin(f.radians(point_lat - lat) / 2), 2)
-                    + f.cos(f.radians(lat))
-                    * f.cos(f.radians(point_lat))
-                    * f.power(f.sin(f.radians(point_lon - lon) / 2), 2)
-                )
-            )
+        chord = f.sqrt(
+            f.power(f.sin(f.radians(point_lat - lat) / 2), 2)
+            + f.cos(f.radians(lat))
+            * f.cos(f.radians(point_lat))
+            * f.power(f.sin(f.radians(point_lon - lon) / 2), 2)
         )
+        # Clamp rounding at antipodes. PostgreSQL's least(NULL, 1) would
+        # give a missing point the maximum distance instead of NULL.
+        return 6371.0 * 2 * f.asin(sa.case((chord > 1, 1.0), else_=chord))
 
     def compile_text(
         self, index: type["Index"], node: Node, candidates: Condition
@@ -1000,7 +997,15 @@ class PostgresBackend(SqlBackend):
             self._iterative = version >= (0, 8)
         return self._iterative
 
-    def boost_factor(self, index: type["Index"], boost: Boost) -> Expr:
+    def boost_factor(self, index: type["Index"], boost: ValueBoost) -> Expr:
+        if isinstance(boost, DistanceBoost):
+            distance = self.distance_km(boost.field, *boost.origin)
+            # PostgreSQL raises on underflow instead of rounding a distant
+            # point's lift to zero. Test the distance before dividing, too.
+            decay = sa.func.power(0.5, distance / boost.half_life_km)
+            return sa.case(
+                (distance <= 1022 * boost.half_life_km, boost.weight * decay)
+            )
         value = self.scalar(boost.field)
         if boost.half_life is None:
             number = sa.func.greatest(sa.cast(value, sa.Float()), 0.0)

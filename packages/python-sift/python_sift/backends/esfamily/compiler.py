@@ -51,7 +51,7 @@ from python_sift.query.nodes import (
     ValueMatch,
     Within,
 )
-from python_sift.query.ranking import AnyBoost, Boost
+from python_sift.query.ranking import AnyBoost, DistanceBoost, ValueBoost
 from python_sift.query.sorting import SCORE, by_score
 from python_sift.query.typos import Typos
 from python_sift.text.words import WORD
@@ -584,7 +584,20 @@ def _rescoring(
     return rescore
 
 
-def _boost(boost: Boost) -> Json:
+def _boost(boost: ValueBoost) -> Json:
+    if isinstance(boost, DistanceBoost):
+        return {
+            # Decay functions give missing fields the maximum score.
+            "filter": {"exists": {"field": boost.field}},
+            "exp": {
+                boost.field: {
+                    "origin": {"lat": boost.origin.lat, "lon": boost.origin.lon},
+                    "scale": f"{boost.half_life_km}km",
+                    "decay": 0.5,
+                }
+            },
+            "weight": boost.weight,
+        }
     if boost.half_life is None:
         return {
             "field_value_factor": {

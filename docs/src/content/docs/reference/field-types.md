@@ -32,7 +32,7 @@ Every field takes these options. They are all keyword-only.
 |---|---|---|
 | `null` | `False` | Allow empty values. The type becomes `V \| None`. |
 | `searchable` | `False` (`True` for `TextField`) | Text queries |
-| `filterable` | `False` | `filter()`, `exclude()`, `boost()`, `boost_if()` |
+| `filterable` | `False` | `filter()`, `exclude()`, `boost()`, `boost_if()`, `boost_exact()`, `boost_distance()` |
 | `facetable` | `False` | `facet()`, `collapse()` |
 | `sortable` | `False` | `order_by()`, `boost()` |
 | `source` | the field's name | Dotted attribute path to read |
