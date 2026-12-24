@@ -41,7 +41,10 @@ class ESFamilyConformance(BackendConformance):
             backend,
             Labels,
             [
-                {"id": 1, "tags": [*common, "zenith", "Évora"]},
+                {
+                    "id": 1,
+                    "tags": [*common, "zenith", "Évora", "Kelvin", "İzmir", "ǅakovo"],
+                },
                 {"id": 2, "tags": common},
             ],
         )
@@ -49,6 +52,10 @@ class ESFamilyConformance(BackendConformance):
             "zenith"
         ]
         assert [b.value for b in search.facet_values(Labels.tags, "év")] == ["Évora"]
+        for prefix, expected in (("ke", "Kelvin"), ("i", "İzmir"), ("ǆa", "ǅakovo")):
+            assert [b.value for b in search.facet_values(Labels.tags, prefix)] == [
+                expected
+            ]
 
     @pytest.mark.usefixtures("changes_places")
     def test_ids_over_512_bytes_are_refused_and_never_looked_up(

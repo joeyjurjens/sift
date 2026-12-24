@@ -628,11 +628,16 @@ def word_prefix_pattern(prefix: str) -> str:
     ``prefix``, ignoring case (``include`` patterns have no flag for it)."""
 
     def char(c: str) -> str:
-        if c.lower() != c.upper():
-            return f"[{c.lower()}{c.upper()}]"
+        # A lowercased prefix can also come from a titlecase letter, a
+        # compatibility character, or a context-sensitive final sigma.
+        extra = {"k": "K", "i": "İ", "θ": "ϴ", "ß": "ẞ", "ω": "Ω", "å": "Å"}
+        variants = (c, c.upper(), c.title(), extra.get(c, ""))
+        choices = "".join(dict.fromkeys(v for v in variants if len(v) == 1))
+        if len(choices) > 1:
+            return f"[{choices}]"
         return c if c.isalnum() else "\\" + c
 
-    return "(.*[^a-zA-Z0-9])?" + "".join(map(char, prefix)) + ".*"
+    return "(.*[^a-zA-Z0-9])?" + "".join(map(char, prefix.lower())) + ".*"
 
 
 def _aggregation(

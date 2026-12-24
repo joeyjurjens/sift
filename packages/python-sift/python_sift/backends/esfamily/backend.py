@@ -584,9 +584,10 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
                 )
             return response["aggregations"][name]
 
-        if all(len(c.lower()) == len(c.upper()) == 1 for c in prefix):
+        # İ can account for two code points in a lowercased prefix.
+        if "i\u0307" not in prefix.lower():
             terms["include"] = word_prefix_pattern(prefix)
-            for count in (wanted, FACET_SCAN):
+            for count in dict.fromkeys((wanted, FACET_SCAN)):
                 terms["size"] = count
                 values = fetch()["values"]
                 matching = [
