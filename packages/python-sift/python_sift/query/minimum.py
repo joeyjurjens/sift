@@ -8,6 +8,11 @@ Keyword fields need the whole search text, not its words. They contribute
 their own filtered hits to the same ranking, and so do fields with an
 analyzer, whose tokens are filtered on (``python_sift.backends.hosted.analysis``).
 
+Queries combined with ``&``, ``|`` and ``~`` are searched one by one as well
+(``python_sift.query.composed``) and their matches intersected, added up or
+left out. What ``~`` leaves out is looked up among the hits of the queries
+beside it, so only a query that is nothing but ``~`` reads every document.
+
 A count or a ranking over part of the matches would be wrong without
 saying so, so every match of each search is fetched, in batches. When one
 has more than ``MAX_HITS`` or the engine's own cap, or a total the engine
@@ -27,7 +32,7 @@ from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, run
 from python_sift.backends.hosted import analysis
 from python_sift.exceptions import BackendError, UnsupportedFeature
-from python_sift.query import fusion, relax
+from python_sift.query import composed, fusion, relax
 from python_sift.query.evaluate import comparable, stored_values
 from python_sift.query.facets import (
     FACET_SCAN,
@@ -38,14 +43,17 @@ from python_sift.query.facets import (
     uncounted,
 )
 from python_sift.query.nodes import (
+    And,
     Compare,
     Comparison,
     DocumentIds,
+    Everything,
+    Fuzzy,
     Hybrid,
     Match,
-    Nearest,
-    NearestText,
     Node,
+    Not,
+    Operator,
     Or,
     Pinned,
     StartsWith,
@@ -81,9 +89,10 @@ def needed(backend: "BaseBackend", spec: "SearchSpec") -> bool:
         query = query.query
     if isinstance(query, Hybrid):
         query = query.text
-    if isinstance(query, Or):
-        return any(_combines(backend, part) for part in query.children)
-    return _combines(backend, query)
+    parts = query.children if isinstance(query, Or) else (query,)
+    return any(_combines(backend, part) for part in parts) or composed.needed(
+        backend, query
+    )
 
 
 def _combines(backend: "BaseBackend", node: Node) -> bool:
@@ -107,16 +116,20 @@ def _ids_at_once(backend: "BaseBackend") -> int:
     return max(1, min(MAX_IDS, _reach(backend) - 1))
 
 
-def _refuse(backend: "BaseBackend") -> UnsupportedFeature:
+class _TooMany(UnsupportedFeature):
+    """More matches than can be fetched, unless other hits narrow them."""
+
+
+def _refuse(backend: "BaseBackend") -> _TooMany:
     limit = _reach(backend)
     hint = (
-        "This engine can't combine words, codes and analyzed fields in one "
-        "search, so sift needs every match of each. Narrow the search with "
-        "filters or more specific text."
+        "This engine can't combine words, codes, analyzed fields and queries "
+        "in one search, so sift needs every match of each. Narrow the search "
+        "with filters or more specific text."
     )
     if limit < MAX_HITS:
         hint += f" The backend's max_total_hits ({limit}) also limits this."
-    return UnsupportedFeature(
+    return _TooMany(
         f"combining searches over {limit} matches or with an inexact total",
         backend=backend.alias,
         hint=hint,
@@ -143,6 +156,32 @@ class _Found[I: "Index", W: Collection[Any]]:
     asked for together."""
 
 
+type _Probes[I: "Index"] = dict[tuple[Node, Any, Any, bool], Results[I]]
+
+
+@dataclass(frozen=True)
+class _Reader[I: "Index"]:
+    """Searches the parts of one query, and keeps the hits they find."""
+
+    backend: "BaseBackend"
+    index: type[I]
+    spec: "SearchSpec"
+    """The search without what waits for the combined matches."""
+    hits: dict[str, Hit[I]]
+    probes: _Probes[I]
+    """What was searched before, by query or added filter, what its hits hold
+    and whether it was to leave them out."""
+    combines: bool = False
+    """Whether its parts are combined (``composed.combines``), so that each
+    has to find exactly what it stands for."""
+    leaving_out: bool = False
+    """Only the ids matter: the hits don't become results."""
+
+    def to_leave_out(self) -> "_Reader[I]":
+        spec = replace(self.spec, fields=(), highlight=())
+        return replace(self, spec=spec, hits={}, leaving_out=True)
+
+
 def _execute[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> Steps[Results[I]]:
@@ -154,11 +193,11 @@ def _execute[I: "Index"](
 
 
 def _batches[I: "Index"](
-    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+    backend: "BaseBackend", index: type[I], spec: "SearchSpec", enough: int | None
 ) -> Steps[Results[I] | None]:
     """Every match, or the first batch with an inexact total when they can't
-    all be fetched; ``None`` when a write between two batches left a hit out
-    or repeated one."""
+    all be fetched or are more than ``enough``; ``None`` when a write between
+    two batches left a hit out or repeated one."""
     limits = backend.features.limits
     limit = _reach(backend)
     size = limits.page_size(min(limit, BATCH))
@@ -168,6 +207,8 @@ def _batches[I: "Index"](
     page = replace(spec, page=1, page_size=size)
     first: Results[I] = yield from _execute(backend, index, page)
     if not first.total_is_exact or first.total > limit:
+        return replace(first, total_is_exact=False)
+    if enough is not None and first.total > max(enough, len(first.hits)):
         return replace(first, total_is_exact=False)
     hits = list(first.hits)
     page = uncounted(page)
@@ -186,26 +227,22 @@ def _batches[I: "Index"](
         hits.extend(found.hits)
     if len({hit.id for hit in hits}) != len(hits):
         return None
-    if len(hits) != first.total and not _by_nearness(spec):
+    if len(hits) != first.total:
         return None
     return replace(first, hits=tuple(hits))
 
 
-def _by_nearness(spec: "SearchSpec") -> bool:
-    """Whether vectors decide what matches. Engines then count candidates
-    in the total that they don't return as hits."""
-    return spec.query is not None and any(
-        isinstance(node, Nearest | NearestText) for node in spec.query.walk()
-    )
-
-
 def _window[I: "Index"](
-    backend: "BaseBackend", index: type[I], spec: "SearchSpec"
+    backend: "BaseBackend",
+    index: type[I],
+    spec: "SearchSpec",
+    enough: int | None = None,
 ) -> Steps[Results[I]]:
-    """Every match, or part of them with ``total_is_exact=False``."""
+    """Every match, or part of them with ``total_is_exact=False``: also when
+    there are more than ``enough``, so asking about that many is cheaper."""
     # Batches cached at different moments would disagree every time.
     for attempt in (spec, replace(spec, cache=False)):
-        found = yield from _batches(backend, index, attempt)
+        found = yield from _batches(backend, index, attempt, enough)
         if found is not None:
             return found
     raise _changing(backend)
@@ -221,42 +258,55 @@ def _complete[I: "Index"](
 
 
 def _every[I: "Index", W: Collection[Any]](
-    backend: "BaseBackend",
-    index: type[I],
+    reader: _Reader[I],
     searches: Iterable[tuple["SearchSpec", W]],
     required: int,
-    probes: dict[Match, Results[I]],
+    among: Collection[str] | None,
 ) -> Steps[list[_Found[I, W]]]:
     """What each of ``searches`` finds, both with the typed words its hits
-    have: complete for every document with ``required`` of the words."""
+    have: complete for every document with ``required`` of the words, or for
+    those of them whose id is ``among`` the given ones."""
+    backend, index = reader.backend, reader.index
     found: list[_Found[I, W]] = []
     broad: list[tuple[SearchSpec, W, Results[I]]] = []
     loose: set[Any] = set()
     for spec, words in searches:
-        node = spec.query
-        if isinstance(node, Match) and node in probes:
-            result = probes[node]
-        else:
-            result = yield from _window(backend, index, spec)
-            if isinstance(node, Match):
-                probes[node] = result
+        asked = spec.filters[-1] if spec.query is None else spec.query
+        # Typesense forgives more typos while it finds few documents, so
+        # fewer candidates would match other words.
+        whole = backend.family == "typesense" and isinstance(asked, Fuzzy)
+        # A search for what to leave out may stop early, which is no reason
+        # to refuse the same query where its hits are results.
+        key = (asked, spec.fields, spec.highlight, reader.leaving_out)
+        result = reader.probes.get(key)
+        if result is None:
+            enough = (
+                len(among)
+                if reader.leaving_out and among is not None and not whole
+                else None
+            )
+            result = yield from _window(backend, index, spec, enough)
+            reader.probes[key] = result
         if result.total_is_exact:
             found.append(_Found(result, words))
             continue
         loose.update(words)
-        if not words or len(loose) >= required:
+        if whole or not words or (among is None and len(loose) >= required):
             raise _refuse(backend)
         broad.append((spec, words, result))
     if not broad:
         return found
-    # These words together aren't enough for a result, so every result was
-    # found by another word. Only ask which of those hits have them too.
+    # Without other candidates these words together aren't enough for a
+    # result, so every result was found by another word. Only ask which of
+    # those hits have them too.
     having: defaultdict[str, set[Any]] = defaultdict(set)
     for one in found:
         for hit in one.result.hits:
             having[hit.id].update(one.words)
     candidates = [
-        key for key, words in having.items() if len(words | loose) >= required
+        key
+        for key in (having if among is None else among)
+        if len(having.get(key, set()) | loose) >= required
     ]
     for spec, words, first in broad:
         # Typesense only forgives typos when nothing has the word as typed.
@@ -307,6 +357,8 @@ def _queries(part: Node) -> tuple[list[Node], int]:
         replace(
             part,
             text=word,
+            # The engine may split one word further, and needs all its parts.
+            operator=Operator.AND,
             at_least=None,
             relax=False,
             prefix_last=part.prefix_last and i == len(words) - 1,
@@ -339,17 +391,14 @@ def _extended_fields(
 
 
 def _values[I: "Index"](
-    backend: "BaseBackend",
-    index: type[I],
-    probe: "SearchSpec",
-    part: ValueMatch,
-    hits: dict[str, Hit[I]],
-    scores: dict[str, float],
-) -> Steps[None]:
+    reader: _Reader[I], part: ValueMatch, among: Collection[str] | None
+) -> Steps[dict[str, float]]:
+    probe = reader.spec
+    scores: dict[str, float] = {}
     if not part.value.strip() or (
-        backend.family == "typesense" and not part.value.strip("` \t\r\n")
+        reader.backend.family == "typesense" and not part.value.strip("` \t\r\n")
     ):
-        return
+        return scores
     condition = (
         StartsWith(part.field, part.value)
         if part.prefix
@@ -359,34 +408,31 @@ def _values[I: "Index"](
         probe,
         query=None,
         filters=(*probe.filters, condition),
-        fields=_extended_fields(index, probe.fields, part.field),
+        fields=_extended_fields(reader.index, probe.fields, part.field),
         highlight=(),
     )
-    found = yield from _complete(backend, index, filtered)
-    for hit in found.hits:
+    found = yield from _every(reader, [(filtered, (0,))], 1, among)
+    for hit in (hit for one in found for hit in one.result.hits):
         # Engine filters can ignore case or match a prefix within a value.
         # Compare the actual stored value before admitting the hit.
         value = hit.doc._data.get(part.field)
         values = value if isinstance(value, list | tuple) else (value,)
         if part.value in values:
-            scores[hit.id] += part.boost
+            scores[hit.id] = part.boost
         elif part.prefix and any(
             isinstance(v, str) and v.startswith(part.value) for v in values
         ):
-            scores[hit.id] += part.boost * 0.5
+            scores[hit.id] = part.boost * 0.5
         else:
             continue
-        hits.setdefault(hit.id, hit)
+        reader.hits.setdefault(hit.id, hit)
+    return scores
 
 
 def _analyzed[I: "Index"](
-    backend: "BaseBackend",
-    index: type[I],
-    probe: "SearchSpec",
-    part: analysis.Analyzed,
-    hits: dict[str, Hit[I]],
-    scores: dict[str, float],
-) -> Steps[None]:
+    reader: _Reader[I], part: analysis.Analyzed, among: Collection[str] | None
+) -> Steps[dict[str, float]]:
+    index, probe = reader.index, reader.spec
     (field,) = part.fields
     analyzer = index.get_field(field.field).element.analyzer
     assert analyzer is not None
@@ -402,9 +448,7 @@ def _analyzed[I: "Index"](
         for condition, words in probed.items()
     ]
     try:
-        found = yield from _every(
-            backend, index, searches, max(1, search.needed), probes={}
-        )
+        found = yield from _every(reader, searches, max(1, search.needed), among)
     except BackendError as error:
         # While a new analyzer is waiting for its first rebuild the
         # live index can still search the original text.
@@ -413,12 +457,13 @@ def _analyzed[I: "Index"](
             "not filterable" in message or "Could not find a filter field" in message
         ):
             raise
-        original = replace(part.source, fields=part.fields)
-        live = yield from _complete(backend, index, replace(probe, query=original))
-        for hit, rank in fusion.ranked(live.hits):
-            _remember(hits, hit, probe)
-            scores[hit.id] += field.boost * (1 + rank - 1 / fusion.K)
-        return
+        original: Node = replace(part.source, fields=part.fields)
+        if not reader.combines:
+            return (yield from _words(reader, original, among))
+        live = yield reader.backend.blocking(
+            lambda: composed.prepared(reader.backend, index, original)
+        )
+        return (yield from _matches(reader, live, among))
     for one in found:
         for hit in one.result.hits:
             if search.from_text:
@@ -427,16 +472,149 @@ def _analyzed[I: "Index"](
                     matched[hit.id] = search.found(value)
             else:
                 analysis.merge(matched.setdefault(hit.id, {}), one.words)
-            hits.setdefault(hit.id, hit)
-    for rank, (key, words) in enumerate(matched.items(), start=1):
-        if share := search.share(words):
-            # Below an equal keyword value, as other text searches are.
-            scores[key] += field.boost * (share + 1 / (fusion.K + rank) - 1 / fusion.K)
+            reader.hits.setdefault(hit.id, hit)
+    # Below an equal keyword value, as other text searches are.
+    return {
+        key: field.boost * (share + 1 / (fusion.K + rank) - 1 / fusion.K)
+        for rank, (key, words) in enumerate(matched.items(), start=1)
+        if (share := search.share(words))
+    }
+
+
+def _words[I: "Index"](
+    reader: _Reader[I], part: Node, among: Collection[str] | None
+) -> Steps[dict[str, float]]:
+    searches, required = _queries(part)
+    matched: defaultdict[str, set[int]] = defaultdict(set)
+    ranks: defaultdict[str, float] = defaultdict(float)
+    attempts: list[tuple[Node, tuple[int, ...]]] = [
+        (node, (i,)) for i, node in enumerate(searches)
+    ]
+    if isinstance(part, Match) and part.split_join and part.at_least is not None:
+        words = WORD.findall(part.text)
+        for i in range(min(12, len(words) - 1)):
+            joined = replace(
+                part,
+                text=words[i] + words[i + 1],
+                at_least=None,
+                relax=False,
+                split_join=False,
+                prefix_last=part.prefix_last and i + 2 == len(words),
+            )
+            attempts.append((joined, (i, i + 1)))
+    found = yield from _every(
+        reader,
+        [(replace(reader.spec, query=node), positions) for node, positions in attempts],
+        required,
+        among,
+    )
+    for one in found:
+        for hit, rank in fusion.ranked(one.result.hits):
+            matched[hit.id].update(one.words)
+            if one.ranked:
+                ranks[hit.id] += rank
+            _remember(reader.hits, hit, reader.spec)
+    weight = (
+        max((field.boost for field in part.fields), default=1.0)
+        if isinstance(part, TextNode)
+        else 1.0
+    )
+    # One text search scores just below its weight: at equal boosts an
+    # exact code beats a loose match on the words.
+    return {
+        key: weight * (len(covered) + ranks[key] / len(searches) - 1 / fusion.K)
+        for key, covered in matched.items()
+        if len(covered) >= required
+    }
+
+
+def _matches[I: "Index"](
+    reader: _Reader[I], node: Node, among: Collection[str] | None = None
+) -> Steps[dict[str, float]]:
+    """The score of every document ``node`` matches, or with ``among`` of
+    every one with those ids, which a node that isn't ``composed.bounded``
+    needs. Lacking a word scores nothing: it makes no result better than one
+    that has what was searched for. Raises ``_TooMany`` where only ``among``
+    would help."""
+    if isinstance(node, And):
+        return (yield from _all_of(reader, node, among))
+    if isinstance(node, Or):
+        scores: defaultdict[str, float] = defaultdict(float)
+        for child in node.children:
+            part = yield from _matches(reader, child, among)
+            for key, score in part.items():
+                scores[key] += score
+        return dict(scores)
+    if isinstance(node, Not | Everything):
+        assert among is not None
+        out = (
+            (yield from _matches(reader.to_leave_out(), node.child, among))
+            if isinstance(node, Not)
+            else {}
+        )
+        return {key: 0.0 for key in among if key not in out}
+    if isinstance(node, ValueMatch):
+        found = yield from _values(reader, node, among)
+    elif isinstance(node, analysis.Analyzed):
+        found = yield from _analyzed(reader, node, among)
+    else:
+        found = yield from _words(reader, node, among)
+    if among is None:
+        return found
+    return {key: score for key, score in found.items() if key in among}
+
+
+def _all_of[I: "Index"](
+    reader: _Reader[I], node: And, among: Collection[str] | None
+) -> Steps[dict[str, float]]:
+    # What only leaves documents out goes last, when the fewest are left.
+    waiting = sorted(node.children, key=lambda child: not composed.bounded(child))
+    kept = None if among is None else dict.fromkeys(among, 0.0)
+    if kept is None:
+        refused: _TooMany | None = None
+        for position, child in enumerate(waiting):
+            if not composed.bounded(child):
+                break
+            try:
+                kept = yield from _matches(reader, child)
+            except _TooMany as error:
+                # Another part's hits can still be few enough to ask about.
+                refused = error
+                continue
+            del waiting[position]
+            break
+        if kept is None:
+            assert refused is not None
+            raise refused
+    for child in waiting:
+        if not kept:
+            break
+        found = yield from _matches(reader, child, kept)
+        kept = {key: score + found[key] for key, score in kept.items() if key in found}
+    return kept
+
+
+def _everyone[I: "Index"](reader: _Reader[I]) -> Steps[Collection[str]]:
+    spec = replace(reader.spec, query=None, highlight=())
+    found = yield from _window(reader.backend, reader.index, spec)
+    if not found.total_is_exact:
+        limit = _reach(reader.backend)
+        raise UnsupportedFeature(
+            f"a query that only leaves out documents, from more than {limit}",
+            backend=reader.backend.alias,
+            hint="sift combines queries itself on this engine, and this one starts "
+            "from every document. Add text that results must match, or a filter.",
+        )
+    reader.hits.update((hit.id, hit) for hit in found.hits)
+    return dict.fromkeys(hit.id for hit in found.hits)
 
 
 def search[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> Steps[Results[I]]:
+    query = spec.query.query if isinstance(spec.query, Pinned) else spec.query
+    if isinstance(query, And | Or | Not):
+        composed.check(backend, query)
     # A search cached before a write would disagree with later ones every time.
     for attempt in (spec, replace(spec, cache=False)):
         found = yield from _relaxed(backend, index, attempt)
@@ -450,9 +628,15 @@ def _relaxed[I: "Index"](
 ) -> Steps[Results[I] | None]:
     # Dropping the last word changes the threshold, but only a new
     # prefix needs another word search. Keep the probes for this call.
-    probes: dict[Match, Results[I]] = {}
+    probes: _Probes[I] = {}
+    query = spec.query.query if isinstance(spec.query, Pinned) else spec.query
+    combines = False
+    if isinstance(query, And | Or | Not):
+        combined = query
+        # Rules can come from a database.
+        combines = yield backend.blocking(lambda: composed.combines(index, combined))
     while True:
-        found = yield from _count(backend, index, spec, probes)
+        found = yield from _count(backend, index, spec, probes, combines)
         if found is None or found.total or not relax.relaxing(spec):
             return found
         fewer = relax.without_last_word(spec)
@@ -608,7 +792,8 @@ def _count[I: "Index"](
     backend: "BaseBackend",
     index: type[I],
     spec: "SearchSpec",
-    probes: dict[Match, Results[I]],
+    probes: _Probes[I],
+    combines: bool,
 ) -> Steps[Results[I] | None]:
     """The results, or ``None`` when they changed before they were counted."""
     query = spec.query
@@ -630,59 +815,19 @@ def _count[I: "Index"](
         stored = _extended_fields(index, stored, *extra)
     probe = replace(spec, facets=(), sort=(), collapse=None, boosts=(), fields=stored)
     hits: dict[str, Hit[I]] = {}
-    scores: defaultdict[str, float] = defaultdict(float)
-    # A mixed profile matches if any one of its field groups matches.
-    for part in query.children if isinstance(query, Or) else (query,):
-        if isinstance(part, ValueMatch):
-            yield from _values(backend, index, probe, part, hits, scores)
-            continue
-        if isinstance(part, analysis.Analyzed):
-            yield from _analyzed(backend, index, probe, part, hits, scores)
-            continue
-        searches, required = _queries(part)
-        matched: defaultdict[str, set[int]] = defaultdict(set)
-        ranks: defaultdict[str, float] = defaultdict(float)
-        attempts: list[tuple[Node, tuple[int, ...]]] = [
-            (node, (i,)) for i, node in enumerate(searches)
-        ]
-        if isinstance(part, Match) and part.split_join and part.at_least is not None:
-            words = WORD.findall(part.text)
-            for i in range(min(12, len(words) - 1)):
-                joined = replace(
-                    part,
-                    text=words[i] + words[i + 1],
-                    at_least=None,
-                    relax=False,
-                    split_join=False,
-                    prefix_last=part.prefix_last and i + 2 == len(words),
-                )
-                attempts.append((joined, (i, i + 1)))
-        found = yield from _every(
-            backend,
-            index,
-            [(replace(probe, query=node), positions) for node, positions in attempts],
-            required,
-            probes,
+    reader = _Reader(backend, index, probe, hits, probes, combines)
+    if combines:
+        combined = query
+        query = yield backend.blocking(
+            lambda: composed.prepared(backend, index, combined)
         )
-        for one in found:
-            for hit, rank in fusion.ranked(one.result.hits):
-                matched[hit.id].update(one.words)
-                if one.ranked:
-                    ranks[hit.id] += rank
-                _remember(hits, hit, spec)
-        weight = (
-            max((field.boost for field in part.fields), default=1.0)
-            if isinstance(part, TextNode)
-            else 1.0
-        )
-        for key, covered in matched.items():
-            count = len(covered)
-            if count >= required:
-                # One text search scores just below its weight: at equal
-                # boosts an exact code beats a loose match on the words.
-                scores[key] += weight * (
-                    count + ranks[key] / len(searches) - 1 / fusion.K
-                )
+    among = None if composed.bounded(query) else (yield from _everyone(reader))
+    matches = yield from _matches(reader, query, among)
+    if not composed.scored(query):
+        # Every result is as relevant, as in a search without text.
+        matches = dict.fromkeys(matches, 1.0)
+    # Pins that don't match have no score of their own.
+    scores = defaultdict(float, matches)
 
     missing = [key for key in dict.fromkeys(pins) if key not in hits]
     for chunk in batched(missing, _ids_at_once(backend)):

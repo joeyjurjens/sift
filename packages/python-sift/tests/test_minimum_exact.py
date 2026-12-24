@@ -6,7 +6,8 @@ is compared with one that has them.
 
 import asyncio
 import datetime as dt
-from collections.abc import Callable
+import random
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from typing import Any
 
@@ -17,8 +18,24 @@ from python_sift import indexing
 from python_sift.backends.base.features import Feature, Limits
 from python_sift.backends.base.handler import backends
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query import minimum
-from python_sift.query.nodes import DocumentIds, Hybrid, Match, Pinned, ValueMatch
+from python_sift.query import composed, minimum, rewrite, stopwords, synonyms
+from python_sift.query.nodes import (
+    And,
+    Autocomplete,
+    DocumentIds,
+    Everything,
+    Fuzzy,
+    Hybrid,
+    Match,
+    Node,
+    Not,
+    Operator,
+    Or,
+    Phrase,
+    Pinned,
+    UserQuery,
+    ValueMatch,
+)
 from python_sift.query.search import Search, SearchSpec
 from python_sift.results import Results
 from python_sift.testing.documents import PRODUCTS, ConformanceProductIndex
@@ -458,3 +475,379 @@ def test_facet_values_of_a_hybrid_search_count_its_text_side(required):
     buckets = {b.value: b.count for b in counted.facets[PlantIndex.family].buckets}
     found = fused.facet_values(PlantIndex.family, "f")
     assert [(b.value, b.count) for b in found] == [("fern", buckets["fern"])]
+
+
+TITLE = (PlantIndex.title.boosted(1),)
+
+
+def text(words: str, **options: Any) -> Match:
+    return Match(words, TITLE, **options)
+
+
+def phrase(words: str) -> Phrase:
+    return Phrase(words, TITLE)
+
+
+def plants_for(query: Node) -> Search[PlantIndex]:
+    return PlantIndex.search().query(query)
+
+
+@pytest.fixture(params=["meilisearch", "typesense"])
+def one_query(request, monkeypatch, requests) -> list[SearchSpec]:
+    """The searches of an engine that takes one query string: combined
+    queries, and any of several words, would be read as something else."""
+    backend = backends["default"]
+    monkeypatch.setattr(backend, "family", request.param)
+    backend.features = replace(
+        backend.features,
+        supported=backend.features.supported - {Feature.RANKING_BOOST},
+        emulated=backend.features.emulated | {Feature.RANKING_BOOST},
+    )
+    execute = backend._execute
+
+    def strict(index: Any, spec: SearchSpec) -> Results[Any]:
+        for node in spec.query.walk() if spec.query else ():
+            assert not isinstance(node, And | Or | Not), node
+            if isinstance(node, Match) and node.operator is Operator.OR:
+                assert len(node.text.split()) < 2, node
+        if request.param == "meilisearch" and spec.query == text(
+            "clmbing", operator=Operator.AND
+        ):
+            # It forgives typos in every query.
+            spec = replace(spec, query=Fuzzy("clmbing", TITLE))
+        return execute(index, spec)
+
+    monkeypatch.setattr(backend, "_execute", strict)
+    return requests
+
+
+def trees(seed: int) -> Iterator[Node]:
+    pick = random.Random(seed)
+    words = ("plant", "green", "white", "climbing", "rose", "absent")
+
+    def leaf() -> Node:
+        several = " ".join(pick.sample(words, pick.randint(1, 3)))
+        return pick.choice(
+            [
+                text(several),
+                text(several, operator=Operator.AND),
+                text(several, at_least=2),
+                text("plant gre", prefix_last=True),
+                phrase("green climbing"),
+                Fuzzy("clmbing rose", TITLE),
+                Autocomplete("plant cl", TITLE),
+                UserQuery("green or rose -climbing", TITLE),
+                ValueMatch("code", f"gr{pick.randrange(COUNT):02}"),
+                ValueMatch("code", "gr1", prefix=True),
+                Everything(),
+            ]
+        )
+
+    def tree(depth: int) -> Node:
+        kind = pick.choice((And, Or, Not, None)) if depth else None
+        if kind is None:
+            return leaf()
+        if kind is Not:
+            return Not(tree(depth - 1))
+        return kind(tuple(tree(depth - 1) for _ in range(pick.randint(2, 3))))
+
+    while True:
+        node = tree(3)
+        if isinstance(node, And | Or | Not):
+            yield node
+
+
+@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize("most", [None, 25])
+def test_combined_queries_find_what_an_engine_that_combines_them_does(
+    one_query, monkeypatch, seed, most
+):
+    if most is not None:
+        monkeypatch.setattr(minimum, "MAX_HITS", most)
+    answered = 0
+    source = trees(seed)
+    for _ in range(40):
+        search = plants_for(next(source)).page(1, size=100)
+        native = search.using(NATIVE).execute()
+        try:
+            ours = search.execute()
+        except UnsupportedFeature:
+            assert most is not None
+            continue
+        answered += 1
+        assert sorted(ids(ours)) == sorted(ids(native)), search.spec.query
+        assert ours.total == native.total and ours.total_is_exact
+    assert answered == 40 if most is None else answered >= 8
+    assert most_ids(one_query) <= minimum.MAX_IDS
+
+
+@pytest.mark.usefixtures("one_query")
+def test_combined_queries_page_count_sort_and_pin_like_any_other():
+    mixed = (text("climbing rose") | phrase("green rose")) & ~text("white")
+    search = plants_for(mixed | text("rose white", operator=Operator.AND))
+    whole = assert_like_native(search)
+    walked = [
+        key
+        for number in range(1, whole.total + 1)
+        for key in ids(search.page(number, size=1).execute())
+    ]
+    assert walked == ids(whole)
+    for facets in FACETS:
+        assert_like_native(search.facet(*facets()))
+    ordered = search.order_by(PlantIndex.height.asc())
+    assert ids(ordered.execute()) == ids(ordered.using(NATIVE).execute())
+    assert ids(search.collapse(PlantIndex.family).execute())[0] == ids(whole)[0]
+    values = search.facet_values(PlantIndex.family, "f")
+    assert values == search.using(NATIVE).facet_values(PlantIndex.family, "f")
+    pinned = plants_for(Pinned(("41", "gone"), mixed))
+    assert ids(assert_like_native(pinned))[0] == "41"
+    lifted = search.boost_if(PlantIndex.height == 55, factor=100).execute()
+    assert ids(lifted)[0] == "45"
+    assert [hit.id for hit in search.snapshot().scan(size=3)] == walked
+    first = search.page(1, size=2).execute()
+    after = search.page(1, size=2).after(first.next_cursor).execute()
+    assert ids(first) + ids(after) == walked[:4]
+
+
+@pytest.mark.usefixtures("one_query")
+def test_combined_scores_add_up_and_leaving_out_adds_nothing():
+    def scores(query: Node) -> dict[str, float | None]:
+        found = plants_for(query).page(1, size=100).execute()
+        return {hit.id: hit.score for hit in found}
+
+    # Beside a word nothing has, the score of "rose" as sift counts it.
+    rose = scores(text("rose") | text("absent"))
+    climbing = scores(text("climbing"))
+    both = scores(text("rose") & text("climbing"))
+    assert both.keys() == rose.keys() & climbing.keys() != set()
+    assert scores(text("rose") & ~text("green")).keys() < rose.keys()
+    either = plants_for(text("rose") | text("climbing")).execute()
+    assert {hit.id for hit in either.hits[:2]} == both.keys(), "on both first"
+    assert scores(text("rose") & ~text("absent") & Everything()) == rose
+    for unscored in (
+        ~text("plant") | ~text("absent"),
+        ~text("rose"),
+        ~text("rose") & Everything(),
+        (~text("rose") & ~text("climbing")) | ~text("green"),
+    ):
+        assert set(scores(unscored).values()) == {1.0}
+
+
+@pytest.mark.usefixtures("one_query")
+@pytest.mark.parametrize(
+    "beside",
+    [
+        ~text("rose"),
+        ~text("rose") | ~text("absent"),
+        ~text("rose") & ~text("absent"),
+        ~text("rose") & Everything(),
+    ],
+)
+def test_lacking_a_word_never_ranks_above_having_another(beside):
+    climbing = {f"{number:02}" for number in range(0, COUNT, 10)}
+    search = plants_for(text("climbing") | beside)
+    found = search.page(1, size=100).execute()
+    assert set(ids(found)[: len(climbing)]) == climbing
+    assert {hit.score for hit in found.hits[len(climbing) :]} == {0.0}
+    assert all(hit.score for hit in found.hits[: len(climbing)])
+
+
+@pytest.mark.usefixtures("one_query")
+@pytest.mark.parametrize("field", [PlantIndex.title, PlantIndex.code])
+def test_a_probe_cut_short_to_leave_out_is_completed_for_results(field):
+    rose = text("rose")
+    codes = Autocomplete("gr", (PlantIndex.code.boosted(1),))
+    words = text("plant")
+    for common in (codes, words):
+        for query in ((rose & ~common) | common, common | (rose & ~common)):
+            assert assert_like_native(plants_for(query).only(field)).total == COUNT
+
+
+@pytest.mark.usefixtures("rules")
+def test_only_the_same_text_is_a_profile(one_query):
+    code = (PlantIndex.code.boosted(1),)
+    value = ValueMatch("code", "gr01", text="the rose")
+    counted = text("rose", at_least=1)
+    for query in (
+        text("green rose") | phrase("green rose"),
+        text("the rose") | value,
+        # Rewriting left the stopword out of the part that counts words.
+        counted | Fuzzy("the rose", TITLE) | value,
+        counted | value,
+    ):
+        assert not composed.combines(PlantIndex, query), query
+    for query in (
+        text("green rose") | phrase("green, rose"),
+        text("green rose") | phrase("Green rose"),
+        text("rose") | Fuzzy("the rose", TITLE),
+        text("the rose") | counted,
+        text("rose") | value,
+        counted | Fuzzy("the green rose", TITLE),
+        text("rose") | Phrase("rose"),
+        text("rose") | UserQuery("rose", code),
+        text("rose") & phrase("rose"),
+    ):
+        assert composed.combines(PlantIndex, query), query
+    assert not one_query
+
+
+def test_texts_that_only_look_alike_find_any_of_the_words(one_query):
+    """The strict fixture refuses the words as one query, which these
+    engines read as all of them."""
+    search = plants_for(text("green rose") | phrase("green, rose"))
+    assert assert_like_native(search).total == 32
+    assert one_query
+
+
+def test_what_is_left_out_is_only_looked_up_among_the_other_hits(
+    one_query, monkeypatch
+):
+    monkeypatch.setattr(minimum, "MAX_HITS", 8)
+    # "green" and "plant" have too many matches to fetch, "rose" has four.
+    search = plants_for(text("rose") & ~text("green"))
+    assert sorted(ids(search.execute())) == ["00", "30"]
+    assert all(spec.query is not None for spec in one_query), "not every document"
+    assert len(one_query) == 3
+    for query in (
+        text("plant") & text("rose"),
+        text("rose") & (~text("plant") | text("climbing")),
+        ~(~text("rose") | text("green")),
+        (text("plant") | text("green")) & phrase("climbing rose"),
+    ):
+        assert_like_native(plants_for(query))
+
+
+def test_leaving_out_a_common_word_costs_no_more_than_the_other_hits(one_query):
+    # 60 documents have "plant", in batches of 8; four have "rose".
+    assert not plants_for(text("rose") & ~text("plant")).execute().total
+    assert [len(spec.filters) for spec in one_query] == [0, 0, 1]
+
+
+def test_leaving_out_a_word_the_other_hits_lack_forgives_no_extra_typos(
+    one_query, monkeypatch
+):
+    """Typesense reads a word as a typo when no filtered document has it."""
+    backend = backends["default"]
+    execute = backend._execute
+
+    def forgiving(index: Any, spec: SearchSpec) -> Results[Any]:
+        found = execute(index, spec)
+        return found if found.total else execute(index, replace(spec, query=None))
+
+    monkeypatch.setattr(backend, "_execute", forgiving)
+    found = plants_for(text("climbing") & ~text("green")).execute()
+    assert sorted(ids(found)) == ["00", "10", "20", "30", "40", "50"]
+    assert most_ids(one_query) == 7, "with one that has the word"
+
+
+def test_combinations_over_too_many_matches_are_refused(one_query, monkeypatch):
+    monkeypatch.setattr(minimum, "MAX_HITS", 20)
+    refused(plants_for(text("plant") | text("rose")), "over 20 matches")
+    refused(plants_for(text("plant") & text("green")), "over 20 matches")
+    one_query.clear()
+    refused(plants_for(~text("rose")), "only leaves out documents, from more than 20")
+    refused(plants_for(text("rose") | ~text("climbing")), "only leaves out")
+    assert all(spec.query is None and spec.page == 1 for spec in one_query)
+    moss = PlantIndex.family == "moss"
+    assert_like_native(plants_for(~text("rose")).filter(moss))
+
+
+def test_typesense_is_never_asked_for_typos_among_fewer_documents(
+    one_query, monkeypatch
+):
+    monkeypatch.setattr(minimum, "MAX_HITS", 20)
+    search = plants_for(text("rose") & ~Fuzzy("grean", TITLE))
+    if backends["default"].family == "typesense":
+        refused(search, "over 20 matches")
+    else:
+        assert_like_native(search)
+
+
+def test_only_text_is_combined(one_query):
+    near = PlantIndex.looks.nearest((1, 0), k=5)
+    for other in (
+        near,
+        Hybrid(text("rose"), near),
+        Pinned(("41",), text("rose")),
+        PlantIndex.family == "fern",
+        DocumentIds(("41",)),
+    ):
+        for query in (text("rose") | other, text("rose") & ~other):
+            refused(PlantIndex.search().query(query), "combined with other queries")
+    assert not one_query, "nothing was sent"
+
+
+def test_a_hybrid_search_can_have_a_combined_text_side(one_query):
+    near = PlantIndex.looks.nearest((1, 0), k=5)
+    fused = plants_for(Hybrid(text("rose") & ~text("green"), near)).execute()
+    assert set(ids(fused)) == {"00", "30", "01", "02", "03", "04"}
+    assert fused.total == 6
+    assert one_query
+
+
+def test_a_text_over_named_fields_stays_one_query(one_query):
+    backend = backends["default"]
+    code = (PlantIndex.code.boosted(1),)
+    profile = Match("rose", TITLE) | Autocomplete("rose", code)
+    assert not composed.needed(backend, profile)
+    assert minimum.needed(backend, SearchSpec(query=profile)) is False
+    for query in (
+        Match("rose") | Autocomplete("rose", code),
+        Match("rose", TITLE) | UserQuery("rose", code),
+        Match("rose", TITLE) | Match("white", TITLE),
+        ~Match("rose", TITLE),
+    ):
+        assert composed.needed(backend, query)
+    assert not composed.needed(backends[NATIVE], ~Match("rose"))
+    assert not one_query
+
+
+@pytest.fixture
+def rules() -> Iterator[None]:
+    previous = synonyms.rules.source, stopwords.rules.source
+    registered = list(rewrite.rewriters)
+    parsed = synonyms.parse(["green rose, viridiflora"])
+    synonyms.rules.source = lambda index, language: parsed
+    stopwords.rules.source = lambda index, language: frozenset({"the"})
+    yield
+    synonyms.rules.source, stopwords.rules.source = previous
+    rewrite.rewriters[:] = registered
+
+
+@pytest.mark.usefixtures("rules")
+def test_words_are_split_without_stopwords_and_keep_their_terms_together(one_query):
+    backend = backends["default"]
+    query = composed.prepared(
+        backend, PlantIndex, text("the green rose") | phrase("the rose")
+    )
+    assert query == Or(
+        (
+            Or(
+                (
+                    text("green rose", at_least=1),
+                    text("green rose", operator=Operator.AND),
+                )
+            ),
+            phrase("the rose"),
+        )
+    )
+    assert not one_query
+
+
+def test_words_past_meilisearchs_limit_are_searched_apart(one_query):
+    backend = backends["default"]
+    long = " ".join(f"w{number}" for number in range(11))
+    every = text(long, operator=Operator.AND)
+    typed = UserQuery(long, TITLE)
+    apart = backend.family == "meilisearch"
+    found = composed.prepared(backend, PlantIndex, ~every)
+    assert found == ~(text(long, at_least=11) if apart else every)
+    assert (composed.prepared(backend, PlantIndex, ~typed) == ~typed) is not apart
+
+
+@pytest.mark.usefixtures("one_query")
+def test_combined_queries_relax_together():
+    strict = text("climbing rose bark", operator=Operator.AND)
+    assert not plants_for(strict & ~text("green")).execute().total
+    relaxed = replace(strict, relax=True) & ~text("absent")
+    assert sorted(ids(plants_for(relaxed).execute())) == ["00", "30"]

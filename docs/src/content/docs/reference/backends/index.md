@@ -18,7 +18,7 @@ Notes after a mark describe limits, such as "one geo field". PostgreSQL's `fuzzy
 | Feature | Memory | PostgreSQL | SQLite | Elasticsearch | OpenSearch | Meilisearch | Typesense | Solr |
 |---|---|---|---|---|---|---|---|---|
 | Match, phrase, autocomplete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Combined text queries (`a \| b`) | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
+| Combined text queries (`a \| b`, `a & b`, `~a`) | ✓ | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
 | Keyword fields matched by whole value or its start ([codes](../../django/searching-codes.md)) | ✓ | ✓ | ✓ | ✓ | ✓ | E | E | ✓ |
 | Typo tolerance (`Fuzzy`) | ✓ | E or ✓ with `fuzzy` | E | ✓ | ✓ | ✓ always on | ✓ always on | ✓ |
 | Search box syntax (`UserQuery`) | E | E | E | E | E | ✓ (no `or`) | ✓ (no `or`) | ✓ |
@@ -91,6 +91,7 @@ This table describes how sift emulates each feature, and what it costs. You can'
 |---|---|---|---|
 | Synonyms | Memory, PostgreSQL, SQLite, Elasticsearch, OpenSearch | Expands `Match` text with the synonyms before sending it | None: a longer query |
 | Stopwords | Memory, PostgreSQL, SQLite, Elasticsearch, OpenSearch | Removes them from the query text | None |
+| [Combined text queries](../../guides/searching.md#combining-text-queries) | Meilisearch, Typesense | Searches each query separately, then intersects, adds up or leaves out their matches. Refuses searches with too many matches, and combinations with vectors. | One or more requests per query, and per word where any of several words may match, plus searches per 1,000 results for facets or field sorting |
 | A number or share of the words | Meilisearch, Typesense | Searches each typed word separately and combines every match. Refuses searches with too many matches. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | One or more requests per word, plus searches per 1,000 results for facets or field sorting |
 | Search box syntax | All but Meilisearch, Typesense, Solr | Parses quotes, `-` and `or` into `Match` and `Phrase` queries | None |
 | "Did you mean" | Meilisearch, Typesense | A typo-tolerant search per typed word, all in one multi-search request, reading which words the top 25 hits matched | One request |

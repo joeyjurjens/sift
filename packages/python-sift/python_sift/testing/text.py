@@ -16,13 +16,15 @@ from python_sift.query.nodes import (
     Autocomplete,
     Fuzzy,
     Match,
+    Node,
     Operator,
     Phrase,
+    Pinned,
     UserQuery,
 )
 from python_sift.query.search import Search
 from python_sift.query.typos import Typos
-from python_sift.schema.fields import TextField
+from python_sift.schema.fields import KeywordField, TextField
 from python_sift.schema.index import Index
 from python_sift.testing.base import ConformanceBase, Loaded, aids, ids, requires
 from python_sift.testing.configured import configured
@@ -540,16 +542,134 @@ class TextConformance(ConformanceBase):
     def test_text_combinations_are_searched_or_refused(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
-        """Engines that take one query string refuse ``Match | Match``
-        rather than searching something else."""
-        requires(backend, Feature.TEXT_MATCH)
-        either = search.query(Match("sea") | Match("cabin"))
+        """A backend that can't combine text queries refuses them rather
+        than searching something else."""
+        requires(backend, Feature.TEXT_MATCH, Feature.TEXT_PHRASE)
+        sea, cabin, garden = Match("sea"), Match("cabin"), Match("garden")
+        view = Phrase("sea view")
+        cases: list[tuple[Node, list[str]]] = [
+            (sea | cabin, ["1", "2", "3", "4"]),
+            (cabin | view, ["3", "4"]),
+            (sea & ~view, ["1", "2"]),
+            (sea & Match("garden loft"), ["1", "2"]),
+            (sea & ~Match("garden loft"), ["4"]),
+            (~sea, ["3"]),
+            (~(sea | cabin), []),
+            (~(sea & garden), ["2", "3", "4"]),
+            ((cabin | sea) & ~Match("garden loft"), ["3", "4"]),
+            (sea & (~garden | Phrase("by the sea")), ["1", "2", "4"]),
+            (Match("forest cabin", operator=Operator.AND) | garden, ["1", "3"]),
+        ]
+        if backend.features.has(Feature.TEXT_AUTOCOMPLETE):
+            cases.append((Autocomplete("cott") | cabin, ["1", "3"]))
+        if backend.features.has(Feature.TEXT_MINIMUM_MATCH):
+            two = Match("sea garden cabin", at_least=2)
+            cases.append((two & ~Match("forest"), ["1"]))
+            cases.append((two | view, ["1", "4"]))
         try:
-            found = ids(either)
+            ids(search.query(sea | cabin))
         except UnsupportedFeature:
+            assert backend.family not in {"meilisearch", "typesense"}
             return
-        expected = set(ids(search.query("sea"))) | set(ids(search.query("cabin")))
-        assert set(found) == expected
+        for query, expected in cases:
+            assert sorted(ids(search.query(query))) == expected, query
+            assert search.query(query).execute().total == len(expected), query
+        assert asyncio.run(aids(search.query(sea & ~view & ~garden))) == ["2"]
+
+    def test_hosted_combinations_are_searched_as_a_whole(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        if backend.family not in {"meilisearch", "typesense"}:
+            pytest.skip("Engines that take one query string only")
+        index = ConformancePlaceIndex
+        inland = Match("sea cabin") & ~Phrase("sea view")
+        combined = search.query(inland)
+        ordered = combined.order_by(index.price.asc())
+        assert ids(ordered) == ["3", "1", "2"]
+        second = ordered.page(2, size=2).execute()
+        assert [hit.id for hit in second] == ["2"]
+        assert second.total == 3 and second.total_is_exact
+        first = ordered.page(1, size=2).execute()
+        assert first.next_cursor
+        assert ids(ordered.page(1, size=2).after(first.next_cursor)) == ["2"]
+        assert ids(combined.filter(index.price > 150)) == ["2"]
+        chosen = index.kind.terms(multi=True).select("cottage")
+        faceted = combined.only(index.price).facet(chosen).execute()
+        assert [hit.id for hit in faceted] == ["1"]
+        assert {b.value: b.count for b in faceted.facets[index.kind].buckets} == {
+            "apartment": 1,
+            "cabin": 1,
+            "cottage": 1,
+        }
+        values = combined.facet_values(index.kind, "ap")
+        assert [(b.value, b.count) for b in values] == [("apartment", 1)]
+        pinned = search.query(Pinned(("4",), inland)).execute()
+        assert pinned.hits[0].id == "4" and pinned.total == 4
+        assert ids(combined.boost_if(index.kind == "cabin", factor=100))[0] == "3"
+        marked = search.query(Match("cabin") & ~Match("sea")).highlight(index.title)
+        (hit,) = marked.execute().hits
+        assert "<mark>cabin</mark>" in hit.highlights["title"][0].lower()
+        typed = UserQuery('cabin or loft -"in the forest"')
+        assert ids(search.query(typed & ~Match("garden"))) == ["2"]
+        with pytest.raises(UnsupportedFeature, match="combined with other queries"):
+            ids(search.query(Match("sea") | index.embedding.nearest((1, 0, 0))))
+
+    def test_hosted_combinations_look_up_common_words_among_the_others(
+        self,
+        backend: BaseBackend,
+        loaded: Loaded,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from python_sift.query import minimum
+
+        if backend.family not in {"meilisearch", "typesense"}:
+            pytest.skip("Engines that take one query string only")
+
+        class Lamps(Index):
+            name = TextField()
+            code = KeywordField(searchable=True, filterable=True)
+            style = TextField(analyzer=PRESETS["names"])
+
+            class Meta:
+                name = "sift_conformance_combined"
+
+        search = loaded.ensure(
+            backend,
+            Lamps,
+            [
+                {"id": "1", "name": "orange lamps", "code": "A-1", "style": "Zoë"},
+                {"id": "2", "name": "yellow lumps", "code": "A-2", "style": "Zoë"},
+                {"id": "3", "name": "yellow lumps", "code": "B-1", "style": "Bram"},
+                {"id": "4", "name": "yellow lumps", "code": "B-2", "style": "Zoë"},
+                {"id": "5", "name": "purple stand", "code": "B-3", "style": "Bram"},
+            ],
+        )
+        names = (Lamps.name.boosted(1),)
+        codes = (Lamps.code.boosted(1),)
+        styles = (Lamps.style.boosted(1),)
+
+        def found(query: Node) -> list[str]:
+            return sorted(ids(search.query(query)))
+
+        yellow = Match("yellow", names)
+        assert found(Match("A-1", codes) | Match("bram", styles)) == ["1", "3", "5"]
+        assert found(yellow & ~Match("B-2", codes)) == ["2", "3"]
+        assert found(yellow & Match("zoe", styles)) == ["2", "4"]
+        assert found(~Autocomplete("B-", codes)) == ["1", "2"]
+
+        monkeypatch.setattr(minimum, "MAX_HITS", 2)
+        monkeypatch.setattr(minimum, "BATCH", 1)
+        orange = Phrase("orange lamps", names)
+        # Three have "yellow": more than fit, but few enough to ask about.
+        assert found(orange & ~yellow) == ["1"]
+        assert found(yellow & Match("A-2", codes)) == ["2"]
+        assert found(Match("stand", names) & ~Match("zoe", styles)) == ["5"]
+        if backend.family == "typesense":
+            # "lumps" is a typo of "lamps", but not while a document has it.
+            assert found(orange & ~Match("lumps", names)) == ["1"]
+        for query in (yellow | orange, ~orange):
+            with pytest.raises(UnsupportedFeature, match="(over|more than) 2"):
+                ids(search.query(query))
 
     def test_synonyms_stored_in_the_engine_widen_searches(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

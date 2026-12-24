@@ -85,9 +85,32 @@ ArticleIndex.search(sift.Autocomplete("climate pol"))
 | `Fuzzy` | Words within a small number of typos |
 | `Autocomplete` | Every word, with the last one as a prefix. "climate pol" finds "Climate policy". See [Autocomplete](autocomplete.md). |
 
-Text queries can be combined with `&`, `|` and `~`, for example `sift.Phrase("climate policy") | sift.Fuzzy("klimate")`. Meilisearch and Typesense take a single query string per search, so they refuse combined queries.
+Text queries can be [combined](#combining-text-queries) with `&`, `|` and `~`, for example `sift.Phrase("climate policy") | sift.Fuzzy("klimate")`.
 
 Meilisearch and Typesense also tolerate typos in plain text queries. On SQLite and on PostgreSQL by default, sift finds the indexed words within a typo or two of each typed word.
+
+### Combining text queries
+
+`&` needs both queries to match, `|` either of them, and `~` leaves out what a query matches:
+
+```python
+import python_sift as sift
+
+ArticleIndex.search(sift.Match("climate") & ~sift.Phrase("carbon tax"))
+ArticleIndex.search(sift.Phrase("climate policy") | sift.Autocomplete("emiss"))
+```
+
+Queries can be nested, and work with filters, facets, sorting, pins and pages like any other query. Put conditions on fields in `filter()`. To mix text and vectors, use [hybrid search](vectors.md).
+
+Most engines combine queries themselves. Meilisearch and Typesense take one query string per search, so sift searches each query separately and combines every match. A result's score adds up those of the queries it matches, and `~` adds nothing to it. This works as follows:
+
+- **Any of several words.** `Match("red linen")` inside a combination finds everything with "red" or "linen", in one search per word. Alone, these engines leave out words only when they find little.
+- **`~` leaves out everything the query finds alone.** That includes words the engine reads as typos: `~sift.Match("orange")` can also leave out "oranges". `~sift.Phrase("orange")` leaves out only that word.
+- **Limits.** Each query can have up to 10,000 matches, or fewer than `max_total_hits` on Meilisearch (1,000 by default). With `&`, a query with more matches is looked up among those of the others, so `sift.Match("linen") & ~sift.Match("the")` works. Typesense can't look up `Fuzzy` that way. If no query is specific enough, sift raises `UnsupportedFeature` instead of leaving out matches.
+- **Only `~`.** A query such as `~sift.Match("linen")` starts from every document, so the limit applies to all documents that pass the filters.
+- **One text over named fields.** When `|` joins queries with the same text that all name their `fields`, they are read as a [search profile](relevance.md#profiles-on-meilisearch-and-typesense). Over text fields that is one query, without these limits, and it matches phrases as words.
+
+The searches run one after another. If the index is written to in between, a result can reflect both states.
 
 ### Typo rules
 

@@ -131,13 +131,14 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | Ranking boosts | Emulated | Ranks all matches by boosted score | Fetches up to 10,000 hits. Requires fewer than `max_total_hits` matches (999 or fewer by default). |
 | Cursors over relevance | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each word separately and combines every match. Refuses the search when too many matches qualify on common words alone. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | One request per 1,000 matches of a word, plus a search per 1,000 results for facets or field sorting. Words need fewer than `max_total_hits` matches (999 or fewer by default), or are looked up among those of the other words. |
+| Combined text queries (`a \| b`, `a & b`, `~a`) | Emulated | Searches each query separately, then intersects, adds up or leaves out their matches. Looks up a query with too many matches among those of the others. [Limits](../../guides/searching.md#combining-text-queries). | One or more requests per query, and per word where any of several words may match, plus a search per 1,000 results for facets or field sorting. More than 10 words that must all match also take a request each, because Meilisearch ignores the words after the tenth. |
 | Hybrid search | Native or emulated | Native (`hybrid.semanticRatio`) for text plus a vector, without `order_by()` or a cursor. Otherwise sift fuses two searches. | When fused, two searches |
 
 These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
 
 These features are unsupported:
 
-- combined text queries (`a | b`);
+- text queries combined with vector queries, except through `hybrid()`;
 - cursors over distance;
 - typo rules for one search (`Fuzzy(typos=...)`): Meilisearch keeps them per index;
 - pinning vector search results, and sorting vector searches.

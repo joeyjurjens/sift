@@ -45,6 +45,23 @@ def profile_parts(node: Node) -> list[TextNode] | None:
     return parts
 
 
+def from_profile(part: Node) -> bool:
+    """Whether ``part`` can be one of a profile's: text over fields it names.
+    Without fields it reads all of them, which one query over the named
+    fields would leave out."""
+    return (
+        isinstance(part, TextNode)
+        and bool(part.fields)
+        and not isinstance(part, UserQuery)
+    )
+
+
+def served_together(node: Node) -> bool:
+    """Whether the engines run ``node`` as one query, as they do a profile."""
+    parts = profile_parts(node)
+    return parts is not None and all(map(from_profile, parts))
+
+
 def matched_words(hits: Iterable[Iterable[str]]) -> dict[str, int]:
     """How many hits matched each word, given the text each hit matched:
     "did you mean" candidates from typo-tolerant searches."""

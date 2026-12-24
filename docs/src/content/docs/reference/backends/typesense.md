@@ -95,6 +95,7 @@ def popular_first(params):
 | Ranking boosts | Emulated | Ranks all matches by boosted score | Up to 10,000 hits fetched in batches of 250 |
 | Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each typed word separately and combines every match. Refuses the search when too many matches qualify on common words alone. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | Up to 10,000 hits per word in batches of 250, plus searches per 1,000 results for facets or field sorting |
+| Combined text queries (`a \| b`, `a & b`, `~a`) | Emulated | Searches each query separately, then intersects, adds up or leaves out their matches. Looks up a query with too many matches among those of the others, except `Fuzzy`. [Limits](../../guides/searching.md#combining-text-queries). | One or more requests per query, and per word where any of several words may match, each fetching up to 10,000 hits in batches of 250, plus searches per 1,000 results for facets or field sorting |
 | Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |
 
 These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
@@ -105,7 +106,7 @@ The facets of a collapsed search are counted in separate queries. They count doc
 
 ### Unsupported features
 
-- Combined text queries (`a | b`).
+- Text queries combined with vector queries, except through `hybrid()`.
 - Excluding by `startswith` or by a geo filter. Typesense filters have no NOT, so sift rewrites a negation into the opposite comparison, and these filters have no opposite.
 - Negation inside `match()`, and excluding a `match()`.
 - Pinning ids that contain `,`, or that the id filter can't express.

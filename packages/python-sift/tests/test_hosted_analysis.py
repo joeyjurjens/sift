@@ -13,8 +13,8 @@ from python_sift.backends.hosted import analysis
 from python_sift.backends.meilisearch import compiler as meilisearch
 from python_sift.backends.memory import MemoryBackend
 from python_sift.backends.typesense import compiler as typesense
-from python_sift.exceptions import UnsupportedFeature
-from python_sift.query import minimum
+from python_sift.exceptions import BackendError, UnsupportedFeature
+from python_sift.query import minimum, stopwords
 from python_sift.query.nodes import DocumentIds, Node, transform
 from python_sift.testing.base import aids, ids
 from python_sift.text.analysis import PRESETS, Analyzer, Step
@@ -235,6 +235,62 @@ def test_words_are_dropped_until_something_is_found(tools):
         "desk lamp absent", fields, operator=sift.Operator.AND, relax=True
     )
     assert sorted(ids(tools.query(mixed))) == ["apart", "joined"]
+
+
+def both(search: sift.Search[ToolIndex], query: Node) -> set[str]:
+    found = search.query(query)
+    assert sorted(asyncio.run(aids(found))) == sorted(ids(found))
+    return set(ids(found))
+
+
+def test_combined_queries_search_the_tokens_of_the_text_as_typed(
+    search_backends, monkeypatch
+):
+    search = load(
+        search_backends,
+        [tool("whole", shade="The rose"), tool("part", shade="rose")],
+    )
+    monkeypatch.setattr(
+        stopwords.rules, "source", lambda index, language: frozenset({"the"})
+    )
+    typed = sift.Match("the rose", (ToolIndex.shade.boosted(1),))
+    assert both(search, typed) == {"whole"}
+    assert both(search, ~typed) == {"part"}
+    assert both(search, typed | sift.Match("absent", (name.boosted(1),))) == {"whole"}
+
+
+def test_combined_queries_read_the_original_text_before_a_rebuild(tools, monkeypatch):
+    backend = tools.get_backend()
+    execute = backend._execute
+
+    def pending(index: Any, spec: Any) -> Any:
+        for node in (part for root in spec.filters for part in root.walk()):
+            if isinstance(node, analysis.Token):
+                raise BackendError(
+                    f"Attribute `{analysis.attribute(node.field)}` is not filterable"
+                )
+        if isinstance(spec.query, sift.Match):
+            # The engine reads several words as all of them.
+            spec = replace(spec, query=replace(spec.query, operator=sift.Operator.AND))
+        return execute(index, spec)
+
+    monkeypatch.setattr(backend, "_execute", pending)
+    either = sift.Match("lampshade chair", (name.boosted(1),))
+    dark = sift.Match("dark", (ToolIndex.notes.boosted(1),))
+    assert both(tools, either & ~dark) == {"spread"}
+    assert both(tools, ~either) == {"joined", "apart"}
+    assert both(tools, dark | ~either) == {"joined", "apart", "other"}
+
+
+def test_a_profile_stays_one_when_relaxing_shortens_a_part(tools):
+    typed = "desk lamp absent"
+    profile = every(typed, name, relax=True) | sift.Fuzzy(
+        typed, (ToolIndex.notes.boosted(1),)
+    )
+    requests(tools).clear()
+    assert set(ids(tools.query(profile))) == {"joined", "apart"}
+    texts = {spec.query.text for spec in requests(tools) if spec.query}
+    assert texts == {typed}
 
 
 def test_long_tokens_that_share_a_key_stay_apart(search_backends):
