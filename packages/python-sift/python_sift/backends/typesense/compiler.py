@@ -77,14 +77,23 @@ NOTHING = "id:!=*"
 _EVERYTHING = "id:*"
 
 
-def negate(node: Node, alias: str) -> Node:
+def negate(node: Node, alias: str, index: type["Index"]) -> Node:
     """``Not(node)`` without the ``Not``: Typesense filters have no NOT operator."""
     if isinstance(node, Not):
         return node.child
     if isinstance(node, And):
-        return Or(tuple(negate(child, alias) for child in node.children))
+        return Or(tuple(negate(child, alias, index) for child in node.children))
     if isinstance(node, Or):
-        return And(tuple(negate(child, alias) for child in node.children))
+        return And(tuple(negate(child, alias, index) for child in node.children))
+    if (
+        isinstance(node, Range)
+        or isinstance(node, Compare)
+        and node.op not in (Comparison.EQ, Comparison.NE)
+    ) and isinstance(index.get_field(node.field), ListField):
+        # A value outside the range doesn't rule out another value inside it.
+        raise UnsupportedFeature(
+            "excluding by a range or ordered comparison on a list", backend=alias
+        )
     if isinstance(node, Compare):
         flipped = Compare(node.field, _OPPOSITE[node.op], node.value)
         if node.op in (Comparison.EQ, Comparison.NE):
@@ -156,7 +165,7 @@ class FilterCompiler(Compiler[str]):
             if not child.ids:
                 return _EVERYTHING
             return f"id:!=[{', '.join(id_literal(i) for i in child.ids)}]"
-        return self.compile(negate(child, self.alias))
+        return self.compile(negate(child, self.alias, self.index))
 
     @handles(Within)
     def within(self, node: Within) -> str:
@@ -196,8 +205,9 @@ class FilterCompiler(Compiler[str]):
             and (node.lte is not None or node.lt is not None)
             and not isinstance(self, ElementFilterCompiler)
         ):
-            if "." in node.field and declared.filterable:
-                return self.within(Within(node.field.rsplit(".", 1)[0], node))
+            path = node.field.rpartition(".")[0]
+            if path in self.index.nested_fields() and declared.filterable:
+                return self.within(Within(path, node))
             if node.lte is not None:
                 return f"{name}:[{self._value(node.field, node.gte)}..{self._value(node.field, node.lte)}]"
             raise UnsupportedFeature("half-open list ranges", backend=self.alias)

@@ -119,6 +119,38 @@ class TestTypesenseBackend(BackendConformance):
         with pytest.raises(UnsupportedFeature):
             search.exclude(index.kind.startswith("c")).execute()
 
+    def test_list_negation_does_not_match_another_value(self, products):
+        from python_sift.testing.documents import ConformanceProductIndex
+
+        variants = ConformanceProductIndex.variants
+        for condition in (
+            variants.stock.range(1, 3),
+            (variants.stock > 2) & (variants.color == "red"),
+        ):
+            with pytest.raises(UnsupportedFeature, match="comparison on a list"):
+                products.exclude(condition).execute()
+
+    def test_an_object_list_range_matches_one_value(self, backend, loaded):
+        class Scores(sift.Object):
+            values = sift.ListField(sift.IntegerField(), filterable=True)
+
+        class Exam(sift.Index):
+            scores = sift.ObjectField(Scores)
+
+            class Meta:
+                name = "sift_object_scores"
+
+        exams = loaded.ensure(
+            backend,
+            Exam,
+            [
+                {"id": 1, "scores": {"values": [0, 4]}},
+                {"id": 2, "scores": {"values": [0, 2]}},
+            ],
+        )
+        found = exams.filter(**{"scores.values__range": (1, 3)}).execute()
+        assert [hit.id for hit in found] == ["2"]
+
     def test_prefixes_cant_rewrite_the_filter(self, search) -> None:
         index = ConformancePlaceIndex
         sneaky = search.filter(index.kind.startswith("x) || (price:>0"))

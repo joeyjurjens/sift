@@ -111,6 +111,7 @@ Typesense can't run range facets on arrays. For ranges and histograms on nested 
 - Text queries combined with vector queries, except through `hybrid()`.
 - Excluding by `startswith` or by a geo filter. Typesense filters have no NOT, so sift rewrites a negation into the opposite comparison, and these filters have no opposite.
 - Negation inside `match()`, and excluding a `match()`.
+- Excluding ranges or ordered comparisons on lists, including nested values. For example, a product with stocks 2 and 5 matches both `stock > 3` and `stock <= 3`, so swapping the comparison would give the wrong answer.
 - Pinning ids that contain `,`, or that the id filter can't express.
 - Filtering by ids that are empty or `*`, contain a backtick, start or end with a space, or end with a backslash. Deleting such documents still works, with one request per id.
 - Filtering by a blank string.
