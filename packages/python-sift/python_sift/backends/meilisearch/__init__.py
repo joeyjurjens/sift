@@ -25,11 +25,14 @@ How sift maps onto Meilisearch:
   ``sift_n_<field>`` attributes, which filters and sorting use; the first geo
   field is stored as ``_geo``.
 - Nested fields' elements are stored a second time in ``sift_e_<field>``, one
-  key per sub-field and position, so ``match()`` can filter the positions one by one. How
-  many there are is asked first, in a request of its own.
-- Meilisearch has one query string per search. sift combines separate
-  searches for Boolean text queries and typed ``or`` alternatives. Every
-  word is typo-tolerant, so ``Fuzzy`` is a plain query here.
+  key per sub-field and position, so ``match()`` can filter the positions one
+  by one. How many there are is asked first, in a request of its own.
+- Meilisearch has one query string per search. Whole keyword values and
+  analyzed fields are searches of their own (``query.tiers``); Boolean text
+  queries raise ``UnsupportedFeature`` and a typed ``or`` is a plain word.
+  Every word is typo-tolerant, so ``Fuzzy`` is a plain query here.
+- Every document has ``sift_all``, whose facet count is the exact total also
+  past ``max_total_hits``.
 - Pinned results, disjunctive facets and histogram, range and stats facets
   are emulated with extra queries, sent together in multi-search requests:
   a search takes one, plus one before it when pinning, one before it with

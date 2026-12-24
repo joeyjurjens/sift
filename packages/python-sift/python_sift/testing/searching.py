@@ -8,58 +8,15 @@ import pytest
 
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
-from python_sift.cutoff import acutoff, cutoff
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.grouping import adiversify, group_hits
 from python_sift.query.nodes import Fuzzy, Phrase
 from python_sift.query.search import Search
 from python_sift.schema.fields import GeoPoint
 from python_sift.testing.base import ConformanceBase, requires, run_async
-from python_sift.testing.documents import ConformancePlaceIndex, ConformanceProductIndex
+from python_sift.testing.documents import ConformancePlaceIndex
 
 
 class SearchingConformance(ConformanceBase):
-    def test_score_cutoff_counts_before_paging(
-        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
-    ) -> None:
-        requires(backend, Feature.RANKING_BOOST, Feature.FACET_TERMS)
-        index = ConformancePlaceIndex
-        ranked = (
-            search.boost_if(index.kind == "apartment", factor=4)
-            .boost_if(index.price == 150, factor=2)
-            .only(index.title)
-            .facet(index.kind.terms())
-        )
-        first = cutoff(ranked.page(1, size=1), fraction=0.5)
-        assert first.total == 2 and [hit.id for hit in first] == ["4"]
-        assert first.hits[0].doc.kind is None
-        assert [(b.value, b.count) for b in first.facets[index.kind].buckets] == [
-            ("apartment", 2)
-        ]
-        second = run_async(backend, acutoff(ranked.page(2, size=1), minimum=4))
-        assert [hit.id for hit in second] == ["2"]
-        assert second.total == 2 and not second.has_next
-
-    def test_score_cutoff_counts_nested_facets_of_fields_left_out(
-        self, backend: BaseBackend, products: Search[ConformanceProductIndex]
-    ) -> None:
-        requires(backend, Feature.RANKING_BOOST, Feature.FACET_TERMS)
-        index = ConformanceProductIndex
-        ranked = (
-            products.boost_if(index.author.country == "nl", factor=4)
-            .boost_if(index.author.country == "us", factor=2)
-            .only(index.title)
-            .facet(index.variants.color.terms(), index.author.country.terms())
-        )
-        for fraction, count in ((0.5, 2), (0.75, 1)):
-            found = cutoff(ranked, fraction=fraction)
-            assert [hit.id for hit in found] == ["1", "2"][:count]
-            assert all(hit.doc.variants == [] for hit in found)
-            colors = found.facets[index.variants.color].buckets
-            assert {b.value: b.count for b in colors} == {"red": count, "blue": count}
-        countries = found.facets[index.author.country].buckets
-        assert [(b.value, b.count) for b in countries] == [("nl", 1)]
-
     def test_a_search_without_a_query_finds_every_document(
         self, search: Search[ConformancePlaceIndex]
     ) -> None:
@@ -97,26 +54,6 @@ class SearchingConformance(ConformanceBase):
             first = ordered.execute()
             second = ordered.after(first.next_cursor).execute()
             assert [hit.id for hit in [*first, *second]] == ["3", "1", "4", "2"]
-
-    def test_group_pages_and_diversified_hits_keep_their_order(
-        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
-    ) -> None:
-        requires(backend, Feature.FACET_TERMS)
-        index = ConformancePlaceIndex
-        ranked = (
-            search.order_by(index.price.desc())
-            .only(index.title)
-            .facet(index.kind.terms())
-        )
-        groups = group_hits(ranked.page(1, size=1), index.kind)
-        assert groups.total == 3 and groups.results.total == 4
-        (group,) = groups
-        assert group.value == "apartment" and group.total == 2
-        assert [hit.id for hit in group.hits] == ["2", "4"]
-        assert all(hit.doc.kind is None for hit in group.hits)
-        second = run_async(backend, adiversify(ranked.page(2, size=2), index.kind))
-        assert [hit.id for hit in second] == ["3", "4"]
-        assert second.facets[index.kind] == groups.results.facets[index.kind]
 
     def test_collapse_keeps_the_best_hit_per_group(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

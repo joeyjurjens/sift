@@ -301,25 +301,6 @@ def test_merged_pins_are_told_from_neighbours(backend, monkeypatch):
     assert [hit.score is None for hit in found] == [True, True, False]
 
 
-def test_a_live_meilisearch_limit_below_the_pins_is_refused(monkeypatch):
-    index = ConformancePlaceIndex
-    backend = MeilisearchBackend("meili", {})
-    stored = [to_meili(index, index.prepare(row)) for row in PLACES]
-
-    def answer(queries):
-        return [
-            {"hits": stored[:2], "totalHits": 2, "estimatedTotalHits": 2}
-            for _ in queries
-        ]
-
-    monkeypatch.setattr(backend, "_multi", answer)
-    monkeypatch.setattr(backend, "_hit_limit", lambda index: 2)
-    near = index.embedding.nearest((1, 0, 0), k=1)
-    search = index.search().query(sift.Pinned(("1", "2", "3"), near))
-    with pytest.raises(sift.UnsupportedFeature, match="incomplete lookup"):
-        backend.execute(index, search.spec)
-
-
 def test_meilisearch_pins_a_vector_only_hybrid(monkeypatch):
     index = ConformancePlaceIndex
     backend = MeilisearchBackend("meili", {})
@@ -338,7 +319,6 @@ def test_meilisearch_pins_a_vector_only_hybrid(monkeypatch):
         return responses
 
     monkeypatch.setattr(backend, "_multi", answer)
-    monkeypatch.setattr(backend, "_hit_limit", lambda index: 1000)
     near = index.embedding.nearest((1, 0, 0), k=2)
     hybrid = index.search().hybrid("city", near, semantic_ratio=1).spec.query
     assert hybrid is not None

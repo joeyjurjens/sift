@@ -9,6 +9,7 @@ from python_sift.backends.hosted.numbers import (
     number,
     numbers,
 )
+from python_sift.backends.typesense import elements
 from python_sift.backends.typesense.values import (
     GEO_PREFIX,
     KEYWORD_SYMBOLS,
@@ -162,6 +163,9 @@ def schema_fields(index: type["Index"]) -> list[Json]:
         fields.append(
             {"name": analysis.attribute(name), "type": "string[]", "optional": True}
         )
+    for path, combined in elements.combined(index).items():
+        name = elements.attribute(path, combined)
+        fields.append({"name": name, "type": "string[]", "optional": True})
     for name, nested in index.nested_fields().items():
         fields.append(
             {"name": elements_name(name), "type": "object[]", "optional": True}
@@ -214,6 +218,14 @@ def to_typesense(index: type["Index"], doc: Document) -> Json:
         elif declared.element.type_name in NUMERIC_SHADOW:
             body[NUMBER_PREFIX + name] = numbers(declared, value)
     body[PRESENT_FIELD] = present
+    for path, combined in elements.combined(index).items():
+        body[elements.attribute(path, combined)] = list(
+            dict.fromkeys(
+                key
+                for element in doc.data.get(path) or ()
+                for key in elements.keys(combined, element)
+            )
+        )
     for name, nested in index.nested_fields().items():
         body[elements_name(name)] = [
             {

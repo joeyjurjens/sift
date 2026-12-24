@@ -276,13 +276,6 @@ def test_pages_sorts_and_cursors_do_not_hide_the_hit(shirts, path):
     assert path.after(after) == "linen"
 
 
-def test_a_snapshot_is_not_opened_again(shirts, path):
-    results = path.execute(shirts.query("linne").snapshot())
-    store = backends["default"]._snapshots
-    assert path.of(results) == "linen"
-    assert not store._entries
-
-
 def test_pinned_documents_are_no_proof(shirts, path):
     index = ShirtIndex
     pinned = sift.Pinned(("2",), sift.Match("linne"))

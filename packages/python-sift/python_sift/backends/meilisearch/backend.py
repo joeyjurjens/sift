@@ -1,8 +1,6 @@
 import re
 import uuid
-from collections import Counter
-from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -13,7 +11,7 @@ from meilisearch.errors import MeilisearchApiError
 from meilisearch.models.task import TaskInfo
 
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.facet_values import count_values, value_matches
+from python_sift.backends.base.facet_values import value_matches
 from python_sift.backends.base.features import (
     Feature,
     Features,
@@ -22,10 +20,11 @@ from python_sift.backends.base.features import (
 )
 from python_sift.backends.base.health import Issue, unreachable, without_credentials
 from python_sift.backends.base.loops import PerLoop
-from python_sift.backends.base.steps import Call, Steps, arun, run
+from python_sift.backends.base.steps import Round, Steps, arun, run
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.hosted import apply_hooks
 from python_sift.backends.hosted.facets import NumericFacets
+from python_sift.backends.hosted.numbers import facet_value
 from python_sift.backends.hosted.text import matched_words
 from python_sift.backends.meilisearch.compiler import FilterCompiler
 from python_sift.backends.meilisearch.planning import (
@@ -37,15 +36,14 @@ from python_sift.backends.meilisearch.planning import (
     matched_fields,
     most_elements,
     plan,
+    total_of,
     uncovered_query,
 )
 from python_sift.backends.meilisearch.results import (
     MissingSelection,
-    hit,
     matched_texts,
     missing_selections,
     parse_results,
-    window_page,
 )
 from python_sift.backends.meilisearch.schema import (
     engine_embedded,
@@ -57,6 +55,7 @@ from python_sift.backends.meilisearch.schema import (
     vectors_of,
 )
 from python_sift.backends.meilisearch.values import (
+    ALL_FIELD,
     COUNT_PREFIX,
     COVERED_PREFIX,
     ELEMENTS_PREFIX,
@@ -64,7 +63,6 @@ from python_sift.backends.meilisearch.values import (
     KEY_FIELD,
     KEY_HINT,
     MAX_ATTRIBUTES,
-    MAX_FILTER_BYTES,
     Json,
     facet_key,
     keyable,
@@ -77,21 +75,19 @@ from python_sift.exceptions import (
     UnsupportedFeature,
 )
 from python_sift.query import stopwords, synonyms
-from python_sift.query.evaluate import stored_values
-from python_sift.query.facets import StatsFacet, TermsFacet, selection_filters
+from python_sift.query.facets import TermsFacet, selection_filters
+from python_sift.query.hybrid import collapsed
 from python_sift.query.nodes import (
-    AnyOf,
+    Compare,
+    Comparison,
     DocumentIds,
-    Everything,
-    Hybrid,
     Nearest,
     NearestText,
-    Pinned,
-    TextNode,
+    Node,
 )
 from python_sift.query.synonyms import Synonyms
 from python_sift.query.typos import Typos
-from python_sift.results import Bucket, FacetResults, Results
+from python_sift.results import Bucket, FacetResult, FacetResults, Hit, Results
 from python_sift.schema.hierarchy import HierarchyField
 from python_sift.schema.index import Document
 
@@ -107,9 +103,6 @@ _MATCH_ATTRIBUTE = re.compile(
 REBUILD_TIMEOUT = 12 * 60 * 60
 """Seconds a rebuild waits for each of its writes: Meilisearch takes them in
 together, so one can last as long as indexing everything does."""
-MAX_COUNTED_DOCUMENTS = 10_000
-"""The most documents read to count a facet with more values than Meilisearch
-returns."""
 
 
 class MeilisearchRebuild(Rebuild):
@@ -237,7 +230,6 @@ class MeilisearchBackend(BaseBackend):
                 Feature.REQUEST_HOOKS,
                 Feature.INDEXING_ATOMIC_REBUILD,
                 Feature.VECTOR_NEAREST,
-                Feature.VECTOR_HYBRID,
                 Feature.TEXT_SYNONYMS,
                 Feature.TEXT_STOPWORDS,
                 Feature.PAGINATION_CURSOR,
@@ -247,11 +239,9 @@ class MeilisearchBackend(BaseBackend):
         ),
         emulated=frozenset(
             {
-                Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_KEYWORD_VALUES,
                 Feature.TEXT_ANALYZERS,
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
-                Feature.RANKING_BOOST,
                 Feature.RANKING_PINNED,
                 Feature.FILTER_NESTED,
                 Feature.FACET_DISJUNCTIVE,
@@ -276,11 +266,12 @@ class MeilisearchBackend(BaseBackend):
             pagination.get("maxTotalHits", self.options.get("max_total_hits", 1000))
         )
         faceting = self.index_settings.get("faceting", {})
-        self.max_values_per_facet = int(
+        self.values_listed = int(
             faceting.get(
                 "maxValuesPerFacet", self.options.get("max_values_per_facet", 100)
             )
         )
+        self.max_values_per_facet = self.values_listed
         self.task_timeout = float(self.options.get("task_timeout", 30))
         self.features = replace(
             type(self).features, limits=Limits(max_total_hits=self.max_total_hits)
@@ -296,6 +287,7 @@ class MeilisearchBackend(BaseBackend):
             )
         )
         self._ranking_rules: list[str] | None = None
+        self._counted: set[str] = set()
         self._limits: ContextVar[dict[str, int] | None] = ContextVar(
             "meili_search_limits", default=None
         )
@@ -367,6 +359,9 @@ class MeilisearchBackend(BaseBackend):
                 "maxValuesPerFacet": self.max_values_per_facet,
             },
         }
+        filterable = settings["filterableAttributes"]
+        if ALL_FIELD not in filterable:
+            settings["filterableAttributes"] = [*filterable, ALL_FIELD]
         task = self.client.index(uid).update_settings(settings)
         self.wait(task)
         return task.task_uid
@@ -527,9 +522,6 @@ class MeilisearchBackend(BaseBackend):
             self.index_uid(index),
             self.alias,
             elements,
-            hybrid_window=self.max_total_hits
-            if self.native_hybrid(index, spec)
-            else None,
         )
         if spec.native:
             if result.counts is not None:
@@ -587,42 +579,38 @@ class MeilisearchBackend(BaseBackend):
     ) -> "Results[I]":
         return await arun(self._search(index, spec))
 
-    def _round(self, queries: list[Json]) -> Call[list[Json]]:
-        return Call(lambda: self._multi(queries), lambda: self._amulti(queries))
+    def _engine_steps[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> Steps["Results[I]"]:
+        return self._search(index, spec)
+
+    def _round(self, queries: list[Json]) -> Round:
+        return Round(self, queries, self._multi, self._amulti)
 
     def _facet_limit(self, index: type["Index"]) -> int:
         live = self.client.index(self.index_uid(index))
         return _read(live.get_faceting_settings).max_values_per_facet
 
-    @contextmanager
-    def _limit_scope(self) -> Generator[None]:
-        # Share the settings read across the batches of a combined search,
-        # never across independent searches or index rebuilds.
-        if self._limits.get() is not None:
-            yield
-            return
-        token = self._limits.set({})
+    def keeping(
+        self, index: type["Index"], nodes: Sequence[Node]
+    ) -> Callable[[Any], Any]:
+        compiler = FilterCompiler(index, self.alias)
+        clauses = [compiler.compile(node) for node in nodes]
+
+        def keep(query: Json) -> Json:
+            for clause in clauses:
+                query = narrowed(query, clause)
+            return query
+
+        return keep
+
+    def can_filter(self, index: type["Index"], node: Node) -> bool:
+        elements = dict.fromkeys(index.nested_fields(), 1)
         try:
-            yield
-        finally:
-            self._limits.reset(token)
-
-    def _search_steps[I: "Index"](
-        self, index: type[I], spec: "SearchSpec"
-    ) -> Steps[Results[I]]:
-        with self._limit_scope():
-            return (yield from super()._search_steps(index, spec))
-
-    def _hit_limit(self, index: type["Index"]) -> int:
-        uid = self.index_uid(index)
-        limits = self._limits.get()
-        if limits is not None and uid in limits:
-            return limits[uid]
-        live = self.client.index(uid)
-        limit = _read(live.get_pagination_settings).max_total_hits
-        if limits is not None:
-            limits[uid] = limit
-        return limit
+            FilterCompiler(index, self.alias, elements).compile(node)
+        except UnsupportedFeature:
+            return False
+        return True
 
     def _multi(self, queries: list[Json]) -> list[Json]:
         try:
@@ -642,154 +630,85 @@ class MeilisearchBackend(BaseBackend):
             raise _refused(message or response.text[:500])
         return response.json()["results"]
 
-    def _pinned_groups[I: "Index"](
-        self, index: type[I], spec: "SearchSpec", field: str
+    def _nearest_facets[I: "Index"](
+        self, index: type[I], spec: "SearchSpec", k: int
     ) -> Steps[Results[I]]:
+        """Facets and groups of the ``k`` nearest: Meilisearch counts every
+        document that could be one. The ``k`` are read, without their fields,
+        and the engine counts and returns documents by their ids."""
         from python_sift.query.search import stored_names
 
-        # Pins are fetched separately, so native distinct would still return
-        # another document from a pinned group. Group the merged ranking.
-        limit = min(
-            self.max_total_hits, (yield self.blocking(lambda: self._hit_limit(index)))
-        )
-        fields = spec.fields
-        if fields is not None:
-            fields = stored_names(index, (*fields, field))
-        batch = replace(
-            spec,
-            collapse=None,
-            fields=fields,
-            page=1,
-            page_size=min(limit, MAX_COUNTED_DOCUMENTS),
-        )
-        found = yield from self._search(index, batch)
-        if (
-            found.total >= limit
-            or len(found) != found.total
-            or len({hit.id for hit in found}) != found.total
-        ):
+        if k > self.max_total_hits:
             raise UnsupportedFeature(
-                "collapsing pinned results without all matches",
+                f"counting facets over {k} neighbours",
                 backend=self.alias,
-                hint="Narrow the search or increase max_total_hits and run sift setup.",
+                hint=f"Ask for at most max_total_hits ({self.max_total_hits}).",
             )
-        return window_page(found, spec)
-
-    def _ranked_facets[I: "Index"](
-        self, index: type[I], spec: "SearchSpec", k: int | None = None
-    ) -> Steps[Results[I]]:
-        from python_sift.query.search import stored_names
-
-        # Native semantic distributions include every eligible document,
-        # even those beyond k. Text distributions omit nonmatching pins.
-        # Each disjunctive selection needs its own merged ranking.
-        limit = min(
-            self.max_total_hits,
-            MAX_COUNTED_DOCUMENTS,
-            (yield self.blocking(lambda: self._hit_limit(index))),
-        )
-        # A stored vector may be thousands of floats. Fetch full documents
-        # only for the visible page, unless a hook needs the original request.
-        depth = limit if k is None else min(limit, k)
-        hydrate = (
-            depth > spec.page_size
-            and spec.fields is None
-            and not spec.native
-            and not spec.highlight
-        )
-        fields = () if hydrate else spec.fields
-        if fields is not None and spec.collapse:
-            fields = stored_names(index, (*fields, spec.collapse))
-        window = replace(
+        fields = stored_names(index, (spec.collapse,)) if spec.collapse else ()
+        ranking = replace(
             spec,
             collapse=None,
             facets=(),
+            highlight=(),
             fields=fields,
             page=1,
-            page_size=depth,
+            page_size=k,
         )
         terms = [f for f in spec.facets if isinstance(f, TermsFacet)]
         separate = [f for f in terms if f.multi and f.selected]
-        counted = {}
-        main = None
-        for omit in (None, *separate):
-            filters = selection_filters(terms, leaving_out=omit.field if omit else None)
-            probe = replace(window, filters=(*spec.filters, *filters))
-            if omit:
-                probe = replace(probe, fields=(), highlight=())
-            found = yield from self._search(index, probe)
-            ids = DocumentIds(tuple(hit.id for hit in found))
-            if (
-                len(set(ids.ids)) != found.total
-                or len(found) != found.total
-                or (found.total >= limit and (k is None or k > limit))
-                or (k is None and not found.total_is_exact)
-            ):
-                raise UnsupportedFeature(
-                    "counting facets without all pinned and matching documents"
-                    if k is None
-                    else "counting facets without all nearest neighbours",
-                    backend=self.alias,
-                    hint="Narrow the search with filters or increase max_total_hits.",
-                )
-            if omit is None:
-                main = found
-                facets = tuple(f for f in spec.facets if f not in separate)
-            else:
-                facets = (omit,)
-            if not facets:
-                continue
-            clause = FilterCompiler(index, self.alias).compile(ids)
-            if len(clause.encode()) > MAX_FILTER_BYTES:
-                raise UnsupportedFeature(
-                    "counting facets over this many result ids", backend=self.alias
-                )
-            counts = replace(
-                window,
-                query=None,
-                filters=(ids,),
-                sort=(),
-                facets=facets,
-                highlight=(),
-                fields=(),
-                native=(),
-                page_size=1,
-            )
-            response = yield from self._search(index, counts)
-            if omit is None and response.total != found.total:
-                raise UnsupportedFeature(
-                    "counting a changing ranking", backend=self.alias
-                )
-            counted.update(response.facets)
-        assert main is not None
-        ordered = FacetResults({f.field: counted[f.field] for f in spec.facets})
-        page = window_page(replace(main, facets=ordered), spec)
-        if not hydrate or not page.hits:
-            return page
-        visible = DocumentIds(tuple(item.id for item in page))
-        if (
-            len(FilterCompiler(index, self.alias).compile(visible).encode())
-            > MAX_FILTER_BYTES
-        ):
-            raise UnsupportedFeature(
-                "retrieving this many result ids",
-                backend=self.alias,
-                hint="Use a smaller page size.",
-            )
-        fetch = replace(
-            window,
+        plain = replace(
+            spec,
             query=None,
             sort=(),
-            filters=(*spec.filters, *selection_filters(terms), visible),
-            fields=spec.fields,
-            page_size=len(page.hits),
+            collapse=None,
+            highlight=(),
+            native=(),
+            page=1,
         )
-        documents = yield from self._search(index, fetch)
-        by_id = {item.id: item.doc for item in documents}
-        if set(by_id) != set(visible.ids):
-            raise UnsupportedFeature("reading a changing ranking", backend=self.alias)
+        counted: dict[str, FacetResult] = {}
+        hits: tuple[Hit[I], ...] = ()
+        for omit in (None, *separate):
+            filters = selection_filters(terms, leaving_out=omit.field if omit else None)
+            nearest = replace(ranking, filters=(*spec.filters, *filters))
+            found = yield from self._search(index, nearest)
+            if omit is None:
+                hits = found.hits
+            facets = (
+                tuple(f for f in spec.facets if f not in separate)
+                if omit is None
+                else (omit,)
+            )
+            if facets:
+                ids = DocumentIds(tuple(hit.id for hit in found))
+                counts = yield from self._search(
+                    index,
+                    replace(
+                        plain, filters=(ids,), facets=facets, fields=(), page_size=1
+                    ),
+                )
+                counted.update(counts.facets)
+        if spec.collapse:
+            hits = tuple(collapsed(self, hits, spec.collapse))
+        start = (spec.page - 1) * spec.page_size
+        page = hits[start : start + spec.page_size]
+        visible = replace(
+            plain,
+            filters=(DocumentIds(tuple(hit.id for hit in page)),),
+            facets=(),
+            page_size=max(1, len(page)),
+        )
+        documents = yield from self._search(index, visible)
+        by_id = {hit.id: hit.doc for hit in documents}
         return replace(
-            page, hits=tuple(replace(item, doc=by_id[item.id]) for item in page)
+            documents,
+            spec=spec,
+            # One deleted since the ranking was read is left out.
+            hits=tuple(
+                replace(hit, doc=by_id[hit.id]) for hit in page if hit.id in by_id
+            ),
+            total=len(hits),
+            total_is_exact=True,
+            facets=FacetResults({f.field: counted[f.field] for f in spec.facets}),
         )
 
     def _search[I: "Index"](
@@ -799,21 +718,15 @@ class MeilisearchBackend(BaseBackend):
         to look at; pinned documents, when pinning (they shift the page);
         then the search with its facet queries; then histogram buckets, once
         their bounds are known."""
-        if (
-            spec.facets
-            and isinstance(spec.query, Pinned)
-            and not isinstance(spec.query.query, Everything)
-        ):
-            return (yield from self._ranked_facets(index, spec))
-        if spec.collapse is not None and isinstance(spec.query, Pinned):
-            return (yield from self._pinned_groups(index, spec, spec.collapse))
         if (spec.facets or spec.collapse) and isinstance(
             spec.query, Nearest | NearestText
         ):
-            return (yield from self._ranked_facets(index, spec, spec.query.k))
+            return (yield from self._nearest_facets(index, spec, spec.query.k))
         elements = yield from self._elements(index, spec)
         search_plan = self.plan(index, spec, elements)
-        ranges = RangeCounting(index, search_plan, backend=self.alias)
+        ranges = RangeCounting(
+            index, search_plan, FilterCompiler(index, self.alias, elements)
+        )
         numeric = NumericFacets(index, spec, ranges, backend=self.alias)
         pinned: list[Json] = []
         if search_plan.pinned is not None:
@@ -829,12 +742,7 @@ class MeilisearchBackend(BaseBackend):
                 len(shown) != len(fetched)
                 or not shown.issubset(ids)
                 or len(shown) != pinned[0]["totalHits"]
-                or pinned[1]["totalHits"] > len(shown)
-                or (
-                    len(shown) < len(ids)
-                    and len(shown)
-                    >= (yield self.blocking(lambda: self._hit_limit(index)))
-                )
+                or len(ids) >= self.max_total_hits
             ):
                 raise UnsupportedFeature(
                     "ordering an incomplete set of pinned documents",
@@ -843,55 +751,21 @@ class MeilisearchBackend(BaseBackend):
                 )
             search_plan.after_pins(spec, len(shown))
         queries = search_plan.queries()
-        hybrid_numeric = search_plan.hybrid_window is not None and bool(numeric.facets)
-        by_id = hybrid_numeric and bool(spec.native)
-        if numeric.facets and not by_id and spec.native:
+        if spec.native:
             ranges.source = apply_hooks(spec, ranges.source)
-        first_queries = [] if by_id else numeric.first()
-        # Facets count documents before collapsing, not just group leaders.
-        uncollapsed = (
-            hybrid_numeric
-            and spec.collapse is not None
-            and (by_id or not numeric.with_stats)
+        responses = yield self._round([*queries, *numeric.first()])
+        missing = missing_selections(
+            index, spec, search_plan, responses, self.values_listed
         )
-        if uncollapsed:
-            ranking = search_plan.counting()
-            if by_id:
-                ranking = {**search_plan.main, "attributesToRetrieve": [ID_FIELD]}
-                ranking.pop("distinct", None)
-            first_queries.insert(0, ranking)
-        responses = yield self._round([*queries, *first_queries])
-        missing = missing_selections(index, spec, search_plan, responses)
+        selected_counts = {}
+        if missing:
+            selected_counts = yield from self._selected(index, missing, elements)
         facet_limit = None
-        if missing or any(
+        if any(
             isinstance(index.get_field(f.field), HierarchyField) for f in spec.facets
         ):
             facet_limit = yield self.blocking(lambda: self._facet_limit(index))
-            # Below the live limit a missing value has no matches.
-            missing = [item for item in missing if len(item.counts) >= facet_limit]
-        reachable = self.max_total_hits
-        has_buckets = any(not isinstance(f, StatsFacet) for f in numeric.facets)
-        if missing or hybrid_numeric or has_buckets:
-            reachable = yield self.blocking(lambda: self._hit_limit(index))
-            ranges.bucket_limit = reachable
-        selected_counts = {}
-        for item in missing:
-            selected_counts[item.field] = yield from self._selected(
-                index, spec, item, reachable
-            )
-        first = responses[len(queries) :]
-        if hybrid_numeric:
-            if by_id:
-                window = first[0] if uncollapsed else responses[0]
-                ranges.among(self._hybrid_ids(window, reachable))
-                requests = numeric.first()
-                first = (yield self._round(requests)) if requests else []
-            else:
-                ranges.hybrid_limit = min(reachable, self.max_total_hits)
-                ranges.check_hybrid(responses[0])
-                if uncollapsed:
-                    ranges.check_hybrid(first.pop(0))
-        buckets = numeric.then(first)
+        buckets = numeric.then(responses[len(queries) :])
         counted = (yield self._round(buckets)) if buckets else []
         results = parse_results(
             index,
@@ -902,98 +776,66 @@ class MeilisearchBackend(BaseBackend):
             selected_counts=selected_counts,
             facet_limit=facet_limit,
             numeric=numeric.finish(counted),
-            max_total_hits=min(reachable, self.max_total_hits),
+            max_total_hits=self.max_total_hits,
         )
         if (
-            results.total
+            spec.collapse is None
             and results.total_is_exact
-            and not (missing or hybrid_numeric or has_buckets)
+            and results.total >= self.max_total_hits
         ):
-            # Meilisearch reports a clipped total as totalHits, even on a
-            # short first page. The configured window may not be live yet.
-            try:
-                reachable = yield self.blocking(lambda: self._hit_limit(index))
-            except BackendError as error:
-                cause = error.__cause__
-                if (
-                    not isinstance(cause, MeilisearchApiError)
-                    or cause.status_code != 403
-                ):
-                    raise
-                # Search-only credentials cannot verify pagination settings.
-                return replace(results, total_is_exact=False)
-            if results.total >= reachable:
-                return replace(results, total_is_exact=False)
+            exact = yield from self._all_counted(index)
+            return replace(results, total_is_exact=exact)
         return results
 
-    def _hybrid_ids(self, response: Json, reachable: int) -> tuple[str, ...]:
-        ids = tuple(str(raw[ID_FIELD]) for raw in response["hits"])
-        if (
-            len(set(ids)) != len(ids)
-            or len(ids) != response["totalHits"]
-            or len(ids) >= min(reachable, self.max_total_hits)
-            or len(ids) > MAX_COUNTED_DOCUMENTS
-        ):
-            raise UnsupportedFeature(
-                "counting facets without all hybrid matches",
-                backend=self.alias,
-                hint="Increase max_total_hits and run sift setup, or narrow the search.",
-            )
-        return ids
+    def _all_counted(self, index: type["Index"]) -> Steps[bool]:
+        """Whether every document has ``sift_all``, which exact totals past
+        the limit go by. Every write since adds it, so once is enough."""
+        uid = self.index_uid(index)
+        if uid not in self._counted:
+            missing = {
+                "indexUid": uid,
+                "q": "",
+                "filter": f"{ALL_FIELD} NOT EXISTS",
+                "page": 1,
+                "hitsPerPage": 0,
+            }
+            (found,) = yield self._round([missing])
+            if found["totalHits"]:
+                return False
+            self._counted.add(uid)
+        return True
 
     def _selected(
         self,
         index: type["Index"],
-        spec: "SearchSpec",
-        item: MissingSelection,
-        reachable: int,
-    ) -> Steps[dict[str, int]]:
-        from python_sift.query.search import stored_names
-
-        source = item.source
-        # A selected value may be outside the distribution even after
-        # filtering by it: one list can contain thousands of other values.
-        probe = dict(source)
-        probe.pop("facets", None)
-        hybrid_ids = None
-        if self.native_hybrid(index, spec):
-            hybrid_ids = self._hybrid_ids(item.response, reachable)
-        elif "hybrid" not in source and (
-            not source.get("q") or source.get("matchingStrategy") == "all"
-        ):
-            filters = FilterCompiler(index, self.alias)
-            clause = filters.compile(AnyOf(item.field, tuple(item.missing)))
-            probe = narrowed(probe, clause)
-        limit = min(MAX_COUNTED_DOCUMENTS + 1, reachable)
-        if "limit" in probe:
-            probe.update(offset=0, limit=limit)
-        elif hybrid_ids is None:
-            probe.update(page=1, hitsPerPage=limit)
-        probe["attributesToRetrieve"] = [ID_FIELD, *stored_names(index, (item.field,))]
-        (selected,) = yield self._round([probe])
-        total = selected.get("totalHits", selected.get("estimatedTotalHits"))
-        ids = {str(raw[ID_FIELD]) for raw in selected["hits"]}
-        if (
-            total != len(selected["hits"])
-            or len(ids) != total
-            or len(ids) >= limit
-            or (hybrid_ids is not None and ids != set(hybrid_ids))
-        ):
-            raise UnsupportedFeature(
-                "a capped selected facet count",
-                backend=self.alias,
-                hint="Increase max_values_per_facet or max_total_hits and run sift setup, or narrow the search.",
-            )
-        tally: Counter[Any] = Counter()
-        for raw in selected["hits"]:
-            doc = hit(index, spec, raw).doc
-            values = stored_values(doc._data.get(item.field))
-            tally.update({facet_key(value) for value in values})
-        inner = index.get_field(item.field).element
-        counts = dict(item.counts)
-        for value in item.missing:
-            if count := tally[facet_key(value)]:
-                counts[str(inner.to_json(value))] = count
+        missing: list[MissingSelection],
+        elements: Mapping[str, int],
+    ) -> Steps[dict[str, dict[str, int]]]:
+        """Counts of selected values that aren't among the most frequent ones
+        Meilisearch lists: a query each, sent together."""
+        filters = FilterCompiler(index, self.alias, elements)
+        asked = [(item, value) for item in missing for value in item.missing]
+        queries = [
+            {
+                **narrowed(
+                    item.source,
+                    filters.compile(Compare(item.field, Comparison.EQ, value)),
+                ),
+                "facets": [ALL_FIELD],
+                "page": 1,
+                "hitsPerPage": 0,
+            }
+            for item, value in asked
+        ]
+        for query in queries:
+            query.pop("offset", None)
+            query.pop("limit", None)
+        found = yield self._round(queries)
+        counts = {item.field: dict(item.counts) for item in missing}
+        for (item, value), response in zip(asked, found, strict=True):
+            if total := total_of(response):
+                inner = index.get_field(item.field).element
+                counts[item.field][str(inner.to_json(value))] = total
         return counts
 
     def _facet_values(
@@ -1004,70 +846,28 @@ class MeilisearchBackend(BaseBackend):
         prefix: str,
         size: int,
     ) -> list[Bucket]:
-        with self._limit_scope():
-            return self._matching_values(index, spec, field, prefix, size)
-
-    def _matching_values(
-        self,
-        index: type["Index"],
-        spec: "SearchSpec",
-        field: str,
-        prefix: str,
-        size: int,
-    ) -> list[Bucket]:
-        """Native facet search can miss prefixes after the first word and
-        limits candidates before checking their frequencies.
-
-        The limits come from the server. It keeps its own until ``setup()``
-        applies changed options, and a facet cut off below the configured
-        limit would look complete.
-        """
-        from python_sift.query.search import stored_names
-
-        cap = self._facet_limit(index)
-        reachable: int | None = None
+        """The matches among the most frequent values, by any of their words,
+        and the engine's own search of all values, by their start."""
         plain = replace(spec, collapse=None)
-        # Counts and documents cached or read at different moments can disagree.
-        for attempt in (plain, replace(plain, cache=False)):
-            # The size is part of the cache key, so counts cached under
-            # another limit aren't taken for complete ones.
-            counted = self.execute(
-                index, replace(attempt, facets=(TermsFacet(field, size=cap),))
-            )
-            buckets = counted.facets[field].buckets
-            if len(buckets) < cap:
-                return [b for b in buckets if value_matches(b.value, prefix)][:size]
-            if reachable is None:
-                reachable = self._hit_limit(index)
-            if (
-                not counted.total_is_exact
-                or counted.total >= reachable
-                or counted.total > MAX_COUNTED_DOCUMENTS
-            ):
-                if counted.from_cache:
-                    continue
-                break
-            page = replace(
-                attempt,
-                page_size=max(1, counted.total),
-                fields=stored_names(index, (field,)),
-            )
-            found = self.execute(index, page)
-            if (
-                found.total_is_exact
-                and len({hit.id for hit in found}) == len(found) == found.total
-            ):
-                return count_values(self, found, field, prefix)[:size]
-        raise UnsupportedFeature(
-            "searching a capped facet without all matching documents",
-            backend=self.alias,
-            hint=(
-                f"The index returns at most {cap} values per facet and counts "
-                f"fewer than {reachable} documents exactly. Raise "
-                "max_values_per_facet or max_total_hits and apply it with "
-                "sift setup, or narrow the search with filters."
-            ),
-        )
+        most = TermsFacet(field, size=self.values_listed)
+        listed = self.execute(index, replace(plain, facets=(most,))).facets[field]
+        found = {facet_key(b.value): b for b in listed.buckets}
+        inner = index.get_field(field).element
+        if len(listed.buckets) >= self.values_listed and not spec.native:
+            search_plan = self.plan(index, plain, run(self._elements(index, plain)))
+            query = {
+                key: value
+                for key, value in search_plan.counting().items()
+                if key in {"q", "filter", "matchingStrategy", "attributesToSearchOn"}
+            }
+            live = self.client.index(self.index_uid(index))
+            answer = _read(lambda: live.facet_search(field, prefix, query))
+            for item in answer["facetHits"]:
+                bucket = Bucket(facet_value(inner, item["value"]), item["count"])
+                found.setdefault(facet_key(bucket.value), bucket)
+        buckets = [b for b in found.values() if value_matches(b.value, prefix)]
+        buckets.sort(key=lambda b: (-b.count, str(b.value)))
+        return buckets[:size]
 
     def _spelling_candidates(
         self, index: type["Index"], words: list[str], fields: list[str]
@@ -1098,18 +898,6 @@ class MeilisearchBackend(BaseBackend):
 
     def engine_embedded(self, index: type["Index"]) -> frozenset[str]:
         return engine_embedded(index)
-
-    def native_hybrid(self, index: type["Index"], spec: "SearchSpec") -> bool:
-        # Meilisearch's hybrid search, unless pins (emulated) or a sort or
-        # cursor (which hybrid ranking can't follow) are involved.
-        return (
-            isinstance(spec.query, Hybrid)
-            and isinstance(spec.query.text, TextNode)
-            # Only the semantic side should exclude documents without vectors.
-            and not index.get_field(spec.query.vector.field).null
-            and not spec.sort
-            and spec.after is None
-        )
 
     def check(self) -> list[Issue]:
         try:

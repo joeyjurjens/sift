@@ -17,7 +17,13 @@ from python_sift.backends.hosted.numbers import (
     histogram_buckets,
     range_spans,
 )
-from python_sift.query.facets import HistogramFacet, RangeFacet, StatsFacet, TermsFacet
+from python_sift.query.facets import (
+    ConditionsFacet,
+    HistogramFacet,
+    RangeFacet,
+    StatsFacet,
+    TermsFacet,
+)
 from python_sift.query.nodes import AnyOf, Node
 from python_sift.results import Bucket, FacetResult, Stats
 from python_sift.schema.fields import Field
@@ -90,6 +96,14 @@ class RangeCounting(Protocol):
 
     def count_queries(self, field: str, spans: Sequence[Span]) -> list[Json]: ...
 
+    def condition_queries(self, conditions: Sequence[Node]) -> list[Json]:
+        """A query per condition, counting the matches that also meet it."""
+        ...
+
+    def total(self, response: Json) -> int:
+        """How many documents a counting query found."""
+        ...
+
     def counts(
         self, field: str, spans: Sequence[Span], responses: Sequence[Json]
     ) -> list[int]:
@@ -119,6 +133,10 @@ class NumericFacets:
             for facet in spec.facets
             if isinstance(facet, HistogramFacet | RangeFacet | StatsFacet)
         ]
+        self.conditions = [
+            facet for facet in spec.facets if isinstance(facet, ConditionsFacet)
+        ]
+        self._met: dict[str, tuple[int, ...]] = {}
         self.with_stats = [
             facet
             for facet in self.facets
@@ -148,7 +166,12 @@ class NumericFacets:
         self._pending = []
 
     def first(self) -> list[Json]:
-        queries = [self.engine.stats_query(facet.field) for facet in self.with_stats]
+        queries = [
+            query
+            for facet in self.conditions
+            for query in self.engine.condition_queries(facet.conditions)
+        ]
+        queries += [self.engine.stats_query(facet.field) for facet in self.with_stats]
         for facet in self.facets:
             if isinstance(facet, RangeFacet):
                 spans = range_spans(self._declared(facet.field), facet.ranges)
@@ -156,6 +179,11 @@ class NumericFacets:
         return queries
 
     def then(self, responses: Sequence[Json]) -> list[Json]:
+        responses = list(responses)
+        for asked in self.conditions:
+            size = len(asked.conditions)
+            taken, responses = responses[:size], responses[size:]
+            self._met[asked.field] = tuple(map(self.engine.total, taken))
         stats = len(self.with_stats)
         for facet, response in zip(self.with_stats, responses[:stats], strict=True):
             self._bounds[facet.field] = self.engine.bounds(facet.field, response)
@@ -172,7 +200,12 @@ class NumericFacets:
 
     def finish(self, responses: Sequence[Json]) -> dict[str, FacetResult]:
         self._read_counts(responses)
-        results = {}
+        results = {
+            field: FacetResult(
+                field, tuple(Bucket(n, count) for n, count in enumerate(counts))
+            )
+            for field, counts in self._met.items()
+        }
         for facet in self.facets:
             buckets = [
                 Bucket(span.key, count)

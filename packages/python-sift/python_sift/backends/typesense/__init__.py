@@ -24,11 +24,15 @@ How sift maps onto Typesense:
   ``sift_geo_<field>`` geopoint, and ``sift_present`` lists the fields that
   have a value, which is how ``exists`` is filtered.
 - Typesense has no NOT in filters, so negations are pushed down to the
-  leaves (``!=``, ``:!=[...]``, opposite comparisons). Negated ``startswith``
-  and geo filters raise ``UnsupportedFeature``.
+  leaves (``!=``, ``:!=[...]``, opposite comparisons). Negated geo filters
+  raise ``UnsupportedFeature``.
+- Nested elements are stored as an ``object[]``, and the combinations of
+  each element's values in ``sift_match_<field>_...`` (``elements``), which
+  ``match()`` filters by where it can.
 - Field boosts become ``query_by_weights`` (integers, boost x 10).
-- Typesense has one query string per search. sift combines separate
-  searches for Boolean text queries and typed ``or`` alternatives.
+- Typesense has one query string per search. Whole keyword values and
+  analyzed fields are searches of their own (``query.tiers``); Boolean text
+  queries raise ``UnsupportedFeature`` and a typed ``or`` is a plain word.
 - Multi-select, histogram, range and stats facets are emulated with extra
   searches, sent with the search in one multi-search request; histogram
   buckets take a second one, once the field's bounds are known.

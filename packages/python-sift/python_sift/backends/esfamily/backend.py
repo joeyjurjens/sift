@@ -60,7 +60,6 @@ from python_sift.exceptions import (
     BackendError,
     ConfigurationError,
     DocumentError,
-    UnsupportedFeature,
 )
 from python_sift.query import typos
 from python_sift.query.embedding import find_text
@@ -560,8 +559,6 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         prefix: str,
         size: int,
     ) -> list[Bucket]:
-        """Use a terms aggregation when it proves the top matches, otherwise
-        walk the distinct values in key order for exact cross-shard counts."""
         if index.get_field(field).element.type_name not in TEXT_TYPES:
             return super()._facet_values(index, spec, field, prefix, size)
         # The pattern counts any non-ASCII-alphanumeric as a word boundary;
@@ -582,47 +579,22 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
             self._check_search(response)
             return response["aggregations"][name]
 
+        matching: list[Bucket] = []
         # İ can account for two code points in a lowercased prefix.
         if "i\u0307" not in prefix.lower():
             terms["include"] = word_prefix_pattern(prefix)
-            for count in dict.fromkeys((wanted, FACET_SCAN)):
-                terms["size"] = count
-                values = fetch()["values"]
-                matching = [
-                    Bucket(item["key"], item["doc_count"])
-                    for item in values["buckets"]
-                    if value_matches(item["key"], prefix)
-                ]
-                if not values.get("doc_count_error_upper_bound") and (
-                    len(matching) >= size or not values.get("sum_other_doc_count")
-                ):
-                    return matching[:size]
-
-        # Composite aggregations must be top-level. Facet selections are
-        # already filters on the query for a value lookup.
-        composite: Json = {
-            "size": FACET_SCAN,
-            "sources": [{"value": {"terms": {"field": terms["field"]}}}],
-        }
-        body["aggs"][name] = {"composite": composite}
-        best: list[Bucket] = []
-        for _ in range(10):
-            values = fetch()
-            best.extend(
-                Bucket(item["key"]["value"], item["doc_count"])
+        for count in dict.fromkeys((wanted, FACET_SCAN)):
+            # Each shard lists as many, so their sums hold for the top ones.
+            terms.update(size=count, shard_size=FACET_SCAN)
+            values = fetch()["values"]
+            matching = [
+                Bucket(item["key"], item["doc_count"])
                 for item in values["buckets"]
-                if value_matches(item["key"]["value"], prefix)
-            )
-            best.sort(key=lambda item: (-item.count, item.value))
-            del best[size:]
-            if len(values["buckets"]) < FACET_SCAN or "after_key" not in values:
-                return best
-            composite["after"] = values["after_key"]
-        raise UnsupportedFeature(
-            "searching more than 10,000 facet values with uncertain counts",
-            backend=self.alias,
-            hint="Choose a longer prefix or narrow the search with filters.",
-        )
+                if value_matches(item["key"], prefix)
+            ]
+            if len(matching) >= size or not values.get("sum_other_doc_count"):
+                break
+        return matching[:size]
 
     def _without_hits(self) -> Json:
         """The options of a request that only needs what it aggregates."""

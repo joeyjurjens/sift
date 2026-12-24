@@ -56,7 +56,9 @@ def emulate(
                     and word not in common
                     and not word.isdigit()
                 )
-    frequent = [word for word, _ in counts.most_common(node.terms)]
+    # Meilisearch ignores the words of a query after the tenth.
+    most = min(node.terms, 10) if backend.family == "meilisearch" else node.terms
+    frequent = [word for word, _ in counts.most_common(most)]
     excluded = Not(DocumentIds(node.ids))
     if not frequent:
         return replace(spec, query=None, filters=(*spec.filters, DocumentIds(())))

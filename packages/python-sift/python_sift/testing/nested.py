@@ -8,7 +8,7 @@ import pytest
 from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.exceptions import UnsupportedFeature
-from python_sift.query.nodes import Match, Node, Phrase
+from python_sift.query.nodes import Match, Node
 from python_sift.query.search import Search
 from python_sift.schema.fields import KeywordField, TextField
 from python_sift.schema.index import Index
@@ -135,7 +135,8 @@ class NestedConformance(ConformanceBase):
             (1, True),
             (1, False),
         ]
-        assert counts.stats and (counts.stats.min, counts.stats.max) == (3, 5)
+        # Those of the matching products, whichever variant has them.
+        assert counts.stats and (counts.stats.min, counts.stats.max) == (0, 5)
         assert not picked.facet(red, bands.select((None, 3))).execute().hits
         by_color = picked.facet(red, variants.stock.histogram(interval=2)).execute()
         assert [
@@ -243,14 +244,12 @@ class NestedConformance(ConformanceBase):
                 {
                     "id": "2",
                     "brand": "Atlas",
-                    "variants": [{"sku": "AB13", "name": "Lamp desk"}],
+                    "variants": [{"sku": "AB13", "name": "Lamp stand"}],
                 },
             ],
         )
         by_code = products.query("AB12", fields=[Product.variants.sku])
-        by_name = products.query(
-            Phrase("desk lamp", (Product.variants.name.boosted(1),))
-        )
+        by_name = products.query(Match("desk", (Product.variants.name.boosted(1),)))
         for search in (by_code, by_name):
             only = search.only(Product.brand)
             for result in (only.execute(), run_async(backend, only.aexecute())):

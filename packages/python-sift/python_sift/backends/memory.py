@@ -38,6 +38,7 @@ from python_sift.query.evaluate import (
 )
 from python_sift.query.facets import (
     CalendarInterval,
+    ConditionsFacet,
     Facet,
     HistogramFacet,
     RangeFacet,
@@ -599,6 +600,17 @@ class MemoryBackend(BaseBackend):
             for field, select in selections.items()
             if not (own_excluded and field == facet.field)
         ]
+        if isinstance(facet, ConditionsFacet):
+            tests = [PredicateCompiler().compile(node) for node in facet.conditions]
+            met = [
+                {**data, ID_KEY: doc_id}
+                for doc_id, data, _ in matched
+                if all(select(data) for select in active)
+            ]
+            return FacetResult(
+                facet.field,
+                tuple(Bucket(n, sum(map(test, met))) for n, test in enumerate(tests)),
+            )
         counts: Counter[Any] = Counter()
         seen: list[Any] = []
         for _, data, _ in matched:

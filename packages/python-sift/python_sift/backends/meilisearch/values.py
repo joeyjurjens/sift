@@ -18,6 +18,10 @@ KEY_FIELD = "sift_key"
 """The primary key, also what id filters and sorting use: the id spelled
 in characters Meilisearch neither refuses in a key nor folds in a filter
 (``document_key``)."""
+ALL_FIELD = "sift_all"
+"""True in every document. Meilisearch cuts the total of a search off at
+``maxTotalHits``, but counts facet values in full, so this one's count is the
+exact total."""
 MAX_FACET_BYTES = 468
 """Meilisearch filters and facets by a string's first 468 bytes (milli's
 ``MAX_FACET_VALUE_LENGTH``)."""

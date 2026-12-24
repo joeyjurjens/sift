@@ -6,6 +6,7 @@ Backend behaviour lives in the shared conformance suite (see test_memory.py).
 import asyncio
 import datetime as dt
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 
@@ -353,46 +354,33 @@ def test_hybrid_pages_use_both_ranks_and_keep_facet_selections():
     assert [hit.id for hit in grouped] == list(winners.values())
 
 
-def test_hybrid_finds_the_vector_rank_of_a_late_text_match():
+def test_hybrid_pages_are_exact_past_the_fused_window(monkeypatch):
     rows = [
-        {**PLACES[0], "id": str(i), "embedding": (1.0, 0.0, 0.0)} for i in range(1001)
+        {**PLACES[0], "id": f"{i:03}", "embedding": (1.0, i / 1000, 0.0)}
+        for i in range(400)
     ]
     indexing.update(PlaceIndex, rows)
-    last = PlaceIndex.search("cottage").page(1, size=1001).execute().hits[-1].id
-    indexing.update(PlaceIndex, [{**rows[int(last)], "embedding": (0.0, 1.0, 0.0)}])
-    mixed = PlaceIndex.search().hybrid(
-        "cottage", PlaceIndex.embedding.nearest([0, 1, 0], k=1)
-    )
-    first = mixed.page(1, size=1).execute()
-    assert first.hits[0].id == last
-    assert first.total_is_exact and first.total == 1001
-    assert mixed.page(1001, size=1).execute().hits[0].id != last
-
-
-def test_async_hybrid_searches_run_both_sides_at_once():
-    from python_sift.query import hybrid
-
-    indexing.update(PlaceIndex, PLACES)
+    near = PlaceIndex.embedding.nearest([0, 1, 0], k=3)
+    mixed = PlaceIndex.search().hybrid("cottage", near)
     backend = PlaceIndex.search().get_backend()
-    both_started = asyncio.Event()
-    started = 0
+    execute = backend.execute
+    asked: list[Any] = []
 
-    class Waiting:
-        features = backend.features
+    def recorded(index, spec):
+        asked.append(spec)
+        return execute(index, spec)
 
-        async def aexecute(self, index, spec):
-            nonlocal started
-            started += 1
-            if started == 2:
-                both_started.set()
-            await asyncio.wait_for(both_started.wait(), timeout=1)
-            return await backend.aexecute(index, spec)
-
-    search = PlaceIndex.search().hybrid(
-        "sea", PlaceIndex.embedding.nearest([1.0, 0.0, 0.0], k=4)
-    )
-    results = asyncio.run(hybrid.aexecute(Waiting(), PlaceIndex, search.spec))  # ty: ignore[invalid-argument-type]
-    assert results.total >= 1
+    monkeypatch.setattr(backend, "execute", recorded)
+    seen: list[str] = []
+    for number in range(1, 11):
+        asked.clear()
+        page = execute(PlaceIndex, mixed.page(number, size=41).spec)
+        assert page.total == 400 and page.total_is_exact
+        assert len(asked) <= 4
+        seen += [hit.id for hit in page]
+    assert sorted(seen) == [row["id"] for row in rows]
+    # The nearest are last in the text's order, below what is fused.
+    assert {"397", "398", "399"} <= set(seen[:6])
 
 
 def test_hybrid_searches_refuse_sorts_and_cursors_as_they_are_built():
@@ -407,3 +395,100 @@ def test_hybrid_searches_refuse_sorts_and_cursors_as_they_are_built():
     following = by_price.execute().next_cursor
     with pytest.raises(sift.InvalidSearch, match="instead of after"):
         PlaceIndex.search().after(following).hybrid("sea", near)
+
+
+def test_searches_side_by_side_share_their_rounds_and_keep_their_errors():
+    from python_sift.backends.base.steps import Call, Round, arun, lockstep, run
+
+    sent: list[list[Any]] = []
+
+    def send(requests):
+        sent.append(requests)
+        return [request * 10 for request in requests]
+
+    async def asend(requests):
+        return send(requests)
+
+    engine = object()
+
+    def search(*rounds, fails=False):
+        found = []
+        for requests in rounds:
+            found += yield Round(engine, list(requests), send, asend)
+        if fails:
+            try:
+                yield Call(lambda: 1 / 0, lambda: asyncio.sleep(1 / 0))
+            except ZeroDivisionError:
+                found.append("failed")
+        return found
+
+    def both():
+        inner = lockstep([search([1], [2]), search([3, 4])])
+        return lockstep([inner, search([5], fails=True)])
+
+    expected = [[[10, 20], [30, 40]], [50, "failed"]]
+    assert run(both()) == expected
+    assert sent == [[1, 3, 4, 5], [2]]
+    assert asyncio.run(arun(both())) == expected
+    with pytest.raises(TypeError):
+        run(lockstep([search([1]), search([None])]))
+
+
+def rugs(count: int, **changes: Any) -> list[dict[str, Any]]:
+    return [
+        {
+            **PLACES[0],
+            "id": f"{i:04}",
+            "title": "red rug",
+            "body": "",
+            "kind": f"kind{i % 90}",
+            "embedding": (1.0, i / count, 0.0),
+            **changes,
+        }
+        for i in range(count)
+    ]
+
+
+def walked(search: sift.Search[Any], size: int = 50) -> tuple[list[str], int]:
+    seen: list[str] = []
+    number = 1
+    while True:
+        page = search.page(number, size=size).execute()
+        seen += [hit.id for hit in page]
+        if len(page) < size:
+            return seen, page.total
+        number += 1
+
+
+def test_hybrid_groups_stay_unique_past_the_fused_window():
+    indexing.update(PlaceIndex, rugs(700))
+    near = PlaceIndex.embedding.nearest([0, 1, 0], k=5)
+    mixed = PlaceIndex.search().hybrid("rug", near).collapse(PlaceIndex.kind)
+    seen: list[str] = []
+    for number in range(1, 12):
+        page = mixed.page(number, size=10).execute()
+        assert page.total == 90
+        seen += [hit.doc.kind for hit in page]
+    assert len(seen) == len(set(seen)) == 90
+
+
+def test_hybrid_keeps_to_the_words_it_settled_on():
+    hats = [{**row, "id": f"hat{row['id']}", "title": "red hat"} for row in rugs(30)]
+    indexing.update(PlaceIndex, [*rugs(251), *hats])
+    relaxed = sift.Match("red rug", operator=sift.Operator.AND, relax=True)
+    near = PlaceIndex.embedding.nearest([0, 1, 0], k=1)
+    seen, total = walked(PlaceIndex.search().hybrid(relaxed, near))
+    assert total == len(seen) == 251
+    assert not any(key.startswith("hat") for key in seen)
+
+
+def test_every_pin_leads_a_hybrid_search():
+    others = [{**row, "id": f"x{row['id']}", "title": "blue"} for row in rugs(300)]
+    indexing.update(PlaceIndex, [*rugs(400), *others])
+    near = PlaceIndex.embedding.nearest([0, 1, 0], k=5)
+    mixed = PlaceIndex.search().hybrid("rug", near).filter(PlaceIndex.price > 0)
+    assert mixed.spec.query is not None
+    pins = tuple(row["id"] for row in others)
+    seen, total = walked(mixed.query(sift.Pinned(pins, mixed.spec.query)))
+    assert tuple(seen[:300]) == pins
+    assert total == len(seen) == len(set(seen)) == 700

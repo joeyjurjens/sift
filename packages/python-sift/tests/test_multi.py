@@ -11,7 +11,6 @@ from python_sift.backends.base.features import Feature, Limits
 from python_sift.backends.base.handler import backends
 from python_sift.exceptions import InvalidSearch, UnsupportedFeature
 from python_sift.query import rewrite
-from python_sift.query.nodes import Match
 from python_sift.query.search import SearchSpec
 from python_sift.results import Results
 from python_sift.testing import PLACES, ConformancePlaceIndex
@@ -475,7 +474,7 @@ def test_conflicting_cached_pages_retry_every_search_without_cache(
     assert set(fresh) == {(PlaceIndex, 1), (GuideIndex, 1), (PlaceIndex, 2)}
 
 
-@pytest.mark.parametrize("mode", ["plain", "native", "rewriter", "minimum", "nearest"])
+@pytest.mark.parametrize("mode", ["plain", "native", "rewriter", "nearest"])
 def test_extra_pages_skip_facet_counts_only_when_selections_keep_their_meaning(
     monkeypatch, mode
 ):
@@ -491,13 +490,6 @@ def test_extra_pages_skip_facet_counts_only_when_selections_keep_their_meaning(
         search = search.native(lambda request: request)
     elif mode == "rewriter":
         monkeypatch.setattr(rewrite, "rewriters", [lambda index, spec, backend: spec])
-    elif mode == "minimum":
-        backend.features = replace(
-            backend.features,
-            supported=backend.features.supported - {Feature.TEXT_MINIMUM_MATCH},
-            emulated=backend.features.emulated | {Feature.TEXT_MINIMUM_MATCH},
-        )
-        search = search.query(Match("sea city", at_least=1))
     elif mode == "nearest":
         search = search.query(PlaceIndex.embedding.nearest([1, 0, 0], k=3))
 

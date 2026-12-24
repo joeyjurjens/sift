@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.steps import Call, Steps
 from python_sift.exceptions import InvalidSearch
-from python_sift.query import keywords, localize, picking, ranking
+from python_sift.query import keywords, localize, picking
 from python_sift.query.nodes import (
     Autocomplete,
     FieldBoost,
@@ -267,8 +267,5 @@ def _cheapest(
             fields=stored_names(search.index, fields),
         )
     # A hook edits the request it was written for, which may be its facets,
-    # sort or highlights: they stay. Boosts the engine can't apply never
-    # reach the request, and would have sift fetch every match to rank it.
-    return replace(
-        spec, boosts=ranking.for_counts(search.get_backend().features, spec.boosts)
-    )
+    # sort or highlights: they stay.
+    return spec

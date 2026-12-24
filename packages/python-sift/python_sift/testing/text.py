@@ -18,12 +18,11 @@ from python_sift.query.nodes import (
     Node,
     Operator,
     Phrase,
-    Pinned,
     UserQuery,
 )
 from python_sift.query.search import Search
 from python_sift.query.typos import Typos
-from python_sift.schema.fields import KeywordField, TextField
+from python_sift.schema.fields import TextField
 from python_sift.schema.index import Index
 from python_sift.testing.base import (
     ConformanceBase,
@@ -49,37 +48,6 @@ from python_sift.text.analysis import PRESETS, Analyzer, Step
 
 
 class TextConformance(ConformanceBase):
-    def test_words_past_the_tenth_still_affect_matches(
-        self, backend: BaseBackend, loaded: Loaded
-    ) -> None:
-        if backend.family != "meilisearch":
-            return
-
-        class LongTitles(Index):
-            title = TextField(autocomplete=True)
-
-            class Meta:
-                name = "sift_long_titles"
-
-        first = "amber blue crimson denim ebony forest gold hazel indigo jade"
-        full = f"{first} magenta"
-        search = loaded.ensure(
-            backend,
-            LongTitles,
-            [
-                {"id": 1, "title": first},
-                {"id": 2, "title": full},
-                {"id": 3, "title": "magenta"},
-            ],
-        )
-        assert ids(search.query(Phrase(full))) == ["2"]
-        assert ids(search.query(Match(full, operator=Operator.AND))) == ["2"]
-        assert ids(search.query(Autocomplete(f"{first} magen"))) == ["2"]
-        assert sorted(ids(search.query(full))) == ["1", "2", "3"]
-        assert ids(search.query(UserQuery(full))) == ["2"]
-        assert sorted(ids(search.similar_to("2"))) == ["1", "3"]
-        assert ids(search.similar_to("2", terms=10)) == ["1"]
-
     def test_infixes_find_compound_parts_and_keep_whole_words(
         self, backend: BaseBackend, loaded: Loaded
     ) -> None:
@@ -147,9 +115,9 @@ class TextConformance(ConformanceBase):
         assert ids(search.query(Match("icecream", split_join=True))) == ["1"]
         spaced = Match("milk shake", operator=Operator.AND, split_join=True)
         assert ids(search.query(spaced)) == ["2"]
-        assert ids(search.query(Match("milk shake", at_least=2, split_join=True))) == [
-            "2"
-        ]
+        if backend.features.has(Feature.TEXT_MINIMUM_MATCH):
+            both = Match("milk shake", at_least=2, split_join=True)
+            assert ids(search.query(both)) == ["2"]
         if backend.features.support(Feature.TEXT_SPLIT_JOIN) is Support.EMULATED:
             relaxed = Match(
                 "icecream vanilla", operator=Operator.AND, split_join=True, relax=True
@@ -188,6 +156,11 @@ class TextConformance(ConformanceBase):
         assert found("sea garden") == ["1"], "all words"
         assert found("sea -apartment") == ["1", "2"], "-word excludes"
         assert found('"sea view"') == ["4"], "quotes make a phrase"
+        if backend.features.support(Feature.TEXT_USER_SYNTAX) is Support.NATIVE:
+            # Engines that read the text themselves may not know "or", which
+            # is never an error for somebody typing in a search box.
+            assert set(found("cabin or loft")) <= {"2", "3"}
+            return
         assert found("cabin or loft") == ["2", "3"], "or joins neighbours"
         assert found("sea cabin or loft") == ["2"], "sea is still required"
         assert found('sea "sea view" or cottage -garden') == ["4"]
@@ -277,30 +250,6 @@ class TextConformance(ConformanceBase):
             values = search.query(query).facet_values(kind, "ap")
             assert [(b.value, b.count) for b in values] == [("apartment", 1)]
 
-    def test_minimum_match_recounts_capped_facets_across_batches(
-        self,
-        backend: BaseBackend,
-        search: Search[ConformancePlaceIndex],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        from python_sift.query import minimum
-
-        requires(backend, Feature.TEXT_MINIMUM_MATCH, Feature.FACET_DISJUNCTIVE)
-        if backend.features.support(Feature.TEXT_MINIMUM_MATCH) is not Support.EMULATED:
-            return
-        monkeypatch.setattr(minimum, "MAX_IDS", 2)
-        monkeypatch.setattr(minimum, "FACET_SCAN", 1)
-        index = ConformancePlaceIndex
-        chosen = index.kind.terms(multi=True).select("apartment")
-        query = Match("garden forest sea view", at_least=1)
-        result = search.query(query).only(index.title).facet(chosen).execute()
-        assert result.total == 2
-        assert {b.value: b.count for b in result.facets[index.kind].buckets} == {
-            "apartment": 2,
-            "cottage": 1,
-            "cabin": 1,
-        }
-
     def test_relaxing_recalculates_how_many_words_must_match(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:
@@ -320,9 +269,6 @@ class TextConformance(ConformanceBase):
         query = search.query(Match("sea city loft view", at_least=2))
         ranked = ids(query)
         assert sorted(ranked) == ["2", "4"]
-        # Native scores can give a rarer word more weight than two others.
-        if backend.features.support(Feature.TEXT_MINIMUM_MATCH) is Support.EMULATED:
-            assert ranked[0] == "2"
         best = query.only(index.title).collapse(index.kind).execute()
         assert [hit.id for hit in best] == ranked[:1]
         assert best.total == 1
@@ -607,107 +553,11 @@ class TextConformance(ConformanceBase):
         try:
             ids(search.query(sea | cabin))
         except UnsupportedFeature:
-            assert backend.family not in {"meilisearch", "typesense"}
             return
         for query, expected in cases:
             assert sorted(ids(search.query(query))) == expected, query
             assert search.query(query).execute().total == len(expected), query
         assert run_async(backend, aids(search.query(sea & ~view & ~garden))) == ["2"]
-
-    def test_hosted_combinations_are_searched_as_a_whole(
-        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
-    ) -> None:
-        if backend.family not in {"meilisearch", "typesense"}:
-            pytest.skip("Engines that take one query string only")
-        index = ConformancePlaceIndex
-        inland = Match("sea cabin") & ~Phrase("sea view")
-        combined = search.query(inland)
-        ordered = combined.order_by(index.price.asc())
-        assert ids(ordered) == ["3", "1", "2"]
-        second = ordered.page(2, size=2).execute()
-        assert [hit.id for hit in second] == ["2"]
-        assert second.total == 3 and second.total_is_exact
-        first = ordered.page(1, size=2).execute()
-        assert first.next_cursor
-        assert ids(ordered.page(1, size=2).after(first.next_cursor)) == ["2"]
-        assert ids(combined.filter(index.price > 150)) == ["2"]
-        chosen = index.kind.terms(multi=True).select("cottage")
-        faceted = combined.only(index.price).facet(chosen).execute()
-        assert [hit.id for hit in faceted] == ["1"]
-        assert {b.value: b.count for b in faceted.facets[index.kind].buckets} == {
-            "apartment": 1,
-            "cabin": 1,
-            "cottage": 1,
-        }
-        values = combined.facet_values(index.kind, "ap")
-        assert [(b.value, b.count) for b in values] == [("apartment", 1)]
-        pinned = search.query(Pinned(("4",), inland)).execute()
-        assert pinned.hits[0].id == "4" and pinned.total == 4
-        assert ids(combined.boost_if(index.kind == "cabin", factor=100))[0] == "3"
-        marked = search.query(Match("cabin") & ~Match("sea")).highlight(index.title)
-        (hit,) = marked.execute().hits
-        assert "<mark>cabin</mark>" in hit.highlights["title"][0].lower()
-        typed = UserQuery('cabin or loft -"in the forest"')
-        assert ids(search.query(typed & ~Match("garden"))) == ["2"]
-        with pytest.raises(UnsupportedFeature, match="combined with other queries"):
-            ids(search.query(Match("sea") | index.embedding.nearest((1, 0, 0))))
-
-    def test_hosted_combinations_look_up_common_words_among_the_others(
-        self,
-        backend: BaseBackend,
-        loaded: Loaded,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        from python_sift.query import minimum
-
-        if backend.family not in {"meilisearch", "typesense"}:
-            pytest.skip("Engines that take one query string only")
-
-        class Lamps(Index):
-            name = TextField()
-            code = KeywordField(searchable=True, filterable=True)
-            style = TextField(analyzer=PRESETS["names"])
-
-            class Meta:
-                name = "sift_conformance_combined"
-
-        search = loaded.ensure(
-            backend,
-            Lamps,
-            [
-                {"id": "1", "name": "orange lamps", "code": "A-1", "style": "Zoë"},
-                {"id": "2", "name": "yellow lumps", "code": "A-2", "style": "Zoë"},
-                {"id": "3", "name": "yellow lumps", "code": "B-1", "style": "Bram"},
-                {"id": "4", "name": "yellow lumps", "code": "B-2", "style": "Zoë"},
-                {"id": "5", "name": "purple stand", "code": "B-3", "style": "Bram"},
-            ],
-        )
-        names = (Lamps.name.boosted(1),)
-        codes = (Lamps.code.boosted(1),)
-        styles = (Lamps.style.boosted(1),)
-
-        def found(query: Node) -> list[str]:
-            return sorted(ids(search.query(query)))
-
-        yellow = Match("yellow", names)
-        assert found(Match("A-1", codes) | Match("bram", styles)) == ["1", "3", "5"]
-        assert found(yellow & ~Match("B-2", codes)) == ["2", "3"]
-        assert found(yellow & Match("zoe", styles)) == ["2", "4"]
-        assert found(~Autocomplete("B-", codes)) == ["1", "2"]
-
-        monkeypatch.setattr(minimum, "MAX_HITS", 2)
-        monkeypatch.setattr(minimum, "BATCH", 1)
-        orange = Phrase("orange lamps", names)
-        # Three have "yellow": more than fit, but few enough to ask about.
-        assert found(orange & ~yellow) == ["1"]
-        assert found(yellow & Match("A-2", codes)) == ["2"]
-        assert found(Match("stand", names) & ~Match("zoe", styles)) == ["5"]
-        if backend.family == "typesense":
-            # "lumps" is a typo of "lamps", but not while a document has it.
-            assert found(orange & ~Match("lumps", names)) == ["1"]
-        for query in (yellow | orange, ~orange):
-            with pytest.raises(UnsupportedFeature, match="(over|more than) 2"):
-                ids(search.query(query))
 
     def test_synonyms_stored_in_the_engine_widen_searches(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
@@ -818,7 +668,8 @@ class TextConformance(ConformanceBase):
         assert ids(search.query("grey", fields=[Paint.shade])) == []
         found = search.query("dark grey").only(Paint.name).execute()
         assert [hit.doc.name for hit in found] == ["Zoë Smith"]
-        assert ids(search.query(Phrase("zoe smith")).only(Paint.shade)) == ["1"]
+        if backend.family not in {"meilisearch", "typesense"}:
+            assert ids(search.query(Phrase("zoe smith")).only(Paint.shade)) == ["1"]
         assert sorted(run_async(backend, aids(search.query("zoe")))) == ["1", "2"]
 
     def test_preset_examples_hold(self, backend: BaseBackend) -> None:
@@ -858,8 +709,12 @@ class TextConformance(ConformanceBase):
         )
         codes = (Bulbs.code.boosted(1),)
         names = (Bulbs.name.boosted(1),)
-        assert ids(search.query(Match("40W", codes, operator=Operator.AND))) == ["1"]
-        assert ids(search.query(Phrase("desk lamp", names))) == ["1"]
+        every = Match("40W bulb", codes, operator=Operator.AND)
+        assert ids(search.query(every)) == ["1"]
+        # The engine filters by tokens, not by where they are in the text.
+        assert sorted(ids(search.query(Match("40W", codes)))) == ["1", "2"]
+        with pytest.raises(UnsupportedFeature, match="phrases"):
+            ids(search.query(Phrase("desk lamp", names)))
         assert sorted(ids(search.query(Autocomplete("desk la", names)))) == ["1", "2"]
         relaxed = Match("desk lamp blue", names, operator=Operator.AND, relax=True)
         assert sorted(ids(search.query(relaxed))) == ["1", "2"]

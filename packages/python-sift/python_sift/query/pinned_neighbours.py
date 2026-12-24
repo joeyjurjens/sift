@@ -14,18 +14,17 @@ multi-select facet with a selection needs a list of its own: without that
 selection, other documents are pinned and nearest.
 """
 
-import asyncio
 from collections.abc import Iterable
 from dataclasses import replace
 from itertools import batched
 from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.facet_values import count_values
-from python_sift.backends.base.steps import Call, Steps, arun, run
+from python_sift.backends.base.steps import Steps, lockstep, run
 from python_sift.exceptions import UnsupportedFeature
 from python_sift.query import hybrid
 from python_sift.query.facets import Facet, RangeFacet, TermsFacet, selection_filters
-from python_sift.query.minimum import _merged
+from python_sift.query.merging import merged
 from python_sift.query.nodes import DocumentIds, Nearest, NearestText, Pinned
 from python_sift.query.range_selection import marked
 from python_sift.results import Bucket, FacetResult, FacetResults, Results
@@ -134,11 +133,8 @@ def _ranking[I: "Index"](
     ]
     searches = [vector, *lookups]
 
-    async def together() -> list[Results[I]]:
-        return await asyncio.gather(*(backend.aexecute(index, s) for s in searches))
-
-    near, *found = yield Call(
-        lambda: [backend.execute(index, s) for s in searches], together
+    near, *found = yield from lockstep(
+        backend._search_steps(index, one) for one in searches
     )
     for chunk, results in zip(chunks, found, strict=True):
         _require_all(backend, chunk, results)
@@ -168,7 +164,7 @@ def _counted(backend: "BaseBackend", facet: Facet, found: Results[Any]) -> Facet
 
     if isinstance(facet, TermsFacet):
         values = count_values(backend, found, facet.field, "")
-        return _merged(backend, facet, [FacetResult(facet.field, tuple(values))])
+        return merged(backend, facet, [FacetResult(facet.field, tuple(values))])
     rows = [(hit.id, hit.doc._data, hit.score) for hit in found]
     return marked(facet, MemoryBackend.count_facet(facet, rows, {}))
 
@@ -198,10 +194,7 @@ def search[I: "Index"](
         ),
     ]
 
-    async def together() -> list[Results[I]]:
-        return await asyncio.gather(*map(arun, rankings))
-
-    main, *own = yield Call(lambda: [run(ranking) for ranking in rankings], together)
+    main, *own = yield from lockstep(rankings)
     source = {facet.field: found for facet, found in zip(apart, own, strict=True)}
     hits = main.hits
     if spec.collapse is not None:

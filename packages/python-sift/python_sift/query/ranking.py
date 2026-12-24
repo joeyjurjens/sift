@@ -18,13 +18,10 @@ results. Pinned documents keep their places whatever the boosts are.
 
 import datetime as dt
 import math
-import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from functools import cached_property
 from typing import Any
 
-from python_sift.backends.base.features import Feature, Features, Support
 from python_sift.query.nodes import (
     And,
     Compare,
@@ -35,11 +32,9 @@ from python_sift.query.nodes import (
     Not,
     Or,
     Pinned,
-    UserQuery,
     typed_text,
 )
 from python_sift.schema.fields import GeoPoint
-from python_sift.text.words import WORD, words
 
 MIN_FACTOR = 0.001
 MAX_FACTOR = 1000.0
@@ -104,90 +99,8 @@ class ExactBoost:
     factor: float
 
 
-@dataclass(frozen=True)
-class ProximityBoost:
-    field: str
-    weight: float
-    terms: tuple[str, ...] = ()
-    fallback: str | None = None
-    alternatives: tuple[tuple[tuple[str, ...], ...], ...] = ()
-
-    @cached_property
-    def _positions(self) -> dict[str, list[int]]:
-        positions: dict[str, list[int]] = {}
-        # Visit repeated words backwards so one occurrence can't match twice.
-        for i in reversed(range(len(self.terms))):
-            positions.setdefault(self.terms[i], []).append(i)
-        return positions
-
-    def factor(self, value: Any) -> float:
-        """The tightest ordered occurrence in any single stored value."""
-        if not value or (not self.alternatives and len(self.terms) < 2):
-            return 0.0
-        positions = self._positions
-        best = 0.0
-        for text in value if isinstance(value, list | tuple) else (value,):
-            if not text:
-                continue
-            text = unicodedata.normalize("NFC", text)
-            if self.alternatives:
-                best = max(best, self._syntax_lift(words(text)))
-                continue
-            # Only the rightmost start of a prefix can minimize a future span.
-            starts = [-1] * len(self.terms)
-            for end, match in enumerate(WORD.finditer(text)):
-                for i in positions.get(match.group().lower(), ()):
-                    start = starts[i - 1] if i else end
-                    if start < 0:
-                        continue
-                    starts[i] = start
-                    if i == len(self.terms) - 1:
-                        gap = end - start - i
-                        if gap == 0:
-                            return self.weight
-                        best = max(best, self.weight / (1 + gap))
-        return best
-
-    def _syntax_lift(self, tokens: tuple[str, ...]) -> float:
-        # A phrase is one alternative. Keep the cheapest completed prefix at
-        # each position instead of enumerating all combinations of alternatives.
-        savings = [0] * (len(tokens) + 1)
-        best = 0.0
-        for i, group in enumerate(self.alternatives):
-            following = [-1] * (len(tokens) + 1)
-            for start in range(len(tokens)):
-                following[start + 1] = max(following[start + 1], following[start])
-                if savings[start] < 0:
-                    continue
-                for phrase in group:
-                    end = start + len(phrase)
-                    if tokens[start:end] != phrase:
-                        continue
-                    saved = (start if not i else savings[start]) + len(phrase)
-                    following[end] = max(following[end], saved)
-                    if i == len(self.alternatives) - 1 and (i or len(phrase) > 1):
-                        best = max(best, self.weight / (1 + end - saved))
-            savings = following
-        return best
-
-
 type ValueBoost = Boost | DistanceBoost
-type AnyBoost = ValueBoost | ConditionalBoost | ExactBoost | ProximityBoost
-
-
-def proximity(boosts: Iterable[AnyBoost]) -> tuple[ProximityBoost, ...]:
-    return tuple(boost for boost in boosts if isinstance(boost, ProximityBoost))
-
-
-def for_counts(
-    features: Features, boosts: tuple[AnyBoost, ...]
-) -> tuple[AnyBoost, ...]:
-    """Keep the native request intact without reranking for a count."""
-    if features.support(Feature.RANKING_BOOST) is not Support.NATIVE or proximity(
-        boosts
-    ):
-        return ()
-    return boosts
+type AnyBoost = ValueBoost | ConditionalBoost | ExactBoost
 
 
 def checked_weight(weight: float) -> float:
@@ -222,19 +135,6 @@ def resolve_input(
             if text:
                 condition = Compare(boost.field, Comparison.EQ, text)
                 resolved.append(ConditionalBoost(condition, boost.factor))
-        elif isinstance(boost, ProximityBoost):
-            normalized = unicodedata.normalize("NFC", text)
-            if isinstance(organic, UserQuery):
-                from python_sift.query.syntax import parse
-
-                groups = tuple(
-                    tuple(tuple(w.lower() for w in item.words) for item in group)
-                    for group in parse(normalized).groups
-                )
-                if len(groups) > 1 or any(len(p) > 1 for g in groups for p in g):
-                    resolved.append(replace(boost, alternatives=groups))
-            elif len(terms := words(normalized)) >= 2:
-                resolved.append(replace(boost, terms=terms))
         else:
             resolved.append(boost)
     return tuple(resolved)
@@ -277,14 +177,7 @@ def multiplier(
     """What the boosts by value multiply a score by; for the conditional
     ones, see ``python_sift.query.evaluate.condition_factor``."""
     return 1.0 + sum(
-        boost.factor(
-            data.get(boost.field)
-            or (data.get(boost.fallback) if boost.fallback else None)
-        )
-        if isinstance(boost, ProximityBoost)
-        else boost.factor(data.get(boost.field), now)
-        for boost in boosts
-        if isinstance(boost, Boost | DistanceBoost | ProximityBoost)
+        boost.factor(data.get(boost.field), now) for boost in by_value(boosts)
     )
 
 

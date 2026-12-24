@@ -20,6 +20,7 @@ from python_sift.exceptions import UnsupportedFeature
 from python_sift.query import ranking
 from python_sift.query.facets import (
     CalendarInterval,
+    ConditionsFacet,
     Facet,
     HistogramFacet,
     RangeFacet,
@@ -40,6 +41,8 @@ CONDITION = "sift_condition_"
 """Names the queries that conditional boosts test, with their position."""
 PREFILTER = "sift_prefilter"
 """Names the query holding all filters, for a boosted vector query."""
+COUNTED = "sift_counted_"
+"""Names the queries whose matches are counted, with their position."""
 _CALENDAR_GAPS = {
     CalendarInterval.DAY: "+1DAY",
     CalendarInterval.WEEK: "+7DAYS",
@@ -83,6 +86,10 @@ def build_body(index: type["Index"], spec: "SearchSpec") -> Json:
         "fields": ",".join(["id", SOURCE_FIELD, "score", *sort_fields(spec)]),
         "sort": ", ".join(sort_clauses(spec)),
     }
+    for facet in spec.facets:
+        if isinstance(facet, ConditionsFacet):
+            for n, condition in enumerate(facet.conditions):
+                queries[f"{COUNTED}{n}_{facet.field}"] = filters.compile(condition)
     if queries:
         body["queries"] = queries
     facets: Json = {}
@@ -235,6 +242,15 @@ def facet_request(index: type["Index"], facet: Facet) -> Json:
             requests[f"min_{facet.field}"] = f"min({field})"
             requests[f"max_{facet.field}"] = f"max({field})"
         return requests
+    if isinstance(facet, ConditionsFacet):
+        return {
+            f"c{n}_{facet.field}": {
+                "type": "query",
+                "q": f"{{!frange l=1}}if(exists(query(${COUNTED}{n}_{facet.field})),1,0)",
+                "domain": domain,
+            }
+            for n in range(len(facet.conditions))
+        }
     if isinstance(facet, StatsFacet):
         return {
             f"min_{facet.field}": f"min({field})",

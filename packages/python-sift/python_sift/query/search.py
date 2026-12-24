@@ -50,7 +50,6 @@ from python_sift.query.ranking import (
     ConditionalBoost,
     DistanceBoost,
     ExactBoost,
-    ProximityBoost,
     checked_factor,
     checked_weight,
 )
@@ -369,20 +368,6 @@ class Search[I: "Index"]:
         boost = ExactBoost(field.name, checked_factor(factor))
         return self._with(boosts=(*self.spec.boosts, boost))
 
-    def boost_proximity(self, field: Field[Any], *, weight: float = 1.0) -> Self:
-        """Reward query words occurring close together in their typed order.
-
-        Adjacent words earn the full lift. With n words in between the lift
-        is weight / (1 + n). List items are considered separately.
-        """
-        self._require_flag(field.name, "searchable")
-        if self.index.get_field(field.name).element.type_name != "text":
-            raise FieldError(
-                f"boost_proximity() needs a text field, not {field.name!r}."
-            )
-        boost = ProximityBoost(field.name, checked_weight(weight))
-        return self._with(boosts=(*self.spec.boosts, boost))
-
     def only(self, *fields: Field[Any] | type[Object] | str) -> Self:
         """Return only these fields of each document, e.g. to leave a long
         ``body`` out of a result list. The others are ``None`` on the hits.
@@ -614,7 +599,6 @@ class Search[I: "Index"]:
         if (
             backend.features.support(Feature.PAGINATION_SNAPSHOT) is Support.NATIVE
             and self.spec.snapshot is None
-            and not any(isinstance(b, ProximityBoost) for b in self.spec.boosts)
         ):
             search = search.snapshot()
         return search

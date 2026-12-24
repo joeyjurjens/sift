@@ -155,6 +155,16 @@ def selection_filters(
 
 
 @dataclass(frozen=True)
+class ConditionsFacet(Facet):
+    """How many matches also meet each of ``conditions``, which are filters.
+    A bucket's value is the condition's position. sift asks for these itself,
+    to count what an engine's own facets can't (``python_sift.query.picking``)."""
+
+    requires = Feature.FACET_TERMS
+    conditions: tuple[Node, ...] = ()
+
+
+@dataclass(frozen=True)
 class StatsFacet(Facet):
     """The field's minimum and maximum over the matching documents (``FacetResult.stats``),
     e.g. for a range slider."""

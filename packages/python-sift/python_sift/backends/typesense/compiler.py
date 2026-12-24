@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING, Any
 
 from python_sift.backends.base.compiler import Compiler, handles
 from python_sift.backends.hosted import analysis
-from python_sift.backends.hosted.numbers import NUMERIC_SHADOW, number
+from python_sift.backends.hosted.numbers import NUMERIC_SHADOW, number, stored_number
 from python_sift.backends.hosted.text import plain_text, profile_parts
+from python_sift.backends.typesense import elements
 from python_sift.backends.typesense.schema import VECTOR_DISTANCES, elements_name
 from python_sift.backends.typesense.values import (
     GEO_PREFIX,
@@ -113,14 +114,10 @@ def negate(node: Node, alias: str, index: type["Index"]) -> Node:
         if node.lt is not None:
             parts.append(Compare(node.field, Comparison.GTE, node.lt))
         return Or(tuple(parts))
-    if isinstance(node, Exists | DocumentIds):
+    if isinstance(node, Exists | DocumentIds | StartsWith | analysis.Token):
         return Not(node)  # compiled directly
     if isinstance(node, Within):
-        raise UnsupportedFeature(
-            "excluding by match()",
-            backend=alias,
-            hint="Typesense can't negate a filter on nested elements.",
-        )
+        return Not(node)
     raise UnsupportedFeature(
         f"excluding by {type(node).__qualname__}",
         backend=alias,
@@ -166,18 +163,45 @@ class FilterCompiler(Compiler[str]):
             if not child.ids:
                 return _EVERYTHING
             return f"id:!=[{', '.join(id_literal(i) for i in child.ids)}]"
+        if (
+            isinstance(child, Within)
+            and (compiled := self._by_keys(child, ":!=", _EVERYTHING)) is not None
+        ):
+            return compiled
+        if isinstance(child, Within):
+            raise UnsupportedFeature(
+                "excluding by match() with other conditions than equal values",
+                backend=self.alias,
+                hint="Typesense can't negate a filter on nested elements.",
+            )
+        if isinstance(child, StartsWith | analysis.Token):
+            return self.compile(child).replace(":=", ":!=", 1)
         return self.compile(negate(child, self.alias, self.index))
+
+    def _by_keys(self, node: Within, symbol: str, none: str) -> str | None:
+        """A condition on one element as a filter on the stored combinations
+        of its values, or None when they can't answer it."""
+        fields = elements.combined(self.index).get(node.path)
+        keys = elements.wanted(fields, node.path, node.child) if fields else None
+        if fields is None or keys is None:
+            return None
+        if not keys:
+            return none
+        name = elements.attribute(node.path, fields)
+        return f"{name}{symbol}[{', '.join(keys)}]"
 
     @handles(Within)
     def within(self, node: Within) -> str:
+        if (compiled := self._by_keys(node, ":=", NOTHING)) is not None:
+            return compiled
         scoped = ElementFilterCompiler(self.index, self.alias, node.path)
         return f"{elements_name(node.path)}.{{{scoped.compile(node.child)}}}"
 
     @handles(analysis.Token)
     def token(self, node: analysis.Token) -> str:
         name = analysis.attribute(node.field)
-        value = literal(analysis.key(node.value))
-        return f"{name}:{value}*" if node.prefix else f"{name}:={value}"
+        value = literal(analysis.key(node.value, prefix=node.prefix))
+        return f"{name}:={value}{'*' if node.prefix else ''}"
 
     @handles(Compare)
     def compare(self, node: Compare) -> str:
@@ -207,18 +231,41 @@ class FilterCompiler(Compiler[str]):
             and (node.lte is not None or node.lt is not None)
             and not isinstance(self, ElementFilterCompiler)
         ):
-            path = node.field.rpartition(".")[0]
-            if path in self.index.nested_fields() and declared.filterable:
-                return self.within(Within(path, node))
-            if node.lte is not None:
-                return f"{name}:[{self._value(node.field, node.gte)}..{self._value(node.field, node.lte)}]"
-            raise UnsupportedFeature("half-open list ranges", backend=self.alias)
+            # One value between both: apart, two values could each meet one.
+            inner = declared.element
+            if node.lt is not None:
+                return self.span(
+                    node.field,
+                    stored_number(inner, node.gte),
+                    stored_number(inner, node.lt),
+                )
+            return f"{name}:[{self._value(node.field, node.gte)}..{self._value(node.field, node.lte)}]"
         bounds = [
             f"{name}{symbol}{self._value(node.field, value)}"
             for symbol, value in ((":>=", node.gte), (":<=", node.lte), (":<", node.lt))
             if value is not None
         ]
         return " && ".join(bounds) or _EVERYTHING
+
+    def span(self, field: str, lower: float | None, upper: float | None) -> str:
+        """One stored number from ``lower`` up to, not including, ``upper``."""
+        name = attribute(self.index, field)
+        whole = self.index.get_field(field).element.type_name not in (
+            "decimal",
+            "float",
+        )
+
+        def number(value: float) -> str:
+            return str(math.ceil(value)) if whole else repr(float(value))
+
+        if lower is not None and upper is not None:
+            last = math.ceil(upper) - 1 if whole else math.nextafter(upper, -math.inf)
+            return f"{name}:[{number(lower)}..{number(last)}]"
+        if lower is not None:
+            return f"{name}:>={number(lower)}"
+        if upper is not None:
+            return f"{name}:<{number(upper)}"
+        return self.exists(Exists(field))
 
     @handles(Exists)
     def exists(self, node: Exists) -> str:
@@ -227,7 +274,7 @@ class FilterCompiler(Compiler[str]):
     @handles(StartsWith)
     def startswith(self, node: StartsWith) -> str:
         # Quoted, so the prefix can't end the clause and start another.
-        return f"{node.field}:{literal(node.value)}*"
+        return f"{node.field}:={literal(node.value)}*"
 
     @handles(GeoDistance)
     def geo_distance(self, node: GeoDistance) -> str:

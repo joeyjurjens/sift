@@ -1,7 +1,9 @@
+import asyncio
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
+from itertools import batched
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlsplit
 
@@ -13,18 +15,23 @@ from python_sift.backends.base.facet_values import TEXT_TYPES, value_matches
 from python_sift.backends.base.features import Feature, Features, Limits
 from python_sift.backends.base.health import Issue, unreachable
 from python_sift.backends.base.loops import PerLoop
-from python_sift.backends.base.steps import Exchange, aconverse, converse
+from python_sift.backends.base.steps import (
+    Exchange,
+    Round,
+    Steps,
+    aconverse,
+    converse,
+)
 from python_sift.backends.base.writes import Rebuild, WriteResult
 from python_sift.backends.hosted import apply_hooks
 from python_sift.backends.hosted.facets import NumericFacets
 from python_sift.backends.hosted.numbers import facet_value
 from python_sift.backends.hosted.text import matched_words
-from python_sift.backends.memory import MemoryBackend, Row
+from python_sift.backends.typesense import elements
 from python_sift.backends.typesense.compiler import FilterCompiler
 from python_sift.backends.typesense.planning import Plan, RangeCounting, plan
 from python_sift.backends.typesense.results import (
     checked,
-    hit,
     matched_tokens,
     parse_results,
 )
@@ -36,11 +43,19 @@ from python_sift.backends.typesense.schema import (
 from python_sift.backends.typesense.values import Json, filterable_id, joined
 from python_sift.exceptions import BackendError, ConfigurationError, UnsupportedFeature
 from python_sift.query import stopwords, synonyms
-from python_sift.query.facets import HistogramFacet, RangeFacet, TermsFacet
-from python_sift.query.nodes import DocumentIds, Hybrid, NearestText, Pinned, TextNode
+from python_sift.query.facets import TermsFacet
+from python_sift.query.nodes import (
+    Compare,
+    Comparison,
+    DocumentIds,
+    Hybrid,
+    NearestText,
+    Node,
+    Pinned,
+    TextNode,
+)
 from python_sift.query.synonyms import Synonyms
 from python_sift.results import Bucket, Results
-from python_sift.schema.fields import ListField
 from python_sift.schema.index import Document
 
 if TYPE_CHECKING:
@@ -48,7 +63,8 @@ if TYPE_CHECKING:
     from python_sift.schema.index import Index
 
 MAX_PAGE_SIZE = 250
-MAX_COUNTED_DOCUMENTS = 10_000
+MAX_SEARCHES = 50
+"""Searches per multi-search request, Typesense's default limit."""
 NO_STOPWORDS = "siftnostopwordsplaceholder"
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -127,12 +143,10 @@ class TypesenseBackend(BaseBackend):
         ),
         emulated=frozenset(
             {
-                Feature.TEXT_MINIMUM_MATCH,
                 Feature.TEXT_KEYWORD_VALUES,
                 Feature.TEXT_ANALYZERS,
                 Feature.PAGINATION_CURSOR,
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
-                Feature.RANKING_BOOST,
                 Feature.FACET_DISJUNCTIVE,
                 Feature.FACET_SEARCH,
                 Feature.FACET_HISTOGRAM,
@@ -269,6 +283,15 @@ class TypesenseBackend(BaseBackend):
         updates: list[Json] = []
         for spec in schema_fields(index):
             have = existing.get(spec["name"])
+            if (
+                have is None
+                and spec["name"].startswith(elements.PREFIX)
+                and current.get("num_documents")
+            ):
+                raise ConfigurationError(
+                    f"{alias} holds documents stored without what match() needs; "
+                    "rebuild it (sift rebuild)."
+                )
             if have is None:
                 updates.append(spec)
             elif any(have.get(key, False) != value for key, value in spec.items()):
@@ -381,15 +404,33 @@ class TypesenseBackend(BaseBackend):
     ) -> "Results[I]":
         return await aconverse(self._search(index, spec), self._amulti)
 
+    def _engine_steps[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> Steps["Results[I]"]:
+        exchange = self._search(index, spec)
+        try:
+            searches = next(exchange)
+            while True:
+                found = yield Round(self, searches, self._multi, self._amulti)
+                searches = exchange.send(found)
+        except StopIteration as done:
+            return done.value
+
     def _multi(self, searches: list[Json]) -> list[Json]:
-        response = self.client.multi_search.perform(cast(Any, {"searches": searches}))
-        return checked(response)
+        found: list[Json] = []
+        for batch in batched(searches, MAX_SEARCHES):
+            body = cast(Any, {"searches": list(batch)})
+            found += checked(self.client.multi_search.perform(body))
+        return found
 
     async def _amulti(self, searches: list[Json]) -> list[Json]:
-        response = await self.async_client.multi_search.perform(
-            cast(Any, {"searches": searches})
-        )
-        return checked(response)
+        async def perform(batch: tuple[Json, ...]) -> list[Json]:
+            body = cast(Any, {"searches": list(batch)})
+            return checked(await self.async_client.multi_search.perform(body))
+
+        batches = batched(searches, MAX_SEARCHES)
+        found = await asyncio.gather(*map(perform, batches))
+        return [response for batch in found for response in batch]
 
     def _search[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
@@ -405,118 +446,95 @@ class TypesenseBackend(BaseBackend):
             # A pin hidden by a selection may still count for the facet
             # whose own selection is left out.
             search_plan.facets = self.plan(index, requested).facets
-        lists = tuple(
-            facet
-            for facet in spec.facets
-            if isinstance(facet, RangeFacet | HistogramFacet)
-            and isinstance(index.get_field(facet.field), ListField)
-        )
-        scalar = replace(spec, facets=tuple(f for f in spec.facets if f not in lists))
         numeric = NumericFacets(
-            index, scalar, RangeCounting(index, search_plan), backend=self.alias
+            index,
+            spec,
+            RangeCounting(index, search_plan, FilterCompiler(index, self.alias)),
+            backend=self.alias,
         )
         queries = search_plan.queries()
         responses = yield [*queries, *numeric.first()]
-        expanded_counts = {}
-        for facet in spec.facets:
-            if not isinstance(facet, TermsFacet) or not facet.selected:
-                continue
-            query = search_plan.facets.get(facet.field, search_plan.main)
-            response = responses[queries.index(query)]
-            for entry in response.get("facet_counts", []):
-                if entry["field_name"] != facet.field:
-                    continue
-                limit = query["max_facet_values"]
-                inner = index.get_field(facet.field).element
-                counts = entry["counts"]
-                while len(counts) >= limit:
-                    present = {facet_value(inner, str(c["value"])) for c in counts}
-                    if present.issuperset(facet.selected):
-                        break
-                    if limit >= 10_001:
-                        raise UnsupportedFeature(
-                            "selected values outside the first 10,000 facet buckets",
-                            backend=self.alias,
-                        )
-                    # Preserve the match set: another filter can change which
-                    # documents qualify for a vector or typo-tolerant search.
-                    limit = min(10_001, max(100, 10 * limit))
-                    (more,) = yield [
-                        {
-                            **query,
-                            "facet_by": facet.field,
-                            "max_facet_values": limit,
-                            "facet_strategy": "exhaustive",
-                        }
-                    ]
-                    if more["found"] != response["found"]:
-                        raise BackendError(
-                            f"{self.alias}: incomplete selected facet counts."
-                        )
-                    (expanded,) = more["facet_counts"]
-                    counts = expanded_counts[facet.field] = expanded["counts"]
+        expanded_counts = yield from self._selected(
+            index, spec, search_plan, responses[: len(queries)]
+        )
         buckets = numeric.then(responses[len(queries) :])
         counted = (yield buckets) if buckets else []
-        totals = numeric.finish(counted)
-        if lists:
-            rows = yield from self._list_values(
-                index, spec, search_plan, lists, responses[0]
-            )
-            for facet in lists:
-                totals[facet.field] = MemoryBackend.count_facet(facet, rows, {})
         return parse_results(
             index,
             spec,
             search_plan,
             responses[: len(queries)],
-            numeric=totals,
+            numeric=numeric.finish(counted),
             expanded_counts=expanded_counts,
         )
 
-    def _list_values(
+    def _selected(
         self,
         index: type["Index"],
         spec: "SearchSpec",
         search_plan: Plan,
-        facets: tuple[RangeFacet | HistogramFacet, ...],
-        main: Json,
-    ) -> Exchange[list[Json], list[Json], list[Row]]:
-        # Native ranges require a sortable field, which arrays can't be.
-        # Filtering per bucket can also change the text or vector match set.
-        from python_sift.query.search import stored_names
+        responses: Sequence[Json],
+    ) -> Exchange[list[Json], list[Json], dict[str, list[Json]]]:
+        """Counts of selected values that aren't among the most frequent ones
+        a facet lists: a query each, sent together."""
+        queries = search_plan.queries()
+        filters = FilterCompiler(index, self.alias)
+        listed: dict[str, list[Json]] = {}
+        asked: list[tuple[str, Any]] = []
+        searches: list[Json] = []
+        for facet in spec.facets:
+            if not isinstance(facet, TermsFacet) or not facet.selected:
+                continue
+            query = search_plan.facets.get(facet.field, search_plan.main)
+            response = responses[queries.index(query)]
+            inner = index.get_field(facet.field).element
+            counts = next(
+                (
+                    entry["counts"]
+                    for entry in response.get("facet_counts", [])
+                    if entry["field_name"] == facet.field
+                ),
+                [],
+            )
+            if len(counts) < query["max_facet_values"]:
+                continue  # every value is listed
+            present = {facet_value(inner, str(count["value"])) for count in counts}
+            for value in facet.selected:
+                if value in present:
+                    continue
+                clause = filters.compile(Compare(facet.field, Comparison.EQ, value))
+                search = {
+                    **query,
+                    "filter_by": joined([query.get("filter_by"), clause]),
+                    "per_page": 0,
+                }
+                for name in ("facet_by", "max_facet_values", "group_by", "group_limit"):
+                    search.pop(name, None)
+                listed.setdefault(facet.field, list(counts))
+                asked.append((facet.field, inner.to_json(value)))
+                searches.append(search)
+        found = (yield searches) if searches else []
+        for (field, value), response in zip(asked, found, strict=True):
+            listed[field].append({"value": str(value), "count": response["found"]})
+        return listed
 
-        fields = stored_names(index, tuple(f.field for f in facets))
-        query = {
-            **search_plan.counting(),
-            "include_fields": ",".join(("id", *fields)),
-            "per_page": MAX_PAGE_SIZE,
-        }
-        rows: list[Row] = []
-        seen = set()
-        total = (
-            None if spec.collapse or isinstance(spec.query, Pinned) else main["found"]
-        )
-        for page in range(1, -(-MAX_COUNTED_DOCUMENTS // MAX_PAGE_SIZE) + 1):
-            (response,) = yield [{**query, "page": page}]
-            if total is None:
-                total = response["found"]
-            if total > MAX_COUNTED_DOCUMENTS or response["found"] != total:
-                break
-            for raw in response["hits"]:
-                item = hit(index, spec, raw)
-                seen.add(item.id)
-                rows.append((item.id, item.doc._data, None))
-            if len(seen) != len(rows):
-                break
-            if len(rows) == total:
-                return rows
-            if len(response["hits"]) < MAX_PAGE_SIZE:
-                break
-        raise UnsupportedFeature(
-            "counting nested ranges without all matching documents",
-            backend=self.alias,
-            hint="Narrow the search to at most 10,000 matches and retry.",
-        )
+    def keeping(
+        self, index: type["Index"], nodes: Sequence[Node]
+    ) -> Callable[[Any], Any]:
+        compiler = FilterCompiler(index, self.alias)
+        clauses: list[str | None] = [compiler.compile(node) for node in nodes]
+
+        def keep(query: Json) -> Json:
+            return {**query, "filter_by": joined([query.get("filter_by"), *clauses])}
+
+        return keep
+
+    def can_filter(self, index: type["Index"], node: Node) -> bool:
+        try:
+            FilterCompiler(index, self.alias).compile(node)
+        except UnsupportedFeature:
+            return False
+        return True
 
     def _shown_pins(
         self, index: type["Index"], spec: "SearchSpec", pinned: Pinned
@@ -570,7 +588,8 @@ class TypesenseBackend(BaseBackend):
             "facet_by": field,
             "facet_strategy": "exhaustive",
         }
-        for limit in (1000, 10_001):
+        matching: list[Bucket] = []
+        for limit in (1000, 10_000):
             (result,) = self._multi([{**query, "max_facet_values": limit}])
             counts = next(
                 (
@@ -590,11 +609,7 @@ class TypesenseBackend(BaseBackend):
                 len(matching) >= size and matching[size - 1].count > ranked[-1]["count"]
             ):
                 return matching[:size]
-        raise UnsupportedFeature(
-            "searching more than 10,000 facet values with uncertain top matches",
-            backend=self.alias,
-            hint="Narrow the search with filters.",
-        )
+        return matching[:size]
 
     def _spelling_candidates(
         self, index: type["Index"], words: list[str], fields: list[str]

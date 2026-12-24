@@ -17,16 +17,15 @@ The extra searches run only while a multi-select facet has a selection,
 over the same snapshot as the hits when the search has one.
 """
 
-import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from python_sift.backends.base.steps import Call, Steps, arun, run
+from python_sift.backends.base.steps import Steps, lockstep
 from python_sift.exceptions import UnsupportedFeature
 from python_sift.query.facets import Facet, RangeFacet, TermsFacet, selection_filters
-from python_sift.query.minimum import _merged
-from python_sift.query.rerank import _by_nearness
+from python_sift.query.merging import merged
+from python_sift.query.nodes import Hybrid, Nearest, NearestText
 from python_sift.results import Bucket, FacetResult, FacetResults
 
 if TYPE_CHECKING:
@@ -42,6 +41,12 @@ MAX_VALUES = 10_000
 _FILTERS_EACH_COUNT = frozenset({"meilisearch", "typesense"})
 """Engines whose backends already send every facet with a selection its own
 vector query, filtered by the other selections."""
+
+
+def _by_nearness(spec: "SearchSpec") -> bool:
+    return spec.query is not None and any(
+        isinstance(node, Nearest | NearestText | Hybrid) for node in spec.query.walk()
+    )
 
 
 def _selected(backend: "BaseBackend", spec: "SearchSpec") -> list[Selectable]:
@@ -107,7 +112,7 @@ def _count(
         counted = found.facets[facet.field]
         listed = {backend.bucket_identity(bucket.value) for bucket in counted.buckets}
         if chosen <= listed or len(counted.buckets) < size:
-            return _merged(backend, facet, [counted])
+            return merged(backend, facet, [counted])
         if size >= MAX_VALUES:
             raise UnsupportedFeature(
                 f"selected values outside the first {size} facet values",
@@ -150,12 +155,7 @@ def search[I: "Index"](
     backend: "BaseBackend", index: type[I], spec: "SearchSpec"
 ) -> Steps["Results[I]"]:
     def ask(one: "SearchSpec") -> Steps["Results[I]"]:
-        return (
-            yield Call(
-                lambda: backend._execute(index, one),
-                lambda: backend._aexecute(index, one),
-            )
-        )
+        return (yield from backend._engine_steps(index, one))
 
     selected = _selected(backend, spec)
     if not selected:
@@ -165,18 +165,8 @@ def search[I: "Index"](
     if spec.snapshot is not None:
         return (yield from _over_snapshot(backend, spec, narrowed, multi, ask))
 
-    async def together() -> "tuple[Results[I], list[FacetResult]]":
-        return await asyncio.gather(
-            arun(ask(narrowed)),
-            asyncio.gather(*(arun(_count(backend, spec, f, ask)) for f in multi)),
-        )
-
-    results, counted = yield Call(
-        lambda: (
-            run(ask(narrowed)),
-            [run(_count(backend, spec, facet, ask)) for facet in multi],
-        ),
-        together,
+    results, *counted = yield from lockstep(
+        [ask(narrowed), *(_count(backend, spec, facet, ask) for facet in multi)]
     )
     return _finish(spec, results, {found.field: found for found in counted})
 

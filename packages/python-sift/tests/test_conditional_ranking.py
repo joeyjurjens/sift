@@ -1,5 +1,5 @@
-"""``boost_if()``: the same order from the backend's own scores, from sift
-ranking the matches itself, and from SQL; and the requests engines get."""
+"""``boost_if()``: the same order from the memory backend's scores and from
+SQL; and the requests engines get."""
 
 import datetime as dt
 import json
@@ -16,19 +16,14 @@ from sqlalchemy.pool import StaticPool
 
 import python_sift as sift
 from python_sift import indexing
-from python_sift.backends.base.base import BaseBackend
 from python_sift.backends.base.features import Feature
 from python_sift.backends.base.handler import backends
 from python_sift.backends.elasticsearch import ElasticsearchBackend
 from python_sift.backends.esfamily import query as es
-from python_sift.backends.meilisearch import MeilisearchBackend
-from python_sift.backends.meilisearch.planning import plan
 from python_sift.backends.opensearch import OpenSearchBackend
 from python_sift.backends.postgres import PostgresBackend
 from python_sift.backends.solr import SolrBackend
-from python_sift.backends.typesense import TypesenseBackend
 from python_sift.exceptions import FieldError, UnsupportedFeature
-from python_sift.query import rerank
 from python_sift.query.nodes import Everything, Match, Node, Pinned
 from python_sift.query.ranking import MAX_MULTIPLIER
 from python_sift.query.search import Search
@@ -82,10 +77,8 @@ def lamp(number: int) -> dict[str, Any]:
     }
 
 
-@pytest.fixture(params=["memory", "sift", "sqlite"])
-def alias(
-    request: Any, search_backends: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> Iterator[str]:
+@pytest.fixture(params=["memory", "sqlite"])
+def alias(request: Any, search_backends: dict[str, Any]) -> Iterator[str]:
     engine = sa.create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
@@ -93,25 +86,11 @@ def alias(
         "BACKEND": "python_sift.backends.sqlite.SQLiteBackend",
         "OPTIONS": {"engine": engine},
     }
-    search_backends["memory"] = search_backends["sift"] = search_backends["secondary"]
+    search_backends["memory"] = search_backends["secondary"]
     backends.close_all()
-    if request.param == "sift":
-        emulate(backends["sift"])
-        monkeypatch.setattr(rerank, "BATCH", 7)
     indexing.update(LampIndex, map(lamp, range(1, 25)), using=(request.param,))
     yield request.param
     engine.dispose()
-
-
-def emulate(backend: BaseBackend) -> None:
-    """Leave the boosts to sift, as on the hosted engines."""
-    found = backend.features
-    left = {Feature.RANKING_BOOST, Feature.PAGINATION_CURSOR_BY_RELEVANCE}
-    backend.features = replace(
-        found,
-        supported=found.supported - left,
-        emulated=found.emulated | left,
-    )
 
 
 @pytest.fixture
@@ -276,27 +255,13 @@ def test_pins_add_only_themselves_to_the_nearest(search: Search[LampIndex]):
         assert found[0] == "20" and sorted(found[1:]) == ["02", "03"]
 
 
-def test_the_batches_never_ask_for_relevance_by_name():
-    nearest = LampIndex.search().query(LampIndex.look.nearest((1, 0), k=3))
-    spec = nearest.boost_if(SALE, factor=2).order_by(score.desc()).spec
-    engine = MeilisearchBackend("hosted", {})
-    batch = rerank._plan(engine, LampIndex, spec).batch
-    assert batch.sort == ()
-    # Meilisearch refuses any sort of the nearest.
-    assert plan(LampIndex, batch, "lamps", "hosted").main["limit"] == 3
-
-
 def test_relevance_mixed_with_other_sorts(search: Search[LampIndex], alias: str):
     condition = sift.DocumentIds(("17",))
     ranked = search.query("lamp").boost_if(condition, factor=50)
     assert ids(ranked.order_by(score.desc()))[0] == "17"
     assert ids(ranked.order_by(LampIndex.price.asc()))[0] == "01"
     mixed = ranked.order_by(LampIndex.price.asc(), score.desc())
-    if alias == "sift":
-        with pytest.raises(UnsupportedFeature, match="other sorts"):
-            mixed.execute()
-    else:
-        assert ids(mixed)[0] == "01"
+    assert ids(mixed)[0] == "01"
 
 
 def test_what_a_backend_cannot_filter_it_refuses_as_a_condition(
@@ -311,20 +276,6 @@ def test_what_a_backend_cannot_filter_it_refuses_as_a_condition(
     )
     with pytest.raises(UnsupportedFeature, match=r"filter\.geo"):
         search.boost_if(CONDITIONS["distance"], factor=2).execute()
-
-
-@pytest.mark.parametrize(
-    ("backend", "family"),
-    [(MeilisearchBackend, "meilisearch"), (TypesenseBackend, "typesense")],
-)
-def test_an_engines_own_filter_cannot_be_checked_by_sift(backend, family):
-    class Own(Node):
-        pass
-
-    Own.family = family
-    engine = backend("hosted", {})
-    with pytest.raises(UnsupportedFeature, match="own filter"):
-        engine.execute(LampIndex, LampIndex.search().boost_if(Own(), factor=2).spec)
 
 
 @pytest.mark.parametrize("factor", [0, -1, 0.0001, 1001, float("nan"), True])

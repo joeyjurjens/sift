@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from python_sift.backends.base.vectors import find_nearest
 from python_sift.backends.hosted import facets
 from python_sift.backends.hosted.numbers import facet_value
-from python_sift.backends.meilisearch.planning import Plan, SortKey
+from python_sift.backends.meilisearch.planning import Plan, SortKey, total_of
 from python_sift.backends.meilisearch.values import ID_FIELD, Json, facet_key
 from python_sift.display import highlight
 from python_sift.query.facets import TermsFacet
@@ -21,32 +21,12 @@ if TYPE_CHECKING:
     from python_sift.schema.index import Index
 
 
-def window_page[I: "Index"](found: Results[I], spec: "SearchSpec") -> Results[I]:
-    """Collapse and page a complete ranking in its final order."""
-    hits = found.hits
-    if spec.collapse:
-        groups = {}
-        for item in hits:
-            value = facet_key(item.doc._data.get(spec.collapse))
-            groups.setdefault((value, item.id if value is None else None), item)
-        hits = tuple(groups.values())
-    start = (spec.page - 1) * spec.page_size
-    return replace(
-        found,
-        spec=spec,
-        hits=hits[start : start + spec.page_size],
-        total=len(hits),
-        total_is_exact=True,
-    )
-
-
 @dataclass(frozen=True)
 class MissingSelection:
     field: str
     missing: set[Any]
     counts: dict[str, int]
     source: Json
-    response: Json
 
 
 def missing_selections(
@@ -54,6 +34,7 @@ def missing_selections(
     spec: "SearchSpec",
     search_plan: Plan,
     responses: Sequence[Json],
+    limit: int,
 ) -> list[MissingSelection]:
     """Selected values not in the distribution, possibly past its limit."""
     found = []
@@ -66,13 +47,13 @@ def missing_selections(
         )
         response = responses[queries.index(source)]
         counts = (response.get("facetDistribution") or {}).get(facet.field, {})
+        if len(counts) < limit:
+            continue  # every value is listed
         inner = index.get_field(facet.field).element
         known = {facet_key(facet_value(inner, key)) for key in counts}
         missing = {value for value in facet.selected if facet_key(value) not in known}
         if missing:
-            found.append(
-                MissingSelection(facet.field, missing, counts, source, response)
-            )
+            found.append(MissingSelection(facet.field, missing, counts, source))
     return found
 
 
@@ -108,25 +89,28 @@ def parse_results[I: "Index"](
     plan's fetch and matching queries, when there is one."""
     main, *rest = responses
     raws = main["hits"]
-    if search_plan.hybrid_window is not None:
-        start = (spec.page - 1) * spec.page_size
-        raws = raws[start : start + spec.page_size]
     hits = [hit(index, spec, raw, keys=search_plan.cursor_keys) for raw in raws]
     distribution = dict(main.get("facetDistribution") or {})
     if search_plan.counts is not None:
         counts, *facet_responses = rest
-        total = counts["totalHits"]
+        total, clipped = total_of(counts), counts
         distribution.update(counts.get("facetDistribution") or {})
     else:
         facet_responses = rest
         nearest = find_nearest(spec.query) or (
             spec.query if isinstance(spec.query, NearestText) else None
         )
-        total = (
-            min(nearest.k, main["estimatedTotalHits"])
-            if nearest is not None
-            else main["totalHits"]
-        )
+        clipped = main
+        if nearest is not None:
+            total = min(nearest.k, main["estimatedTotalHits"])
+        elif spec.collapse is not None:
+            total = main["totalHits"]  # groups, not documents
+        else:
+            total = total_of(main)
+    # A total at the limit is only known to be exact when more were counted.
+    exact = clipped.get("totalHits", 0) < max_total_hits or (
+        spec.collapse is None and total > clipped["totalHits"]
+    )
     if search_plan.pinned is not None:
         fetched, matching = pinned
         order = {doc_id: n for n, doc_id in enumerate(search_plan.pinned.ids)}
@@ -161,7 +145,7 @@ def parse_results[I: "Index"](
         spec=spec,
         hits=tuple(hits),
         total=total,
-        total_is_exact=total < max_total_hits,
+        total_is_exact=exact,
         facets=FacetResults(found),
         raw=everything if len(everything) > 1 else main,
     )

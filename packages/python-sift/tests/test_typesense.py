@@ -75,23 +75,7 @@ class TestTypesenseBackend(BackendConformance):
         codes = search.query(
             sift.Autocomplete("prefix", fields=(Codes.code.boosted(1),))
         )
-        assert {hit.id for hit in codes.snapshot().scan(size=100)} == {
-            str(i) for i in range(301)
-        }
-
-    def test_boosts_rank_across_engine_pages(self, backend, loaded):
-        class Popularity(sift.Index):
-            sales = sift.IntegerField(filterable=True, sortable=True)
-
-            class Meta:
-                name = "sift_popularity"
-
-        search = loaded.ensure(
-            backend, Popularity, [{"id": str(i), "sales": i} for i in range(501, 0, -1)]
-        ).boost(Popularity.sales)
-        assert [hit.id for hit in search.scan(size=200)] == [
-            str(i) for i in range(501, 0, -1)
-        ]
+        assert {hit.id for hit in codes.scan(size=100)} == {str(i) for i in range(301)}
 
     def test_native_hook_receives_the_query_parameters(self, search) -> None:
         def only_cabins(params):
@@ -134,14 +118,32 @@ class TestTypesenseBackend(BackendConformance):
         ]
         assert hooked.facet_values(kind, "ap") == []
 
+    def test_matching_one_element_can_be_excluded(self, products) -> None:
+        from python_sift.testing.documents import ConformanceProductIndex
+
+        variants = ConformanceProductIndex.variants
+        red_small = variants.match((variants.color == "RED") & (variants.size == "s"))
+        kept = {hit.id for hit in products.filter(red_small).execute()}
+        left = {hit.id for hit in products.exclude(red_small).execute()}
+        assert kept and left and kept | left == {"1", "2", "3"} and not kept & left
+        with pytest.raises(UnsupportedFeature, match="excluding by match"):
+            products.exclude(variants.match(variants.stock > 1)).execute()
+
+    def test_equal_matches_are_ordered_by_a_field(self, search) -> None:
+        index = ConformancePlaceIndex
+        ranked = search.query("sea", fields=[index.body])
+        for order, expected in ((index.price.desc(), "2"), (index.price.asc(), "1")):
+            found = ranked.order_by(sift.score.desc(), order).execute()
+            assert found.hits[0].id == expected
+
     def test_negations_are_pushed_down(self, search) -> None:
         index = ConformancePlaceIndex
         hits = search.exclude((index.price > 100) & (index.kind == "apartment"))
         assert sorted(hit.id for hit in hits.execute()) == ["1", "3"]
         outside = search.exclude(index.price.range(100, 160))
         assert sorted(hit.id for hit in outside.execute()) == ["2", "3"]
-        with pytest.raises(UnsupportedFeature):
-            search.exclude(index.kind.startswith("c")).execute()
+        others = search.exclude(index.kind.startswith("c"))
+        assert sorted(hit.id for hit in others.execute()) == ["2", "4"]
 
     def test_list_negation_does_not_match_another_value(self, products):
         from python_sift.testing.documents import ConformanceProductIndex

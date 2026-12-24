@@ -143,7 +143,6 @@ def test_a_stand_in_names_itself_for_what_it_cant_do_on_its_own():
 @pytest.mark.parametrize(
     "path",
     [
-        MEILISEARCH,
         "python_sift.backends.typesense.TypesenseBackend",
         "python_sift.backends.opensearch.OpenSearchBackend",
     ],

@@ -31,6 +31,7 @@ from python_sift.display import highlight
 from python_sift.exceptions import ConfigurationError, InvalidCursor
 from python_sift.query import ranking
 from python_sift.query.facets import (
+    ConditionsFacet,
     Facet,
     HistogramFacet,
     RangeFacet,
@@ -1024,6 +1025,16 @@ class SqlBackend(BaseBackend):
             ),
         ]
         table = self.table
+        if isinstance(facet, ConditionsFacet):
+            filters = FilterCompiler(self, index)
+            counts = [
+                sa.func.count(sa.case((filters.compile(condition), table.c.doc_id)))
+                for condition in facet.conditions
+            ]
+            (row,) = self.run(sa.select(*counts).select_from(source).where(*where))
+            return FacetResult(
+                facet.field, tuple(Bucket(n, count) for n, count in enumerate(row))
+            )
         if isinstance(declared, ListField):
             elements = self.list_values(facet.field)
             values = (

@@ -11,7 +11,9 @@ from python_sift.backends.hosted.text import finds_nothing
 from python_sift.backends.typesense.compiler import NOTHING, FilterCompiler, text_params
 from python_sift.backends.typesense.values import GEO_PREFIX, Json, attribute, joined
 from python_sift.display import highlight
+from python_sift.query.nodes import Node
 from python_sift.query.sorting import SCORE
+from python_sift.schema.fields import ListField
 
 if TYPE_CHECKING:
     from python_sift.query.search import SearchSpec
@@ -123,11 +125,28 @@ def plan(index: type["Index"], spec: "SearchSpec", collection: str, alias: str) 
 
 class RangeCounting:
     """Numeric facets on Typesense: bounds from a facet's ``stats``, and one
-    range facet per field counting all its spans."""
+    range facet per field counting all its spans. Ranges of a list field's
+    values are filters, each counted by a search of its own: Typesense only
+    counts ranges of fields it can sort by."""
 
-    def __init__(self, index: type["Index"], search_plan: Plan) -> None:
+    def __init__(
+        self, index: type["Index"], search_plan: Plan, filters: FilterCompiler
+    ) -> None:
         self.index = index
         self.plan = search_plan
+        self.filters = filters
+
+    def _filtered(self, clause: str) -> Json:
+        query = self.plan.counting()
+        return {**query, "filter_by": joined([query.get("filter_by"), clause])}
+
+    def condition_queries(self, conditions: Sequence[Node]) -> list[Json]:
+        return [
+            self._filtered(self.filters.compile(condition)) for condition in conditions
+        ]
+
+    def total(self, response: Json) -> int:
+        return response["found"]
 
     def stats_query(self, field: str) -> Json:
         return {**self.plan.counting(), "facet_by": attribute(self.index, field)}
@@ -140,6 +159,11 @@ class RangeCounting:
     def count_queries(self, field: str, spans: Sequence[Span]) -> list[Json]:
         if not spans:
             return []
+        if isinstance(self.index.get_field(field), ListField):
+            return [
+                self._filtered(self.filters.span(field, span.lower, span.upper))
+                for span in spans
+            ]
         whole = self.index.get_field(field).element.type_name not in (
             "decimal",
             "float",
@@ -169,6 +193,8 @@ class RangeCounting:
     ) -> list[int]:
         if not responses:
             return [0] * len(spans)
+        if isinstance(self.index.get_field(field), ListField):
+            return [self.total(response) for response in responses]
         entry = next(iter(responses[0].get("facet_counts") or []), {})
         found = {item["value"]: item["count"] for item in entry.get("counts", [])}
         return [found.get(f"b{n}", 0) for n in range(len(spans))]

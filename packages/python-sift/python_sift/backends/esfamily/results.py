@@ -10,6 +10,7 @@ from python_sift.display import highlight
 from python_sift.exceptions import InvalidCursor
 from python_sift.query.facets import (
     CalendarInterval,
+    ConditionsFacet,
     Facet,
     HistogramFacet,
     RangeFacet,
@@ -119,6 +120,14 @@ def _facet_result(index: type["Index"], facet: Facet, aggregation: Json) -> Face
             stats,
         )
     raw_buckets = aggregation["values"]["buckets"]
+    if isinstance(facet, ConditionsFacet):
+        return FacetResult(
+            facet.field,
+            tuple(
+                Bucket(n, raw_buckets[f"c{n}"]["doc_count"])
+                for n in range(len(facet.conditions))
+            ),
+        )
     if isinstance(facet, HistogramFacet):
         return FacetResult(
             facet.field,

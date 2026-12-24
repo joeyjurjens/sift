@@ -15,7 +15,6 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from python_sift.backends.base.features import Feature, Support
-from python_sift.exceptions import UnsupportedFeature
 from python_sift.query.nodes import Match, transform
 
 if TYPE_CHECKING:
@@ -146,11 +145,9 @@ class RuleSource[R]:
 def rewrite(
     index: type["Index"], spec: "SearchSpec", backend: "BaseBackend"
 ) -> "SearchSpec":
-    from python_sift.query import composed, keywords, localize, ranking, relax, spacing
+    from python_sift.query import keywords, localize, ranking, relax, spacing
 
-    if any(
-        isinstance(b, ranking.ExactBoost | ranking.ProximityBoost) for b in spec.boosts
-    ):
+    if any(isinstance(b, ranking.ExactBoost) for b in spec.boosts):
         spec = replace(spec, boosts=ranking.resolve_input(spec.boosts, spec.query))
 
     # Always: translated fields are read in the search's language, and
@@ -163,10 +160,6 @@ def rewrite(
         for rewriter in rewriters:
             spec = rewriter(index, spec, backend)
     # Last, so rules (synonyms, curations) still see the text as typed.
-    if spec.query is not None:
-        expanded = composed.expand_syntax(backend, spec.query)
-        if expanded is not spec.query:
-            spec = replace(spec, query=expanded)
     spec = keywords.whole_values(index, spec, backend)
     if (
         spec.query is not None
@@ -175,23 +168,6 @@ def rewrite(
         and not relax.relaxing(spec)
     ):
         spec = replace(spec, query=transform(spec.query, spacing.expand))
-    if ranking.proximity(spec.boosts):
-        from python_sift.query import hybrid
-        from python_sift.query.sorting import SCORE
-
-        if spec.sort and all(item.field != SCORE for item in spec.sort):
-            spec = replace(
-                spec,
-                boosts=tuple(
-                    b for b in spec.boosts if not isinstance(b, ranking.ProximityBoost)
-                ),
-            )
-        elif hybrid.find_hybrid(spec) or spec.snapshot is not None:
-            raise UnsupportedFeature(
-                "boost_proximity() with hybrid search or snapshots",
-                backend=backend.alias,
-                hint="Use a text search with page numbers or position cursors.",
-            )
     return spec
 
 

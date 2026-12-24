@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from python_sift.backends.hosted import analysis
 from python_sift.backends.hosted.numbers import NUMBER_PREFIX, NUMERIC_SHADOW, numbers
 from python_sift.backends.meilisearch.values import (
+    ALL_FIELD,
     COUNT_PREFIX,
     COVERED_PREFIX,
     ELEMENTS_PREFIX,
@@ -160,7 +161,7 @@ def settings_for(index: type["Index"], ranking_rules: list[str]) -> Json:
     # Meilisearch ranks matches in earlier attributes higher; a stable sort
     # keeps declaration order among equal boosts.
     searchable = sorted(index.searchable_fields(), key=lambda boost: -boost.boost)
-    filterable = {KEY_FIELD}
+    filterable = {KEY_FIELD, ALL_FIELD}
     sortable = {KEY_FIELD}
     for name, declared in fields.items():
         if isinstance(declared, VectorField) and declared.null:
@@ -234,6 +235,7 @@ def to_meili(index: type["Index"], doc: Document) -> Json:
         **analysis.attributes(index, doc),
         ID_FIELD: doc.id,
         KEY_FIELD: document_key(doc.id),
+        ALL_FIELD: True,
     }
     for name, declared in index.get_fields().items():
         if declared.element.type_name in NUMERIC_SHADOW:

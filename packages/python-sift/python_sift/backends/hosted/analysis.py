@@ -1,11 +1,12 @@
 """Custom token streams alongside the original text on hosted engines."""
 
-from collections.abc import Iterable, Iterator, Mapping
+import hashlib
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from itertools import chain
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from python_sift.exceptions import ConfigurationError
+from python_sift.exceptions import ConfigurationError, UnsupportedFeature
 from python_sift.query.nodes import (
     And,
     Autocomplete,
@@ -23,8 +24,11 @@ if TYPE_CHECKING:
     from python_sift.schema.index import Document, Index
 
 
+PREFIX = "sift_tokens_"
+
+
 def attribute(name: str) -> str:
-    return "sift_tokens_" + name
+    return PREFIX + name
 
 
 def fields(index: type["Index"]) -> dict[str, Analyzer]:
@@ -40,15 +44,21 @@ def fields(index: type["Index"]) -> dict[str, Analyzer]:
     return result
 
 
-# Keep the encoded value under engine token and facet limits. Longer
-# tokens sharing a key are distinguished using the original field.
 _BYTES = 48
+"""Of a token, before engines' own limits on the length of filter values."""
+_CUT = 36
+"""How much of a longer token is kept, before a hash of all of it."""
 
 
-def key(token: str) -> str:
+def key(token: str, *, prefix: bool = False) -> str:
     # Filter comparisons can fold case and punctuation. Hex keeps the
     # analyzer's distinctions and preserves prefixes, even across spaces.
-    return "t" + token.encode()[:_BYTES].hex()
+    encoded = token.encode()
+    if len(encoded) <= (_CUT if prefix else _BYTES):
+        return "t" + encoded.hex()
+    if prefix:
+        return "t" + encoded[:_CUT].hex()
+    return f"t{encoded[:_CUT].hex()}{hashlib.sha256(encoded).hexdigest()[:24]}"
 
 
 def attributes(index: type["Index"], doc: "Document") -> dict[str, list[str]]:
@@ -98,35 +108,30 @@ def _all(nodes: Iterable[Node]) -> Node:
     return parts[0] if len(parts) == 1 else And(parts)
 
 
-_STARTED = 0.5
-"""What a word that a prefix only starts counts for, against the whole word."""
-
-
 class FieldSearch:
-    """What to ask the engine for an ``Analyzed`` node, and which typed words
-    a document it finds has.
+    """The filters that find an ``Analyzed`` node by the stored tokens.
 
-    A filter knows which tokens a document has, not where. What depends on
-    their order (phrases, "40 W" for "40W") is read from the original text.
+    A filter knows which tokens a document has, not where. "40W" also finds
+    a text with "40" and "W" apart, and a phrase can't be told from its words.
     """
 
-    def __init__(self, node: Analyzed, analyzer: Analyzer) -> None:
+    def __init__(self, node: Analyzed, analyzer: Analyzer, backend: str) -> None:
         source = node.source
         self.field = node.fields[0].field
-        self.phrase = isinstance(source, Phrase)
         self.completes = isinstance(source, Autocomplete)
-        self.reader = readers.AnalyzedReader(analyzer)
-        self.pieces = self.reader.typed(node.text)
-        words, self.left_out = readers.typed_words(node.text, [self.pieces])
-        self.words = words - self.left_out
-        self.needed = (
-            source.words_needed(len(words)) if isinstance(source, Match) else len(words)
-        ) - len(self.left_out)
-        """How many of ``words`` a result has; the words left out count as
-        found."""
+        self.pieces = readers.AnalyzedReader(analyzer).typed(node.text)
+        if isinstance(source, Phrase) and len(self.pieces) > 1:
+            raise UnsupportedFeature(
+                "phrases in a field with an analyzer",
+                backend=backend,
+                hint="The engine only filters by the field's tokens, not by their "
+                "order. Use Match with Operator.AND, or a field without an analyzer.",
+            )
+        words, left_out = readers.typed_words(node.text, [self.pieces])
+        self.words = words - left_out
         prefixed = self.completes or (isinstance(source, Match) and source.prefix_last)
         self.last = self.pieces[-1] if prefixed and self.pieces else None
-        self.from_text = self._needs_text()
+        self.loose = isinstance(source, Match) and not source.strict
 
     def _prefixes(self, piece: Typed) -> tuple[str, ...]:
         """The tokens hold stems, so a complete word ("lamps") is also tried
@@ -138,21 +143,6 @@ class FieldSearch:
             for token in spelled[0]
         )
         return tuple(dict.fromkeys((*piece.starts, *stems)))
-
-    def _needs_text(self) -> bool:
-        kept = [piece for piece in self.pieces if piece.spellings]
-        spellings = [spelled for piece in kept for spelled in piece.spellings]
-        values = [token for spelled in spellings for token in chain(*spelled)]
-        if self.last is not None:
-            prefixes = self._prefixes(self.last)
-            if prefixes != self.last.starts:
-                return True
-            values.extend(prefixes)
-        return (
-            (self.phrase and len(kept) > 1)
-            or any(len(spelled) > 1 for spelled in spellings)
-            or any(len(value.encode()) >= _BYTES for value in values)
-        )
 
     def _filters(self, piece: Typed, *, started: bool) -> list[Node]:
         """The ways to have a piece; ``started`` also as the start of a word."""
@@ -187,63 +177,22 @@ class FieldSearch:
             conditions.extend([_any(ways)] if ways else [])
         return conditions
 
-    def probes(self) -> dict[Node, dict[str, float]]:
-        """Filters, and what the documents each finds have of the typed
-        words. The best matches come first: an engine returns only so many
-        hits per filter, and doesn't rank them."""
-        probes: dict[Node, dict[str, float]] = {}
-        every = dict.fromkeys(self.words, 1.0)
-        begun = dict.fromkeys(self.last.words, _STARTED) if self.last else {}
-        if not self.completes and (conditions := self._every(started=False)):
-            probes[_all(conditions)] = every
-        if self.last and (conditions := self._every(started=True)):
-            has = every if self.completes else {**every, **begun}
-            probes.setdefault(_all(conditions), has)
-        if self.needed >= len(self.words):
-            return probes
-        filters = [self._filters(piece, started=True) for piece in self.pieces]
-        for n, piece in enumerate(self.pieces):
-            # Where one piece isn't enough, leave out hits without another.
-            others = [*chain(*filters[:n]), *chain(*filters[n + 1 :])]
-            also = [_any(others)] if self.needed > len(piece.words) else []
-            if whole := self._filters(piece, started=False):
-                has = dict.fromkeys(piece.words, 1.0)
-                probes.setdefault(_all([_any(whole), *also]), has)
-            if piece is self.last and filters[n]:
-                probes.setdefault(_all([_any(filters[n]), *also]), begun)
-        return probes
+    @property
+    def whole(self) -> list[Node]:
+        """Every typed word, complete."""
+        conditions = [] if self.completes else self._every(started=False)
+        return [_all(conditions)] if conditions else []
 
-    def found(self, value: Any) -> dict[str, float]:
-        """The typed words in a field's original text."""
-        text = self.reader.stored(value)
-        if self.phrase:
-            matched = text.has_phrase(self.pieces)
-            return dict.fromkeys(self.words, 1.0) if matched else {}
-        found: dict[str, float] = {}
-        begins = self.last is not None and any(
-            self.last.begins(originals) for _, originals in text.pieces
-        )
-        if self.completes and not begins:
-            return {}
-        for piece in self.pieces:
-            last = piece is self.last
-            if begins and last:
-                merge(
-                    found,
-                    dict.fromkeys(piece.words, 1.0 if self.completes else _STARTED),
-                )
-            if not (last and self.completes) and text.count(piece):
-                merge(found, dict.fromkeys(piece.words, 1.0))
-        return found
+    @property
+    def begun(self) -> list[Node]:
+        """Every typed word, the last one still being typed."""
+        conditions = self._every(started=True) if self.last else []
+        return [_all(conditions)] if conditions else []
 
-    def share(self, found: Mapping[str, float]) -> float:
-        """How much of the query a document with these words has, up to 1; 0
-        when that isn't enough of it."""
-        if len(self.words.intersection(found)) < self.needed:
-            return 0.0
-        return min(1.0, sum(found.values()) / (len(self.words) or 1))
-
-
-def merge(found: dict[str, float], more: Mapping[str, float]) -> None:
-    for word, share in more.items():
-        found[word] = max(share, found.get(word, 0.0))
+    @property
+    def some(self) -> list[Node]:
+        """Any typed word, where that's enough."""
+        if not self.loose or len(self.pieces) < 2:
+            return []
+        ways = [w for piece in self.pieces for w in self._filters(piece, started=True)]
+        return [_any(ways)] if ways else []

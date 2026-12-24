@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from python_sift.backends.base.steps import Steps, arun, run
 from python_sift.exceptions import InvalidSearch, UnsupportedFeature
-from python_sift.query import fusion, minimum, picking, rewrite
+from python_sift.query import fusion, picking, rewrite, tiers
 from python_sift.query.nodes import Hybrid, Nearest, NearestText, Pinned
 from python_sift.results import Highlights, Hit, Results
 
@@ -245,7 +245,7 @@ def _hits_only(search: "Search[Any]", first: Results[Any]) -> "Search[Any]":
         return search
     selections = picking.selection_filters(spec)
     if selections and (
-        minimum.needed(search.get_backend(), first.spec)
+        tiers.needed(search.get_backend(), first.spec)
         or (
             spec.query is not None
             and any(

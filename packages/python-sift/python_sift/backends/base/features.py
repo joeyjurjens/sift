@@ -164,10 +164,6 @@ class Features:
             return Support.NATIVE
         if feature in self.emulated:
             return Support.EMULATED
-        if feature is Feature.PAGINATION_SNAPSHOT and self.has(
-            Feature.PAGINATION_CURSOR
-        ):
-            return Support.EMULATED
         if feature is Feature.VECTOR_HYBRID and (
             self.has(Feature.TEXT_MATCH) and self.has(Feature.VECTOR_NEAREST)
         ):

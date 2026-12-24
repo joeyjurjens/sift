@@ -170,15 +170,6 @@ def test_results_are_explained_without_rewriting_or_searching_again(monkeypatch)
     assert calls == []
 
 
-def test_explaining_results_leaves_their_snapshot_open():
-    indexing.update(Story, STORIES)
-    search = Story.search().page(1, size=1).snapshot()
-    results = search.execute()
-    assert explain_results(search, results).hits
-    following = Story.search().page(1, size=1).snapshot().after(results.next_cursor)
-    assert len(following.execute()) == 1
-
-
 def test_hidden_missing_and_time_dependent_boosts_are_not_estimated():
     indexing.update(Story, STORIES)
     search = (
@@ -224,33 +215,18 @@ def test_native_scores_are_reported_but_their_components_are_not_guessed(
     assert "opaque" in str(report)
 
 
-def test_emulated_ranking_and_paging_limits_are_visible_before_execution():
-    search = (
-        Story.search(sift.UserQuery("river -canal")).boost(Story.views).page(5, size=6)
-    )
+def test_emulated_features_and_paging_limits_are_visible_before_execution():
+    search = Story.search(sift.UserQuery("river -canal")).page(5, size=6)
     backend = search.get_backend()
     backend.features = replace(
         backend.features,
-        supported=backend.features.supported - {sift.Feature.RANKING_BOOST},
-        emulated=backend.features.emulated | {sift.Feature.RANKING_BOOST},
         limits=sift.Limits(max_total_hits=20, max_page_size=5),
     )
     report = explain(search)
     assert report.features[sift.Feature.TEXT_USER_SYNTAX] is sift.Support.EMULATED
-    assert report.features[sift.Feature.RANKING_BOOST] is sift.Support.EMULATED
     assert "NOT" in report.after.query
-    assert "up to 20" in str(report)
     assert "page size exceeds" in str(report)
     assert "beyond the backend result window" in str(report)
-
-
-def test_a_snapshot_opened_for_evidence_is_released():
-    indexing.update(Story, STORIES)
-    search = Story.search().page(1, size=1).snapshot()
-    report = asyncio.run(aexplain(search, hits=True))
-    assert report.hits and report.hits[0].score is None
-    assert report.features[sift.Feature.PAGINATION_SNAPSHOT] is sift.Support.EMULATED
-    assert not search.get_backend()._snapshots._entries
 
 
 def test_selected_nested_facets_explain_the_filter_and_count_matching_elements():
@@ -356,59 +332,6 @@ def test_only_the_selected_dimensions_price_can_explain_its_boost():
             assert "wholesale" not in repr(report) and "retail" not in repr(report)
     finally:
         dimensions.register("customer_group", None)
-
-
-def test_counting_words_emulates_relaxation_and_spacing_even_with_native_support():
-    search = Story.search(
-        sift.Match("river bank", at_least=2, relax=True, split_join=True)
-    )
-    backend = search.get_backend()
-    counting = sift.Feature.TEXT_MINIMUM_MATCH
-    native = {sift.Feature.TEXT_RELAX, sift.Feature.TEXT_SPLIT_JOIN}
-    backend.features = replace(
-        backend.features,
-        supported=(backend.features.supported | native) - {counting},
-        emulated=backend.features.emulated | {counting},
-    )
-    report = explain(search)
-    assert all(report.features[key] is sift.Support.EMULATED for key in native)
-
-
-def test_position_cursors_still_explain_reranking_and_its_contributions(
-    search_backends,
-):
-    search_backends["sqlite"] = {
-        "BACKEND": "python_sift.backends.sqlite.SQLiteBackend",
-        "OPTIONS": {"url": "sqlite://"},
-    }
-    indexing.update(Story, STORIES, using=("sqlite",))
-    search = Story.search().using("sqlite").boost(Story.views).page(1, size=1)
-    backend = search.get_backend()
-    emulated = {sift.Feature.RANKING_BOOST, sift.Feature.PAGINATION_CURSOR_BY_RELEVANCE}
-    backend.features = replace(
-        backend.features,
-        supported=backend.features.supported - emulated,
-        emulated=backend.features.emulated | emulated,
-    )
-    cursor = search.execute().next_cursor
-    assert cursor
-    page = search.after(cursor)
-    assert "reranks all matches" in str(explain(page))
-    report = explain(page, fields=[Story.views], hits=True)
-    assert report.hits and report.hits[0].contributions == (0,)
-    assert cursor not in repr(report)
-
-
-def test_proximity_reports_a_local_lift_without_query_words():
-    indexing.update(ConformancePlaceIndex, PLACES)
-    body = ConformancePlaceIndex.body
-    search = ConformancePlaceIndex.search("quiet sea").boost_proximity(body, weight=8)
-    report = explain(search, fields=[body], hits=True)
-    assert report.after.boosts == ("proximity(body) weight=8",)
-    assert report.features[sift.Feature.RANKING_BOOST] is sift.Support.EMULATED
-    assert report.hits and report.hits[0].contributions == (2,)
-    assert "quiet" not in repr(report)
-    assert "reranks all matches" in str(report)
 
 
 def test_distance_lift_is_reported_without_either_coordinate():

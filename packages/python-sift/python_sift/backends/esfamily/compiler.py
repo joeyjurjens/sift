@@ -17,6 +17,7 @@ from python_sift.exceptions import UnsupportedFeature
 from python_sift.query import ranking
 from python_sift.query.facets import (
     CalendarInterval,
+    ConditionsFacet,
     Facet,
     HistogramFacet,
     RangeFacet,
@@ -647,6 +648,17 @@ def _highlight_field(index: type["Index"], spec: "SearchSpec", name: str) -> Jso
     return {}
 
 
+_WORD_CHARACTERS = (
+    "a-zA-Z0-9_"
+    # Latin with accents, Greek, Cyrillic and the scripts after them, without
+    # their few signs (the multiplication and division sign, the danda).
+    "\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u0963\u0966-\u1fff"
+    "\u2c00-\u2dff\u3040-\ud7ff\uf900-\ufaff"
+)
+"""What Lucene should see as part of a word. ``value_matches()`` checks the
+values it finds; this keeps the wrong ones from filling the list."""
+
+
 def word_prefix_pattern(prefix: str) -> str:
     """A Lucene regular expression for values with a word starting with
     ``prefix``, ignoring case (``include`` patterns have no flag for it)."""
@@ -661,7 +673,7 @@ def word_prefix_pattern(prefix: str) -> str:
             return f"[{choices}]"
         return c if c.isalnum() else "\\" + c
 
-    return "(.*[^a-zA-Z0-9])?" + "".join(map(char, prefix.lower())) + ".*"
+    return f"(.*[^{_WORD_CHARACTERS}])?" + "".join(map(char, prefix.lower())) + ".*"
 
 
 def _aggregation(
@@ -693,6 +705,16 @@ def _aggregation(
                     }
                 }
             }
+    elif isinstance(facet, ConditionsFacet):
+        filters = FilterCompiler(index)
+        inner["values"] = {
+            "filters": {
+                "filters": {
+                    f"c{n}": filters.compile(condition)
+                    for n, condition in enumerate(facet.conditions)
+                }
+            }
+        }
     elif isinstance(facet, RangeFacet):
         ranges = []
         for n, (lower, upper) in enumerate(facet.bounds_for(element.type_name)):

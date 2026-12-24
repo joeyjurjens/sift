@@ -38,7 +38,6 @@ from python_sift.query.nodes import (
     GeoBox,
     GeoDistance,
     GeoPolygon,
-    Hybrid,
     Match,
     Nearest,
     NearestText,
@@ -163,9 +162,7 @@ class FilterCompiler(Compiler[str]):
     @handles(analysis.Token)
     def token(self, node: analysis.Token) -> str:
         op = "STARTS WITH" if node.prefix else "="
-        return (
-            f"{analysis.attribute(node.field)} {op} {literal(analysis.key(node.value))}"
-        )
+        return f"{analysis.attribute(node.field)} {op} {literal(analysis.key(node.value, prefix=node.prefix))}"
 
     @handles(Compare)
     def compare(self, node: Compare) -> str:
@@ -339,17 +336,6 @@ def text_query(index: type["Index"], node: Node | None, alias: str) -> TextQuery
         return TextQuery(
             "", {"vector": list(node.vector), "hybrid": semantic}, k=node.k
         )
-    if isinstance(node, Hybrid):
-        _check_similarity(index, node.vector.field, alias)
-        text = text_query(index, node.text, alias)
-        hybrid = {
-            "embedder": embedder(node.vector.field),
-            "semanticRatio": node.semantic_ratio,
-        }
-        params = {**text.params, "hybrid": hybrid}
-        if isinstance(node.vector, Nearest):
-            params["vector"] = list(node.vector.vector)
-        return replace(text, params=params)
     for part in profile_parts(node) or (node,):
         if isinstance(part, Fuzzy) and part.typos not in (None, typos.for_index(index)):
             raise UnsupportedFeature(

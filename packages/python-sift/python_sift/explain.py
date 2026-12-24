@@ -1,7 +1,7 @@
 """Describe a search without dumping its spec, engine request or documents."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from python_sift.backends.base.base import BaseBackend
@@ -12,14 +12,13 @@ from python_sift.exceptions import InvalidSearch
 from python_sift.query import (
     hybrid,
     localize,
-    minimum,
     nodes,
     picking,
     positions,
     ranking,
     relax,
-    rerank,
     rewrite,
+    tiers,
 )
 from python_sift.query.evaluate import condition_factor
 from python_sift.query.facets import TermsFacet
@@ -191,8 +190,6 @@ class _Describe:
             return f"multiply by {boost.factor:g} if {self.node(boost.condition)}"
         if isinstance(boost, ranking.ExactBoost):
             return f"multiply by {boost.factor:g} if exact in {self.name(boost.field)}"
-        if isinstance(boost, ranking.ProximityBoost):
-            return f"proximity({self.name(boost.field)}) weight={boost.weight:g}"
         if isinstance(boost, ranking.DistanceBoost):
             return (
                 f"distance({self.name(boost.field)}) weight={boost.weight:g} "
@@ -234,15 +231,7 @@ class _Describe:
 
     @staticmethod
     def contribution(boost: ranking.AnyBoost, data: dict[str, Any]) -> float | None:
-        if (
-            isinstance(boost, ranking.ProximityBoost)
-            and boost.fallback
-            and not data.get(boost.field)
-        ):
-            return None
-        if isinstance(
-            boost, ranking.Boost | ranking.DistanceBoost | ranking.ProximityBoost
-        ):
+        if isinstance(boost, ranking.Boost | ranking.DistanceBoost):
             # Recomputing age at a different instant would give a different lift.
             if isinstance(boost, ranking.Boost) and boost.half_life is not None:
                 return None
@@ -336,21 +325,9 @@ def _features(
     support = {key: backend.features.support(key) for key in sorted(needed)}
     if positions.position_of(spec.after) is not None:
         support[Feature.PAGINATION_CURSOR] = Support.EMULATED
-    if ranking.proximity(spec.boosts):
-        support[Feature.RANKING_BOOST] = Support.EMULATED
-        if Feature.PAGINATION_CURSOR_BY_RELEVANCE in support:
-            support[Feature.PAGINATION_CURSOR_BY_RELEVANCE] = Support.EMULATED
-    counting = minimum.needed(backend, spec)
-    if counting:
-        for feature in (
-            Feature.TEXT_RELAX,
-            Feature.TEXT_SPLIT_JOIN,
-            Feature.TEXT_USER_SYNTAX,
-        ):
-            if feature in support:
-                support[feature] = Support.EMULATED
+    tiered = tiers.needed(backend, spec)
     if support.get(Feature.VECTOR_HYBRID) is Support.NATIVE and (
-        counting or not backend.native_hybrid(index, spec)
+        tiered or not backend.native_hybrid(index, spec)
     ):
         support[Feature.VECTOR_HYBRID] = Support.EMULATED
     return support
@@ -407,25 +384,11 @@ def _report(
         notes.append("Requested page extends beyond the backend result window.")
     if features.get(Feature.VECTOR_HYBRID) is Support.EMULATED:
         notes.append("sift fuses text and vector rankings by reciprocal rank.")
-    if minimum.needed(backend, spec):
-        notes.append("sift combines separate match sets before sorting and paging.")
-    # A position cursor reads ordinary numbered pages, each reranked in full.
-    page = (
-        replace(spec, after=None, after_sort="")
-        if positions.position_of(spec.after) is not None
-        else spec
-    )
-    reranked = (
-        not hybrid.find_hybrid(spec)
-        and features.get(Feature.RANKING_BOOST) is Support.EMULATED
-        and rerank.reranking(backend, page)
-    )
-    if reranked:
-        limit = min(rerank.MAX_HITS, limits.max_total_hits or rerank.MAX_HITS)
+    if tiers.needed(backend, spec):
         notes.append(
-            f"sift reranks all matches, up to {limit}; an exact total is required."
+            "sift lists pins, whole-value matches and text matches in that order."
         )
-    local = (type(backend) is MemoryBackend or reranked) and not (
+    local = type(backend) is MemoryBackend and not (
         spec.native or hybrid.find_hybrid(spec)
     )
     return Explanation(

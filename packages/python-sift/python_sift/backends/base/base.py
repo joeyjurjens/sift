@@ -30,17 +30,15 @@ from python_sift.query import (
     cursor,
     embedding,
     hybrid,
-    minimum,
     picking,
     pinned_neighbours,
     positions,
     range_selection,
     ranking,
     relax,
-    rerank,
     similar,
-    snapshots,
     spelling,
+    tiers,
 )
 from python_sift.query.facets import FACET_SCAN, TermsFacet
 from python_sift.query.sorting import SCORE, by_score
@@ -101,7 +99,6 @@ class BaseBackend:
         once a subclass's ``__init__`` has settled its features."""
         self._rebuild_checks: dict[str, tuple[float, str | None]] = {}
         self._set_up: set[str] = set()
-        self._snapshots = snapshots.Store(alias)
 
     def behave_like(self, other: "BaseBackend") -> None:
         """Refuse what ``other`` can't do, as well as what this one can't:
@@ -247,6 +244,18 @@ class BaseBackend:
         """
         return frozenset()
 
+    def can_filter(self, index: type["Index"], node: "Node") -> bool:
+        """Whether the engine can express ``node`` as a filter. Some refuse
+        certain values, such as a blank one, which no document has either."""
+        return True
+
+    def keeping(
+        self, index: type["Index"], nodes: "Sequence[Node]"
+    ) -> "Callable[[Any], Any]":
+        """A ``native()`` hook that adds ``nodes`` to the request's filter
+        again, for searches that go wrong when an earlier hook drops them."""
+        return lambda request: request
+
     def native_hybrid(self, index: type["Index"], spec: "SearchSpec") -> bool:
         """Whether the engine runs this hybrid search itself; otherwise sift
         fuses a text and a vector search (``python_sift.query.hybrid``)."""
@@ -265,12 +274,6 @@ class BaseBackend:
     ) -> Steps["Results[I]"]:
         """One search, from the spec to results: the logic both ``execute``
         and ``aexecute`` run, cheapest checks first."""
-        if (
-            spec.after is not None
-            and ranking.proximity(spec.boosts)
-            and positions.position_of(spec.after) is None
-        ):
-            raise InvalidCursor("Use a cursor from the proximity ranking.")
         if spec.snapshot is not None and hybrid.find_hybrid(spec) is not None:
             # Hybrid rankings have no cursor to carry a snapshot to the next page.
             raise UnsupportedFeature(
@@ -283,11 +286,6 @@ class BaseBackend:
             self.require(Feature.VECTOR_HYBRID)
             found = yield from self._search_steps(index, side)
             return replace(found, spec=spec)
-        if (
-            spec.snapshot is not None
-            and self.features.support(Feature.PAGINATION_SNAPSHOT) is Support.EMULATED
-        ):
-            return (yield from self._snapshots.page(self, index, spec))
         if spec.after is not None and positions.position_of(spec.after) is not None:
             # A cursor holding a position: the pages that cover it.
             return (yield from positions.page(self, index, spec))
@@ -298,11 +296,7 @@ class BaseBackend:
             # The extracted terms can exceed the engine's word limit and
             # require a combined ranking with position cursors.
             spec = yield self.blocking(lambda: similar.emulate(self, index, spec))
-        if (
-            positions.needed(self, spec)
-            or minimum.needed(self, spec)
-            or ranking.proximity(spec.boosts)
-        ):
+        if positions.needed(self, spec) or tiers.needed(self, spec):
             start = (spec.page - 1) * spec.page_size
             # Each hit's position becomes its cursor.
             found = yield from self._unnumbered_steps(index, spec)
@@ -312,9 +306,9 @@ class BaseBackend:
     def _unnumbered_steps[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
     ) -> Steps["Results[I]"]:
-        counting = minimum.needed(self, spec)
+        tiered = tiers.needed(self, spec)
         if hybrid.find_hybrid(spec) is not None and (
-            counting or not self.native_hybrid(index, spec)
+            tiered or not self.native_hybrid(index, spec)
         ):
             # Two searches fused here; each embeds and validates its own part.
             self.require(Feature.VECTOR_HYBRID)
@@ -325,7 +319,7 @@ class BaseBackend:
                 )
             )
         if (
-            not counting
+            not tiered
             and relax.relaxing(spec)
             and self.features.support(Feature.TEXT_RELAX) is not Support.NATIVE
         ):
@@ -342,31 +336,24 @@ class BaseBackend:
             # Embedded once, for all the rankings the facets take.
             spec = yield from self._embedded(index, spec)
             return (yield from pinned_neighbours.search(self, index, spec))
-        if rerank.reranking(self, spec):
-            # Boosts the engine can't apply: sift re-ranks the top hits.
-            return (
-                yield Call(
-                    lambda: rerank.execute(self, index, spec),
-                    lambda: rerank.aexecute(self, index, spec),
-                )
-            )
-        if counting:
+        if tiered:
             self.validate(spec, index)
-            return (yield from minimum.search(self, index, spec))
+            return (yield from tiers.search(self, index, spec))
         # Embedding only turns nearest_text() into nearest(), which needs the
         # same features: validate first, so a refused search costs no model call.
         self.validate(spec, index)
         spec = yield from self._embedded(index, spec)
-        searched = Call(lambda: self._run(index, spec), lambda: self._arun(index, spec))
+        searched = range_selection.search(self, index, spec)
         cache = self._cache_for(spec)
         if cache is None:
-            return (yield searched)
+            return (yield from searched)
         generation = yield from cache.generation(self.alias, index)
         key = cache.key(self.alias, index, spec, generation)
         cached = yield cache.get(key)
         if cached is not None:
+            searched.close()
             return replace(cached, from_cache=True)
-        results = yield searched
+        results = yield from searched
         yield cache.set(key, cache.entry(results), cache.timeout_for(spec))
         return results
 
@@ -382,13 +369,16 @@ class BaseBackend:
         """``work`` as a step: called directly, or through ``run_blocking``."""
         return Call(work, lambda: self.run_blocking(work))
 
-    def _run[I: "Index"](self, index: type[I], spec: "SearchSpec") -> "Results[I]":
-        return run(range_selection.search(self, index, spec))
-
-    async def _arun[I: "Index"](
+    def _engine_steps[I: "Index"](
         self, index: type[I], spec: "SearchSpec"
-    ) -> "Results[I]":
-        return await arun(range_selection.search(self, index, spec))
+    ) -> Steps["Results[I]"]:
+        """The engine's part of a search. Backends that send several requests
+        at once yield them as a ``Round``, to go with those of other searches."""
+        return (
+            yield Call(
+                lambda: self._execute(index, spec), lambda: self._aexecute(index, spec)
+            )
+        )
 
     def invalidate(self, index: type["Index"]) -> None:
         """Drop cached results of ``index``; writes do this themselves."""
@@ -573,14 +563,13 @@ class BaseBackend:
         if (
             not grouped
             and hybrid.find_hybrid(spec) is not None
-            and (minimum.needed(self, spec) or not self.native_hybrid(index, spec))
+            and (tiers.needed(self, spec) or not self.native_hybrid(index, spec))
         ):
             # Fusion adds vector-only hits but keeps the text search's facets.
             spec, _ = hybrid.split(spec, 1)
         spec = replace(spec, facets=tuple(f for f in spec.facets if f.field != field))
         narrowed = replace(
             spec,
-            boosts=ranking.for_counts(self.features, spec.boosts),
             snapshot=None,
             filters=(*spec.filters, *picking.selection_filters(spec)),
             facets=(),
@@ -604,8 +593,8 @@ class BaseBackend:
             return pinned_neighbours.facet_values(
                 self, index, narrowed, field, prefix, size
             )
-        if minimum.needed(self, narrowed):
-            return minimum.facet_values(self, index, narrowed, field, prefix)[:size]
+        if tiers.needed(self, narrowed):
+            return tiers.facet_values(self, index, narrowed, field, prefix, size)
         return self._facet_values(index, narrowed, field, prefix, size)
 
     async def afacet_values(
@@ -668,7 +657,6 @@ class BaseBackend:
 
     def close_snapshot(self, snapshot: cursor.Snapshot) -> None:
         """Release a snapshot before it expires; ``scan()`` does this itself."""
-        self._snapshots.close(snapshot)
 
     def release_snapshot(
         self, snapshot: cursor.Snapshot, error: BaseException | None = None

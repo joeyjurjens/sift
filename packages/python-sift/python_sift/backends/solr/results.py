@@ -11,6 +11,7 @@ from python_sift.backends.solr.values import Json, from_solr, solr_name
 from python_sift.display import highlight
 from python_sift.query.facets import (
     CalendarInterval,
+    ConditionsFacet,
     Facet,
     HistogramFacet,
     RangeFacet,
@@ -127,6 +128,14 @@ def facet_result(index: type["Index"], facet: Facet, raw: Json) -> FacetResult:
             facet.field,
             tuple(
                 Bucket(value, count, value in chosen) for value, count in counts.items()
+            ),
+        )
+    if isinstance(facet, ConditionsFacet):
+        return FacetResult(
+            facet.field,
+            tuple(
+                Bucket(n, int(raw.get(f"c{n}_{facet.field}", {}).get("count", 0)))
+                for n in range(len(facet.conditions))
             ),
         )
     stats = None
