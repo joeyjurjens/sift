@@ -16,7 +16,9 @@ results = (
     sift.MultiSearch(
         (
             ArticleIndex.search("climate"),
-            EventIndex.search("climate").filter(EventIndex.starts_at >= today),
+            EventIndex.search("climate")
+            .filter(EventIndex.starts_at >= today)
+            .facet(EventIndex.venue.terms()),
         ),
         weights=(1, 0.5),  # optional: favour articles
     )
@@ -36,13 +38,21 @@ results.to_json({"articles": ["title"], "events": ["title", "starts_at"]})
 
 ### How hits are merged
 
-Scores from different indexes can't be compared, so sift merges the hits by reciprocal rank fusion. The hit at position `r` in a search gets the score `weight / (60 + r)`. The best hits of each search come first, taking turns.
+Scores from different indexes can't be compared, so sift merges the hits by reciprocal rank fusion. The hit at position `r` in a search gets the score `weight / (60 + r)`. Weights must be positive and finite. With equal weights (the default), the searches take turns. Ties go to the search listed first.
 
 Each search runs as it would on its own, with its own backend, filters, facets and sorting. The searches can run on different backends.
 
 ### Paging
 
-To fill page `n`, each search fetches its first `n × size` hits, so deep pages cost more. Pages stop at the first 1,000 hits, and a page beyond that raises `InvalidSearch`. Cursors aren't supported and raise `InvalidSearch` as well.
+Use `multi.page(number, size=20)`. Each search fetches its first page for totals and facets (`results.parts`), even when you ask for a later page. From the totals and weights, sift works out which ranks it needs from each search and fetches the pages covering those ranks. It doesn't read every page in between. It skips recounting facets on extra requests when doing so won't change the search.
+
+Each engine's paging limits apply to its own search, not to the merged list. A small maximum page size can mean extra requests. If a required rank is beyond an engine's paging limit, sift raises `UnsupportedFeature`. Narrow that search or increase the engine's limit. The merged page must fit within Python's sequence limit (`number × size <= sys.maxsize`).
+
+If a total is an estimate, `results.total_is_exact` is `False` and `results.num_pages` is an estimate too. Some engines estimate the number of collapsed groups or count more candidates than a nearest-neighbour search returns. In those cases sift may make extra requests to find where the hits end, then fill the page from the other searches.
+
+If cached pages disagree, sift retries all searches once without the cache. If ranks still can't be confirmed, counts disagree or an engine cuts a search short, it raises `UnsupportedFeature` rather than guessing.
+
+Multi-searches page by number. Using `after()` or `snapshot()` on a search in a `MultiSearch` raises `InvalidSearch`.
 
 In async code, `await multi.aexecute()` runs the searches concurrently.
 

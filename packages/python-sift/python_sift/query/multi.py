@@ -6,18 +6,21 @@ facets. The hits are merged by reciprocal rank fusion
 ``weight_i / (K + r)``. Fusion uses positions only, because scores from
 different indexes (or engines) aren't comparable.
 
-To fill page ``n`` of size ``s``, each search fetches its first ``n * s``
-hits (at most ``fusion.MAX_WINDOW``), so deep pages cost more; ``total``
-adds up the searches' totals.
+The first page of each search gives us totals and facets. Ranks alone
+then tell us which other pages to fetch, even far into the results.
 """
 
 import asyncio
+import math
+import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Self
 
-from python_sift.exceptions import InvalidSearch
-from python_sift.query import fusion
+from python_sift.backends.base.steps import Steps, arun, run
+from python_sift.exceptions import InvalidSearch, UnsupportedFeature
+from python_sift.query import fusion, minimum, picking, rewrite
+from python_sift.query.nodes import Hybrid, Nearest, NearestText, Pinned
 from python_sift.results import Highlights, Hit, Results
 
 if TYPE_CHECKING:
@@ -58,7 +61,7 @@ class MultiHit:
 class MultiResults:
     hits: tuple[MultiHit, ...]
     parts: tuple[Results[Any], ...]
-    """Each search's own results: facets, totals, raw responses."""
+    """Each search's first page: facets, totals, raw responses."""
     page: int
     page_size: int
 
@@ -78,7 +81,7 @@ class MultiResults:
 
     @property
     def num_pages(self) -> int:
-        return max(1, -(-min(self.total, fusion.MAX_WINDOW) // self.page_size))
+        return max(1, -(-self.total // self.page_size))
 
     def to_json(self, fields: dict[str, Sequence[str]]) -> dict[str, Any]:
         """Hits and totals as JSON; ``fields`` names the fields to publish per index."""
@@ -113,44 +116,250 @@ class MultiSearch:
             raise ValueError("Give at least one search.")
         if self.weights and len(self.weights) != len(self.searches):
             raise ValueError("Give one weight per search.")
+        if any(not math.isfinite(weight) or weight <= 0 for weight in self.weights):
+            raise ValueError("Search weights must be positive and finite.")
         if any(search.spec.after is not None for search in self.searches):
             raise InvalidSearch(
                 "Multi-searches page by number, not by cursor; use page() on "
                 "the MultiSearch instead of after() on its searches."
             )
+        if any(search.spec.snapshot is not None for search in self.searches):
+            raise InvalidSearch(
+                "Multi-searches page by number; drop snapshot() on their searches."
+            )
         if self.page_number < 1:
             raise ValueError("Page numbers start at 1.")
-        if (self.page_number - 1) * self.page_size >= fusion.MAX_WINDOW:
+        if self.page_size < 1:
+            raise ValueError("Page size must be positive.")
+        if self.page_number * self.page_size > sys.maxsize:
             raise InvalidSearch(
-                f"Multi-search pages stop at the first {fusion.MAX_WINDOW} hits."
+                f"Multi-search pages must end at or before {sys.maxsize}."
             )
 
     def page(self, number: int, size: int | None = None) -> Self:
-        return replace(self, page_number=number, page_size=size or self.page_size)
+        return replace(
+            self, page_number=number, page_size=self.page_size if size is None else size
+        )
 
     def execute(self) -> MultiResults:
-        return self._fuse(tuple(search.execute() for search in self._windows()))
+        return run(self._search())
 
     async def aexecute(self) -> MultiResults:
-        parts = await asyncio.gather(*(search.aexecute() for search in self._windows()))
-        return self._fuse(tuple(parts))
+        return await arun(self._search())
 
-    def _windows(self) -> list["Search[Any]"]:
-        window = fusion.window(self.page_number, self.page_size)
-        return [search.page(1, size=window) for search in self.searches]
+    def _search(self) -> Steps[MultiResults]:
+        try:
+            return (yield from self._attempt())
+        except _CachedConflict:
+            # A stale total can shift every search's share of the page.
+            fresh = replace(self, searches=tuple(s.cache(False) for s in self.searches))
+            return (yield from fresh._attempt())
 
-    def _fuse(self, parts: tuple[Results[Any], ...]) -> MultiResults:
-        weights = self.weights or (1.0,) * len(parts)
-        scored = [
-            MultiHit(part.index, hit, score, position)
-            for position, (part, weight) in enumerate(zip(parts, weights, strict=True))
-            for hit, score in fusion.ranked(part.hits, weight)
+    def _first_pages(self) -> Iterator["Search[Any]"]:
+        for search in self.searches:
+            limits = search.get_backend().features.limits
+            size = limits.page_size(self.page_size)
+            yield search.page(1, size=min(size, limits.max_total_hits or size))
+
+    def _attempt(self) -> Steps[MultiResults]:
+        parts = yield _Batch(tuple(self._first_pages()))
+        rankings = [
+            _Ranking(search, part)
+            for search, part in zip(self.searches, parts, strict=True)
         ]
-        scored.sort(key=lambda hit: (-hit.score, hit.search, hit.id))
+        weights = self.weights or (1.0,) * len(rankings)
         start = (self.page_number - 1) * self.page_size
+        stop = start + self.page_size
+        while True:
+            # A short last page can reveal the end of an estimated ranking.
+            # Replan with that length, reusing any hits already fetched.
+            totals = tuple(r.length(stop) for r in rankings)
+            if not start and all(part.page_size >= stop for part in parts):
+                ranges = tuple(range(len(part)) for part in parts)
+            else:
+                ranges = fusion.slices(weights, totals, start, stop)
+            pending = [
+                (ranking, ranking.requests(needed))
+                for ranking, needed in zip(rankings, ranges, strict=True)
+            ]
+            while totals == tuple(r.length(stop) for r in rankings):
+                batch = [
+                    (ranking, page)
+                    for ranking, pages in pending
+                    if (page := next(pages, None)) is not None
+                ]
+                if not batch:
+                    return self._fuse(rankings, ranges, weights)
+                results = yield _Batch(tuple(page for _, page in batch))
+                for (ranking, _), page in zip(batch, results, strict=True):
+                    ranking.add(page)
+
+    def _fuse(
+        self,
+        rankings: list["_Ranking"],
+        ranges: tuple[range, ...],
+        weights: tuple[float, ...],
+    ) -> MultiResults:
+        scored = []
+        for source, ranking in enumerate(rankings):
+            needed = ranges[source]
+            hits = (ranking.hits[i] for i in needed)
+            scored.extend(
+                MultiHit(ranking.first.index, hit, score, source)
+                for hit, score in fusion.ranked(
+                    hits, weights[source], offset=needed.start
+                )
+            )
+        scored.sort(key=lambda hit: (-hit.score, hit.search))
         return MultiResults(
-            hits=tuple(scored[start : start + self.page_size]),
-            parts=parts,
+            hits=tuple(scored[: self.page_size]),
+            parts=tuple(r.part() for r in rankings),
             page=self.page_number,
             page_size=self.page_size,
         )
+
+
+@dataclass(frozen=True)
+class _Batch:
+    searches: tuple["Search[Any]", ...]
+
+    def run(self) -> tuple[Results[Any], ...]:
+        return tuple(search.execute() for search in self.searches)
+
+    async def arun(self) -> tuple[Results[Any], ...]:
+        return tuple(await asyncio.gather(*(s.aexecute() for s in self.searches)))
+
+
+class _CachedConflict(UnsupportedFeature):
+    pass
+
+
+def _hits_only(search: "Search[Any]", first: Results[Any]) -> "Search[Any]":
+    spec = search.spec
+    if (
+        not spec.facets
+        or spec.native
+        or rewrite.resolvers
+        or (spec.rewrite and rewrite.rewriters)
+    ):
+        return search
+    selections = picking.selection_filters(spec)
+    if selections and (
+        minimum.needed(search.get_backend(), first.spec)
+        or (
+            spec.query is not None
+            and any(
+                isinstance(node, Hybrid | Nearest | NearestText)
+                for node in spec.query.walk()
+            )
+        )
+    ):
+        # A filter can change the candidates before ranking, whereas a facet
+        # selection can narrow the results after ranking.
+        return search
+    return search._with(filters=(*spec.filters, *selections), facets=(), pick_within=())
+
+
+class _Ranking:
+    """Only the ranks fetched for this page, and what they prove about the end."""
+
+    def __init__(self, search: "Search[Any]", first: Results[Any]) -> None:
+        self.search = _hits_only(search, first)
+        self.first = first
+        self.hits: dict[int, Hit[Any]] = {}
+        self.positions: dict[str, int] = {}
+        self.cached = False
+        self.seen = 0
+        self.empty: int | None = None
+        self.total = first.total if first.total_is_exact else None
+        query = first.spec.query
+        if isinstance(query, Pinned):
+            query = query.query
+        self.nearest = isinstance(query, Nearest | NearestText)
+        # k may be per shard. Only the engine's pages can prove the end.
+        self.add(first)
+
+    def length(self, stop: int) -> int:
+        return self.total if self.total is not None else stop
+
+    def part(self) -> Results[Any]:
+        if self.total is not None and self.total != self.first.total:
+            return replace(self.first, total=self.total)
+        return self.first
+
+    def _conflict(self) -> UnsupportedFeature:
+        error = _CachedConflict if self.cached else UnsupportedFeature
+        return error(
+            "multi-search paging with incomplete hits or changing totals",
+            backend=self.search.backend_alias,
+            hint="Narrow the search or try again.",
+        )
+
+    def add(self, page: Results[Any]) -> None:
+        self.cached |= page.from_cache
+        offset = (page.page - 1) * page.page_size
+        end = offset + len(page)
+        raw = page.raw if isinstance(page.raw, list) else [page.raw]
+        if (
+            page.total != self.first.total
+            or page.total_is_exact != self.first.total_is_exact
+            or len(page) > page.page_size
+            or (
+                not page.total_is_exact
+                and self.search.get_backend().family == "typesense"
+            )
+            or any(isinstance(item, dict) and item.get("search_cutoff") for item in raw)
+            or (self.total is not None and end > self.total and page.hits)
+        ):
+            raise self._conflict()
+        for i, hit in enumerate(page, offset):
+            if (
+                self.hits.setdefault(i, hit).id != hit.id
+                or self.positions.setdefault(hit.id, i) != i
+            ):
+                raise self._conflict()
+        if page.hits:
+            self.seen = max(self.seen, end)
+        if len(page) < page.page_size:
+            # Collapsed totals can be estimates. A vector total can count
+            # eligible documents, not just the returned neighbours.
+            if self.nearest or (
+                page.spec.collapse is not None and not page.total_is_exact
+            ):
+                self.empty = end
+            elif self.total != end:
+                raise self._conflict()
+        if self.empty is not None:
+            if self.empty < self.seen:
+                raise self._conflict()
+            if self.empty == self.seen:
+                self.total = self.seen
+
+    def requests(self, needed: range) -> Iterator["Search[Any]"]:
+        limit = self.search.get_backend().features.limits.max_total_hits
+        start = needed.start
+        if (
+            not needed
+            and needed.stop > self.seen
+            and (self.total is None or self.nearest)
+        ):
+            # Even a ranking with no hits on the page can shift its start.
+            start -= 1
+        size = min(self.first.page_size, needed.stop - start)
+        while start < needed.stop:
+            if start in self.hits:
+                start += 1
+                continue
+            if limit is not None:
+                if start >= limit:
+                    raise UnsupportedFeature(
+                        f"multi-search results beyond {limit} hits in one search",
+                        backend=self.search.backend_alias,
+                        hint="Narrow that search or increase the engine's paging limit.",
+                    )
+                size = min(size, limit - start)
+            yield self.search.page(start // size + 1, size=size)
+            # An empty page beyond the last observed hit only gives an
+            # upper bound. Find the end without walking the intervening pages.
+            while self.empty is not None and self.seen < self.empty:
+                yield self.search.page((self.seen + self.empty) // 2 + 1, size=1)
