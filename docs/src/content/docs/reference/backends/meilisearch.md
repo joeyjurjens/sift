@@ -28,7 +28,7 @@ SEARCH_BACKENDS = {
 | `index_settings` | `{}` | Extra [index settings](https://www.meilisearch.com/docs/reference/api/settings), applied after sift's own. |
 | `task_timeout` | `30` | How many seconds `WriteResult.wait()` waits for a write task. |
 
-Meilisearch keeps both limits with the index, so run `sift setup` after changing them. Until then the index has its old limits. Searching facet values reads the limits from the server and never treats a list cut off by an old limit as complete.
+Meilisearch keeps both limits with the index, so run `sift setup` after changing them. Until then the index has its old limits. To verify a nonzero total below the configured limit, sift makes an extra request for the index's live pagination settings. Batches of a combined search share that read. A total at either limit has `total_is_exact=False`. If the server refuses access to settings (HTTP 403), ordinary searches still return hits with unverified totals. Grant `settings.get` for features that require exact counts.
 
 If a selected value is missing from a facet, sift checks the server's facet limit once for the search. A shorter list means the value has no matches. At the limit, sift checks the server's paging limit too and fetches the field to count the missing values, one request per affected facet. This needs at most 10,000 documents and fewer than `max_total_hits` per request, or sift raises `UnsupportedFeature`. A default `Match` can drop words when filtered, so the recount may need every matching document, not just those with the selected value.
 
@@ -120,7 +120,7 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | Feature | State | What sift does | Cost |
 |---|---|---|---|
 | Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request. Ranges also check the live paging limit. |
-| Facet value search | Emulated | Reads the index's facet limit, then checks word starts against the distribution. If that is capped, reads the total limit and counts the values in the matching documents. [Limits](../../guides/facets.md#searching-within-a-facets-values). | Two requests. Four when capped, fetching every match, up to 10,000 and below `max_total_hits`. If documents change meanwhile, it searches once more, then raises `UnsupportedFeature`. |
+| Facet value search | Emulated | Reads the index's facet limit, then checks word starts against the distribution. If that is capped, counts the values in the matching documents. [Limits](../../guides/facets.md#searching-within-a-facets-values). | Up to three requests. Four when capped, fetching every match, up to 10,000 and below `max_total_hits`. If documents change meanwhile, it searches once more, then raises `UnsupportedFeature`. |
 | Pinned results | Emulated | Fetches the pinned documents that pass the filters, then searches | One extra request, before the search |
 | `match()` on nested fields | Emulated | Stores each element by position, and filters every position. See [Nested fields](#nested-fields). | One extra request, before the search. A larger index, and a filter that grows with the longest document. |
 | Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request and a check of the live paging limit. At most 100 buckets. |

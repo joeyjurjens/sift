@@ -177,7 +177,7 @@ def test_configuration_decides_which_sub_fields_match(configured):
     configured(
         **{
             "options.note": FieldSettings(filterable=True),
-            "options.price": FieldSettings(filterable=False),
+            "options.price": FieldSettings(filterable=False, facetable=False),
         }
     )
     row = shirt("1", "acme", [("red", "M", 10, DAY)])
@@ -233,7 +233,8 @@ def engine(monkeypatch, backend, *, uncovered=0, documents=3, refuses=False):
         return [{"hits": [], "totalHits": uncovered} for _ in queries]
 
     live = SimpleNamespace(
-        get_stats=lambda: SimpleNamespace(number_of_documents=documents)
+        get_stats=lambda: SimpleNamespace(number_of_documents=documents),
+        get_pagination_settings=lambda: SimpleNamespace(max_total_hits=1000),
     )
     client = SimpleNamespace(get_raw_index=lambda uid: {}, index=lambda uid: live)
     updated = []
@@ -469,13 +470,37 @@ def test_a_raised_facet_limit_the_server_lacks_doesnt_hide_values(live):
     assert brands_with(backend, "z") == [("zeta", 2), ("zinc", 1)]
     assert brands_with(backend, "z", size=1) == [("zeta", 2)]
     assert index.asked[:4] == ["faceting", "counts", "pagination", "documents"]
-    # A complete distribution takes no further requests, and a search none of these.
+    # A complete distribution doesn't need the documents.
     backend, index = live({"max_values_per_facet": 3}, max_values=1000)
     assert brands_with(backend, "z") == [("zeta", 2), ("zinc", 1)]
-    assert index.asked == ["faceting", "counts"]
+    assert index.asked == ["faceting", "counts", "pagination"]
     index.asked.clear()
     backend.execute(ShirtIndex, ShirtIndex.search().spec)
-    assert index.asked == ["documents"]
+    assert index.asked == ["documents", "pagination"]
+
+
+def test_plain_searches_check_the_current_server_window(live):
+    backend, index = live({"max_total_hits": 5000}, max_values=3, max_hits=3)
+    spec = ShirtIndex.search().page(1, size=1).spec
+    clipped = backend.execute(ShirtIndex, spec)
+    assert clipped.total == 3 and not clipped.total_is_exact
+    index.max_hits = 10
+    complete = asyncio.run(backend.aexecute(ShirtIndex, spec))
+    assert complete.total == len(BRANDS) and complete.total_is_exact
+
+
+def test_search_only_keys_keep_hits_but_cannot_verify_totals(live, monkeypatch):
+    backend, index = live(max_values=3)
+
+    def forbidden():
+        response = requests.Response()
+        response.status_code = 403
+        response._content = b'{"message": "forbidden"}'
+        raise MeilisearchApiError("forbidden", response)
+
+    monkeypatch.setattr(index, "get_pagination_settings", forbidden)
+    found = backend.execute(ShirtIndex, ShirtIndex.search().spec)
+    assert len(found) == len(BRANDS) and not found.total_is_exact
 
 
 def test_a_raised_total_the_server_lacks_isnt_taken_for_every_document(live):
@@ -511,7 +536,7 @@ def test_selected_spellings_share_the_engines_facet_count(live, stored, selected
     found = backend.execute(ShirtIndex, spec)
     assert found.facets["brand"].buckets == (sift.Bucket(selected, 2, True),)
     assert found.raw["facetDistribution"]["brand"] == {stored: 2}
-    assert index.asked == ["counts"]
+    assert index.asked == ["counts", "pagination"]
 
 
 def test_capped_selected_counts_group_spellings_per_document(live, monkeypatch):
@@ -559,7 +584,7 @@ def test_missing_selections_share_the_hierarchys_live_limit(live):
     found = asyncio.run(backend.aexecute(Catalogue, spec))
     assert found.facets["categories"].bucket_limit == 20
     assert Catalogue.categories.tree(found)[0].count == 0
-    assert index.asked == ["documents", "counts", "counts", "faceting"]
+    assert index.asked == ["documents", "counts", "counts", "faceting", "pagination"]
 
 
 def test_capped_selected_counts_need_every_hit_under_the_live_limit(live, monkeypatch):
@@ -739,7 +764,7 @@ def test_cached_facet_counts_are_checked_against_the_documents(live):
     index.max_values = 1000
     index.asked.clear()
     assert brands_with(backend, "zi") == [("zinc", 2)]
-    assert index.asked == ["faceting", "counts"]
+    assert index.asked == ["faceting", "counts", "pagination"]
 
 
 def test_a_cached_total_past_the_limit_is_counted_again(live):
@@ -1068,6 +1093,33 @@ class TestMeilisearchBackend(BackendConformance):
                 dt.date(2026, 2, 1): 2,
                 dt.date(2026, 3, 1): 1,
             }
+
+    def test_live_limit_prevents_partial_rankings_and_is_shared_by_word_probes(
+        self, backend, search, monkeypatch
+    ):
+        index = ConformancePlaceIndex
+        live = backend.client.index(backend.index_uid(index))
+        combined = search.query(sift.Match("sea forest", at_least=1)).cache(False)
+        backend.wait(live.update_pagination_settings({"maxTotalHits": 2}))
+        try:
+            page = search.page(1, size=1).cache(False).execute()
+            assert page.total == 2 and not page.total_is_exact
+            with pytest.raises(UnsupportedFeature, match="inexact total"):
+                asyncio.run(combined.aexecute())
+            with pytest.raises(UnsupportedFeature):
+                search.boost(index.price).cache(False).execute()
+        finally:
+            backend.setup(index)
+        reads = []
+        original = type(live).get_pagination_settings
+
+        def capture(server):
+            reads.append(server)
+            return original(server)
+
+        monkeypatch.setattr(type(live), "get_pagination_settings", capture)
+        assert asyncio.run(combined.aexecute()).total == 4
+        assert len(reads) == 1
 
     def test_numeric_buckets_refuse_live_pagination_cap(self, backend, search):
         index = ConformancePlaceIndex

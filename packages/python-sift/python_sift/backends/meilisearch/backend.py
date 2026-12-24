@@ -1,7 +1,9 @@
 import re
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -291,6 +293,9 @@ class MeilisearchBackend(BaseBackend):
             )
         )
         self._ranking_rules: list[str] | None = None
+        self._limits: ContextVar[dict[str, int] | None] = ContextVar(
+            "meili_search_limits", default=None
+        )
 
     @property
     def client(self) -> meilisearch.Client:
@@ -560,9 +565,35 @@ class MeilisearchBackend(BaseBackend):
         live = self.client.index(self.index_uid(index))
         return _read(live.get_faceting_settings).max_values_per_facet
 
+    @contextmanager
+    def _limit_scope(self) -> Generator[None]:
+        # Share the settings read across the batches of a combined search,
+        # never across independent searches or index rebuilds.
+        if self._limits.get() is not None:
+            yield
+            return
+        token = self._limits.set({})
+        try:
+            yield
+        finally:
+            self._limits.reset(token)
+
+    def _search_steps[I: "Index"](
+        self, index: type[I], spec: "SearchSpec"
+    ) -> Steps[Results[I]]:
+        with self._limit_scope():
+            return (yield from super()._search_steps(index, spec))
+
     def _hit_limit(self, index: type["Index"]) -> int:
-        live = self.client.index(self.index_uid(index))
-        return _read(live.get_pagination_settings).max_total_hits
+        uid = self.index_uid(index)
+        limits = self._limits.get()
+        if limits is not None and uid in limits:
+            return limits[uid]
+        live = self.client.index(uid)
+        limit = _read(live.get_pagination_settings).max_total_hits
+        if limits is not None:
+            limits[uid] = limit
+        return limit
 
     def _multi(self, queries: list[Json]) -> list[Json]:
         try:
@@ -799,7 +830,7 @@ class MeilisearchBackend(BaseBackend):
                     ranges.check_hybrid(first.pop(0))
         buckets = numeric.then(first)
         counted = (yield self._round(buckets)) if buckets else []
-        return parse_results(
+        results = parse_results(
             index,
             spec,
             search_plan,
@@ -810,6 +841,27 @@ class MeilisearchBackend(BaseBackend):
             numeric=numeric.finish(counted),
             max_total_hits=min(reachable, self.max_total_hits),
         )
+        if (
+            results.total
+            and results.total_is_exact
+            and not (missing or hybrid_numeric or has_buckets)
+        ):
+            # Meilisearch reports a clipped total as totalHits, even on a
+            # short first page. The configured window may not be live yet.
+            try:
+                reachable = yield self.blocking(lambda: self._hit_limit(index))
+            except BackendError as error:
+                cause = error.__cause__
+                if (
+                    not isinstance(cause, MeilisearchApiError)
+                    or cause.status_code != 403
+                ):
+                    raise
+                # Search-only credentials cannot verify pagination settings.
+                return replace(results, total_is_exact=False)
+            if results.total >= reachable:
+                return replace(results, total_is_exact=False)
+        return results
 
     def _hybrid_ids(self, response: Json, reachable: int) -> tuple[str, ...]:
         ids = tuple(str(raw[ID_FIELD]) for raw in response["hits"])
@@ -882,6 +934,17 @@ class MeilisearchBackend(BaseBackend):
         return counts
 
     def _facet_values(
+        self,
+        index: type["Index"],
+        spec: "SearchSpec",
+        field: str,
+        prefix: str,
+        size: int,
+    ) -> list[Bucket]:
+        with self._limit_scope():
+            return self._matching_values(index, spec, field, prefix, size)
+
+    def _matching_values(
         self,
         index: type["Index"],
         spec: "SearchSpec",
