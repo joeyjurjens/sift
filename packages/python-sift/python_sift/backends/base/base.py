@@ -554,11 +554,10 @@ class BaseBackend:
             after_sort="",
         )
         self.validate(narrowed, index)
+        size = min(size, MAX_FACET_VALUES)
         if minimum.needed(self, narrowed):
-            narrowed = minimum.for_facets(self, index, narrowed)
-        return self._facet_values(
-            index, narrowed, field, prefix, min(size, MAX_FACET_VALUES)
-        )
+            return minimum.facet_values(self, index, narrowed, field, prefix)[:size]
+        return self._facet_values(index, narrowed, field, prefix, size)
 
     async def afacet_values(
         self,

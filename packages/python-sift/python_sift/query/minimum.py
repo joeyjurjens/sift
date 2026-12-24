@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 from itertools import batched, groupby
 from typing import TYPE_CHECKING, Any
 
+from python_sift.backends.base.facet_values import count_values
 from python_sift.backends.base.features import Feature, Support
 from python_sift.backends.base.steps import Call, Steps, run
 from python_sift.backends.hosted import analysis
@@ -34,6 +35,7 @@ from python_sift.query.facets import (
     HistogramFacet,
     TermsFacet,
     selection_filters,
+    uncounted,
 )
 from python_sift.query.nodes import (
     Compare,
@@ -168,10 +170,7 @@ def _batches[I: "Index"](
     if not first.total_is_exact or first.total > limit:
         return replace(first, total_is_exact=False)
     hits = list(first.hits)
-    # The facets are counted once; what's selected in them still filters.
-    page = replace(
-        page, facets=(), filters=(*page.filters, *selection_filters(page.facets))
-    )
+    page = uncounted(page)
     found = first
     while len(hits) < first.total and len(found.hits) == page.page_size:
         if len(hits) + page.page_size > limit:
@@ -273,10 +272,14 @@ def _every[I: "Index", W: Collection[Any]](
     return found
 
 
-def for_facets(
-    backend: "BaseBackend", index: type["Index"], spec: "SearchSpec"
-) -> "SearchSpec":
-    """Narrow a native facet-value search to the same qualifying documents."""
+def facet_values(
+    backend: "BaseBackend",
+    index: type["Index"],
+    spec: "SearchSpec",
+    field: str,
+    prefix: str,
+) -> list[Bucket]:
+    """Count directly on the combined hits, beyond one engine id filter."""
     query, pins = spec.query, ()
     if isinstance(query, Pinned):
         query, pins = query.query, query.ids
@@ -287,19 +290,18 @@ def for_facets(
         spec,
         query=Pinned(pins, query) if pins and query is not None else query,
         collapse=None,
-        fields=(),
+        fields=(field,),
+        page_size=MAX_HITS,
         boosts=(),
     )
-    found = run(search(backend, index, replace(probe, page_size=_reach(backend))))
-    limit = _ids_at_once(backend)
-    if found.total > limit:
+    found = run(search(backend, index, probe))
+    if not found.total_is_exact or len(found) != found.total:
         raise UnsupportedFeature(
-            f"searching facet values over {limit} combined matches",
+            f"searching facet values over {MAX_HITS} combined matches",
             backend=backend.alias,
             hint="Narrow the search with filters before looking up values.",
         )
-    ids = DocumentIds(tuple(hit.id for hit in found.hits))
-    return replace(probe, query=None, filters=(*probe.filters, ids))
+    return count_values(found, field, prefix)
 
 
 def _queries(part: Node) -> tuple[list[Node], int]:

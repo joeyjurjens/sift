@@ -380,18 +380,25 @@ def test_pins_without_a_score_of_their_own_sort_by_score(monkeypatch, most):
         assert found.total == 10
 
 
-def test_facet_values_count_every_match_or_are_refused(requests):
+def test_facet_values_count_every_match_beyond_one_id_filter(requests):
     family = PlantIndex.family
     few = words("climbing", 1)
     native = few.using(NATIVE).facet_values(family, "f")
     assert few.facet_values(family, "f") == native
     assert asyncio.run(few.afacet_values(family, "f")) == native
-    many = words("plant", 1)
-    with pytest.raises(UnsupportedFeature, match="facet values over 10 combined"):
-        many.facet_values(family, "f")
-    with pytest.raises(UnsupportedFeature, match="facet values over 10 combined"):
-        asyncio.run(many.afacet_values(family, "f"))
+    many = words("plant", 1).only(PlantIndex.title).page(2, size=1)
+    expected = many.using(NATIVE).facet_values(family, "f")
+    assert [(b.value, b.count) for b in expected] == [("fern", 20)]
+    assert many.facet_values(family, "f") == expected
+    assert asyncio.run(many.afacet_values(family, "f")) == expected
     assert most_ids(requests) <= minimum.MAX_IDS
+
+
+def test_facet_values_refuse_a_partial_union(monkeypatch):
+    hosted()
+    monkeypatch.setattr(minimum, "MAX_HITS", 40)
+    with pytest.raises(UnsupportedFeature, match="facet values over 40 combined"):
+        words("green white", 1).facet_values(PlantIndex.family, "f")
 
 
 @pytest.mark.usefixtures("requests")

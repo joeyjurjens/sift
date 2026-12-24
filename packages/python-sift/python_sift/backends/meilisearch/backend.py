@@ -1,6 +1,5 @@
 import re
 import uuid
-from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -11,7 +10,7 @@ from meilisearch.errors import MeilisearchApiError
 from meilisearch.models.task import TaskInfo
 
 from python_sift.backends.base.base import BaseBackend
-from python_sift.backends.base.facet_values import value_matches
+from python_sift.backends.base.facet_values import count_values, value_matches
 from python_sift.backends.base.features import (
     Feature,
     Features,
@@ -55,7 +54,6 @@ from python_sift.backends.meilisearch.values import (
 )
 from python_sift.exceptions import BackendError, DocumentError, UnsupportedFeature
 from python_sift.query import stopwords, synonyms
-from python_sift.query.evaluate import stored_values
 from python_sift.query.facets import TermsFacet
 from python_sift.query.nodes import DocumentIds, Hybrid, TextNode
 from python_sift.query.synonyms import Synonyms
@@ -172,17 +170,6 @@ def _read[T](setting: Callable[[], T]) -> T:
         return setting()
     except MeilisearchApiError as error:
         raise _refused(str(error.message)) from error
-
-
-def _count_values(found: "Results[Any]", field: str, prefix: str) -> list[Bucket]:
-    """The values matching ``prefix``, most frequent first, counted once per
-    document as facets are."""
-    counts: Counter[Any] = Counter()
-    for hit in found:
-        values = set(stored_values(hit.doc._data.get(field)))
-        counts.update(value for value in values if value_matches(value, prefix))
-    ranked = sorted(counts.items(), key=lambda pair: (-pair[1], str(pair[0])))
-    return [Bucket(value, count) for value, count in ranked]
 
 
 class MeilisearchBackend(BaseBackend):
@@ -586,7 +573,7 @@ class MeilisearchBackend(BaseBackend):
                 found.total_is_exact
                 and len({hit.id for hit in found}) == len(found) == found.total
             ):
-                return _count_values(found, field, prefix)[:size]
+                return count_values(found, field, prefix)[:size]
         raise UnsupportedFeature(
             "searching a capped facet without all matching documents",
             backend=self.alias,
