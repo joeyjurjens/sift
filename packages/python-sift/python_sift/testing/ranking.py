@@ -152,6 +152,43 @@ class RankingConformance(ConformanceBase):
         assert sorted(found[2:]) == ["1", "4"]
         assert results.total == 4
 
+    def test_facets_count_nonmatching_pins_once(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(
+            backend,
+            Feature.RANKING_PINNED,
+            Feature.TEXT_MATCH,
+            Feature.FACET_RANGES,
+            Feature.FACET_SEARCH,
+        )
+        index = ConformancePlaceIndex
+        ranked = search.query(Pinned(("3", "2"), Match("sea")))
+        found = (
+            ranked.facet(
+                index.kind.terms(),
+                index.price.ranges([(None, 100), (100, None)], stats=True),
+            )
+            .page(2, size=1)
+            .execute()
+        )
+        assert [hit.id for hit in found] == ["2"]
+        counts = {b.value: b.count for b in found.facets[index.kind].buckets}
+        assert counts == {"apartment": 2, "cottage": 1, "cabin": 1}
+        prices = found.facets[index.price]
+        assert [b.count for b in prices.buckets] == [1, 3]
+        assert prices.stats and prices.stats.min == 90
+        assert {b.value for b in ranked.facet_values(index.kind, "c")} == {
+            "cabin",
+            "cottage",
+        }
+        selected = ranked.facet(index.kind.terms(multi=True).select("apartment"))
+        apartments = run_async(backend, selected.aexecute())
+        assert sorted(hit.id for hit in apartments) == ["2", "4"]
+        assert {
+            b.value: b.count for b in apartments.facets[index.kind].buckets
+        } == counts
+
     def test_pinned_documents_lead_without_text(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

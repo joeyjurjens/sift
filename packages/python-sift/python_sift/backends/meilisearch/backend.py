@@ -82,6 +82,7 @@ from python_sift.query.facets import StatsFacet, TermsFacet, selection_filters
 from python_sift.query.nodes import (
     AnyOf,
     DocumentIds,
+    Everything,
     Hybrid,
     Nearest,
     NearestText,
@@ -674,13 +675,14 @@ class MeilisearchBackend(BaseBackend):
             )
         return window_page(found, spec)
 
-    def _nearest_facets[I: "Index"](
-        self, index: type[I], spec: "SearchSpec", k: int
+    def _ranked_facets[I: "Index"](
+        self, index: type[I], spec: "SearchSpec", k: int | None = None
     ) -> Steps[Results[I]]:
         from python_sift.query.search import stored_names
 
         # Native semantic distributions include every eligible document,
-        # even those beyond k. Each disjunctive selection needs its own k.
+        # even those beyond k. Text distributions omit nonmatching pins.
+        # Each disjunctive selection needs its own merged ranking.
         limit = min(
             self.max_total_hits,
             MAX_COUNTED_DOCUMENTS,
@@ -688,8 +690,9 @@ class MeilisearchBackend(BaseBackend):
         )
         # A stored vector may be thousands of floats. Fetch full documents
         # only for the visible page, unless a hook needs the original request.
+        depth = limit if k is None else min(limit, k)
         hydrate = (
-            min(limit, k) > spec.page_size
+            depth > spec.page_size
             and spec.fields is None
             and not spec.native
             and not spec.highlight
@@ -703,7 +706,7 @@ class MeilisearchBackend(BaseBackend):
             facets=(),
             fields=fields,
             page=1,
-            page_size=min(limit, k),
+            page_size=depth,
         )
         terms = [f for f in spec.facets if isinstance(f, TermsFacet)]
         separate = [f for f in terms if f.multi and f.selected]
@@ -719,12 +722,15 @@ class MeilisearchBackend(BaseBackend):
             if (
                 len(set(ids.ids)) != found.total
                 or len(found) != found.total
-                or (found.total >= limit and k > limit)
+                or (found.total >= limit and (k is None or k > limit))
+                or (k is None and not found.total_is_exact)
             ):
                 raise UnsupportedFeature(
-                    "counting facets without all nearest neighbours",
+                    "counting facets without all pinned and matching documents"
+                    if k is None
+                    else "counting facets without all nearest neighbours",
                     backend=self.alias,
-                    hint="Reduce k or narrow the search with filters.",
+                    hint="Narrow the search with filters or increase max_total_hits.",
                 )
             if omit is None:
                 main = found
@@ -736,12 +742,13 @@ class MeilisearchBackend(BaseBackend):
             clause = FilterCompiler(index, self.alias).compile(ids)
             if len(clause.encode()) > MAX_FILTER_BYTES:
                 raise UnsupportedFeature(
-                    "counting facets over this many neighbour ids", backend=self.alias
+                    "counting facets over this many result ids", backend=self.alias
                 )
             counts = replace(
                 window,
                 query=None,
                 filters=(ids,),
+                sort=(),
                 facets=facets,
                 highlight=(),
                 fields=(),
@@ -751,7 +758,7 @@ class MeilisearchBackend(BaseBackend):
             response = yield from self._search(index, counts)
             if omit is None and response.total != found.total:
                 raise UnsupportedFeature(
-                    "counting a changing vector ranking", backend=self.alias
+                    "counting a changing ranking", backend=self.alias
                 )
             counted.update(response.facets)
         assert main is not None
@@ -765,13 +772,14 @@ class MeilisearchBackend(BaseBackend):
             > MAX_FILTER_BYTES
         ):
             raise UnsupportedFeature(
-                "retrieving this many neighbour ids",
+                "retrieving this many result ids",
                 backend=self.alias,
                 hint="Use a smaller page size.",
             )
         fetch = replace(
             window,
             query=None,
+            sort=(),
             filters=(*spec.filters, *selection_filters(terms), visible),
             fields=spec.fields,
             page_size=len(page.hits),
@@ -779,9 +787,7 @@ class MeilisearchBackend(BaseBackend):
         documents = yield from self._search(index, fetch)
         by_id = {item.id: item.doc for item in documents}
         if set(by_id) != set(visible.ids):
-            raise UnsupportedFeature(
-                "reading a changing vector ranking", backend=self.alias
-            )
+            raise UnsupportedFeature("reading a changing ranking", backend=self.alias)
         return replace(
             page, hits=tuple(replace(item, doc=by_id[item.id]) for item in page)
         )
@@ -793,12 +799,18 @@ class MeilisearchBackend(BaseBackend):
         to look at; pinned documents, when pinning (they shift the page);
         then the search with its facet queries; then histogram buckets, once
         their bounds are known."""
+        if (
+            spec.facets
+            and isinstance(spec.query, Pinned)
+            and not isinstance(spec.query.query, Everything)
+        ):
+            return (yield from self._ranked_facets(index, spec))
         if spec.collapse is not None and isinstance(spec.query, Pinned):
             return (yield from self._pinned_groups(index, spec, spec.collapse))
         if (spec.facets or spec.collapse) and isinstance(
             spec.query, Nearest | NearestText
         ):
-            return (yield from self._nearest_facets(index, spec, spec.query.k))
+            return (yield from self._ranked_facets(index, spec, spec.query.k))
         elements = yield from self._elements(index, spec)
         search_plan = self.plan(index, spec, elements)
         ranges = RangeCounting(index, search_plan, backend=self.alias)

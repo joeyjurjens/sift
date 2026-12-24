@@ -397,9 +397,14 @@ class TypesenseBackend(BaseBackend):
         """A search as multi-search rounds: the pinned documents it can
         show, the search with its facet searches, then histogram buckets,
         once their bounds are known."""
+        requested = spec
         if isinstance(spec.query, Pinned):
             spec = yield from self._shown_pins(index, spec, spec.query)
         search_plan = self.plan(index, spec)
+        if requested is not spec and search_plan.facets:
+            # A pin hidden by a selection may still count for the facet
+            # whose own selection is left out.
+            search_plan.facets = self.plan(index, requested).facets
         lists = tuple(
             facet
             for facet in spec.facets

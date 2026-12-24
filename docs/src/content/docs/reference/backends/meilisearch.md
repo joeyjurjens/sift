@@ -150,6 +150,8 @@ These features are native: text matching, typo tolerance, search box syntax (wit
 
 When you combine `collapse()` with pins, sift groups the merged ranking so a pinned document and another from the same group never occupy two slots. This needs every match, up to 10,000 and fewer than the live `max_total_hits`. Facets still count the uncollapsed search. Grouping and facet lookups use the same [string comparisons](#string-filters) when sift combines several rankings or counts values from documents.
 
+On a pinned text search, facets include pins that pass the filters even if they don't match the words. sift counts the merged result ids, once per document. This needs fewer than 10,000 results and fewer than `max_total_hits`, including when each multi-select facet leaves out its own selection. The id filter must fit in 500,000 bytes. Pinning on a page without text doesn't need this extra count.
+
 For `nearest()` and `nearest_text()` with facets or `collapse()`, sift reads the top `k` hits before grouping. It counts facets using those IDs because Meilisearch's semantic facet counts include documents beyond `k`. Each selected multi-select facet needs a separate ranking without its own selection. These searches require the neighbours to fit within `max_total_hits` and 10,000 hits, and the ID filter within 500,000 bytes.
 
 These features are unsupported:

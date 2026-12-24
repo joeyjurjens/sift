@@ -52,9 +52,8 @@ class Plan:
         return [self.main, *self.facets.values()]
 
     def counting(self) -> Json:
-        """A search counting the matches, without hits or pins."""
+        """Count every match, including curated hits outside the text query."""
         query = {**self.common, "per_page": 0, "highlight_fields": "none"}
-        query.pop("pinned_hits", None)
         if self.narrowed is not None:
             query["filter_by"] = self.narrowed
         return query
