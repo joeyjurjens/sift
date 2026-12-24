@@ -54,4 +54,4 @@ nearest_first = search.order_by(VenueIndex.location.by_distance(visitor))
 
 PostgreSQL, SQLite, Solr, Elasticsearch and OpenSearch compute the lift during the search. Engines can round coordinates and distances differently, so very close scores can tie or change order.
 
-Memory, Meilisearch and Typesense use the haversine formula on the stored points. On Meilisearch and Typesense, sift fetches all matches in batches and ranks them before returning a page. The [same limits as for conditional ranking](conditional-ranking.md#per-backend) apply: narrow the search if the total is inexact, exceeds the engine's limit or exceeds 10,000.
+The memory backend uses the haversine formula on the stored points. Meilisearch and Typesense can't add to a score, so `boost_distance()` raises `UnsupportedFeature` there. Sort by distance instead.

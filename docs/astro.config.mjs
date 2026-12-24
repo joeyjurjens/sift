@@ -93,7 +93,6 @@ export default defineConfig({
             "guides/vectors",
             "guides/languages",
             "guides/multiple-indexes",
-            "guides/result-groups",
             "guides/customer-data",
             "guides/caching",
             "guides/apis",

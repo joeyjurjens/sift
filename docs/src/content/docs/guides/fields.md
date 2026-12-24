@@ -122,7 +122,12 @@ The presets are `standard`, `names`, `language`, `search_as_you_type` and `exact
 
 Elasticsearch, OpenSearch and Solr run the recipe themselves. On the other backends sift runs it in Python. Word boundaries, stopword lists and stems can differ between engines. The `prefixes` step runs only when indexing, so searching for "lamp" doesn't also search for "la".
 
-On Meilisearch and Typesense, sift stores tokens separately from the original text. `Match`, `Autocomplete` and `Phrase` use them. Each analyzed field matches separately, so a requirement for several words must be met within that field. sift first asks for all words together. If fewer words are enough, it also searches each word. A phrase checks the order in the original text. sift fetches every match of these searches and raises `UnsupportedFeature` when there are [too many](searching.md#how-many-of-the-words-a-result-needs). Token filters don't provide highlights. `Fuzzy` and native search box syntax use the engine's analysis of the original text.
+On Meilisearch and Typesense, sift stores tokens separately from the original text and finds them with a filter. This is simpler than on the other engines:
+
+- Documents with all the words come before the matches in other fields. They have no order among themselves. If nothing has all the words, a search for any word also accepts documents with one of them.
+- A filter knows which tokens a document has, not where they are. A phrase of several words raises `UnsupportedFeature`, and "40W" also finds a text with "40" and "W" apart.
+- Each analyzed field matches separately, so all required words must be in that field.
+- These matches have no highlights. `collapse()`, `Fuzzy` and search box syntax use the engine's own analysis of the original text.
 
 ### Match inside words
 
@@ -181,7 +186,7 @@ Facets show the normalized values. For that reason, normalize a variant that is 
 
 A searchable keyword field matches the whole text someone types, after the field's normalizer, not its single words. In a [search profile](relevance.md#search-profiles), `Matching.WORDS` matches the exact value, and `Matching.PREFIX` also matches values that start with the text. An equal value ranks above one that only starts with the text. `prefix_last=True` doesn't change how a keyword field matches: with `WORDS`, it matches complete values only.
 
-On Meilisearch and Typesense, sift combines separate searches for the words and each keyword field. It fetches every match of each, and raises `UnsupportedFeature` when there are [too many](searching.md#how-many-of-the-words-a-result-needs). Run setup on existing Meilisearch indexes to make searchable keywords filterable. See [Searching codes](../django/searching-codes.md) for a full example.
+On Meilisearch and Typesense, a search for the exact value runs beside the text search, and what it finds comes first. A value that only starts with the text comes after the documents that contain all the words in a field with an analyzer, and before the other text matches. This takes one extra request, however many documents match. With `collapse()`, these engines read keyword fields as words. Run setup on existing Meilisearch indexes to make searchable keywords filterable. See [Searching codes](../django/searching-codes.md) for a full example.
 
 ## Variants: one value stored several ways
 

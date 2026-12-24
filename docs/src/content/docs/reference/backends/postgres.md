@@ -149,7 +149,6 @@ The backend performs well into the hundreds of thousands of documents.
 | Emulated | [Custom analyzers](#analyzers), synonyms (added to the query), stopwords (removed from the query, in addition to `config`'s own), search box syntax (parsed by sift), more like this (one extra request), facet value search (pages of 1,000 values), hybrid search (two searches, fused) |
 | Emulated by default | `Fuzzy` and "did you mean". Set `fuzzy` to use `pg_trgm` instead. |
 | Vector search | Exact in SQL by default. Set `vectors` to use `pgvector`. |
-| [Snapshots](../../guides/searching.md#snapshots) | Keeps up to 10,000 ordered hits in the backend instance |
 | Native | Everything else |
 
 By default, PostgreSQL compares the query with the JSONB vector of every document that passes the filters. This needs no extension or rebuild. The cost grows with the number of candidates and dimensions.

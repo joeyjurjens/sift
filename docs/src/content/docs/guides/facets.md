@@ -33,7 +33,7 @@ for bucket in results.facets[RentalIndex.kind].buckets:
 
 Each facet result has a tuple of buckets. A bucket has a `value`, a `count` and a `selected` flag.
 
-Selected values stay visible even outside the most common `size` values. If an engine omits their counts, Typesense searches up to 10,000 buckets and Meilisearch reads the facet field from up to 10,000 documents within its result window. If that still leaves a count unknown, sift raises `UnsupportedFeature`. Run `sift setup` on existing Meilisearch indexes to order buckets by frequency before the server applies its limit.
+Selected values stay visible even outside the most common `size` values. If an engine's list leaves one out, sift asks for its count in one extra request. Run `sift setup` on existing Meilisearch indexes to order buckets by frequency before the server applies its limit.
 
 ## Kinds of facet
 
@@ -151,13 +151,13 @@ A value matches when one of its words starts with the typed text. Case is ignore
 
 The counts are over the search's matches. The field's own selection is ignored, so every value can still be picked.
 
-With `pick_within()`, values must occur on an element that satisfies the other selections in its group. If a shirt has a small red variant and a medium blue one, looking up colours with medium selected finds blue only. This reads up to 10,000 matching documents, just like the grouped facet counts.
+With `pick_within()`, values must occur on an element that satisfies the other selections in its group. If a shirt has a small red variant and a medium blue one, looking up colours with medium selected finds blue only.
 
 `size` sets how many values are returned. It defaults to 10 and can be at most 100.
 
-Elasticsearch and OpenSearch use a prefix pattern. If it can't express the prefix, shard counts remain uncertain or too few matches survive word-boundary checks, sift reads up to ten pages of 1,000 distinct values. Memory filters the counts before choosing the most common matches. SQLite and PostgreSQL stream one ordered set of counts. Solr reads pages of 1,000 values until enough match or it reaches the end.
+Elasticsearch and OpenSearch filter the values with a pattern, and look at up to 1,000 values that match it. Memory filters the counts before choosing the most common matches. SQLite and PostgreSQL stream one ordered set of counts. Solr reads pages of 1,000 values until enough match or it reaches the end.
 
-On Typesense, sift checks the most frequent 1,000 values and asks for up to 10,001 when needed to settle the order. On Meilisearch it checks the facet distribution. If that reaches `max_values_per_facet`, sift counts the values from the matching documents instead, up to 10,000 documents and below `max_total_hits`. If a fallback can't establish the top matches, sift raises `UnsupportedFeature` rather than treating an incomplete list as exhaustive.
+Typesense and Meilisearch look among a field's most frequent values: 1,000 on Typesense, and 10,000 when those don't settle the order, and `max_values_per_facet` on Meilisearch. On Meilisearch, sift also asks the engine for rarer values that start with the text. The counts are always exact, but a rare value can be missing from the list on a field with more values than that.
 
 To show matching values as JSON, pass them to a facet parameter's [`describe_buckets()`](apis.md#generating-parameters-and-documentation).
 

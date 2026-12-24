@@ -96,10 +96,4 @@ A factor doesn't guarantee a place. A promoted document with a weak match can st
 
 Elasticsearch, OpenSearch, Solr, PostgreSQL, SQLite and the memory backend apply conditions as part of the search.
 
-Meilisearch and Typesense can't multiply a score. There sift fetches every match, checks the conditions itself and ranks the matches before it cuts out a page. This has a few consequences:
-
-- A search with more than 10,000 matches, more than the engine's own limit, or an inexact total raises `UnsupportedFeature`. Narrow the search with filters.
-- Text in conditions compares exactly. These engines ignore case in `filter()`, so `brand == "acme"` can filter a document that it doesn't boost.
-- Some conditions work there that the same engine refuses in `filter()`, because sift checks them. For example, Typesense can't filter on a negated `match()` on a nested field, but `boost_if()` can use one as its condition.
-- An engine's own filter nodes can't be conditions, because only the engine can run them.
-- Relevance can't be combined with other sorts in `order_by()`. sift refuses this for `boost()` too.
+Meilisearch and Typesense can't multiply a score, so `boost_if()` raises `UnsupportedFeature` there. To put some documents first on these engines, sort by a field: `order_by(ProductIndex.in_stock.desc(), sift.score.desc())` shows everything in stock before the rest, each by relevance.

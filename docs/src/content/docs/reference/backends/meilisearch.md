@@ -28,9 +28,9 @@ SEARCH_BACKENDS = {
 | `index_settings` | `{}` | Extra [index settings](https://www.meilisearch.com/docs/reference/api/settings), applied after sift's own. |
 | `task_timeout` | `30` | How many seconds `WriteResult.wait()` waits for a write task. |
 
-Meilisearch keeps both limits with the index, so run `sift setup` after changing them. Until then the index has its old limits. To verify a nonzero total below the configured limit, sift makes an extra request for the index's live pagination settings. Batches of a combined search share that read. A total at either limit has `total_is_exact=False`. If the server refuses access to settings (HTTP 403), ordinary searches still return hits with unverified totals. Grant `settings.get` for features that require exact counts.
+Meilisearch keeps both limits with the index, so run `sift setup` after changing them.
 
-If a selected value is missing from a facet, sift checks the server's facet limit once for the search. A shorter list means the value has no matches. At the limit, sift checks the server's paging limit too and fetches the field to count the missing values, one request per affected facet. This needs at most 10,000 documents and fewer than `max_total_hits` per request, or sift raises `UnsupportedFeature`. A default `Match` can drop words when filtered, so the recount may need every matching document, not just those with the selected value.
+`max_total_hits` limits how deep someone can page, not how many documents are counted. Meilisearch cuts its own totals off there, but counts facet values in full. sift stores a `sift_all` attribute in every document and counts it, so totals, ranges and histograms are exact. After upgrading from a version without it, run `sift setup` before searching and `sift rebuild` to add it to existing documents. Until the rebuild, totals stop at `max_total_hits` with `total_is_exact=False`. The number of groups with `collapse()` also stops there.
 
 ## How your index is stored
 
@@ -89,8 +89,6 @@ Meilisearch doesn't index empty strings as filter values. Filtering by an empty 
 
 ## Ranking
 
-[`boost_if()`](../../guides/conditional-ranking.md) promotes or demotes matches of a filter. Like `boost()`, it needs every match to rank the page.
-
 Meilisearch doesn't compute a score with a formula. It ranks with a list of ranking rules: words, typo, proximity, attribute, sort and exactness. Each rule breaks ties left by the rule before it.
 
 sift maps its ranking onto these rules:
@@ -103,7 +101,7 @@ sift maps its ranking onto these rules:
 - `exactness` comes before `wordPosition`, so a whole word ranks above words it only starts, wherever it stands in the field. Meilisearch's default ranks by word position first, so "Training runs" would come before "The night train" for "train". Servers with a single `attribute` rule instead of `attributeRank` and `wordPosition` keep their default order.
 - Typo tolerance is always on. To tune or disable it, set `typoTolerance` in `index_settings`.
 
-Meilisearch has no boosts per query, so sift ranks all matches for `boost()` (see [Ranking boosts](../../guides/relevance.md#ranking-boosts)). To rank by a sortable field such as popularity on the engine, add a ranking rule instead:
+Meilisearch can't change a score per query, so `boost()` and the other boosts raise `UnsupportedFeature`. To let a sortable field such as popularity decide between equally good matches, add it to the ranking rules. This works over all matches and costs no extra request:
 
 ```python
 "OPTIONS": {
@@ -119,48 +117,37 @@ Take care when you override the settings that sift generates: `searchableAttribu
 
 | Feature | State | What sift does | Cost |
 |---|---|---|---|
-| Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request. Ranges also check the live paging limit. |
-| Facet value search | Emulated | Reads the index's facet limit, then checks word starts against the distribution. If that is capped, counts the values in the matching documents. [Limits](../../guides/facets.md#searching-within-a-facets-values). | Up to three requests. Four when capped, fetching every match, up to 10,000 and below `max_total_hits`. If documents change meanwhile, it searches once more, then raises `UnsupportedFeature`. |
-| Pinned results | Emulated | Fetches the pinned documents that pass the filters, then searches | One extra request, before the search |
+| Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request |
+| Facet value search | Emulated | Checks word starts among the `max_values_per_facet` most frequent values. If there are more, also asks the engine for values that start with the text. | One request, or two |
+| Pinned results | Emulated | Fetches the pinned documents that pass the filters beside the search | One extra request |
 | `match()` on nested fields | Emulated | Stores each element by position, and filters every position. See [Nested fields](#nested-fields). | One extra request, before the search. A larger index, and a filter that grows with the longest document. |
-| Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request and a check of the live paging limit. At most 100 buckets. |
+| Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request. At most 100 buckets. |
 | "Did you mean" | Emulated | Runs a typo-tolerant search per word, and reads which words the hits matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
-| Custom analyzers | Emulated | Stores tokens in a filterable `sift_tokens_<field>` attribute. [Rebuild when adding an analyzer](../../guides/fields.md#text-fields). | Filter searches per field and sometimes per word, each fetching every match. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). |
-| Keyword fields in text searches | Emulated | Filters by normalized value, checking the results in Python, and combines them with the word matches | One search per keyword field, fetching every match. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). |
-| Snapshots | Emulated | Keeps ordered hits in the backend instance | Fetches all hits up front, below `max_total_hits` and at most 10,000 hits |
-| Ranking boosts | Emulated | Ranks all matches by boosted score | Fetches up to 10,000 hits. Requires fewer than `max_total_hits` matches (999 or fewer by default). |
+| Custom analyzers | Emulated | Stores tokens in a filterable `sift_tokens_<field>` attribute and finds them with a filter. [What that means for matching](../../guides/fields.md#text-fields). Rebuild when adding an analyzer. | One or two extra requests |
+| Keyword fields in text searches | Emulated | Finds the normalized value with a filter and puts those documents first | One extra request, and another for values that start with the text |
 | Cursors over relevance, distance or pinned results | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it within `max_total_hits` | Extra requests when the position falls mid-page or near the limit |
-| A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each word separately and combines every match. Refuses the search when too many matches qualify on common words alone. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | One request per 1,000 matches of a word, plus a search per 1,000 results for facets or field sorting. Words need fewer than `max_total_hits` matches (999 or fewer by default), or are looked up among those of the other words. |
-| Combined text queries (`a \| b`, `a & b`, `~a`) | Emulated | Searches each query separately, then intersects, adds up or leaves out their matches. Looks up a query with too many matches among those of the others. [Limits](../../guides/searching.md#combining-text-queries). | One or more requests per query, and per word where any of several words may match, plus a search per 1,000 results for facets or field sorting. More than 10 words that must all match also take a request each, because Meilisearch ignores the words after the tenth. |
-| Hybrid search | Native or emulated | Native (`hybrid.semanticRatio`) for text plus a vector, without `order_by()` or a cursor. Otherwise sift fuses two searches. | Native searches request the full ranking window (see below). When fused, two searches. |
+| Hybrid search | Emulated | Fuses a text search and a vector search | [Two searches, sometimes a third](../../guides/vectors.md) |
 
-Meilisearch caps range and histogram counts at the index's paging limit. If a bucket reaches that limit, sift raises `UnsupportedFeature`. Use narrower buckets or raise `max_total_hits` and run `sift setup`. The whole search can exceed the limit as long as each bucket stays below it. On nested fields, one value must be within both edges of a bucket. Empty lists and nulls don't count even when both ends are open.
-
-Meilisearch can leave out semantic matches when asked for fewer hits. Native hybrid searches therefore request `max_total_hits` hits from the first page, even for a short page. Separate facet queries use the same window and return only ids.
-
-When semantic search runs, Meilisearch counts candidates across the filtered documents, even beyond the page. A search with 1,200 candidates can therefore have three exact range counts of 400 each with the default `max_total_hits` of 1,000. Stats and ranges go with the search. Histogram buckets follow once their bounds are known.
-
-For these numeric facets sift checks the server's paging limit. It raises `UnsupportedFeature` if a bucket reaches the limit, or if a full window contains no semantic hits: Meilisearch may have skipped semantic search because it already had enough good text matches. A bucket filter could then bring back semantic matches the search didn't count. This second check doesn't apply to `semantic_ratio=0`. With an engine embedder, sift also needs confirmation that embedding succeeded, since Meilisearch can fall back to text matches.
-
-With `native()` the hook can change which documents match. In that case sift counts numeric facets over the actual matching ids in a follow-up request instead. This needs every match before collapsing: at most 10,000, fewer than `max_total_hits`, and an id filter of at most 500,000 bytes.
+On nested fields, one value must be within both edges of a bucket. Empty lists and nulls don't count even when both ends are open.
 
 These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
 
-When you combine `collapse()` with pins, sift groups the merged ranking so a pinned document and another from the same group never occupy two slots. This needs every match, up to 10,000 and fewer than the live `max_total_hits`. Facets still count the uncollapsed search. Grouping and facet lookups use the same [string comparisons](#string-filters) when sift combines several rankings or counts values from documents.
+Facets of a collapsed search count documents, not groups. Grouping and facets use the same [string comparisons](#string-filters).
 
-The pinned documents themselves must fit in the live result window. If Meilisearch returns fewer pins than requested and the lookup reaches that limit, sift raises `UnsupportedFeature`: a missing pin might belong at the front of the page.
+You can pin fewer than `max_total_hits` documents. Pinned documents that pass the filters count in facets, even if they don't match the words.
 
-On a pinned text search, facets include pins that pass the filters even if they don't match the words. sift counts the merged result ids, once per document. This needs fewer than 10,000 results and fewer than `max_total_hits`, including when each multi-select facet leaves out its own selection. The id filter must fit in 500,000 bytes. Pinning on a page without text doesn't need this extra count.
-
-For `nearest()` and `nearest_text()` with facets or `collapse()`, sift reads the top `k` hits before grouping. It counts facets using those IDs because Meilisearch's semantic facet counts include documents beyond `k`. Each selected multi-select facet needs a separate ranking without its own selection. These searches require the neighbours to fit within `max_total_hits` and 10,000 hits, and the ID filter within 500,000 bytes.
+For `nearest()` and `nearest_text()` with facets or `collapse()`, sift reads the ids of the `k` neighbours and counts those, because Meilisearch's own counts include documents beyond `k`. This takes two or three requests, and two more per multi-select facet with a selection. `k` can be at most `max_total_hits`.
 
 These features are unsupported:
 
-- text queries combined with vector queries, except through `hybrid()`;
+- `boost()`, `boost_if()`, `boost_exact()` and `boost_distance()`;
+- `Match(at_least=...)`, and text queries combined with `&`, `|` or `~`;
+- phrases in a field with an analyzer;
+- snapshots;
 - typo rules for one search (`Fuzzy(typos=...)`): Meilisearch keeps them per index;
-- pinning vector search results, and sorting vector searches.
+- sorting vector searches.
 
 ## Engine features
 

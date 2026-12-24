@@ -46,7 +46,7 @@ The backend has `behave_like` set and stands in for an engine that can't do it. 
 
 ## `UnsupportedFeature` in production
 
-The backend doesn't support a feature the search uses, or can't return enough matches to apply it correctly. For example, on Meilisearch a boosted search that reaches `max_total_hits` has an inexact total. Narrow the search or sort by a field instead. [Features per backend](reference/backends/index.md) lists what each backend supports. To catch unsupported features before production, set `behave_like` on your test backend and run the [checks](reference/django/system-checks.md).
+The backend doesn't support a feature the search uses. For example, Meilisearch and Typesense can't apply `boost()`. This never depends on how many documents match: a feature that works in development works in production. The exception is a page beyond the engine's paging limit, such as `max_total_hits` on Meilisearch. [Features per backend](reference/backends/index.md) lists what each backend supports. To catch unsupported features before production, set `behave_like` on your test backend and run the [checks](reference/django/system-checks.md).
 
 ## Long or unusual document ids on Meilisearch
 

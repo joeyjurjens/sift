@@ -139,13 +139,13 @@ results = (
 )
 ```
 
-The stock buckets and minimum and maximum consider only red variants. The colour counts consider only variants with 1 to 4 units in stock. Histograms and standalone stats also use only matching elements.
+The stock buckets consider only red variants. The colour counts consider only variants with 1 to 4 units in stock. Histograms also use only matching elements. A minimum and maximum (`stats`) are those of the matching products, over all their variants.
 
 Search forms and `sift.SearchParams` do this by default when they have facets on two or more sub-fields of the same nested field. Sometimes the elements aren't one thing to pick. The rooms of a house are an example: one room can have a sea view and another a balcony. To turn the behaviour off, set `pick_within = []` in the form's or params' `Meta`. You can also list the names of the nested fields that should pick within one element.
 
-When a nested field has a selection, sift runs one extra search for each facet on that field. It reads matching products in pages of up to 1,000. A product counts only once per value, even if several variants match. If the pages disagree, sift retries that facet once without the cache.
+When a nested field has a selection, each facet on that field takes up to two extra requests: one lists its values, and one counts the products with a variant that has each value and fits the other selections. That stays the same however many products match. A product counts only once per value, even if several variants match. sift counts the 100 most common values, or as many as the facet's `size`. On a field with more values than that, one that is rare overall can be missing from the list, also if it fits the selections.
 
-Each facet can count up to **10,000 products**, or fewer if the backend limits paging. This limit applies with the facet's own selection left out, so even a short list of hits can exceed it. If the search exceeds the limit, the total is an estimate, or the backend can't return every match, sift raises `UnsupportedFeature` rather than showing partial counts. Narrow the search with filters. For a hybrid or nearest search that can't return the full ranking, try a text-only query.
+On a hybrid search, these facets count the text matches, as other facets do.
 
 ## Periods: availability and date spans
 

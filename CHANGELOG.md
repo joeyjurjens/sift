@@ -11,8 +11,8 @@ The first release. It contains four packages, which need Python 3.12 or later.
 #### python-sift
 
 - Indexes declared as classes, with typed fields, flags, variants, object and nested fields, periods, attributes added through configuration, partitions, translations and dimensions.
-- Backends for Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL, SQLite and memory, behind one search API. Each backend declares its features, and a search that needs a missing one raises `UnsupportedFeature` before anything is sent.
-- Full-text search, filters, sorting, page and cursor paging, snapshots, highlighting, facets with multi-select, ranges, histograms and stats, autocomplete, "did you mean", collapsing, more like this, geo search, and vector and hybrid search.
+- Backends for Elasticsearch, OpenSearch, Meilisearch, Typesense, Solr, PostgreSQL, SQLite and memory, behind one search API. Each backend declares its features, and a search that needs a missing one raises `UnsupportedFeature` before anything is sent. What sift emulates takes a small, fixed number of requests, however many documents match.
+- Full-text search, filters, sorting, page and cursor paging, snapshots on Elasticsearch and OpenSearch, highlighting, facets with multi-select, ranges, histograms and stats, autocomplete, "did you mean", collapsing, more like this, geo search, and vector and hybrid search.
 - Relevance tools: field boosts, search profiles, ranking boosts, synonyms, stopwords and curations.
 - `python_sift.indexing` for writes, atomic rebuilds and `refresh()` for background workers, with sync and async versions of everything.
 - `SearchParams` for turning request parameters into a search in any framework, a result cache, `behave_like` for testing against the limits of another engine, a pytest plugin with engine fixtures, and the backend conformance suite.

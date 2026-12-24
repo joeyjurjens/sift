@@ -97,7 +97,7 @@ On memory both titles match once, at weight 3. The first article matches the tra
 
 - `report.hits` follows page order. It's `None` without execution and empty for a page with no hits. `score` is the returned score, including `None` if there's none. Don't compare scores across engines.
 - `highlighted` names fields with returned highlights. Request them with `highlight()` as above. Highlights aren't proof that a field contributed to the score. For [nested filters](nested-fields.md), include the nested field in `fields=` to see counts in `matched_elements`.
-- `contributions` follows `report.after.boosts`. On memory and when sift [reranks matches](conditional-ranking.md) itself, a numeric or distance boost contributes an **addition** to a multiplier starting at 1. A conditional boost gives a **multiplier**, 1 if it didn't match. Several conditional factors multiply before the combined cap.
+- `contributions` follows `report.after.boosts`. On memory, a numeric or distance boost contributes an **addition** to a multiplier starting at 1. A conditional boost gives a **multiplier**, 1 if it didn't match. Several conditional factors multiply before the combined cap.
 - `None` means there's no reliable contribution to show. Examples include pinned hits, date boosts measured at search time, fields withheld by `fields=` or `only()`, and hybrid or native scoring. sift doesn't reconstruct an engine's score from the document.
 
 ## Explain results you already have

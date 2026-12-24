@@ -39,7 +39,9 @@ The `sift_present` field lists the fields that have a value. `exists()` filters 
 
 Keyword fields index ASCII punctuation as part of their words, using `symbols_to_index`, so `C++` and `C#` stay apart. Typesense still compares string filter values by their words. It ignores case, spaces between words and backticks. Facet values are cut to 255 characters.
 
-Nested fields are stored flat, and their elements are also stored as an `object[]` field. Collections get `enable_nested_fields`. Adding the first nested field to an existing collection needs a rebuild.
+Nested fields are stored flat, and their elements are also stored as an `object[]` field. Collections get `enable_nested_fields`. For `match()` and `pick_within()`, each element's keyword, boolean and integer values are also stored in every combination, in a `sift_match_<field>_…` string array. Finding a red M is then an ordinary, fast filter. This covers equal values, `any_of()`, `&` and `|` on nested fields with up to five such sub-fields. Other conditions, such as `stock > 0`, use Typesense's own nested filter, which gets slower as more products match.
+
+Adding the first nested field to an existing collection, or a filterable or facetable sub-field to a nested field, needs `sift rebuild`. So does upgrading a collection with nested fields from a version without these combinations. `sift setup` says so.
 
 `sift setup` adds new fields to the schema, and redefines changed fields in place. Typesense then re-indexes those fields.
 
@@ -52,8 +54,6 @@ title = sift.TextField(options={"typesense": {"locale": "nl", "stem": True}})
 ```
 
 ## Ranking
-
-[`boost_if()`](../../guides/conditional-ranking.md) promotes or demotes matches of a filter. Like `boost()`, it needs every match to rank the page.
 
 Typesense ranks documents by its text match score.
 
@@ -72,11 +72,10 @@ Typo tolerance is on by default, with `num_typos: 2`. This also applies to `Matc
 
 Typesense keeps a pinned position for an id even when it doesn't return the document. sift therefore first looks up which pinned documents exist and pass the filters, and pins only those. This takes one extra request.
 
-Typesense can't adjust scores by a number per query, so sift ranks all matches for `boost()` (see [Ranking boosts](../../guides/relevance.md#ranking-boosts)). Typesense's own approach is to sort by text match in buckets and then by a field. You can do this with `native()`:
+Typesense can't change a score per query, so `boost()` and the other boosts raise `UnsupportedFeature`. Many matches get the same score, so let a field decide between them:
 
 ```python
-def popular_first(params):
-    return {**params, "sort_by": "_text_match(buckets: 10):desc,popularity:desc"}
+ProductIndex.search("shirt").order_by(sift.score.desc(), ProductIndex.popularity.desc())
 ```
 
 ## Native, emulated and unsupported features
@@ -84,18 +83,14 @@ def popular_first(params):
 | Feature | State | What sift does | Cost |
 |---|---|---|---|
 | Multi-select facets, ranges, stats | Emulated | Runs extra searches | Sent in the same multi-search request |
-| Facet value search | Emulated | Checks word starts against exhaustive facet counts | [One or two requests](../../guides/facets.md#searching-within-a-facets-values) |
+| Facet value search | Emulated | Checks word starts among the 1,000 most frequent values, or 10,000 when those don't settle the order | One request, or two |
 | Histograms | Emulated | Gets stats with the search, then uses range facets | A second request. At most 100 buckets. |
 | "Did you mean" | Emulated | Reads which words typo-tolerant searches matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
 | Text variants | Emulated | Copies the value when indexing | Larger documents |
-| Custom analyzers | Emulated | Stores tokens in a `sift_tokens_<field>` string array. [Rebuild when adding an analyzer](../../guides/fields.md#text-fields). | Filter searches per field and sometimes per word, each fetching up to 10,000 hits in batches of 250. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). |
-| Snapshots | Emulated | Keeps ordered hits in the backend instance | Fetches up to 10,000 hits up front in pages of 250 |
-| Keyword fields in text searches | Emulated | Checks the stored values against the normalized text and combines them with the word matches | A separate filter search per keyword field, up to 10,000 hits each in batches of 250. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). |
-| Ranking boosts | Emulated | Ranks all matches by boosted score | Up to 10,000 hits fetched in batches of 250 |
+| Custom analyzers | Emulated | Stores tokens in a `sift_tokens_<field>` string array and finds them with a filter. [What that means for matching](../../guides/fields.md#text-fields). Rebuild when adding an analyzer. | One or two extra requests |
+| Keyword fields in text searches | Emulated | Finds the normalized value with a filter and puts those documents first | One extra request, and another for values that start with the text |
 | Cursors and `scan()` | Emulated | The cursor holds the hit's position, and sift fetches the pages that cover it | A second page when the position falls mid-page |
-| A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each typed word separately and combines every match. Refuses the search when too many matches qualify on common words alone. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | Up to 10,000 hits per word in batches of 250, plus searches per 1,000 results for facets or field sorting |
-| Combined text queries (`a \| b`, `a & b`, `~a`) | Emulated | Searches each query separately, then intersects, adds up or leaves out their matches. Looks up a query with too many matches among those of the others, except `Fuzzy`. [Limits](../../guides/searching.md#combining-text-queries). | One or more requests per query, and per word where any of several words may match, each fetching up to 10,000 hits in batches of 250, plus searches per 1,000 results for facets or field sorting |
 | Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |
 
 These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
@@ -104,13 +99,16 @@ A page holds at most 250 hits. Paging depth has no limit.
 
 The facets of a collapsed search are counted in separate queries. They count documents, not groups, as on other backends.
 
-Typesense can't run range facets on arrays. For ranges and histograms on nested fields, sift reads the matching documents' nested values in batches of 250, up to 10,000 documents. A document counts once per bucket, even if several elements match. To select a bounded range, declare the nested field `filterable=True` as well as `facetable=True`.
+Typesense can't run range facets on arrays. For ranges and histograms on list and nested fields, sift counts each bucket with a filter, in the same multi-search request. A document counts once per bucket, even if several elements match.
 
 ### Unsupported features
 
-- Text queries combined with vector queries, except through `hybrid()`.
-- Excluding by `startswith` or by a geo filter. Typesense filters have no NOT, so sift rewrites a negation into the opposite comparison, and these filters have no opposite.
-- Negation inside `match()`, and excluding a `match()`.
+- `boost()`, `boost_if()`, `boost_exact()` and `boost_distance()`.
+- `Match(at_least=...)`, and text queries combined with `&`, `|` or `~`.
+- Phrases in a field with an analyzer.
+- Snapshots.
+- Excluding by a geo filter. Typesense filters have no NOT, so sift rewrites a negation into the opposite comparison, and these filters have no opposite.
+- Negation inside `match()`, and excluding a `match()` with other conditions than equal values.
 - Excluding ranges or ordered comparisons on lists, including nested values. For example, a product with stocks 2 and 5 matches both `stock > 3` and `stock <= 3`, so swapping the comparison would give the wrong answer.
 - Pinning ids that contain `,`, or that the id filter can't express.
 - Filtering by ids that are empty or `*`, contain a backtick, start or end with a space, or end with a backslash. Deleting such documents still works, with one request per id.

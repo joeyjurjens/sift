@@ -107,64 +107,19 @@ main = sift.Profile(
 | `ALL_BUT_ONE` | Every word but one |
 | `MOST` | Three in four of the words, rounded down |
 
-`ALL_BUT_ONE` and `MOST` work on every engine. Where the engine can't count words, as on Meilisearch and Typesense, sift counts them itself, and refuses a search with too many matches to count. See [How many of the words a result needs](searching.md#how-many-of-the-words-a-result-needs).
+Meilisearch and Typesense can't count words, so `ALL_BUT_ONE` and `MOST` raise `UnsupportedFeature` there. See [How many of the words a result needs](searching.md#how-many-of-the-words-a-result-needs).
 
 Search boxes use `main`. To use another profile, pass `profile` to `python_sift.params.Query`.
 
 ### Profiles on Meilisearch and Typesense
 
-Meilisearch and Typesense take a single query per search. A profile with only text fields normally becomes one query over all of them. For [keyword fields](fields.md#keyword-fields-in-text-searches), sift searches each value separately and combines the results.
+Meilisearch and Typesense take a single query per search. A profile with only text fields becomes one query over all of them. For [keyword fields](fields.md#keyword-fields-in-text-searches), sift adds a search for the whole value and puts what it finds first.
 
 Typesense matches each field as a prefix or not, as the profile says.
 
 Meilisearch always tolerates typos. If any field in the profile is `PREFIX`, Meilisearch matches the last word as a prefix in every field.
 
 On both engines, `PHRASE` entries are matched as words.
-
-## Hiding weak matches
-
-`cutoff()` keeps hits above a score threshold, including ties. It applies the threshold after ranking boosts and before paging, so a page can include matches from further down the original ranking.
-
-```python
-from python_sift.cutoff import cutoff
-
-search = ProductIndex.search("tent").page(1, size=12)
-results = cutoff(search, fraction=0.6)
-```
-
-`fraction=0.6` keeps hits scoring at least 60% of the best unpinned hit. Pins stay in place and don't set the threshold. `minimum=2` requires an absolute score of at least 2. Give both to require both; a threshold you leave out drops nothing. Scores depend on the engine, query and index: test a cutoff against [known searches](testing-relevance.md) before choosing it.
-
-Some rankings can score below zero, such as dot products of vectors that aren't unit length. Without a threshold those hits stay; `minimum=0` drops them, and `minimum` itself can be negative. `fraction` works from the best score's distance to zero, so the best hit always meets it:
-
-| Best score | `fraction=0.75` keeps scores of at least | `fraction=1` | `fraction=0` |
-|---|---|---|---|
-| 4 | 3 | 4 | 0 |
-| 0 | 0 | 0 | 0 |
-| -4 | -5 | -4 | -8 |
-
-`results.total` and facet counts include only qualifying documents. Each selected multi-select facet gets its own ranking without that facet's selection, including its own best score for `fraction`. `await acutoff(search, ...)` does the same asynchronously.
-
-Each ranking must fit in 10,000 hits and the engine's result window. Every page reads the whole ranking. Missing scores, incomplete rankings and inexact totals raise `UnsupportedFeature`. Use a scored search with page numbers; `collapse()`, `pick_within()`, `after()` and `snapshot()` aren't supported.
-
-## Words close together
-
-Use `boost_proximity()` to reward a phrase without making it mandatory:
-
-```python
-results = (
-    ProductIndex.search("desk lamp")
-    .boost_proximity(ProductIndex.title, weight=2)
-    .execute()
-)
-```
-
-With equal starting scores, “Desk lamp” gets three times its score, “Desk reading lamp” twice its score, and “Lamp for a desk” keeps its score. The lift is `weight / (1 + intervening words)` for the closest occurrence of all the words in order. It adds to number, date and distance lifts. `weight` must be positive and at most 1,000.
-
-The comparison uses the original words, ignoring case and punctuation. Synonyms, stemming, partial words and spelling tolerance can find matches but don't earn this lift. Repeated words need separate occurrences. Words in different list entries don't combine. A query with fewer than two words earns no lift.
-
-With `UserQuery`, excluded words don't contribute. The closest complete combination of `or` alternatives wins, keeping quoted phrases together. For example, `desk lamp or light -red` rewards “desk lamp” and “desk light”. Translated fields use the displayed fallback if the chosen language has no value.
-
-sift reads the searchable text field even when `only()` leaves it out of the results. Every page ranks all matches, up to 10,000 or the engine's smaller result window. Incomplete rankings raise `UnsupportedFeature`. Use relevance order, page numbers or position cursors. A field-only sort ignores this boost. Hybrid queries and snapshots don't support it.
 
 ## Ranking boosts
 
@@ -200,7 +155,19 @@ Several boosts add up. Missing values and negative numbers give no lift. Future 
 
 Elasticsearch and OpenSearch use `function_score`, and Solr uses a function query. PostgreSQL, SQLite and the memory backend compute the same formula in SQL or Python.
 
-Meilisearch and Typesense can't multiply a score per query, so sift fetches every match in batches and applies the boosts before cutting out a page. A popular item can move from last place to first. This costs up to 40 requests for one page on Typesense. For more than 10,000 hits, an engine limit, or an inexact total, sift raises `UnsupportedFeature` rather than ranking only part of the results. For broad searches, narrow the matches with a filter or use a field sort. See [Meilisearch](../reference/backends/meilisearch.md#ranking) and [Typesense](../reference/backends/typesense.md#ranking).
+Meilisearch and Typesense can't multiply a score, so `boost()`, `boost_if()`, `boost_exact()` and `boost_distance()` raise `UnsupportedFeature` there. Let a field decide between equally good matches instead, as described below.
+
+## Order equally good matches by a field
+
+A search for "shirt" can match thousands of products equally well. Sort by relevance first and by a field second, and the field decides between them:
+
+```python
+ProductIndex.search("shirt").order_by(sift.score.desc(), ProductIndex.sales.desc())
+```
+
+This never puts a weaker match above a better one, unlike a boost. It works over all matches, in a single request.
+
+It is most useful on Typesense, where many matches get the same score. Elasticsearch, OpenSearch, Solr, PostgreSQL and SQLite compute finer scores that rarely tie, so use [`boost()`](#ranking-boosts) there. Meilisearch only takes relevance last in `order_by()`. There, add the field to the index's [ranking rules](../reference/backends/meilisearch.md#ranking).
 
 ## Synonyms
 

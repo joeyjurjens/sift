@@ -102,16 +102,7 @@ ArticleIndex.search(sift.Phrase("climate policy") | sift.Autocomplete("emiss"))
 
 Queries can be nested, and work with filters, facets, sorting, pins and pages like any other query. Put conditions on fields in `filter()`. To mix text and vectors, use [hybrid search](vectors.md).
 
-Most engines combine queries themselves. Meilisearch and Typesense take one query string per search, so sift searches each query separately and combines every match. A result's score adds up those of the queries it matches, and `~` adds nothing to it. This works as follows:
-
-- **Any of several words.** `Match("red linen")` inside a combination finds everything with "red" or "linen", in one search per word. Alone, these engines leave out words only when they find little.
-- **`~` leaves out everything the query finds alone.** That includes words the engine reads as typos: `~sift.Match("orange")` can also leave out "oranges". `~sift.Phrase("orange")` leaves out only that word.
-- **Limits.** Each query can have up to 10,000 matches, or fewer than `max_total_hits` on Meilisearch (1,000 by default). With `&`, a query with more matches is looked up among those of the others, so `sift.Match("linen") & ~sift.Match("the")` works. Typesense can't look up `Fuzzy` that way. If no query is specific enough, sift raises `UnsupportedFeature` instead of leaving out matches.
-- **Only `~`.** A query such as `~sift.Match("linen")` starts from every document, so the limit applies to all documents that pass the filters.
-- **One text over named fields.** When `|` joins queries with the same text that all name their `fields`, they are read as a [search profile](relevance.md#profiles-on-meilisearch-and-typesense). Over text fields that is one query, without these limits, and it matches phrases as words.
-
-The searches run one after another. If the index is written to in between, a result can reflect both states.
-
+Meilisearch and Typesense take one query string per search and can't combine queries, so these searches raise `UnsupportedFeature` there. One combination works: when `|` joins queries with the same text that all name their `fields`, they are read as a [search profile](relevance.md#profiles-on-meilisearch-and-typesense). On both engines, a typed `or` in a `UserQuery` is read as a plain word list rather than refused.
 ### Typo rules
 
 Engines differ in how long a word must be before a typo is forgiven: Elasticsearch, OpenSearch, Solr, SQLite and the memory backend allow one typo from 3 letters and two from 6, Meilisearch from 5 and 9, and Typesense from 4 and 7. `sift.Typos` sets the rules once for every engine:
@@ -180,20 +171,10 @@ sift.Match("blue linen shirt xl", operator=sift.Operator.AND, relax=True)
 | Elasticsearch, OpenSearch | Native (`minimum_should_match`) | sift searches again |
 | Solr | Native (`mm`) | sift searches again |
 | PostgreSQL, SQLite, memory | sift counts the matched words in the query | sift searches again |
-| Meilisearch | sift counts the matched words in the hits | Native (`matchingStrategy: last`) |
-| Typesense | sift counts the matched words in the hits | Native (`drop_tokens_threshold`) |
+| Meilisearch | Unsupported | Native (`matchingStrategy: last`) |
+| Typesense | Unsupported | Native (`drop_tokens_threshold`) |
 
-On Meilisearch and Typesense, sift searches each word separately and counts how many searches found each document. More matched words rank first unless you choose another order. This takes one or more requests per word. Synonym rules that need several words together don't apply.
-
-sift fetches every match of each word, up to 10,000 per word or the engine's smaller limit. On Meilisearch a word must have fewer matches than `max_total_hits`, so 999 at most by default. A more common word is looked up among the matches of the other words. It counts toward the required number of words but doesn't break ranking ties. For example, "the red linen dress" with `at_least=3` works when "the" and "red" are very common. If the common words are enough by themselves, sift raises `UnsupportedFeature` instead of leaving out matches. Narrow the search with filters, ask for more of the words, or raise `max_total_hits` on Meilisearch. If counts change between requests, sift retries once without caching.
-
-Facets, selections and sorting cover all the results. The ids of the results go to the engine at most 1,000 at a time (999 with the default `max_total_hits` on Meilisearch), so a search with more results takes more requests. For text sorts and Typesense distance sorts, sift merges sorted batches by asking the engine to compare their leading hits. Meilisearch can group nearby distances differently in each batch, so sift orders combined matches by great-circle distance from their stored coordinates instead. When sorting by both distance and text on Meilisearch, put distance first.
-
-When combining batches, sift rereads the matching field for each capped terms facet (every terms facet on Meilisearch), so values that are rare in each batch can still rank first overall. [Searching facet values](facets.md#searching-within-a-facets-values) counts directly on up to 10,000 combined matches and refuses larger sets.
-
-Meilisearch reads only the first ten words of an ordinary query. For longer `Match`, `Fuzzy` and `Autocomplete` searches, sift combines word searches under the same limits so later words still count. A quoted phrase stays together.
-
-When `at_least` and `relax=True` are combined on these engines, sift searches again without the last word only when nothing qualifies. Without `at_least`, Meilisearch and Typesense relax natively. They then also fill the page with results for fewer words, where sift's own relaxing stops at the first search that finds something.
+Meilisearch reads only the first ten words of a query. It ignores the words after that. A quoted phrase counts as one.
 
 A search profile sets both for the text searches that use it. See [Search profiles](relevance.md#search-profiles).
 
@@ -201,7 +182,7 @@ A search profile sets both for the text searches that use it. See [Search profil
 
 `sift.Match("icecream", split_join=True)` also looks for "ice cream". In the other direction, `sift.Match("milk shake", operator=sift.Operator.AND, split_join=True)` also looks for "milkshake".
 
-Meilisearch already tries changes of spacing. Typesense uses `split_join_tokens=always`. These engine rules apply to ordinary text, not separately filtered analyzer tokens or whole keyword values. With `at_least`, sift also checks up to 12 joined pairs on these engines. On the other backends sift adds up to 12 alternatives to the same query. Each changes one boundary: joining neighboring words or splitting a word of 4–24 letters into a phrase with at least two letters on each side. Split phrases use complete words even with `prefix_last`. An alternative still needs enough of the other words to meet `at_least` or `AND`. This costs more at search time but needs no rebuild.
+Meilisearch already tries changes of spacing. Typesense uses `split_join_tokens=always`. These engine rules apply to ordinary text, not to analyzer tokens or whole keyword values. On the other backends sift adds up to 12 alternatives to the same query. Each changes one boundary: joining neighboring words or splitting a word of 4–24 letters into a phrase with at least two letters on each side. Split phrases use complete words even with `prefix_last`. An alternative still needs enough of the other words to meet `at_least` or `AND`. This costs more at search time but needs no rebuild.
 
 ### Words that are still being typed
 
@@ -414,8 +395,6 @@ Deep pages get slow, because the engine has to find and skip every earlier hit. 
 | Meilisearch | 1,000 (the `max_total_hits` option) |
 | Others | No limit |
 
-Searches with [`boost()`](relevance.md#ranking-boosts) have a limit of their own on Meilisearch and Typesense. sift ranks every match there itself, so that each page comes from the same order. It does this for up to 10,000 matches, or the engine's smaller limit. A search with more matches, or with an inexact total, raises `UnsupportedFeature` on every page. Meilisearch's total is only exact below `max_total_hits`, so by default a boosted search there can have at most 999 matches. Narrow the search with filters, or sort by a field instead.
-
 ### Cursors
 
 A cursor continues a search after the last hit of the previous page. Fetching a page by cursor costs the same at any depth, so use cursors for "load more" buttons, infinite scroll and exports.
@@ -450,26 +429,18 @@ more = walk.page(1, size=100).after(first.next_cursor).execute()
 
 The cursor holds the snapshot's ID, so later pages only need `after(cursor)`. Each page keeps the snapshot open for another `keep_alive` seconds, which can be 1 to 3600.
 
-Hybrid searches page by number and refuse snapshots on every backend. Elasticsearch and OpenSearch open a point in time in the engine. Relaxed searches reuse it as words are dropped, and selected range facets count on the same snapshot as the hits.
-
-Other built-in backends fetch the ordered hits on the first request and keep them in memory. This has a few limits:
-
-- Later pages need the **same backend instance** and the same search. A different worker or a restart loses the snapshot. An expired or missing snapshot raises `InvalidCursor`.
-- Each backend instance holds up to 32 open snapshots, each with up to 10,000 hits or the engine's smaller limit. Larger searches, inexact totals, `native()` hooks, hybrid searches and collapsed results raise `UnsupportedFeature`. Narrow the search or use plain cursors instead.
-- When the engine limits the page size, the initial fetch can take several requests. Writes during that fetch may affect the snapshot.
+Only Elasticsearch and OpenSearch have snapshots: they open a point in time in the engine. Other backends raise `UnsupportedFeature`. Hybrid searches page by number and refuse snapshots everywhere. Relaxed searches reuse the snapshot as words are dropped, and selected range facets count on the same snapshot as the hits.
 
 Close a snapshot early with `backend.close_snapshot(results.spec.snapshot)`. Avoid opening one for every visitor.
 
 ### Every hit
 
-`scan()` iterates over every match, which is useful for exports and batch jobs. It fetches up to `size` hits at a time (500 by default). For ordinary cursor searches it opens a snapshot automatically on Elasticsearch and OpenSearch, except with [`boost_proximity()`](relevance.md#words-close-together), which uses position cursors instead. Elsewhere, use `search.snapshot().scan()` to opt into storing the hits in memory:
+`scan()` iterates over every match, which is useful for exports and batch jobs. It fetches up to `size` hits at a time (500 by default). For ordinary cursor searches it opens a snapshot automatically on Elasticsearch and OpenSearch:
 
 ```python
 for hit in ArticleIndex.search().filter(ArticleIndex.section == "news").scan(size=500):
     export(hit.doc)
 ```
-
-With `boost()` on Meilisearch and Typesense, every page of a scan ranks all matches again. Scan a snapshot there, which ranks them once.
 
 Collapsed, nearest and hybrid searches use numbered pages, subject to the engine's result window. They keep track of returned IDs and raise `UnsupportedFeature` if a page repeats a hit. Scan a stable index: writes between pages can change the ranking.
 
@@ -538,8 +509,6 @@ The other fields are `None` on the hits. Elasticsearch, OpenSearch, Meilisearch 
 
 `collapse()` keeps the best hit for each value of a field. Use it to show one product per product family, or one article per story.
 
-For several hits per group, group totals or a flat list that gives each group a turn, see [Grouping and diversifying results](result-groups.md).
-
 ```python
 ProductIndex.search("shirt").collapse(ProductIndex.family)
 ```
@@ -581,7 +550,7 @@ See [One index on several backends](multiple-indexes.md#one-index-on-several-bac
 
 ## When a backend can't do something
 
-Each backend declares which features it supports. If a search needs a feature its backend lacks, sift raises `sift.UnsupportedFeature` before anything is sent. The error message says what's missing.
+Each backend declares which features it supports. If a search needs a feature its backend lacks, sift raises `sift.UnsupportedFeature` before anything is sent. The error message says what's missing. Whether a feature works depends on the backend, never on how many documents match, so you notice during development.
 
 If the engine refuses a request, sift raises `sift.BackendError` with the engine's message.
 
