@@ -84,6 +84,7 @@ def popular_first(params):
 | Feature | State | What sift does | Cost |
 |---|---|---|---|
 | Multi-select facets, ranges, stats | Emulated | Runs extra searches | Sent in the same multi-search request |
+| Facet value search | Emulated | Checks word starts against exhaustive facet counts | [One or two requests](../../guides/facets.md#searching-within-a-facets-values) |
 | Histograms | Emulated | Gets stats with the search, then uses range facets | A second request. At most 100 buckets. |
 | "Did you mean" | Emulated | Reads which words typo-tolerant searches matched | One request |
 | More like this | Emulated | Reads the documents, and searches for their most frequent words | One extra request |
@@ -96,7 +97,7 @@ def popular_first(params):
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each typed word separately and combines every match. Refuses the search when too many matches qualify on common words alone. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | Up to 10,000 hits per word in batches of 250, plus searches per 1,000 results for facets or field sorting |
 | Hybrid search | Native or emulated | Native for `nearest_text()` on an engine-embedded field, without `order_by()` or a cursor. The keywords and the embedding go in `query_by`, and `alpha` sets the ratio. Otherwise sift fuses two searches. | When fused, two searches |
 
-These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), facet value search (`facet_query`), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
+These features are native: pinned results, range facets, stats, collapsing (`group_by`), synonyms and stopwords (as sets per index), vector search (cosine or inner product), and everything not listed as emulated or unsupported.
 
 A page holds at most 250 hits. Paging depth has no limit.
 

@@ -151,7 +151,9 @@ The counts are over the search's matches. The field's own selection is ignored, 
 
 `size` sets how many values are returned. It defaults to 10 and can be at most 100.
 
-Elasticsearch and OpenSearch use a prefix pattern. If it can't express the prefix, shard counts remain uncertain or too few matches survive word-boundary checks, sift reads up to ten pages of 1,000 distinct values. Meilisearch and Typesense use their native facet search. Memory filters the counts before choosing the most common matches. SQLite and PostgreSQL stream one ordered set of counts. Solr reads pages of 1,000 values until enough match or it reaches the end. If a fallback can't read past a full page, sift raises `UnsupportedFeature` rather than treating an incomplete list as exhaustive.
+Elasticsearch and OpenSearch use a prefix pattern. If it can't express the prefix, shard counts remain uncertain or too few matches survive word-boundary checks, sift reads up to ten pages of 1,000 distinct values. Memory filters the counts before choosing the most common matches. SQLite and PostgreSQL stream one ordered set of counts. Solr reads pages of 1,000 values until enough match or it reaches the end.
+
+On Typesense, sift checks the most frequent 1,000 values and asks for up to 10,001 when needed to settle the order. On Meilisearch it checks the facet distribution. If that reaches `max_values_per_facet`, sift counts the values from the matching documents instead, up to 10,000 documents and below `max_total_hits`. If a fallback can't establish the top matches, sift raises `UnsupportedFeature` rather than treating an incomplete list as exhaustive.
 
 To show matching values as JSON, pass them to a facet parameter's [`describe_buckets()`](apis.md#generating-parameters-and-documentation).
 

@@ -31,7 +31,7 @@ from python_sift.backends.typesense.schema import (
     to_typesense,
 )
 from python_sift.backends.typesense.values import Json, filterable_id, joined
-from python_sift.exceptions import BackendError, ConfigurationError
+from python_sift.exceptions import BackendError, ConfigurationError, UnsupportedFeature
 from python_sift.query import stopwords, synonyms
 from python_sift.query.nodes import DocumentIds, Hybrid, NearestText, Pinned, TextNode
 from python_sift.query.synonyms import Synonyms
@@ -44,8 +44,6 @@ if TYPE_CHECKING:
 
 MAX_PAGE_SIZE = 250
 NO_STOPWORDS = "siftnostopwordsplaceholder"
-FACET_QUERY_VALUES = 100
-"""How many values a facet value search asks Typesense for."""
 _INVALID_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
 
@@ -110,7 +108,6 @@ class TypesenseBackend(BaseBackend):
                 Feature.FILTER_NESTED,
                 Feature.SORT_GEO_DISTANCE,
                 Feature.FACET_TERMS,
-                Feature.FACET_SEARCH,
                 Feature.RESULTS_HIGHLIGHT,
                 Feature.REQUEST_HOOKS,
                 Feature.INDEXING_ATOMIC_REBUILD,
@@ -131,6 +128,7 @@ class TypesenseBackend(BaseBackend):
                 Feature.PAGINATION_CURSOR_BY_RELEVANCE,
                 Feature.RANKING_BOOST,
                 Feature.FACET_DISJUNCTIVE,
+                Feature.FACET_SEARCH,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
@@ -448,7 +446,8 @@ class TypesenseBackend(BaseBackend):
         prefix: str,
         size: int,
     ) -> list[Bucket]:
-        """Typesense's ``facet_query``, within the search's query and filters."""
+        """Count whole values before applying word boundaries. ``facet_query``
+        tokenizes punctuation and can discard candidates before ranking."""
         inner = index.get_field(field).element
         if spec.native or inner.type_name not in TEXT_TYPES:
             # Hooks edit the main query, which the facet query doesn't send.
@@ -456,25 +455,35 @@ class TypesenseBackend(BaseBackend):
         query: Json = {
             **self.plan(index, spec).counting(),
             "facet_by": field,
-            # Typesense reads the query up to a comma as the next facet's.
-            "facet_query": f"{field}:{prefix.replace(',', ' ')}",
-            "max_facet_values": FACET_QUERY_VALUES,
+            "facet_strategy": "exhaustive",
         }
-        (result,) = self._multi([query])
-        counts = next(
-            (
-                c["counts"]
-                for c in result.get("facet_counts", [])
-                if c["field_name"] == field
-            ),
-            [],
+        for limit in (1000, 10_001):
+            (result,) = self._multi([{**query, "max_facet_values": limit}])
+            if result.get("search_cutoff"):
+                raise BackendError(f"{self.alias}: facet value search timed out.")
+            counts = next(
+                (
+                    c["counts"]
+                    for c in result.get("facet_counts", [])
+                    if c["field_name"] == field
+                ),
+                [],
+            )
+            ranked = sorted(counts, key=lambda c: (-c["count"], str(c["value"])))
+            matching = [
+                Bucket(facet_value(inner, str(c["value"])), c["count"])
+                for c in ranked
+                if value_matches(c["value"], prefix)
+            ]
+            if len(counts) < limit or (
+                len(matching) >= size and matching[size - 1].count > ranked[-1]["count"]
+            ):
+                return matching[:size]
+        raise UnsupportedFeature(
+            "searching more than 10,000 facet values with uncertain top matches",
+            backend=self.alias,
+            hint="Narrow the search with filters.",
         )
-        ranked = sorted(counts, key=lambda c: (-c["count"], str(c["value"])))
-        return [
-            Bucket(facet_value(inner, str(c["value"])), c["count"])
-            for c in ranked
-            if value_matches(c["value"], prefix)
-        ][:size]
 
     def _spelling_candidates(
         self, index: type["Index"], words: list[str], fields: list[str]

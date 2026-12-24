@@ -1,5 +1,6 @@
 import re
 import uuid
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -50,11 +51,12 @@ from python_sift.backends.meilisearch.values import (
     KEY_HINT,
     MAX_ATTRIBUTES,
     Json,
-    attribute,
     keyable,
 )
-from python_sift.exceptions import BackendError, DocumentError
+from python_sift.exceptions import BackendError, DocumentError, UnsupportedFeature
 from python_sift.query import stopwords, synonyms
+from python_sift.query.evaluate import stored_values
+from python_sift.query.facets import TermsFacet
 from python_sift.query.nodes import DocumentIds, Hybrid, TextNode
 from python_sift.query.synonyms import Synonyms
 from python_sift.query.typos import Typos
@@ -183,7 +185,6 @@ class MeilisearchBackend(BaseBackend):
                 Feature.FILTER_GEO_POLYGON,
                 Feature.SORT_GEO_DISTANCE,
                 Feature.FACET_TERMS,
-                Feature.FACET_SEARCH,
                 Feature.RESULTS_HIGHLIGHT,
                 Feature.REQUEST_HOOKS,
                 Feature.INDEXING_ATOMIC_REBUILD,
@@ -206,6 +207,7 @@ class MeilisearchBackend(BaseBackend):
                 Feature.RANKING_PINNED,
                 Feature.FILTER_NESTED,
                 Feature.FACET_DISJUNCTIVE,
+                Feature.FACET_SEARCH,
                 Feature.FACET_HISTOGRAM,
                 Feature.FACET_RANGES,
                 Feature.FACET_STATS,
@@ -222,7 +224,12 @@ class MeilisearchBackend(BaseBackend):
         self.index_prefix: str = self.options.get("index_prefix", "")
         self.index_settings: Json = dict(self.options.get("index_settings", {}))
         self.max_total_hits = int(self.options.get("max_total_hits", 1000))
-        self.max_values_per_facet = int(self.options.get("max_values_per_facet", 100))
+        faceting = self.index_settings.get("faceting", {})
+        self.max_values_per_facet = int(
+            faceting.get(
+                "maxValuesPerFacet", self.options.get("max_values_per_facet", 100)
+            )
+        )
         self.task_timeout = float(self.options.get("task_timeout", 30))
         self.features = replace(
             type(self).features, limits=Limits(max_total_hits=self.max_total_hits)
@@ -296,8 +303,11 @@ class MeilisearchBackend(BaseBackend):
             "synonyms": synonyms.pairs(synonyms.rules.for_index(index)),
             "stopWords": sorted(stopwords.rules.for_index(index)),
             "pagination": {"maxTotalHits": self.max_total_hits},
-            "faceting": {"maxValuesPerFacet": self.max_values_per_facet},
             **self.index_settings,
+            "faceting": {
+                **self.index_settings.get("faceting", {}),
+                "maxValuesPerFacet": self.max_values_per_facet,
+            },
         }
         task = self.client.index(uid).update_settings(settings)
         self.wait(task)
@@ -512,37 +522,47 @@ class MeilisearchBackend(BaseBackend):
         prefix: str,
         size: int,
     ) -> list[Bucket]:
-        """Meilisearch's facet search, within the search's query and filters.
-
-        Its matching is typo tolerant; values without a word starting with
-        ``prefix`` are dropped, so results agree with other backends.
-        """
-        if spec.native or index.get_field(field).element.type_name not in TEXT_TYPES:
-            # Hooks edit the main query, which the facet search doesn't send.
+        """Native facet search can miss prefixes after the first word and
+        limits candidates before checking their frequencies."""
+        if index.get_field(field).element.type_name not in TEXT_TYPES:
             return super()._facet_values(index, spec, field, prefix, size)
-        elements = converse(self._elements(index, spec), self._multi)
-        search_plan = self.plan(index, spec, elements)
-        common = search_plan.common
-        if "vector" in common or "hybrid" in common:
-            return super()._facet_values(index, spec, field, prefix, size)
-        params: Json = {
-            key: common[key]
-            for key in ("q", "matchingStrategy", "attributesToSearchOn")
-            if key in common
-        }
-        params["filter"] = search_plan.narrowed
-        params["exhaustiveFacetCount"] = True
-        response = self.client.index(self.index_uid(index)).facet_search(
-            attribute(index, field), prefix, params
+        cap = self.max_values_per_facet
+        assert cap is not None
+        plain = replace(spec, collapse=None)
+        counted = self.execute(
+            index, replace(plain, facets=(TermsFacet(field, size=cap),))
         )
-        hits = sorted(
-            response["facetHits"], key=lambda hit: (-hit["count"], str(hit["value"]))
+        buckets = counted.facets[field].buckets
+        if len(buckets) < cap:
+            return [b for b in buckets if value_matches(b.value, prefix)][:size]
+        limit = min(10_000, self.max_total_hits)
+        if counted.total_is_exact and counted.total <= limit:
+            page = replace(plain, page_size=max(1, counted.total), fields=(field,))
+            found = self.execute(index, page)
+            if (
+                found.total_is_exact
+                and len({h.id for h in found}) == len(found) == found.total
+            ):
+                counts: Counter[str] = Counter()
+                for hit in found:
+                    counts.update(
+                        {
+                            v
+                            for v in stored_values(hit.doc._data.get(field))
+                            if value_matches(v, prefix)
+                        }
+                    )
+                return [
+                    Bucket(value, count)
+                    for value, count in sorted(
+                        counts.items(), key=lambda pair: (-pair[1], pair[0])
+                    )[:size]
+                ]
+        raise UnsupportedFeature(
+            "searching a capped facet without all matching documents",
+            backend=self.alias,
+            hint="Raise max_values_per_facet or narrow the search with filters.",
         )
-        return [
-            Bucket(hit["value"], hit["count"])
-            for hit in hits
-            if value_matches(hit["value"], prefix)
-        ][:size]
 
     def _spelling_candidates(
         self, index: type["Index"], words: list[str], fields: list[str]

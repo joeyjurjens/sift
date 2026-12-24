@@ -75,8 +75,11 @@ class FacetConformance(ConformanceBase):
             backend,
             Brands,
             [
-                {"id": "1", "names": [*common, "Zephyr", "Zenith"]},
-                {"id": "2", "names": [*common, "Zephyr"]},
+                {
+                    "id": "1",
+                    "names": [*common, "Zephyr", "Zenith", "North Star", "North Star"],
+                },
+                {"id": "2", "names": [*common, "Zephyr", "North Star"]},
                 {"id": "3", "names": ["Zephyr"]},
             ],
         )
@@ -85,6 +88,8 @@ class FacetConformance(ConformanceBase):
             ("Zephyr", 3),
             ("Zenith", 1),
         ]
+        later = search.facet_values(Brands.names, "sta")
+        assert [(bucket.value, bucket.count) for bucket in later] == [("North Star", 2)]
 
     def test_terms_facets_count_values_most_first(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]

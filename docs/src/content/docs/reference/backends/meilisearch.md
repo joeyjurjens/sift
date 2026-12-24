@@ -116,6 +116,7 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | Feature | State | What sift does | Cost |
 |---|---|---|---|
 | Multi-select facets, ranges, stats | Emulated | Extra queries: one per selected facet, `facetStats`, and one count per range | Sent in the same multi-search request |
+| Facet value search | Emulated | Checks word starts against the distribution, then counts matching documents if capped | [One or two searches](../../guides/facets.md#searching-within-a-facets-values) |
 | Pinned results | Emulated | Fetches the pinned documents that pass the filters, then searches | One extra request, before the search |
 | `match()` on nested fields | Emulated | Stores each element by position, and filters every position. See [Nested fields](#nested-fields). | One extra request, before the search. A larger index, and a filter that grows with the longest document. |
 | Histograms | Emulated | Gets the bounds with the search, then counts each bucket | A second request. At most 100 buckets. |
@@ -130,7 +131,7 @@ Take care when you override the settings that sift generates: `searchableAttribu
 | A number or share of the words (`Match(at_least=...)`) | Emulated | Searches each word separately and combines every match. Refuses the search when too many matches qualify on common words alone. [Limits](../../guides/searching.md#how-many-of-the-words-a-result-needs). | One request per 1,000 matches of a word, plus a search per 1,000 results for facets or field sorting. Words need fewer than `max_total_hits` matches (999 or fewer by default), or are looked up among those of the other words. |
 | Hybrid search | Native or emulated | Native (`hybrid.semanticRatio`) for text plus a vector, without `order_by()` or a cursor. Otherwise sift fuses two searches. | When fused, two searches |
 
-These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches, facet value search and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
+These features are native: text matching, typo tolerance, search box syntax (without `or`), per-field `language`, filters, geo filters, synonyms, stopwords, collapsing (`distinct`), cursors over field sorts, typo rules per index, dropping words when nothing matches and vector search (cosine only). A field's `language` changes how its words are split, but the words aren't stemmed.
 
 These features are unsupported:
 
