@@ -320,11 +320,17 @@ def test_facets_count_the_same_matches_as_the_total(monkeypatch, writes, most):
         refused(search, "while the matches change")
 
 
-def test_a_facet_with_too_many_values_to_add_up_is_refused(monkeypatch):
+def test_capped_batches_are_counted_from_all_matching_documents(monkeypatch):
     hosted()
-    monkeypatch.setattr(minimum, "FACET_SCAN", 3)
+    monkeypatch.setattr(minimum, "FACET_SCAN", 1)
     by_family = PlantIndex.family.terms()
-    refused(words("plant", 1).facet(by_family), "3 or more values of 'family'")
+    search = words("plant", 1).only(PlantIndex.title)
+    assert_like_native(search.facet(by_family))
+    chosen = PlantIndex.family.terms(multi=True, size=1).select("palm", "absent")
+    assert_like_native(search.facet(chosen))
+    assert_like_native(
+        search.facet(chosen, PlantIndex.height.terms().select(95, 96, 97))
+    )
     # Few enough ids for one filter leave the counting to the engine.
     assert_like_native(words("climbing", 1).facet(by_family))
 

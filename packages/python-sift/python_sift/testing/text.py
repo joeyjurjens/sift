@@ -237,6 +237,30 @@ class TextConformance(ConformanceBase):
             values = search.query(query).facet_values(kind, "ap")
             assert [(b.value, b.count) for b in values] == [("apartment", 1)]
 
+    def test_minimum_match_recounts_capped_facets_across_batches(
+        self,
+        backend: BaseBackend,
+        search: Search[ConformancePlaceIndex],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from python_sift.query import minimum
+
+        requires(backend, Feature.TEXT_MINIMUM_MATCH, Feature.FACET_DISJUNCTIVE)
+        if backend.features.support(Feature.TEXT_MINIMUM_MATCH) is not Support.EMULATED:
+            return
+        monkeypatch.setattr(minimum, "MAX_IDS", 2)
+        monkeypatch.setattr(minimum, "FACET_SCAN", 1)
+        index = ConformancePlaceIndex
+        chosen = index.kind.terms(multi=True).select("apartment")
+        query = Match("garden forest sea view", at_least=1)
+        result = search.query(query).only(index.title).facet(chosen).execute()
+        assert result.total == 2
+        assert {b.value: b.count for b in result.facets[index.kind].buckets} == {
+            "apartment": 2,
+            "cottage": 1,
+            "cabin": 1,
+        }
+
     def test_relaxing_recalculates_how_many_words_must_match(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

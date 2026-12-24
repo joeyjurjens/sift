@@ -624,8 +624,10 @@ class MemoryBackend(BaseBackend):
             ordered = sorted(counts.items(), key=lambda item: (-item[1], str(item[0])))
             ordered = ordered[: facet.size]
             selected = set(facet.selected)
-            for value in selected - {value for value, _ in ordered}:
-                ordered.append((value, counts.get(value, 0)))
+            shown = {value for value, _ in ordered}
+            for value in dict.fromkeys(facet.selected):
+                if value not in shown:
+                    ordered.append((value, counts.get(value, 0)))
             return FacetResult(
                 facet.field,
                 tuple(

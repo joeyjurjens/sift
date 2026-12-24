@@ -28,7 +28,7 @@ from python_sift.backends.base.steps import Call, Steps, run
 from python_sift.backends.hosted import analysis
 from python_sift.exceptions import BackendError, UnsupportedFeature
 from python_sift.query import fusion, relax
-from python_sift.query.evaluate import comparable
+from python_sift.query.evaluate import comparable, stored_values
 from python_sift.query.facets import (
     FACET_SCAN,
     Facet,
@@ -480,8 +480,8 @@ def _merged(facet: Facet, parts: list[FacetResult]) -> FacetResult:
     values = list(counts)
     if isinstance(facet, TermsFacet):
         values.sort(key=lambda value: (-counts[value], str(value)))
-        rarer = [value for value in values[facet.size :] if value in chosen]
-        values = [*values[: facet.size], *rarer]
+        values = list(dict.fromkeys((*values[: facet.size], *facet.selected)))
+        chosen.update(facet.selected)
     elif isinstance(facet, HistogramFacet):
         values.sort()
     bounds = [part.stats for part in parts if part.stats is not None]
@@ -491,6 +491,48 @@ def _merged(facet: Facet, parts: list[FacetResult]) -> FacetResult:
         facet.field,
         tuple(Bucket(value, counts[value], value in chosen) for value in values),
         Stats(min(lows, default=None), max(highs, default=None)) if bounds else None,
+    )
+
+
+def _recount[I: "Index"](
+    backend: "BaseBackend",
+    index: type[I],
+    spec: "SearchSpec",
+    chunk: tuple[str, ...],
+    facet: TermsFacet,
+    selected: Results[I],
+) -> Steps[FacetResult | None]:
+    """All values in one batch, including values too rare for the engine's list."""
+    from python_sift.query.search import stored_names
+
+    omit = facet.field if facet.multi else None
+    filters = selection_filters(spec.facets, leaving_out=omit)
+    probe = replace(
+        spec,
+        filters=(*spec.filters, DocumentIds(chunk), *filters),
+        facets=(),
+        fields=stored_names(index, (facet.field,)),
+    )
+    found = yield from _complete(backend, index, probe)
+    found_ids = {h.id for h in found}
+    if not found_ids.issubset(chunk) or (not filters and found.total != len(chunk)):
+        return None
+    if facet.multi and facet.selected:
+        if not {h.id for h in selected}.issubset(found_ids):
+            return None
+    elif found.total != selected.total or (
+        filters and found_ids != {h.id for h in selected}
+    ):
+        return None
+    counts: Counter[Any] = Counter()
+    for hit in found:
+        counts.update(set(stored_values(hit.doc._data.get(facet.field))))
+    for value in facet.selected:
+        counts.setdefault(value, 0)
+    chosen = set(facet.selected)
+    return FacetResult(
+        facet.field,
+        tuple(Bucket(value, n, value in chosen) for value, n in counts.items()),
     )
 
 
@@ -533,20 +575,24 @@ def _narrowed[I: "Index"](
             parts.append(counted)
     first = parts[0]
     if len(chunks) > 1:
+        merged = {}
         for facet in facets:
-            if isinstance(facet, TermsFacet) and any(
-                len(part.facets[facet.field].buckets) >= most for part in parts
-            ):
-                raise UnsupportedFeature(
-                    f"counting {most} or more values of {facet.field!r} over "
-                    f"{len(chunks[0])} combined matches",
-                    backend=backend.alias,
-                    hint="Narrow the search with filters, or leave out this facet.",
-                )
-        merged = {
-            facet.field: _merged(facet, [part.facets[facet.field] for part in parts])
-            for facet in facets
-        }
+            results = []
+            for chunk, part in zip(chunks, parts, strict=True):
+                result = part.facets[facet.field]
+                # Meilisearch's live cap can be lower than the configured one
+                # until setup runs. A short list there is no proof of completeness.
+                if isinstance(facet, TermsFacet) and (
+                    backend.family == "meilisearch" or len(result.buckets) >= most
+                ):
+                    exact = yield from _recount(
+                        backend, index, spec, chunk, facet, part
+                    )
+                    if exact is None:
+                        return None
+                    result = exact
+                results.append(result)
+            merged[facet.field] = _merged(facet, results)
         first = replace(first, facets=FacetResults(merged))
     return first, [hit for part in parts for hit in part.hits] if selecting else None
 
