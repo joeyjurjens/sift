@@ -130,6 +130,7 @@ class FilterCompiler(Compiler[Json]):
 
     @handles(Range)
     def range(self, node: Range) -> Json:
+        node = node.for_type(self.index.get_field(node.field).element.type_name)
         high = node.lt if node.lt is not None else node.lte
         lower = "*" if node.gte is None else self._bound(node.field, node.gte)
         upper = "*" if high is None else self._bound(node.field, high)

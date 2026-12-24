@@ -221,7 +221,9 @@ def facet_request(index: type["Index"], facet: Facet) -> Json:
     if isinstance(facet, RangeFacet):
         declared = index.get_field(facet.field)
         requests = {}
-        for n, (lower, upper) in enumerate(facet.ranges):
+        for n, (lower, upper) in enumerate(
+            facet.bounds_for(declared.element.type_name)
+        ):
             low = "*" if lower is None else literal(declared, lower)
             high = "*" if upper is None else literal(declared, upper)
             requests[f"r{n}_{facet.field}"] = {

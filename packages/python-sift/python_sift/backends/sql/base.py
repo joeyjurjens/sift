@@ -257,6 +257,8 @@ class FilterCompiler(Compiler[Condition]):
 
     @handles(Range)
     def range(self, node: Range) -> Condition:
+        node = node.for_type(self.index.get_field(node.field).element.type_name)
+
         def between(expr: Expr, declared: Field[Any]) -> Condition:
             stored = self.backend.cast(expr, declared)
             return sa.and_(
@@ -1105,7 +1107,10 @@ class SqlBackend(BaseBackend):
         v = self.cast(values.c.v, inner)
         columns: list[Any] = []
         ranges = facet.ranges if isinstance(facet, RangeFacet) else ()
-        for lower, upper in ranges:
+        bounds_to_count = (
+            facet.bounds_for(inner.type_name) if isinstance(facet, RangeFacet) else ()
+        )
+        for lower, upper in bounds_to_count:
             bounds = [
                 *([v >= self.value(inner, lower)] if lower is not None else []),
                 *([v < self.value(inner, upper)] if upper is not None else []),

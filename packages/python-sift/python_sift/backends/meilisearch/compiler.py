@@ -185,6 +185,7 @@ class FilterCompiler(Compiler[str]):
 
     @handles(Range)
     def range(self, node: Range) -> str:
+        node = node.for_type(self._declared(node.field).type_name)
         name = self._attribute(node.field)
         if node.lt is not None:
             if node.gte is None:

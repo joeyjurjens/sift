@@ -244,6 +244,22 @@ class FacetConformance(ConformanceBase):
         assert results.facets == expected.facets
         assert results.facets[index.price].stats == Stats(90, 200)
 
+    def test_fractional_edges_keep_integer_counts_and_selections_together(
+        self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
+    ) -> None:
+        requires(backend, Feature.FACET_RANGES, Feature.FACET_DISJUNCTIVE)
+        price = ConformancePlaceIndex.price
+        bands = [(None, 90.5), (90.5, 120.5), (120.5, None)]
+        prices = price.ranges(bands, multi=True)
+        for band, ids in zip(bands, [["3"], ["1"], ["2", "4"]], strict=True):
+            found = search.facet(prices.select(band)).execute()
+            assert sorted(hit.id for hit in found) == ids
+            assert [(b.value, b.count) for b in found.facets[price].buckets] == [
+                (bands[0], 1),
+                (bands[1], 1),
+                (bands[2], 2),
+            ]
+
     def test_selected_ranges_narrow_the_hits_and_other_facets(
         self, backend: BaseBackend, search: Search[ConformancePlaceIndex]
     ) -> None:

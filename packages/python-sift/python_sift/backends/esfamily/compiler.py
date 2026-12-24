@@ -138,6 +138,7 @@ class FilterCompiler(Compiler[Json]):
 
     @handles(Range)
     def range(self, node: Range) -> Json:
+        node = node.for_type(self.index.get_field(node.field).element.type_name)
         bounds = {
             key: self._value(node.field, value)
             for key, value in (("gte", node.gte), ("lte", node.lte), ("lt", node.lt))
@@ -694,7 +695,7 @@ def _aggregation(
             }
     elif isinstance(facet, RangeFacet):
         ranges = []
-        for n, (lower, upper) in enumerate(facet.ranges):
+        for n, (lower, upper) in enumerate(facet.bounds_for(element.type_name)):
             bounds: Json = {"key": f"r{n}"}
             if lower is not None:
                 bounds["from"] = element.to_json(lower)

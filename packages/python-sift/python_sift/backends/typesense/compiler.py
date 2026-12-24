@@ -104,6 +104,7 @@ def negate(node: Node, alias: str, index: type["Index"]) -> Node:
             tuple(Compare(node.field, Comparison.NE, value) for value in node.values)
         )
     if isinstance(node, Range):
+        node = node.for_type(index.get_field(node.field).element.type_name)
         parts: list[Node] = [Not(Exists(node.field))]
         if node.gte is not None:
             parts.append(Compare(node.field, Comparison.LT, node.gte))
@@ -199,6 +200,7 @@ class FilterCompiler(Compiler[str]):
     def range(self, node: Range) -> str:
         name = self.name_of(node.field)
         declared = self.index.get_field(node.field)
+        node = node.for_type(declared.element.type_name)
         if (
             isinstance(declared, ListField)
             and node.gte is not None

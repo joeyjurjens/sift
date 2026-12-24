@@ -3,7 +3,7 @@ and the filters their selections make. What they count is in
 ``python_sift.results`` (``FacetResult``, ``Bucket``, ``Stats``)."""
 
 import datetime as dt
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Self
@@ -109,6 +109,12 @@ class RangeFacet(Facet):
     stats: bool = False
     multi: bool = False
     selected: tuple[tuple[Any, Any], ...] = ()
+
+    def bounds_for(self, kind: str) -> Iterator[tuple[Any, Any]]:
+        """Bounds to send to an engine, keeping the original pairs as labels."""
+        for lower, upper in self.ranges:
+            node = Range(self.field, gte=lower, lt=upper).for_type(kind)
+            yield node.gte, node.lt
 
     def select(self, *ranges: tuple[Any, Any]) -> Self:
         chosen = tuple((lower, upper) for lower, upper in ranges)

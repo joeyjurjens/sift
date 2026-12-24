@@ -137,6 +137,24 @@ class Range(FieldNode):
         if self.lte is not None and self.lt is not None:
             raise ValueError("A range can have only one upper bound.")
 
+    def for_type(self, kind: str) -> "Range":
+        if kind != "integer":
+            return self
+        # Integer serialization truncates towards zero. Preserve the set of
+        # whole numbers instead: [1.5, 3.5) and [1.5, 3.5] both contain 2, 3.
+        return replace(
+            self,
+            gte=_whole(self.gte),
+            lt=_whole(self.lt),
+            lte=_whole(self.lte, inclusive_end=True),
+        )
+
+
+def _whole(value: Any, *, inclusive_end: bool = False) -> Any:
+    if value is None or isinstance(value, int | str):
+        return value
+    return math.floor(value) if inclusive_end else math.ceil(value)
+
 
 @dataclass(frozen=True)
 class Exists(FieldNode):
