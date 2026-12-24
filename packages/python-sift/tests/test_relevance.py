@@ -157,6 +157,26 @@ def test_a_report_covers_every_case(recipes: sift.Search[RecipeIndex]) -> None:
         report.assert_passed()
 
 
+def test_result_presence_cases_detect_new_misses_and_false_matches(recipes):
+    cases = [
+        RelevanceCase("find a dish", "tomato", has_results=True, top=1),
+        RelevanceCase("unrelated", "absent", has_results=False, top=1),
+    ]
+    comparison = compare_relevance(
+        recipes.query,
+        lambda text: recipes.query("absent" if text == "tomato" else "tomato"),
+        cases,
+    )
+    comparison.baseline.assert_passed()
+    assert len(comparison.regressions) == 2
+    assert "Results -> no results" in str(comparison)
+    assert "No results -> results" in str(comparison)
+    assert "Expected at least one result" in str(comparison.candidate)
+    assert "Expected no results" in str(comparison.candidate)
+    with pytest.raises(ValueError, match="empty search"):
+        RelevanceCase("invalid", "x", has_results=False, expected="x")
+
+
 def test_load_cases_for_a_search(tmp_path, recipes):
     path = tmp_path / "cases.json"
     path.write_text(

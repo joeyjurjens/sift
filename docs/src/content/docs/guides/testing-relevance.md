@@ -138,6 +138,15 @@ report = evaluate_relevance(ArticleIndex.search, CASES)
 assert report.pass_rate >= 0.9, str(report)
 ```
 
+## Catch searches that stop finding anything
+
+Use `has_results=True` when the documents change often but a query should always return something. Use `False` for queries that should find nothing. Either change in the wrong direction counts as a regression. With `top=1`, the check needs only the first hit.
+
+```python
+RelevanceCase("in stock", "coffee", has_results=True, top=1)
+RelevanceCase("retired product", "SKU-1729", has_results=False, top=1)
+```
+
 ## Keep cases in a JSON file
 
 `load_relevance_cases()` takes a path to a UTF-8 JSON array. Each object takes the same arguments as `RelevanceCase`. Use strings for UUIDs and for the keys of `grades`.

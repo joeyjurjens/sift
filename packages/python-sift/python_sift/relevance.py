@@ -54,6 +54,7 @@ class RelevanceCase:
     top: int = 10
     grades: Mapping[Any, int] | tuple[tuple[DocumentId, int], ...] = ()
     min_ndcg: float = 1.0
+    has_results: bool | None = None
 
     def __post_init__(self) -> None:
         expected, forbidden = _ids(self.expected), _ids(self.forbidden)
@@ -82,9 +83,15 @@ class RelevanceCase:
             raise ValueError(f"{self.name!r}: min_ndcg must be between 0 and 1.")
         if not grades and self.min_ndcg != 1:
             raise ValueError(f"{self.name!r}: min_ndcg requires grades.")
-        if not expected and not forbidden and not grades:
+        if self.has_results is not None and type(self.has_results) is not bool:
+            raise ValueError(f"{self.name!r}: has_results must be true or false.")
+        if self.has_results is False and (expected or grades):
             raise ValueError(
-                f"{self.name!r}: give expected or forbidden documents, or grades."
+                f"{self.name!r}: an empty search can't have expected or graded documents."
+            )
+        if not expected and not forbidden and not grades and self.has_results is None:
+            raise ValueError(
+                f"{self.name!r}: give expected or forbidden documents, grades or has_results."
             )
         if len(expected) > self.top:
             raise ValueError(
@@ -130,11 +137,19 @@ class RelevanceOutcome:
         return tuple(key for key, at in self.forbidden.items() if at is not None)
 
     @property
+    def wrong_count(self) -> bool:
+        return (
+            self.case.has_results is not None
+            and bool(self.hits) != self.case.has_results
+        )
+
+    @property
     def passed(self) -> bool:
         score = self.ndcg
         return (
             not self.missing
             and not self.unwanted
+            and not self.wrong_count
             and (score is None or score >= self.case.min_ndcg)
         )
 
@@ -171,6 +186,12 @@ class RelevanceOutcome:
 
     def __str__(self) -> str:
         lines = [_title(self.case)]
+        if self.wrong_count:
+            lines.append(
+                "  Expected at least one result."
+                if self.case.has_results
+                else "  Expected no results."
+            )
         if (score := self.ndcg) is not None:
             lines.append(f"  nDCG: {score:.4f} (minimum {self.case.min_ndcg:g})")
         if self.missing:
@@ -302,6 +323,7 @@ class RelevanceChange:
             set(self.candidate.missing) - set(self.baseline.missing)
             or set(self.candidate.unwanted) - set(self.baseline.unwanted)
             or self.ndcg_change < 0
+            or (self.candidate.wrong_count and not self.baseline.wrong_count)
         )
 
     @property
@@ -311,6 +333,7 @@ class RelevanceChange:
             set(self.candidate.missing) != set(self.baseline.missing)
             or set(self.candidate.unwanted) != set(self.baseline.unwanted)
             or self.ndcg_change > 0
+            or self.baseline.wrong_count != self.candidate.wrong_count
         )
 
     @property
@@ -325,10 +348,17 @@ class RelevanceChange:
             self.baseline.expected != self.candidate.expected
             or self.baseline.forbidden != self.candidate.forbidden
             or self.ndcg_change != 0
+            or self.baseline.wrong_count != self.candidate.wrong_count
         )
 
     def __str__(self) -> str:
         lines = [_title(self.case)]
+        if self.baseline.wrong_count != self.candidate.wrong_count:
+            lines.append(
+                "  No results -> results"
+                if self.candidate.hits
+                else "  Results -> no results"
+            )
         if self.ndcg_change:
             lines.append(
                 f"  nDCG: {self.baseline.ndcg:.4f} -> {self.candidate.ndcg:.4f}"
