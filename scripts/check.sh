@@ -59,6 +59,7 @@ if ! $fast; then
     step "meilisearch" in_dir "$core" uv run pytest -q -m containers tests/test_meilisearch.py
     step "typesense" in_dir "$core" uv run pytest -q -m containers tests/test_typesense.py
     step "solr" in_dir "$core" uv run pytest -q -m containers tests/test_solr.py
+    step "request limits" in_dir "$core" uv run pytest -q -m containers tests/test_requests.py
     step "phonetic fields" in_dir "$core" uv run pytest -q -m containers tests/test_phonetics.py
     unset CI
     step "tox django52" uv run tox -e django52
