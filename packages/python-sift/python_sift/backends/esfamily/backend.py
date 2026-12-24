@@ -477,7 +477,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
             name for name in fields if isinstance(index.get_field(name), TextField)
         ]
         body: Json = {
-            "size": 0,
+            **self._without_hits(),
             "suggest": {
                 "text": " ".join(words),
                 **{
@@ -570,12 +570,7 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
         scan = replace(spec, facets=(TermsFacet(field, size=wanted),))
         body = self.request(index, scan)
         if not spec.native:
-            # OpenSearch can report early termination on size-zero queries
-            # even with aggregations to collect. Ask for one id instead.
-            if self.family == "opensearch":
-                body.update(size=1, _source=False)
-            else:
-                body.update(size=0, track_total_hits=False)
+            body.update(self._without_hits())
             body.pop("collapse", None)
             body.pop("sort", None)
         name = f"facet_{field}"
@@ -628,6 +623,14 @@ class ESFamilyBackend[C: Client, A: AsyncClient](BaseBackend):
             backend=self.alias,
             hint="Choose a longer prefix or narrow the search with filters.",
         )
+
+    def _without_hits(self) -> Json:
+        """The options of a request that only needs what it aggregates."""
+        if self.family == "opensearch":
+            # OpenSearch can report early termination on size-zero queries
+            # even with aggregations to collect. Ask for one id instead.
+            return {"size": 1, "_source": False, "track_total_hits": True}
+        return {"size": 0, "track_total_hits": False}
 
     def _check_search(self, response: Json) -> None:
         if response.get("timed_out"):
